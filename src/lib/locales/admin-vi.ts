@@ -1199,7 +1199,7 @@ export const adminVi = {
     pteroDbLabel: 'Cơ sở dữ liệu',
     pteroAllocLabel: 'Cổng bổ sung',
     pteroBackupLabel: 'Bản sao lưu',
-    pteroQuotaHint: 'Trường cũ, panel hiện không cấp cơ sở dữ liệu hay cổng phụ theo quota này — đừng hứa với khách. Cổng theo egg được mở sẵn và hiện trong panel; sao lưu theo số slot ở dưới.',
+    pteroQuotaHint: 'Trường cũ, panel hiện không cấp cơ sở dữ liệu hay cổng phụ theo quota này — đừng hứa với khách. Cổng công khai theo egg được mở sẵn và hiện trong panel, cổng quản trị (RCON/telnet/txAdmin…) không mở public; sao lưu theo số slot ở dưới.',
     priceMonthlyLabel: 'Giá mỗi tháng (VND)',
     setupFeeLabel: 'Phí setup một lần (VND)',
     preorderDaysLabel: 'Số ngày chờ Preorder',

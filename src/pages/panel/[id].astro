@@ -319,9 +319,11 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
 
 /* Game Server Control Panel state (Docker core) */
 const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'settings'];
-/* Ux15: Pterodactyl-era tab names land on Settings, whose Files/MySQL/
+/* Ux15 + bughunt47: Pterodactyl-era tab names (any case, incl.
+   ftp/mysql/ports/database) land on Settings, whose Files/MySQL/
    ports card answers them, instead of silently dropping to overview. */
-const gameTab = ['sftp', 'databases', 'allocations', 'network'].includes(requestedTab) ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
+const requestedTabLower = requestedTab.toLowerCase();
+const gameTab = ['sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports'].includes(requestedTabLower) ? 'settings' : requestedTabLower === 'console' ? 'overview' : validGameTabs.includes(requestedTabLower) ? requestedTabLower : 'overview';
 const gameActive = preview || (service.status === 'active' && (service.expires_at > Date.now() || isPayByPlayService(service.id)));
 let gameConnected = false;
 let gameResources: Record<string, unknown> | null = null;

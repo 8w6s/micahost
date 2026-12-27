@@ -431,7 +431,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     }
     // Byte quota per account+service: 256MB per 10 minutes.
     if (!uploadBytesAllowed(actorId, service.id, totalBytes)) {
-      return errJson(m, 'rateLimited', 429);
+      return errJson(m, 'uploadRateLimited', 429);
     }
     /* Client cancelled while the body was in flight: do not write
        to the node at all, and refund the byte quota (bughunt12 L2).
@@ -1535,7 +1535,7 @@ export const POST: APIRoute = async (context) => {
   const { service, account } = result;
   const action = context.params.action;
   if (panelRateLimited(account.id, service.id, String(action ?? ''))) {
-    return errJson(m, 'rateLimited', 429);
+    return errJson(m, action === 'file-upload' ? 'uploadRateLimited' : 'rateLimited', 429);
   }
   // M1: audit every non-owner POST action BEFORE it runs (a partial
   // failure still leaves a trail). Sleep actions audit inside their

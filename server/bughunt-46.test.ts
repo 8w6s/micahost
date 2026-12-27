@@ -142,8 +142,8 @@ test('H4: agent primary port is the first (primary) spec, not first TCP; panel l
   expect(read('src/pages/panel/[id].astro')).toContain('status.ports');
   expect(read('src/components/GameServerPanel.astro')).toContain('data-port-list');
   // Published copy: egg ports are open and listed, beyond-egg is the request.
-  expect(read('src/lib/locales/vi.ts')).toContain('cổng phụ theo egg');
-  expect(read('src/lib/locales/en.ts')).toContain('egg-declared extra ports');
+  expect(read('src/lib/locales/vi.ts')).toContain('cổng phụ công khai theo egg');
+  expect(read('src/lib/locales/en.ts')).toContain('public egg-declared extra ports');
 });
 
 test('H5: stopped Docker-direct file ops fail plain; editor cap published', () => {

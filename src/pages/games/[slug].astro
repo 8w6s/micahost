@@ -82,6 +82,12 @@ const fmtGb = (mb: number) => `${Math.round(mb / 1024)} GB`;
 const fmtCpu = (cpu: number) => `${(cpu / 100).toString().replace(/\.0$/, '')} vCPU`;
 const pricingCfg = getPricingConfig();
 const features = game?.egg.mica.features;
+/* Bughunt47: provisioning withholds admin-only egg ports
+   (RCON/telnet/txAdmin/REST/dashboard); the port table must mark
+   them instead of implying every listed port is published. */
+const isAdminPort = (port: { name: string; description?: string }) =>
+  /rcon|telnet|txadmin|rest api|web dashboard/i.test(port.name)
+  || /chỉ admin|hạn chế ip/i.test(port.description ?? '');
 const featureLabels = features ? [
   features.plugins && 'Plugin',
   features.mods && 'Mod',
@@ -281,7 +287,7 @@ const heroPrice = ctaState === 'license'
           <tbody>
             {game.egg.mica.ports.map((port) => (
               <tr>
-                <td class="game-preset-name"><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}</td>
+                <td class="game-preset-name"><strong>{port.name}</strong>{port.primary && <> <span class="game-badge open">{t.portPrimary}</span></>}{isAdminPort(port) && <> <span class="game-badge" data-admin-port>{lang === 'en' ? 'admin · not published' : 'quản trị · không mở public'}</span></>}</td>
                 <td class="num" data-label={t.colProtocol}>{port.protocol.toUpperCase()}</td>
                 <td data-label={t.colDefault}>{(port.description ? (t.portDescriptions[port.description as keyof typeof t.portDescriptions] || port.description.replace(new RegExp(`^${t.portDefaultPrefix}`), '')) : '—')}</td>
               </tr>
@@ -326,7 +332,7 @@ const heroPrice = ctaState === 'license'
       ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
       : ctaState === 'session'
         ? fmt(t.stickyFrom, { price: sessionFrom })
-        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}</small></span>
+        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}{ctaState !== 'license' && <> · <span data-sticky-file-tag>{messages.pricingCompare.fileStickyTag}</span></>}</small></span>
     {ctaState === 'license' && game.gspStatus === 'held'
       ? <a class="button button-primary" href="/games/">{t.otherGames}</a>
       : ctaState === 'open' && cheapestOpen

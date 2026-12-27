@@ -113,6 +113,7 @@ export const errorsVi = {
   'panel.uploadTooLarge': 'Tệp vượt quá giới hạn tải lên 64 MB.',
   'panel.filesNeedRunning': 'Node này cần server đang chạy mới quản lý tệp được. Bật hoặc đánh thức server rồi thử lại.',
   'panel.uploadInvalid': 'Tên tệp tải lên không hợp lệ.',
+  'panel.uploadRateLimited': 'Tải lên quá nhanh: tối đa 30 tệp và 256 MB/10 phút. Chờ vài phút rồi thử lại các tệp còn lại.',
   'panel.chmodInvalid': 'Quyền tệp cần dạng bát phân như 644 hoặc 755.',
   'panel.sleepOwnerOnly': 'Chỉ chủ dịch vụ mới thao tác tự ngủ / trả theo giờ chơi.',
   'panel.wakeLinkDisabled': 'Link đánh thức chưa được bật trên hệ thống.',

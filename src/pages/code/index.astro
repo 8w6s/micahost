@@ -271,7 +271,7 @@ const freeVcpu = lang === 'en'
       </details>
     </section>
     <div class="code-sticky-cta">
-      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}</span>
+      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}<small data-sticky-file-tag>{m.surfaces.pricingCompare.fileStickyTag}</small></span>
       {published.length && checkoutAvailable
         ? <a class="button button-primary" href="/order/?type=code">{t.stickyOrder}</a>
         : <a class="button button-primary" href="/register/?next=%2Fcode%2F">{t.stickyRegister}</a>}
@@ -373,6 +373,7 @@ const freeVcpu = lang === 'en'
         backdrop-filter: blur(14px);
       }
       .code-sticky-cta > span { color: var(--muted); font-size: 12px; line-height: 1.4; }
+      .code-sticky-cta small { display: block; }
       .code-sticky-cta .button { min-height: 52px; white-space: nowrap; }
     }
     @media (max-width: 640px) {

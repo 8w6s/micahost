@@ -61,12 +61,18 @@ const allocations = Array.isArray(allocationData.data) ? allocationData.data.map
 const primaryAllocation = allocations.find((item) => item.is_default) ?? allocations[0];
 const allocationHost = String(primaryAllocation?.ip_alias || primaryAllocation?.ip || '').trim();
 const connectHost = ['0.0.0.0', '::'].includes(allocationHost) ? '' : allocationHost;
+/* Bughunt47: a wildcard allocation host (0.0.0.0) hid the host from
+   extra-port rows/copy even when the service address was known. */
+const fallbackHost = String(service?.ip_address || service?.hostname || '').trim()
+  .replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+const portHost = connectHost || (fallbackHost.includes(':') && !fallbackHost.startsWith('[')
+  && fallbackHost.split(':').length === 2 ? fallbackHost.split(':')[0] : fallbackHost);
 const allocationPort = Number(primaryAllocation?.port);
-const formattedAllocationHost = connectHost.includes(':') && !connectHost.startsWith('[') ? `[${connectHost}]` : connectHost;
-const allocationAddress = Number.isInteger(allocationPort) && allocationPort > 0
-  ? `${formattedAllocationHost}:${allocationPort}`
-  : formattedAllocationHost;
-const gameAddress = connectHost ? allocationAddress : service?.ip_address || service?.hostname || '';
+const formattedPortHost = portHost.includes(':') && !portHost.startsWith('[') ? `[${portHost}]` : portHost;
+const allocationAddress = Number.isInteger(allocationPort) && allocationPort > 0 && formattedPortHost
+  ? `${formattedPortHost}:${allocationPort}`
+  : formattedPortHost;
+const gameAddress = allocationAddress;
 const limits = record(serverAttrs.limits);
 const formatBytes = (value: unknown) => {
   const bytes = value === null || value === '' ? Number.NaN : Number(value);
@@ -94,6 +100,24 @@ const nextStepText = isProvisioning ? g.nextProvisioning
 
 const showAddons = preview || service?.panel_type === 'game';
 const isGameOrCode = preview || service?.panel_type === 'game' || service?.panel_type === 'code';
+/* Bughunt47: extra-port support link must arrive prefilled (subject +
+   technical department), and staff viewing someone else's service go
+   to the admin support list instead of a customer form that cannot
+   attach the service. */
+const isOwnerService = Boolean(service && accountId > 0 && accountId === service.account_id);
+const extraPortSupportHref = preview
+  ? '/contact/'
+  : isAdmin && !isOwnerService
+    ? '/admin/support/'
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Extra port request' : 'Yêu cầu mở thêm cổng')}`;
+const extraPortSupportLabel = isAdmin && !isOwnerService && !preview
+  ? (lang === 'en' ? 'Open the support list' : 'Mở danh sách hỗ trợ')
+  : (lang === 'en' ? 'Send a support request and wait for confirmation' : 'Gửi yêu cầu hỗ trợ và chờ xác nhận');
+const extraPortSupportLabelLower = isAdmin && !isOwnerService && !preview
+  ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
+  : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
+const legacyTabAliases = ['sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports'];
+const legacyTab = legacyTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -297,18 +321,19 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                     </button>
                   </>
                 )}
-                {allocations.length > 1 && (
+                {allocations.length >= 1 && (
                   <ul class="gp-port-list" data-port-list aria-label={lang === 'en' ? 'Published ports' : 'Cổng đã mở'}>
                     {allocations.map((item) => (
                       <li>
-                        <code>{connectHost ? `${formattedAllocationHost}:${item.port}` : item.port}</code>
+                        <code>{portHost ? `${formattedPortHost}:${item.port}` : item.port}</code>
                         <span>{String(item.protocol ?? 'tcp').toUpperCase()}{item.container_port ? ` · ${lang === 'en' ? 'server port' : 'cổng server'} ${item.container_port}` : ''}{item.is_default ? ` · ${lang === 'en' ? 'main' : 'chính'}` : ''}</span>
-                        <button type="button" class="gp-mini-btn" data-port-copy data-copy-text={connectHost ? `${formattedAllocationHost}:${item.port}` : String(item.port)} aria-label={lang === 'en' ? `Copy port ${item.port}` : `Sao chép cổng ${item.port}`} title={g.copyBtn}><Icon name="copy" size={13} /></button>
+                        <button type="button" class="gp-mini-btn" data-port-copy data-copy-text={portHost ? `${formattedPortHost}:${item.port}` : String(item.port)} aria-label={lang === 'en' ? `Copy port ${item.port}` : `Sao chép cổng ${item.port}`} title={g.copyBtn}><Icon name="copy" size={13} /></button>
                       </li>
                     ))}
                   </ul>
                 )}
-                {isGameOrCode && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need a port beyond the egg? ' : 'Cần cổng ngoài egg? '}<a class="gp-inline-link" href={preview ? '/contact/' : `/customer/support/new/?service=${serverId}`}>{lang === 'en' ? 'Send a support request and wait for confirmation' : 'Gửi yêu cầu hỗ trợ và chờ xác nhận'}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
+                {isGameOrCode && !preview && connected && allocations.length === 0 && service?.panel_type === 'code' && <span class="gp-address-hint" data-no-inbound-port>{lang === 'en' ? 'No inbound port is opened for this service (bots/cron are outbound-only; apps/workers open exactly 1 HTTP port).' : 'Dịch vụ này không mở cổng vào (bot/cron chỉ kết nối ra ngoài; app/worker mở đúng 1 cổng HTTP).'}</span>}
+                {isGameOrCode && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need an inbound or extra port beyond the egg? ' : 'Cần cổng vào hoặc cổng thêm ngoài egg? '}<a class="gp-inline-link" href={extraPortSupportHref}>{extraPortSupportLabel}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
               </div>
             </article>
 
@@ -573,8 +598,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         </div>
         {preview && <p class="game-file-preview-note">{g.uploadSampleTitle} · {g.uploadSampleBadge}</p>}
         <p class="game-file-preview-note" data-files-limit-note>{lang === 'en'
-          ? 'Panel file manager only (no FTP/SFTP login for game servers). Each file is at most 64 MB; the editor opens files up to 1 MB.'
-          : 'Chỉ quản lý tệp trong panel (server game chưa có đăng nhập FTP/SFTP). Mỗi tệp tối đa 64 MB; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
+          ? 'Panel file manager only (no FTP/SFTP login for this server). Each file is at most 64 MB, at most 30 files and 256 MB/10 minutes; the editor opens files up to 1 MB.'
+          : 'Chỉ quản lý tệp trong panel (server này chưa có đăng nhập FTP/SFTP). Mỗi tệp tối đa 64 MB, tối đa 30 tệp/10 phút và 256 MB/10 phút; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">
@@ -752,19 +777,27 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </div>
 
-        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" data-panel-file-mysql-port aria-label={lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}>
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" id="files-mysql-ports" data-panel-file-mysql-port data-legacy-tab={legacyTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}>
           <div class="game-card-heading gp-card-head-compact">
             <div>
               <h2>{lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}</h2>
               <p>{lang === 'en'
-                ? 'Files are managed in the panel file manager only — there is no FTP/SFTP login for this server. Each file is at most 64 MB; the editor opens files up to 1 MB.'
-                : 'Tệp chỉ quản lý trong trình quản lý tệp của panel — server này chưa có đăng nhập FTP/SFTP. Mỗi tệp tối đa 64 MB; trình sửa tệp mở được tệp tối đa 1 MB.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>
-              <p>{lang === 'en'
-                ? 'This plan does not include MySQL. Plugins that store data as files/SQLite inside the server work like ordinary files; a plugin that requires an external MySQL database needs one from elsewhere.'
-                : 'Gói này không kèm MySQL. Plugin lưu dữ liệu dạng tệp/SQLite ngay trong server thì chạy như tệp thường; plugin bắt buộc MySQL bên ngoài thì cần tự chuẩn bị nơi khác.'}</p>
-              <p>{lang === 'en'
-                ? 'The main port and egg-declared extra ports are listed on the overview address card. A port beyond the egg cannot be opened in the panel — '
-                : 'Cổng chính và cổng phụ theo egg hiện ở thẻ địa chỉ trong mục Console. Cổng ngoài egg không tự mở được trong panel — '}<a class="gp-inline-link" href={preview ? '/contact/' : `/customer/support/new/?service=${serverId}`}>{lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận'}</a>.</p>
+                ? 'Files are managed in the panel file manager only — there is no FTP/SFTP login for this server. Each file is at most 64 MB, at most 30 files and 256 MB/10 minutes; the editor opens files up to 1 MB.'
+                : 'Tệp chỉ quản lý trong trình quản lý tệp của panel — server này chưa có đăng nhập FTP/SFTP. Mỗi tệp tối đa 64 MB, tối đa 30 tệp/10 phút và 256 MB/10 phút; trình sửa tệp mở được tệp tối đa 1 MB.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>
+              <p>{service?.panel_type === 'code'
+                ? (lang === 'en'
+                  ? 'This plan does not include MySQL. Data stored as files/SQLite inside the workspace works like ordinary files; an app that requires an external MySQL database needs one from elsewhere.'
+                  : 'Gói này không kèm MySQL. Dữ liệu dạng tệp/SQLite trong workspace thì chạy như tệp thường; app bắt buộc MySQL bên ngoài thì cần tự chuẩn bị nơi khác.')
+                : (lang === 'en'
+                  ? 'This plan does not include MySQL. Plugins that store data as files/SQLite inside the server work like ordinary files; a plugin that requires an external MySQL database needs one from elsewhere.'
+                  : 'Gói này không kèm MySQL. Plugin lưu dữ liệu dạng tệp/SQLite ngay trong server thì chạy như tệp thường; plugin bắt buộc MySQL bên ngoài thì cần tự chuẩn bị nơi khác.')}</p>
+              <p>{service?.panel_type === 'code'
+                ? (lang === 'en'
+                  ? 'Bots/cron open no inbound port; apps/workers open exactly 1 HTTP port, listed on the overview address card when published. An extra port cannot be opened in the panel — '
+                  : 'Bot/cron không mở cổng vào; app/worker mở đúng 1 cổng HTTP, hiện ở thẻ địa chỉ trong mục Console khi đã cấp. Cổng thêm không tự mở được trong panel — ')
+                : (lang === 'en'
+                  ? 'Published ports are listed on the overview address card: the main port plus public egg-declared extra ports (query/Geyser/Dynmap…). Admin ports in the egg (RCON/telnet/txAdmin…) are not published. A port beyond the egg cannot be opened in the panel — '
+                  : 'Cổng đã mở hiện ở thẻ địa chỉ trong mục Console: cổng chính và cổng phụ công khai theo egg (query/Geyser/Dynmap…). Cổng quản trị của egg (RCON/telnet/txAdmin…) không mở public. Cổng ngoài egg không tự mở được trong panel — ')}<a class="gp-inline-link" href={extraPortSupportHref}>{extraPortSupportLabelLower}</a>.</p>
             </div>
           </div>
         </section>}
@@ -892,6 +925,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
     };
     revealActiveGameNavItem();
     window.addEventListener('resize', revealActiveGameNavItem, { passive: true });
+    /* Bughunt47: legacy tab names (sftp/databases/…) land on Settings;
+       scroll to the card that answers them instead of the page top. */
+    const legacyCard = root.querySelector<HTMLElement>('[data-legacy-tab="true"]');
+    if (legacyCard) window.setTimeout(() => legacyCard.scrollIntoView({ block: 'start' }), 350);
     const serviceId = root.dataset.serverId || '';
     const preview = root.dataset.preview === 'true';
     let connected = root.dataset.connected === 'true' && !preview;

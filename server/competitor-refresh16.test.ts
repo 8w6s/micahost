@@ -38,7 +38,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     // No SFTP tab on the game panel; it falls back to settings.
     const panel = read('src/pages/panel/[id].astro');
     expect(panel).toContain("const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'settings'];");
-    expect(panel).toContain("'sftp', 'databases', 'allocations', 'network'");
+    expect(panel).toContain("'sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports'");
     // Databases / extra-port quotas are legacy fields, not sold.
     expect(read('src/components/PlanCard.astro')).toContain('databases/extra-port quotas are legacy Pterodactyl fields');
     expect(read('src/components/PlanCard.astro')).toContain('do not sell them');
@@ -63,7 +63,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(vi).toContain('Gói game cũng không kèm cơ sở dữ liệu MySQL');
     expect(vi).toContain('plugin bắt buộc MySQL bên ngoài thì cân nhắc kỹ trước khi mua');
     expect(vi).toContain('cổng ngoài egg không tự mở được trong panel');
-    expect(vi).toContain('cổng phụ theo egg');
+    expect(vi).toContain('cổng phụ công khai theo egg');
     expect(vi).toContain('đừng mua dựa trên giả định chắc chắn có cổng phụ');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q7, m.landing.faq.a7],');
@@ -83,7 +83,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(en).toContain('Game plans do not include a MySQL database either');
     expect(en).toContain('a plugin that requires an external MySQL database deserves careful thought before buying');
     expect(en).toContain('a port beyond the egg cannot be opened by yourself in the panel');
-    expect(en).toContain('egg-declared extra ports');
+    expect(en).toContain('public egg-declared extra ports');
     expect(en).toContain('do not buy assuming an extra port is guaranteed');
     const legal = read('src/lib/locales/legal-en.ts');
     expect(legal).toContain('File access, databases and extra ports (game servers)');

@@ -68,7 +68,7 @@ describe('ux audit 15: file/MySQL/port buying path and panel files', () => {
     expect(panel).toContain('data-panel-file-mysql-port');
     expect(panel).toContain('không kèm MySQL');
     expect(panel).toContain('does not include MySQL');
-    expect(panelPage).toContain("'sftp', 'databases', 'allocations', 'network'");
+    expect(panelPage).toContain("'sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports'");
   });
 
   test('M5 extra ports are copyable and beyond-egg port has a support path', () => {
