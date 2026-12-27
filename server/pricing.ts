@@ -432,6 +432,7 @@ export function parseSpecMb(value: string, fallbackMb: number): number {
 export function assertPlanSpecTruth(input: {
   name: string; cpu: string; ram: string; disk: string;
   cpuGroup?: string; infraNodeId?: string | null; panelType?: string;
+  networkSpec?: string; useCase?: string;
 }): void {
   const cores = parseSpecCores(input.cpu);
   if (!/(\d+(?:[.,]\d+)?)\s*(%|vcpu|vcore|cores?|cpu)\b/i.test(input.cpu)
@@ -456,6 +457,25 @@ export function assertPlanSpecTruth(input: {
   // (preorder/Proxmox template), not a container placement claim.
   if (input.panelType !== 'vps' && (input.cpuGroup ?? '').trim() && !(input.infraNodeId ?? '').trim()) {
     throw new Error(`${input.name}: nhóm CPU "${(input.cpuGroup ?? '').trim()}" công bố model CPU nhưng gói chưa ghim node (infraNodeId) — placement không khớp model, chưa mở bán được. Ghim node đúng model hoặc bỏ nhóm CPU.`);
+  }
+  // Bughunt53: network_spec is a public port-speed claim with the same
+  // placement problem as cpu_group — without a pinned node the buyer
+  // can land on a node whose connection was never verified for that
+  // figure. "Unlimited/unmetered" traffic is never true here (the
+  // node connection is shared and the provider can quota/throttle the
+  // whole node), so it cannot be published in any field that renders
+  // on the order page, VPS included.
+  const networkSpec = (input.networkSpec ?? '').trim();
+  const unlimitedTraffic = /(unlimited|unmetered|không giới hạn)/i;
+  if (networkSpec && unlimitedTraffic.test(networkSpec)) {
+    throw new Error(`${input.name}: băng thông mạng "${networkSpec}" hứa lưu lượng không giới hạn nhưng đường truyền node dùng chung và nhà cung cấp có thể đặt quota/bóp cả node — bỏ chữ không giới hạn/unlimited/unmetered trước khi mở bán.`);
+  }
+  const publicText = `${input.name} ${input.useCase ?? ''}`;
+  if (/(unlimited|unmetered|không giới hạn)[^.]{0,40}(bandwidth|traffic|băng thông|lưu lượng)|(bandwidth|traffic|băng thông|lưu lượng)[^.]{0,40}(unlimited|unmetered|không giới hạn)/i.test(publicText)) {
+    throw new Error(`${input.name}: tên/mô tả gói hứa băng thông/lưu lượng không giới hạn nhưng đường truyền node dùng chung và nhà cung cấp có thể đặt quota/bóp cả node — sửa tên/mô tả trước khi mở bán.`);
+  }
+  if (input.panelType !== 'vps' && networkSpec && !(input.infraNodeId ?? '').trim()) {
+    throw new Error(`${input.name}: băng thông mạng "${networkSpec}" công bố tốc độ cổng nhưng gói chưa ghim node (infraNodeId) — placement không đảm bảo đúng node đã xác nhận tốc độ đó, chưa mở bán được. Ghim node đã đo/xác nhận hoặc bỏ băng thông mạng.`);
   }
 }
 

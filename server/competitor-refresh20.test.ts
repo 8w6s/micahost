@@ -77,14 +77,14 @@ describe('competitor-refresh20 bandwidth truth is public and true', () => {
     expect(vi).toContain('không bán trần lưu lượng theo gói và Micahost không tính phí vượt lưu lượng theo GB');
     expect(vi).toContain('băng thông không phải không giới hạn');
     expect(vi).toContain('quota lưu lượng ra cho cả node và bóp băng thông của node khi vượt quota');
-    expect(vi).toContain('chưa công bố tốc độ cổng (ví dụ 1 Gbps) theo gói');
+    expect(vi).toContain('chỉ công bố tốc độ cổng (ví dụ 1 Gbps) khi trang gói ghi rõ');
     expect(vi).toContain('Free 2 Mbps và 10 GB/tháng; gói trả tiền 5–50 Mbps và 50–600 GB/tháng');
     expect(vi).toContain('vượt 100% thì tốc độ egress bị bóp xuống 1 Mbps tới kỳ sau nếu node đã bật giới hạn tốc độ');
     const en = read('src/lib/locales/en.ts');
     expect(en).toContain('not sold with a per-plan traffic cap and Micahost does not charge per-GB traffic overage');
     expect(en).toContain('Bandwidth is still not unlimited');
     expect(en).toContain('outbound traffic quota for the whole node and throttle the node past that quota');
-    expect(en).toContain('does not publish a port speed (for example 1 Gbps) per plan');
+    expect(en).toContain('only publishes a port speed (for example 1 Gbps) when the plan page states it explicitly');
     expect(en).toContain('Free 2 Mbps and 10 GB/month; paid plans 5–50 Mbps and 50–600 GB/month');
     expect(en).toContain('past 100% the egress speed is throttled to 1 Mbps until the next period when node rate shaping is enabled');
     expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q11, m.landing.faq.a11]');

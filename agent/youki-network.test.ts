@@ -34,7 +34,7 @@ describe('youki network plan (real root node)', () => {
     expect(rules).toContain('tcp dport 25599 dnat ip to 172.31.0.8:25565');
     expect(rules).toContain('udp dport 25599 dnat ip to 172.31.0.8:25565');
     expect(rules).toContain('masquerade');
-    expect(rules).toContain('limit rate over 50 mbytes/second drop');
+    expect(rules).toContain('limit rate over 6250000 bytes/second drop'); // 50 Mbps, not 50 MB/s (bughunt53)
     expect(splitNft('add rule inet mica forward drop comment "a b"'))
       .toEqual(['add', 'rule', 'inet', 'mica', 'forward', 'drop', 'comment', 'a b']);
   });
