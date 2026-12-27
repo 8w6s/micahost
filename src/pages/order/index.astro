@@ -6,7 +6,7 @@ import '../../styles/global.css';
 import Icon from '../../components/Icon.astro';
 import LangToggle from '../../components/LangToggle.astro';
 import { calculateTermCharge, isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, VPS_OS_OPTIONS, WEB_RUNTIME_OPTIONS, type CatalogProduct } from '../../../server/shop';
-import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
+import { fmt, formatVndLang, getMessages, intlLocale, localizeCatalogUseCase, resolveLang } from '../../lib/i18n';
 import { quotaCheckoutState, resolveOrderSelection } from '../../lib/order-selection';
 import { isVpsEnabled } from '../../lib/features';
 import { PublishError, hasEnabledInfraNode, joinWaitlist, leaveWaitlist, monthlySlotFits, myInterests, myWaitlist, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
@@ -270,7 +270,13 @@ if (Astro.request.method === 'POST') {
               <p>
                 <strong>{myWaitlistEntry.status === 'notified' ? wl.slotReady : wl.onList}</strong>
                 {' '}{wl.forPlan} {currentPlan.name} — {wl.position} #{myWaitlistEntry.position ?? '–'}.
-                {myWaitlistEntry.status === 'notified' ? wl.orderInHold : ` ${wl.notifyNote}`}
+                {myWaitlistEntry.status === 'notified'
+                  ? (myWaitlistEntry.hold_until
+                      // Hunt65: show the actual hold deadline — a mock/
+                      // pending customer got no email stating the hours.
+                      ? fmt(wl.orderInHoldUntil, { date: new Date(myWaitlistEntry.hold_until).toLocaleString(intlLocale(lang), { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })
+                      : wl.orderInHold)
+                  : ` ${wl.notifyNote}`}
               </p>
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (

@@ -335,7 +335,13 @@ const reservedPct = quota.quotaRamGb > 0
               {entry.demandOnly
                 ? t.interestDemandOnly
                 : entry.status === 'notified'
-                  ? fmt(t.interestNotified, { channel: entry.notify_channel || 'mock' })
+                  ? fmt(
+                      // Hunt65: mock/pending means no email was sent —
+                      // do not claim the customer was notified (the
+                      // waitlist badge already says this; interest did not).
+                      entry.notify_channel === 'email' ? t.interestNotified : t.interestNotifiedNoEmail,
+                      { channel: entry.notify_channel || 'mock' },
+                    )
                   : t.interestActive}
             </span>
           </div>
