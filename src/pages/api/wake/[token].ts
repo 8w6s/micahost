@@ -75,12 +75,21 @@ export const POST: APIRoute = async (context) => {
     return json(apiErrorBody('wake rate limited'), 429);
   }
   if (!service) return json(INVALID, 404);
-  // L7: per-service daily wake budget for link holders (owner panel wake
-  // is unaffected), so a leaked link cannot drain pay-by-play balance.
-  if (!limiter.allow(`wake:day:svc:${service.serviceId}`, 30, 86_400_000)) {
+  /* L7 + bughunt43: per-service daily wake budget for link holders
+     (owner panel wake is unaffected), so a leaked link cannot drain
+     pay-by-play balance — but only REAL wakes count. Refused attempts
+     (empty wallet, cap) and taps while already awake used to burn the
+     budget, locking out legitimate wakes for a day after the owner
+     fixed the blocker. */
+  const before = getSleepStatus(service.serviceId);
+  const needsWake = before?.state === 'sleeping';
+  if (needsWake && limiter.exhausted(`wake:day:svc:${service.serviceId}`, 30)) {
     return json(apiErrorBody('wake daily limit'), 429);
   }
   const result = await requestWakeOnJoin(service.serviceId, 'public_page');
+  if (needsWake && result.accepted) {
+    limiter.record(`wake:day:svc:${service.serviceId}`, 86_400_000);
+  }
   return json({
     productName: service.productName,
     accepted: result.accepted,

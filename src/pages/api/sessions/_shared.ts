@@ -76,7 +76,11 @@ export function guestRateLimited(ip: string, action: 'view' | 'pay' | 'status', 
   // must not burn the 240/h page-view bucket, or the poll starts 429ing
   // ~20 minutes in and a paid guest is told "not yet". Status gets its
   // own bucket keyed by IP + token hash, sized for the poll cadence.
-  const limits = { view: [240, 60 * 60 * 1000], pay: [15, 60 * 60 * 1000], status: [900, 60 * 60 * 1000] } as const;
+  // Bughunt43: status is keyed by IP+token, so guests behind one NAT IP
+  // share the bucket — 3 guests polling every 5s burned 900/h in
+  // ~25 minutes, before their 30-minute QRs expired. 3600/h fits a
+  // group of five pollers on one IP.
+  const limits = { view: [240, 60 * 60 * 1000], pay: [15, 60 * 60 * 1000], status: [3600, 60 * 60 * 1000] } as const;
   const [limit, windowMs] = limits[action];
   const suffix = action === 'status'
     ? `:${createHash('sha256').update(token).digest('hex').slice(0, 16)}`

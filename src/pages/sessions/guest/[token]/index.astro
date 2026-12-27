@@ -45,7 +45,7 @@ const statusLabel: Record<string, string> = {
   <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, checkPaidBtn: t.checkPaidBtn, checkPaidChecking: t.checkPaidChecking, checkPaidNotYet: t.checkPaidNotYet, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
+  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, recoveredHeading: t.recoveredHeading, recoveredBody: t.recoveredBody, checkPaidBtn: t.checkPaidBtn, checkPaidChecking: t.checkPaidChecking, checkPaidNotYet: t.checkPaidNotYet, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
       <span><strong>Micahost</strong><small>{t.brandSub}</small></span>
@@ -54,8 +54,16 @@ const statusLabel: Record<string, string> = {
 
     {!view && (
       <section class="guest-card">
-        <h1>{t.invalidHeading}</h1>
-        <p>{t.invalidBody}</p>
+        <h1 data-guest-invalid-heading>{t.invalidHeading}</h1>
+        <p data-guest-invalid-body>{t.invalidBody}</p>
+        {/* Bughunt43: a credited guest whose link was rotated/revoked/
+            expired still recovers the join address here (signed token +
+            stored payment id); the script fills this box when it can. */}
+        <div class="guest-address" data-guest-address-box hidden>
+          <span>{t.serverAddressLabel}</span>
+          <code data-guest-address></code>
+          <button type="button" class="guest-copy" data-guest-copy-address>{t.copyAddress}</button>
+        </div>
         <a class="guest-btn" href="/">{t.backHome}</a>
       </section>
     )}
@@ -123,6 +131,7 @@ const statusLabel: Record<string, string> = {
             <p class="guest-done" data-guest-done hidden>
               <Icon name="check" /> {t.done}
             </p>
+            <button type="button" class="guest-copy" data-guest-pay-again hidden>{t.payAgain}</button>
           </form>
         ) : (
           <p class="guest-alert">
@@ -254,15 +263,15 @@ const statusLabel: Record<string, string> = {
       copied?: string; copyFailed?: string; qrShown?: string;
       collectLeft?: string; collectExpired?: string;
       qrNameLocked?: string; qrExpiresIn?: string; qrExpired?: string; showQr?: string;
-      checkPaidChecking?: string; checkPaidNotYet?: string;
+      checkPaidChecking?: string; checkPaidNotYet?: string; recoveredHeading?: string; recoveredBody?: string;
     };
     const token = wrap?.dataset.guestToken ?? '';
     const vnd = (n: number) => `${new Intl.NumberFormat(guestCopy.locale || 'vi-VN').format(n)} ₫`;
     const payBtn = document.querySelector<HTMLButtonElement>('[data-guest-pay]');
     if (wrap) {
-      const nameInput = document.querySelector<HTMLInputElement>('[data-guest-name]')!;
-      const errorEl = document.querySelector<HTMLElement>('[data-guest-error]')!;
-      const showError = (message: string) => { errorEl.textContent = message; errorEl.hidden = !message; };
+      const nameInput = document.querySelector<HTMLInputElement>('[data-guest-name]');
+      const errorEl = document.querySelector<HTMLElement>('[data-guest-error]');
+      const showError = (message: string) => { if (errorEl) { errorEl.textContent = message; errorEl.hidden = !message; } };
       // guest_key ngẫu nhiên giữ trong tab: bấm lại/tải lại không sinh QR trùng.
       // L5: storage key is a hash of the token, never a token prefix.
       let hash = 5381;
@@ -275,6 +284,7 @@ const statusLabel: Record<string, string> = {
       const store = {
         get: (key: string) => { try { return localStorage.getItem(key) ?? sessionStorage.getItem(key); } catch { return null; } },
         set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
+        remove: (key: string) => { try { localStorage.removeItem(key); sessionStorage.removeItem(key); } catch { /* private mode */ } },
       };
       let guestKey = store.get(`mica-guest-key:${tokenHash}`) ?? '';
       if (!guestKey) {
@@ -285,20 +295,26 @@ const statusLabel: Record<string, string> = {
       let paymentId = store.get(`mica-guest-payment:${tokenHash}`) ?? '';
       let pollTimer: ReturnType<typeof setInterval> | undefined;
       let countdownTimer: ReturnType<typeof setInterval> | undefined;
-      const payLabel = document.querySelector<HTMLElement>('[data-guest-pay-label]')!;
-      const qrState = document.querySelector<HTMLElement>('[data-guest-qr-state]')!;
-      const qrBox = document.querySelector<HTMLElement>('[data-guest-qr-box]')!;
+      const payLabel = document.querySelector<HTMLElement>('[data-guest-pay-label]');
+      const qrState = document.querySelector<HTMLElement>('[data-guest-qr-state]');
+      const qrBox = document.querySelector<HTMLElement>('[data-guest-qr-box]');
       const showAddress = (address: unknown) => {
         if (typeof address !== 'string' || !address) return;
         const box = document.querySelector<HTMLElement>('[data-guest-address-box]');
         const code = document.querySelector<HTMLElement>('[data-guest-address]');
         if (box && code) { code.textContent = address; box.hidden = false; }
+        const invalidHeading = document.querySelector<HTMLElement>('[data-guest-invalid-heading]');
+        const invalidBody = document.querySelector<HTMLElement>('[data-guest-invalid-body]');
+        if (invalidHeading && guestCopy.recoveredHeading) invalidHeading.textContent = guestCopy.recoveredHeading;
+        if (invalidBody && guestCopy.recoveredBody) invalidBody.textContent = guestCopy.recoveredBody;
       };
       const markDone = (address?: unknown, reload = true) => {
         if (pollTimer) clearInterval(pollTimer);
         if (countdownTimer) clearInterval(countdownTimer);
         const doneEl = document.querySelector<HTMLElement>('[data-guest-done]');
         if (doneEl) doneEl.hidden = false;
+        const payAgainBtn = document.querySelector<HTMLElement>('[data-guest-pay-again]');
+        if (payAgainBtn) payAgainBtn.hidden = false;
         if (payBtn) payBtn.disabled = true;
         showAddress(address);
         if (reload) setTimeout(() => location.reload(), 2500);
@@ -314,12 +330,14 @@ const statusLabel: Record<string, string> = {
       const expireQr = () => {
         if (pollTimer) clearInterval(pollTimer);
         if (countdownTimer) clearInterval(countdownTimer);
-        qrBox.hidden = true;
-        nameInput.disabled = false;
+        if (qrBox) qrBox.hidden = true;
+        if (nameInput) nameInput.disabled = false;
         if (payBtn) payBtn.disabled = false;
-        payLabel.textContent = guestCopy.showQr ?? payLabel.textContent;
-        qrState.textContent = guestCopy.qrExpired ?? '';
-        qrState.hidden = false;
+        if (payLabel) payLabel.textContent = guestCopy.showQr ?? payLabel.textContent;
+        if (qrState) {
+          qrState.textContent = guestCopy.qrExpired ?? '';
+          qrState.hidden = false;
+        }
       };
       const startCountdown = (expiresAt: number, lockedName: string) => {
         if (countdownTimer) clearInterval(countdownTimer);
@@ -329,11 +347,13 @@ const statusLabel: Record<string, string> = {
           const minutes = Math.floor(left / 60_000);
           const seconds = Math.floor((left % 60_000) / 1000);
           const time = `${minutes}:${String(seconds).padStart(2, '0')}`;
-          qrState.textContent = [
-            (guestCopy.qrNameLocked ?? '').replace('{name}', lockedName),
-            (guestCopy.qrExpiresIn ?? '').replace('{time}', time),
-          ].filter(Boolean).join(' ');
-          qrState.hidden = false;
+          if (qrState) {
+            qrState.textContent = [
+              (guestCopy.qrNameLocked ?? '').replace('{name}', lockedName),
+              (guestCopy.qrExpiresIn ?? '').replace('{time}', time),
+            ].filter(Boolean).join(' ');
+            qrState.hidden = false;
+          }
         };
         tick();
         countdownTimer = setInterval(tick, 1000);
@@ -341,10 +361,10 @@ const statusLabel: Record<string, string> = {
       document.querySelectorAll<HTMLButtonElement>('[data-guest-copy]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const target = btn.dataset.guestCopy === 'memo'
-            ? qrBox.querySelector('[data-guest-qr-memo]')
+            ? qrBox?.querySelector('[data-guest-qr-memo]')
             : btn.dataset.guestCopy === 'amount'
-              ? qrBox.querySelector('[data-guest-qr-amount]')
-              : qrBox.querySelector('[data-guest-qr-account]');
+              ? qrBox?.querySelector('[data-guest-qr-amount]')
+              : qrBox?.querySelector('[data-guest-qr-account]');
           const raw = target?.textContent?.trim() ?? '';
           const value = btn.dataset.guestCopy === 'amount' ? raw.replace(/\D/g, '') : raw;
           if (!value || value === '—') return;
@@ -414,6 +434,27 @@ const statusLabel: Record<string, string> = {
         checkBtn.disabled = false;
         checkBtn.textContent = label;
       });
+      /* Bughunt43: one credited payment used to block this browser
+         forever (guest_key dedupe + disabled form), so a second guest
+         on the same phone could not pay while money was still missing.
+         Pay-again rotates the guest key and clears the stored payment
+         id; the address box stays visible. */
+      document.querySelector('[data-guest-pay-again]')?.addEventListener('click', (event) => {
+        guestKey = Array.from(crypto.getRandomValues(new Uint8Array(18)))
+          .map((byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 36);
+        store.set(`mica-guest-key:${tokenHash}`, guestKey);
+        paymentId = '';
+        store.remove(`mica-guest-payment:${tokenHash}`);
+        const doneEl = document.querySelector<HTMLElement>('[data-guest-done]');
+        if (doneEl) doneEl.hidden = true;
+        (event.currentTarget as HTMLElement).hidden = true;
+        if (qrBox) qrBox.hidden = true;
+        if (qrState) qrState.hidden = true;
+        if (nameInput) { nameInput.disabled = false; nameInput.value = ''; nameInput.focus(); }
+        if (payBtn) payBtn.disabled = false;
+        if (payLabel) payLabel.textContent = guestCopy.showQr ?? payLabel.textContent;
+        showError('');
+      });
       const form = document.querySelector<HTMLFormElement>('[data-guest-form]');
       form?.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -423,7 +464,7 @@ const statusLabel: Record<string, string> = {
           const res = await fetch(`/api/sessions/guest/${encodeURIComponent(token)}/pay/`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ display_name: nameInput.value, guest_key: guestKey }),
+            body: JSON.stringify({ display_name: nameInput?.value ?? '', guest_key: guestKey }),
           });
           const data = (await res.json().catch(() => ({}))) as Record<string, any>;
           if (!res.ok) throw new Error((typeof data.code === 'string' && guestCopy.errors?.[data.code]) || (guestCopy.locale === 'en-US' ? guestCopy.genericError || 'Error' : String(data.error || guestCopy.genericError || 'Error')));
@@ -431,6 +472,7 @@ const statusLabel: Record<string, string> = {
           if (paymentId) store.set(`mica-guest-payment:${tokenHash}`, paymentId);
           if (data.already_credited) { void checkStatus(true); return; }
           const box = qrBox;
+          if (!box) return;
           box.hidden = false;
           const img = box.querySelector<HTMLImageElement>('[data-guest-qr-img]')!;
           if (data.qr) { img.src = String(data.qr); img.hidden = false; } else { img.hidden = true; }
@@ -444,11 +486,11 @@ const statusLabel: Record<string, string> = {
           box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
           /* QR state is unambiguous: name locked to this QR, button
              says it is shown and stays disabled until expiry. */
-          nameInput.disabled = true;
+          if (nameInput) nameInput.disabled = true;
           if (payBtn) payBtn.disabled = true;
-          payLabel.textContent = guestCopy.qrShown ?? payLabel.textContent;
+          if (payLabel) payLabel.textContent = guestCopy.qrShown ?? payLabel.textContent;
           const expiresAt = Number(data.expires_at) || Date.now() + 30 * 60_000;
-          startCountdown(expiresAt, nameInput.value.trim());
+          startCountdown(expiresAt, nameInput?.value.trim() ?? '');
           if (pollTimer) clearInterval(pollTimer);
           pollTimer = setInterval(() => { if (!document.hidden) void checkStatus(); }, 5000);
         } catch (error) {
@@ -457,9 +499,9 @@ const statusLabel: Record<string, string> = {
         }
       });
       document.querySelector<HTMLButtonElement>('[data-guest-qr-share]')?.addEventListener('click', async () => {
-        const img = qrBox.querySelector<HTMLImageElement>('[data-guest-qr-img]')!;
-        const saveLink = qrBox.querySelector<HTMLAnchorElement>('[data-guest-qr-save]')!;
-        if (!img.src) return;
+        const img = qrBox?.querySelector<HTMLImageElement>('[data-guest-qr-img]');
+        const saveLink = qrBox?.querySelector<HTMLAnchorElement>('[data-guest-qr-save]');
+        if (!img?.src || !saveLink) return;
         try {
           const blob = await (await fetch(img.src)).blob();
           const file = new File([blob], 'micahost-vietqr.png', { type: blob.type || 'image/png' });

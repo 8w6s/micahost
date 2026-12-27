@@ -165,6 +165,8 @@ export interface RentalSessionPayment {
   amount: number;
   extend_hours: number | null;
   invoice_id: string | null;
+  link_jti: string | null;
+  guest_key_hash: string | null;
   status: SessionPaymentStatus;
   created_at: number;
   credited_at: number | null;
@@ -2301,8 +2303,17 @@ export function createGuestLink(sessionId: string, accountId: number, now = Date
     db.query('UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL')
       .run(now, session.id);
     const jti = randomBytes(16).toString('hex');
-    const sessionEnd = Math.max(session.collect_deadline_at, session.ends_at ?? 0);
-    const expiresAt = Math.min(now + 7 * 86_400_000, Math.max(now + 60 * 60 * 1000, sessionEnd + 2 * 3_600_000));
+    /* Bughunt43: a link created while collecting must outlive the play
+       it funds — latest activation is the collect deadline, then the
+       full duration, then the 24h wake grace. The old deadline+2h
+       expiry killed the link mid-session for sessions over ~2h. */
+    const playEnd = session.status === 'active' && session.ends_at
+      ? session.ends_at
+      : session.collect_deadline_at + session.duration_hours * 3_600_000;
+    const expiresAt = Math.min(
+      now + 7 * 86_400_000,
+      Math.max(now + 60 * 60 * 1000, playEnd + SESSION_WAKE_GRACE_MS),
+    );
     db.query(`INSERT INTO rental_guest_links (jti, session_id, created_by, expires_at, created_at)
       VALUES (?, ?, ?, ?, ?)`).run(jti, session.id, accountId, expiresAt, now);
     return { token: signGuestToken({ v: 1, sid: session.id, jti, exp: expiresAt }), expiresAt };
@@ -2515,15 +2526,25 @@ export function createGuestQrPayment(
 /** Trạng thái khoản khách mời cho trang khách tự cập nhật (chỉ qua token). */
 export function getGuestPaymentStatus(token: string, paymentId: string, now = Date.now()) {
   syncSessionPayments(undefined, now);
+  const payload = parseGuestToken(token);
+  if (!payload) return null;
   const verified = verifyGuestToken(token, now);
-  if (!verified) return null;
   const payment = database().query<RentalSessionPayment, [string, string]>(
-    'SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ?',
-  ).get(paymentId, verified.session.id);
+    "SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ? AND kind = 'guest_share'",
+  ).get(paymentId, payload.sid);
   if (!payment) return null;
+  /* Bughunt43: rotating/revoking/expiring the link must not strand a
+     guest who already paid — their signed token + payment id (both
+     required, payment bound to that link's jti) still recovers the
+     join address while the session is active. Pending/refunded
+     payments under a dead link stay dead. */
+  if (!verified && (payment.status !== 'credited' || payment.link_jti !== payload.jti)) {
+    return null;
+  }
   // Bughunt42: a credited guest gets the join address (the panel is
   // host-only and the guest has no account); pending guests get null.
-  const session = getSessionRow(database(), verified.session.id) ?? verified.session;
+  const session = getSessionRow(database(), payload.sid);
+  if (!session) return null;
   return {
     status: payment.status,
     amount: payment.amount,

@@ -259,7 +259,10 @@ export async function sendDiscordWakeWebhook(
  *  survives across requests, unlike a limiter created in page frontmatter). */
 const wakePageLimiter = new RateLimiter();
 export function wakePageRateLimited(ip: string): boolean {
-  return !wakePageLimiter.allow(`wake-page:${ip || 'unknown'}`, 60, 60_000);
+  /* Bughunt43: the waking page reloads itself every 6s (10/min per
+     friend), so 60/min locked out a group behind one NAT IP and left
+     them on the rate-limit dead end. 240/min still bounds scraping. */
+  return !wakePageLimiter.allow(`wake-page:${ip || 'unknown'}`, 240, 60_000);
 }
 
 /**

@@ -112,6 +112,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   bundleRefundConfirm: t.bundleRefundConfirm,
   cancelConfirm: t.cancelConfirm,
   guestRevokeConfirm: t.guestRevokeConfirm,
+  guestRotateConfirm: t.guestRotateConfirm,
   kickConfirm: t.kickConfirm,
   leaveConfirm: t.leaveConfirm,
   payWalletConfirm: t.payWalletConfirm,
@@ -313,6 +314,13 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
 {mode === 'detail' && view && (
   <div class="sr-stack" data-sr-detail data-public-origin={publicOrigin} data-session-id={view.session.id} data-status={view.session.status} data-paid-total={view.paid_total} data-ends-at={view.session.ends_at ?? ''}>
+    {/* Bughunt43: when the poll defers its reload (open QR / fresh guest
+        link / focused field) the change is signalled here instead of
+        leaving stale state on screen indefinitely. */}
+    <p class="client-alert warn sr-notice" role="status" data-sr-refresh-banner hidden>
+      <Icon name="bell" /> <span>{t.refreshAvailable}</span>
+      <button type="button" class="sr-notice-dismiss" data-sr-refresh-now>{t.refreshNow}</button>
+    </p>
     {notices.filter((notice) => notice.session_id === view.session.id).map((notice) => (
       <p class="client-alert warn sr-notice" role="status">
         <Icon name="bell" /> <strong>{noticeCopy(notice).title}</strong> {noticeCopy(notice).body}
@@ -380,9 +388,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <input readonly value="" placeholder={view.has_guest_link ? t.guestPlaceholderActive : t.guestPlaceholderNone} data-sr-guest-url aria-label={t.guestAria} />
             <button class="ws-secondary" type="button" data-sr-guest-create><Icon name="key" /> {view.has_guest_link ? t.guestCreateNew : t.guestCreate}</button>
             <button class="ws-secondary" type="button" data-sr-guest-copy hidden><Icon name="copy" /> {c.copy}</button>
-            {view.has_guest_link && (
-              <button class="sr-danger" type="button" data-sr-guest-revoke>{t.guestRevoke}</button>
-            )}
+            <button class="sr-danger" type="button" data-sr-guest-revoke hidden={!view.has_guest_link}>{t.guestRevoke}</button>
           </div>
           <small class="sr-note">{t.guestNote}</small>
         </div>
@@ -1053,12 +1059,20 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     });
 
     detail.querySelector('[data-sr-guest-create]')?.addEventListener('click', async () => {
+      /* Bughunt43: creating a new link revokes the old one and cancels
+         pending guest QRs — destructive, so it confirms like revoke /
+         invite-rotate do (the placeholder even invites rotating just
+         to view/copy the link again). */
+      const revokeBtn = detail.querySelector<HTMLButtonElement>('[data-sr-guest-revoke]');
+      if (revokeBtn && !revokeBtn.hidden
+        && !(await confirmAction(srCopy.guestRotateConfirm || '', true))) return;
       const result = await act('guest-link');
       if (!result?.guest_token) return;
       const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
       input.value = `${detail.dataset.publicOrigin || location.origin}/sessions/guest/${result.guest_token}/`;
       const copyBtn = detail.querySelector<HTMLButtonElement>('[data-sr-guest-copy]');
       if (copyBtn) copyBtn.hidden = false;
+      if (revokeBtn) revokeBtn.hidden = false;
       input.select();
     });
     detail.querySelector('[data-sr-guest-copy]')?.addEventListener('click', async (event) => {
@@ -1100,6 +1114,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     tick();
     setInterval(tick, 1000);
 
+    detail.querySelector('[data-sr-refresh-now]')?.addEventListener('click', () => location.reload());
     if (detail.dataset.status === 'collecting' || detail.dataset.status === 'active') {
       setInterval(async () => {
         try {
@@ -1124,6 +1139,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             const focused = detail.contains(document.activeElement)
               && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '');
             if (!qrOpen && !guestShown && !focused) location.reload();
+            else {
+              const banner = detail.querySelector<HTMLElement>('[data-sr-refresh-banner]');
+              if (banner) banner.hidden = false;
+            }
           }
         } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
       }, 8000);
