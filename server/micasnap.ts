@@ -381,7 +381,9 @@ export function getSnapshotStatus(serviceId: string, now = Date.now()): Snapshot
 /* Variables (non-secret only)                                         */
 /* ------------------------------------------------------------------ */
 
-const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE)/i;
+/* Hunt61: _KEY/_AUTH/LICENSE added — FIVEM_LICENSE_KEY passed the old
+   name test, so a license key in product env could ride the snap. */
+const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE|_KEY|_AUTH|LICENSE)/i;
 const SHELL_META_RE = /[;&|`$<>\n\r\\'"]/;
 
 function resolvedEnv(ctx: SnapCtx, egg: MicaEgg | null): Record<string, string> {
@@ -435,7 +437,10 @@ export function snapshotVariables(
   const out: Record<string, string> = {};
   for (const variable of egg.variables) {
     const key = variable.envVariable;
+    /* Hunt61: the secret RULE excludes too, not only secret-looking
+       names — a secret variable with an innocuous name still stays out. */
     if (!variable.userViewable || SECRET_KEY_RE.test(key)
+      || variable.rules.split('|').map((r) => r.trim()).includes('secret')
       || isSnapAllocationVariable(key) || isVersionIdentityKey(key)) continue;
     const value = env[key];
     if (typeof value !== 'string' || value.length > 512

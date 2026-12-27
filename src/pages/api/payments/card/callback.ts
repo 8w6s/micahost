@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { paymentWebhookRateLimited } from '../../../../../server/rate-limit';
 import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
 import { processCardCallback, verifyCardCallbackSignature } from '../../../../../server/card-topup';
 
@@ -10,7 +11,10 @@ export const prerender = false;
  * ở production thì từ chối mọi callback (fail closed). Replay an toàn:
  * credit đúng một lần theo trạng thái thẻ.
  */
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  if (paymentWebhookRateLimited('card', clientAddress, request)) {
+    return Response.json({ ok: false, reason: 'rate_limited' }, { status: 429 });
+  }
   let rawBody: string;
   try {
     rawBody = await readTextBody(request, 262144);
