@@ -370,7 +370,19 @@ if (isGame) {
             limits: { cpu: 100, memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0 },
             relationships: {
               allocations: {
-                data: status.hostPort ? [{ attributes: { ip: host, ip_alias: '', port: status.hostPort, is_default: true } }] : [],
+                // Bughunt46: list every published mapping (egg extra
+                // ports included), primary first — hiding them made
+                // query/Geyser/Dynmap ports unusable.
+                data: (status.ports?.length
+                  ? status.ports
+                  : status.hostPort ? [{ hostPort: status.hostPort, containerPort: status.containerPort ?? status.hostPort, protocol: 'tcp' as const }] : []
+                ).map((port, index) => ({
+                  attributes: {
+                    ip: host, ip_alias: '', port: port.hostPort,
+                    container_port: port.containerPort, protocol: port.protocol,
+                    is_default: index === 0,
+                  },
+                })),
               },
             },
           },

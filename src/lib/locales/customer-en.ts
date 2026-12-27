@@ -368,7 +368,7 @@ export const customerEn = {
     gameHeaderTitle: 'Game server',
     hostingHeaderTitle: 'App hosting',
     vpsHeaderSub: 'A virtual server of your own, provisioned after payment is confirmed.',
-    gameHeaderSub: 'Console, modpacks, SFTP and backups.',
+    gameHeaderSub: 'Console, modpacks, panel files and backups.',
     hostingHeaderSub: 'A separate container for bots, APIs and websites.',
     compareBtn: 'Compare plans',
     configsCountOne: 'configuration',

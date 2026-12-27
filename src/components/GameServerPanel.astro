@@ -296,6 +296,16 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                     </button>
                   </>
                 )}
+                {allocations.length > 1 && (
+                  <ul class="gp-port-list" data-port-list aria-label={lang === 'en' ? 'Published ports' : 'Cổng đã mở'}>
+                    {allocations.map((item) => (
+                      <li>
+                        <code>{connectHost ? `${formattedAllocationHost}:${item.port}` : item.port}</code>
+                        <span>{String(item.protocol ?? 'tcp').toUpperCase()}{item.container_port ? ` · ${lang === 'en' ? 'server port' : 'cổng server'} ${item.container_port}` : ''}{item.is_default ? ` · ${lang === 'en' ? 'main' : 'chính'}` : ''}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </article>
 
@@ -557,6 +567,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </div>
         {preview && <p class="game-file-preview-note">{g.uploadSampleTitle} · {g.uploadSampleBadge}</p>}
+        <p class="game-file-preview-note" data-files-limit-note>{lang === 'en'
+          ? 'Panel file manager only (no FTP/SFTP login for game servers). Each upload is at most 64 MB across all files in that upload; the editor opens files up to 1 MB.'
+          : 'Chỉ quản lý tệp trong panel (server game chưa có đăng nhập FTP/SFTP). Mỗi lượt tải lên tối đa 64 MB tính tổng các tệp trong lượt; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">

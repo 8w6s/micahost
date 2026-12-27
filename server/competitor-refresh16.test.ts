@@ -62,7 +62,8 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(vi).toContain('mục SFTP trong panel là cho VPS/hosting có SSH, không dùng cho server game');
     expect(vi).toContain('Gói game cũng không kèm cơ sở dữ liệu MySQL');
     expect(vi).toContain('plugin bắt buộc MySQL bên ngoài thì cân nhắc kỹ trước khi mua');
-    expect(vi).toContain('cổng phụ không tự mở được trong panel');
+    expect(vi).toContain('cổng ngoài egg không tự mở được trong panel');
+    expect(vi).toContain('cổng phụ theo egg');
     expect(vi).toContain('đừng mua dựa trên giả định chắc chắn có cổng phụ');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q7, m.landing.faq.a7],');
@@ -70,7 +71,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(legal).toContain('Truy cập tệp, cơ sở dữ liệu và cổng phụ (server game)');
     expect(legal).toContain('Micahost chưa cấp đăng nhập FTP/SFTP cho server game');
     expect(legal).toContain('Gói game không kèm cơ sở dữ liệu MySQL');
-    expect(legal).toContain('chỉ dựa vào cổng phụ khi Micahost đã xác nhận');
+    expect(legal).toContain('chỉ dựa vào cổng phụ ngoài egg khi Micahost đã xác nhận');
   });
 
   test('EN copy mirrors VI', () => {
@@ -81,12 +82,13 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(en).toContain('the SFTP section in the panel is for VPS/hosting with SSH, not for game servers');
     expect(en).toContain('Game plans do not include a MySQL database either');
     expect(en).toContain('a plugin that requires an external MySQL database deserves careful thought before buying');
-    expect(en).toContain('extra ports cannot be opened by yourself in the panel');
+    expect(en).toContain('a port beyond the egg cannot be opened by yourself in the panel');
+    expect(en).toContain('egg-declared extra ports');
     expect(en).toContain('do not buy assuming an extra port is guaranteed');
     const legal = read('src/lib/locales/legal-en.ts');
     expect(legal).toContain('File access, databases and extra ports (game servers)');
     expect(legal).toContain('Micahost does not provide an FTP/SFTP login for game servers yet');
     expect(legal).toContain('Game plans do not include a MySQL database');
-    expect(legal).toContain('rely on an extra port only once Micahost has confirmed it');
+    expect(legal).toContain('rely on a beyond-egg extra port only once Micahost has confirmed it');
   });
 });

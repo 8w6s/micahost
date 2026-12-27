@@ -25,6 +25,7 @@ import {
   chmodDockerPath,
   deleteDockerPath,
   execDockerContainerCommand,
+  inspectDockerContainer,
   getDockerContainerLogs,
   listDockerFiles,
   mkdirDockerPath,
@@ -270,10 +271,22 @@ const toAgentRel = (service: ShopService, raw: string) => {
   return clean === '/' ? '.' : clean.slice(1);
 };
 
+/* Bughunt46: Docker-direct file ops exec into the container, so a
+   stopped/sleeping server cannot list or mutate files (agent nodes
+   read the bind mount and work stopped). Fail plain with the remedy
+   instead of a generic infra 502. */
+const FILE_ACTIONS = new Set(['files', 'file', 'file-upload', 'file-folder', 'file-rename', 'file-delete', 'file-chmod']);
+async function filesNeedRunning(node: InfraNode, containerId: string, action: string | undefined): Promise<boolean> {
+  if (!action || !FILE_ACTIONS.has(action) || isAgentNode(node)) return false;
+  const status = await inspectDockerContainer(node, containerId).catch(() => null);
+  return status !== null && status.state !== 'running';
+}
+
 async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
+  if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
   if (action === 'status') return json({ installing: false, failed: false, ready: true });
   if (action === 'resources') {
     const status = await inspectContainerCore(node, containerId);
@@ -378,6 +391,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
+  if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
   if (action === 'file-upload') {
     const url = new URL(request.url);
     const directory = url.searchParams.get('directory') ?? '/';

@@ -359,7 +359,10 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   if (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024) throw new AgentError(400, 'resources.diskMb out of range');
 
   const ports = normalizePorts(input.ports);
-  const primaryPort = (ports.find((p) => p.protocol === 'tcp') ?? ports[0])?.containerPort;
+  // Bughunt46: the first spec is the primary port by contract
+  // (eggPortSpecs sorts primary first). First-TCP picked Rust+/Dynmap
+  // extras over UDP primaries and set the wrong SERVER_PORT.
+  const primaryPort = ports[0]?.containerPort;
 
   // Env: egg variable defaults, overridden by caller env. Egg rules are
   // checked lightly (required / max:N / numeric) — full rule engine lives
@@ -1102,7 +1105,7 @@ export function substituteConfigValue(value: string, env: Record<string, string>
  *  lines). Missing files are skipped — the install script / first boot
  *  creates them; full PTDL parsers (json/xml) are not emulated. */
 export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
-  const primaryPort = (n.ports.find((port) => port.protocol === 'tcp') ?? n.ports[0])?.containerPort;
+  const primaryPort = n.ports[0]?.containerPort; // primary-first contract (bughunt46)
   for (const [cfgPath, cfg] of Object.entries(n.configFiles)) {
     let existing: { content: Buffer };
     try {

@@ -405,8 +405,11 @@ export function gameDraftProducts(): GameDraftProduct[] {
         ram: fmtGb(preset.ramMb),
         disk: `${fmtGb(preset.diskMb)} NVMe`,
         useCase: egg.description.slice(0, 240),
-        allocations: egg.mica.ports.length,
-        databases: egg.mica.features.databases ? 2 : 0,
+        // Bughunt46: databases/extra-port quotas are legacy fields the
+        // panel does not deliver (comp16); egg ports publish by egg
+        // declaration, not by quota. Seed 0 so nothing sells them.
+        allocations: 0,
+        databases: 0,
         suggestedMonthlyPriceVnd: suggestedMonthlyPriceVnd(preset.ramMb / 1024, cfg, egg.id),
         publishWarning: warnings.length ? warnings.join(' ') : null,
         provisionConfig: {

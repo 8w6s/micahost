@@ -1199,7 +1199,7 @@ export const adminEn = {
     pteroDbLabel: 'Databases',
     pteroAllocLabel: 'Extra Ports',
     pteroBackupLabel: 'Backups',
-    pteroQuotaHint: 'Applied when provisioning Game Server; 0 disables the feature.',
+    pteroQuotaHint: 'Legacy fields: the panel does not provision databases or extra ports from these quotas — do not promise them. Egg-declared ports are published and listed in the panel; backups follow the slot count below.',
     priceMonthlyLabel: 'Monthly Price (VND)',
     setupFeeLabel: 'One-time Setup Fee (VND)',
     preorderDaysLabel: 'Preorder Wait Days',

@@ -771,6 +771,11 @@ export async function inspectContainerCore(
     netTxBytes: stats?.networkTxBytes ?? 0,
     hostPort: primaryPort?.hostPort,
     containerPort: primaryPort?.containerPort,
+    // Bughunt46: every published mapping so the panel can list the
+    // egg extra ports (query/Geyser/Dynmap) instead of hiding them.
+    ports: status.ports
+      .filter((p) => p.hostPort)
+      .map((p) => ({ containerPort: p.containerPort, protocol: p.protocol, hostPort: p.hostPort! })),
     restartCount: status.restartCount ?? 0,
   };
 }

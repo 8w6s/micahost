@@ -427,6 +427,7 @@ if (Astro.request.method === 'POST') {
               <div class="public-trust-note">
                 <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
                 <p><Icon name="mica-network" size={15} /> <span>{(planType === 'game' || planType === 'code') ? `${pc.pingShort} ${pc.ddosShort}` : pc.ddosShort}</span></p>
+                {planType === 'game' && <p data-order-file-note><Icon name="folder" size={15} /> <span>{pc.fileShort}</span></p>}
               </div>
 
               <p class="public-note" data-pub-sold-out role="alert" hidden={!(currentPlan.locations.length > 0 && currentPlan.locations.every((loc) => currentPlan.location_remaining?.[loc] === 0))}>{c.order.errOutOfStock}</p>

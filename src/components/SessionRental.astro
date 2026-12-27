@@ -186,7 +186,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
-          <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
+          <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
           <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
         </form>
@@ -281,7 +281,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
-          <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
+          <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
           <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
           <small class="sr-note">{fmt(t.createNote, { maxHours: SESSION_MAX_HOURS })}</small>

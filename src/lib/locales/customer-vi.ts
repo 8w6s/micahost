@@ -368,7 +368,7 @@ export const customerVi = {
     gameHeaderTitle: 'Server game',
     hostingHeaderTitle: 'Hosting ứng dụng',
     vpsHeaderSub: 'Máy chủ ảo riêng, cấp sau khi thanh toán được xác nhận.',
-    gameHeaderSub: 'Console, modpack, SFTP và sao lưu.',
+    gameHeaderSub: 'Console, modpack, tệp trong panel và sao lưu.',
     hostingHeaderSub: 'Container riêng cho bot, API và website.',
     compareBtn: 'So sánh gói',
     configsCountOne: 'cấu hình',

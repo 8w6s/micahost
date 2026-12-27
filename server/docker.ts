@@ -122,6 +122,8 @@ export interface DockerContainerStatus {
   netTxBytes: number;
   hostPort?: number;
   containerPort?: number;
+  /** Every published mapping, primary first when the caller knows it. */
+  ports?: Array<{ containerPort: number; protocol: 'tcp' | 'udp'; hostPort: number }>;
   restartCount?: number;
 }
 
@@ -237,6 +239,9 @@ export async function provisionDockerContainer(
     memoryMb: number;
     nanoCpus: number;
     port?: number;
+    /** Bughunt46: every egg port to publish (primary first, UDP
+     *  included). Falls back to the single TCP `port` when unset. */
+    ports?: Array<{ containerPort: number; protocol: 'tcp' | 'udp' }>;
     env?: string[];
     cmd?: string[];
     /** Plan disk quota in MB, enforced by default when the node storage
@@ -248,7 +253,7 @@ export async function provisionDockerContainer(
     stopCommand?: string;
     hardening?: DockerHardening;
   },
-): Promise<{ containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced: boolean }> {
+): Promise<{ containerId: string; ipAddress: string; hostPort?: number; ports: Array<{ containerPort: number; protocol: 'tcp' | 'udp'; hostPort: number }>; diskQuotaEnforced: boolean }> {
   const image = input.image.trim();
   if (!image) throw new DockerEngineError('Thiếu tên Docker image.', 400);
 
@@ -281,8 +286,18 @@ export async function provisionDockerContainer(
       ? ['/bin/sh', '-c', 'while true; do sleep 3600; done']
       : undefined
   );
-  const exposedPorts = input.port ? { [`${input.port}/tcp`]: {} } : undefined;
-  const portBindings = input.port ? { [`${input.port}/tcp`]: [{ HostPort: '' }] } : undefined;
+  const portSpecs = (input.ports?.length
+    ? input.ports
+    : input.port ? [{ containerPort: input.port, protocol: 'tcp' as const }] : []
+  ).filter((spec, index, all) => spec.containerPort >= 1 && spec.containerPort <= 65535
+    && all.findIndex((s) => s.containerPort === spec.containerPort && s.protocol === spec.protocol) === index)
+    .slice(0, 16);
+  const exposedPorts = portSpecs.length
+    ? Object.fromEntries(portSpecs.map((spec) => [`${spec.containerPort}/${spec.protocol}`, {}]))
+    : undefined;
+  const portBindings = portSpecs.length
+    ? Object.fromEntries(portSpecs.map((spec) => [`${spec.containerPort}/${spec.protocol}`, [{ HostPort: '' }]]))
+    : undefined;
   const memoryBytes = Math.max(128, input.memoryMb) * 1024 * 1024;
   const quota = resolveDiskQuotaMb(input.diskMb);
   let diskMb = quota.diskMb;
@@ -421,13 +436,15 @@ export async function provisionDockerContainer(
     await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
     const rawInfo = await dockerJson<Record<string, any>>(node, `/containers/${encodeURIComponent(created.Id)}/json`);
     const inspect = await inspectDockerContainer(node, created.Id);
-    let hostPort: number | undefined;
-    if (input.port) {
-      const portKey = `${input.port}/tcp`;
-      const mapped = rawInfo?.NetworkSettings?.Ports?.[portKey]?.[0]?.HostPort;
-      if (mapped && /^\d+$/.test(String(mapped))) hostPort = Number(mapped);
-    }
-    return { containerId: created.Id, ipAddress: inspect.ipAddress, hostPort, diskQuotaEnforced: quotaApplied };
+    const ports = portSpecs.flatMap((spec) => {
+      const mapped = rawInfo?.NetworkSettings?.Ports?.[`${spec.containerPort}/${spec.protocol}`]?.[0]?.HostPort;
+      return mapped && /^\d+$/.test(String(mapped))
+        ? [{ ...spec, hostPort: Number(mapped) }] : [];
+    });
+    return {
+      containerId: created.Id, ipAddress: inspect.ipAddress,
+      hostPort: ports[0]?.hostPort, ports, diskQuotaEnforced: quotaApplied,
+    };
   } catch (error) {
     /* Partial failure must not leave an orphan that dead-ends the retry
        on a name conflict. */
@@ -480,17 +497,20 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
     } catch {}
   }
 
-  let hostPort: number | undefined;
-  let containerPort: number | undefined;
   const portMap = netSettings.Ports && typeof netSettings.Ports === 'object' ? netSettings.Ports : {};
-  for (const [key, bindings] of Object.entries(portMap as Record<string, Array<{ HostPort?: string }> | null>)) {
-    const mapped = bindings?.[0]?.HostPort;
-    if (mapped && /^\d+$/.test(String(mapped))) {
-      hostPort = Number(mapped);
-      containerPort = Number.parseInt(key, 10) || undefined;
-      break;
-    }
-  }
+  const ports = Object.entries(portMap as Record<string, Array<{ HostPort?: string }> | null>)
+    .flatMap(([key, bindings]) => {
+      const mapped = bindings?.[0]?.HostPort;
+      const containerPort = Number.parseInt(key, 10);
+      if (!mapped || !/^\d+$/.test(String(mapped)) || !containerPort) return [];
+      return [{
+        containerPort,
+        protocol: (key.endsWith('/udp') ? 'udp' : 'tcp') as 'tcp' | 'udp',
+        hostPort: Number(mapped),
+      }];
+    });
+  const hostPort = ports[0]?.hostPort;
+  const containerPort = ports[0]?.containerPort;
 
   return {
     hostPort,
@@ -507,6 +527,7 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
     memoryLimitBytes,
     netRxBytes,
     netTxBytes,
+    ports,
     restartCount: Number(info?.RestartCount ?? 0) || 0,
   };
 }

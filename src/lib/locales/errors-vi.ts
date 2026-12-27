@@ -111,6 +111,7 @@ export const errorsVi = {
   'panel.invalidOrigin': 'Yêu cầu không hợp lệ.',
   'panel.rateLimited': 'Quá nhiều yêu cầu. Chờ khoảng một phút rồi thử lại.',
   'panel.uploadTooLarge': 'Tệp vượt quá giới hạn tải lên 64 MB.',
+  'panel.filesNeedRunning': 'Node này cần server đang chạy mới quản lý tệp được. Bật hoặc đánh thức server rồi thử lại.',
   'panel.uploadInvalid': 'Tên tệp tải lên không hợp lệ.',
   'panel.chmodInvalid': 'Quyền tệp cần dạng bát phân như 644 hoặc 755.',
   'panel.sleepOwnerOnly': 'Chỉ chủ dịch vụ mới thao tác tự ngủ / trả theo giờ chơi.',

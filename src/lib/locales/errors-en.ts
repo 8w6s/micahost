@@ -106,6 +106,7 @@ export const errorsEn = {
   'panel.invalidOrigin': 'Invalid request.',
   'panel.rateLimited': 'Too many requests. Please wait a moment and try again.',
   'panel.uploadTooLarge': 'File exceeds the 64 MB upload limit.',
+  'panel.filesNeedRunning': 'This node needs the server running for file management. Start or wake the server, then try again.',
   'panel.uploadInvalid': 'Invalid upload file name.',
   'panel.chmodInvalid': 'Permissions must be octal, e.g. 644 or 755.',
   'panel.sleepOwnerOnly': 'Only the service owner can manage auto-sleep / pay-by-play.',

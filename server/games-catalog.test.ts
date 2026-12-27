@@ -103,7 +103,9 @@ test('sản phẩm nháp: một dòng mỗi preset, id duy nhất, gắn eggId',
     expect(draft.name.length).toBeLessThanOrEqual(80);
     expect(gameEggs.some((egg) => egg.id === draft.provisionConfig.eggId)).toBe(true);
     expect(draft.provisionConfig.dockerImage.length).toBeGreaterThan(0);
-    expect(draft.allocations).toBeGreaterThan(0);
+    // Bughunt46: legacy databases/extra-port quotas seed 0 (not sold).
+    expect(draft.allocations).toBe(0);
+    expect(draft.databases).toBe(0);
   }
 });
 

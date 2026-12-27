@@ -13,8 +13,10 @@ export function publicCatalogProduct(product: CatalogProduct) {
     use_case: product.use_case,
     monthly_price: product.monthly_price,
     locations: product.locations,
-    ptero_databases: product.ptero_databases,
-    ptero_allocations: product.ptero_allocations,
+    // Bughunt46: legacy quotas are not delivered (comp16); never let a
+    // stale row advertise databases/extra ports on the public catalog.
+    ptero_databases: 0,
+    ptero_allocations: 0,
     ptero_backups: product.ptero_backups,
     enabled: product.enabled,
     setup_fee: product.setup_fee,

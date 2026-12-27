@@ -2199,6 +2199,9 @@
 .gp-address-card .gp-stat-val.mono-ip { font-size: 14px; }
 .gp-address-hint { color: var(--dim); font-size: 12px; line-height: 1.45; }
 .gp-copy-address { min-height: 44px; margin-top: 6px; justify-content: center; }
+.gp-port-list { display: grid; gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.gp-port-list li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 12px; color: var(--dim); }
+.gp-port-list code { color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
 .gp-prov-card { display: grid; gap: 10px; padding: 18px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--accent-soft); }
 .gp-prov-card h2 { margin: 0; color: var(--ink); font-size: 16px; font-weight: 700; }
 .gp-prov-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }

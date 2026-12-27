@@ -5937,6 +5937,32 @@ export async function autoProvisionService(
       }
     }
     let created: { containerId: string; ipAddress: string; hostPort?: number };
+    /* Bughunt46: build the egg provision (ports included) once for both
+       drivers — Docker-direct used to publish only cfg.port/tcp, so UDP
+       primaries and egg extra ports were unreachable on docker nodes. */
+    const envRecord: Record<string, string> = {};
+    for (const entry of envList) {
+      const eq = entry.indexOf('=');
+      if (eq <= 0) continue;
+      const key = entry.slice(0, eq);
+      if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
+      envRecord[key] = entry.slice(eq + 1);
+    }
+    const provision = buildAgentEggProvision({
+      fullEgg,
+      fallback: {
+        id: `micahost-${row.panel_type}`,
+        name: row.product_name,
+        image: dockerImage,
+        startup: cfg.startup ?? '',
+      },
+      image: dockerImage,
+      startupOverride: cfg.startup,
+      env: envRecord,
+      exposedPort,
+      allowInbound: row.panel_type !== 'code' || (fullEgg ? eggAllowsInbound(fullEgg) : false),
+    });
+    const dockerPorts = provision.ports;
     if (targetNode.driver === 'mica-agent') {
       /* Full Mica Egg from the product's eggId/codeEggId (H3): the agent
          runs the install script, substitutes {{VAR}} in the startup
@@ -5945,30 +5971,8 @@ export async function autoProvisionService(
          /home/container. Products without an egg keep the synthesized
          minimal egg; without a startup command the image default
          entrypoint runs (web/VPS-style images). */
-      const envRecord: Record<string, string> = {};
-      for (const entry of envList) {
-        const eq = entry.indexOf('=');
-        if (eq <= 0) continue;
-        const key = entry.slice(0, eq);
-        // The agent only accepts UPPER_SNAKE env names; STARTUP is set by
-        // the agent itself from the egg startup command.
-        if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
-        envRecord[key] = entry.slice(eq + 1);
-      }
-      const provision = buildAgentEggProvision({
-        fullEgg,
-        fallback: {
-          id: `micahost-${row.panel_type}`,
-          name: row.product_name,
-          image: dockerImage,
-          startup: cfg.startup ?? '',
-        },
-        image: dockerImage,
-        startupOverride: cfg.startup,
-        env: envRecord,
-        exposedPort,
-        allowInbound: row.panel_type !== 'code' || (fullEgg ? eggAllowsInbound(fullEgg) : false),
-      });
+      // The agent only accepts UPPER_SNAKE env names (filtered above);
+      // STARTUP is set by the agent itself from the egg startup command.
       const agentCreated = await provisionAgentServer(targetNode, {
         name: `srv-${row.id.slice(0, 12)}`,
         egg: provision.egg,
@@ -5994,7 +5998,8 @@ export async function autoProvisionService(
           if (eq > 0) envMap[entry.slice(0, eq)] = entry.slice(eq + 1);
         }
         envList[startupIndex] = `STARTUP=${substituteStartupCommand(
-          envList[startupIndex].slice('STARTUP='.length), envMap, { primaryPort: exposedPort },
+          envList[startupIndex].slice('STARTUP='.length), envMap,
+          { primaryPort: dockerPorts[0]?.containerPort ?? exposedPort },
         )}`;
       }
       created = await provisionDockerContainer(targetNode, {
@@ -6004,6 +6009,7 @@ export async function autoProvisionService(
         diskMb,
         nanoCpus: Math.round(cores * 1_000_000_000),
         port: exposedPort,
+        ports: dockerPorts,
         env: envList,
         hardening: codeHardening,
         stopCommand: fullEgg?.stopCommand,
