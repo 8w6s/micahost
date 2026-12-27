@@ -17,6 +17,7 @@ let seq = 0;
 
 function seedService(opts: {
   status?: string;
+  statusNote?: string;
   expiresAt: number;
   docker?: { containerId: string; nodeId: string };
   balance?: number;
@@ -29,9 +30,9 @@ function seedService(opts: {
   db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
     VALUES (?, ?, 'billing-test-product', 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', 1, 49000, 49000, 'active', ?)`)
     .run(orderId, customerId, now - 40 * DAY);
-  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id)
-    VALUES (?, ?, ?, 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', ?, ?, ?, ?, ?)`)
-    .run(serviceId, orderId, customerId, opts.status ?? 'active', now - 40 * DAY, opts.expiresAt,
+  db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, status_note, created_at, expires_at, docker_container_id, infra_node_id)
+    VALUES (?, ?, ?, 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', ?, ?, ?, ?, ?, ?)`)
+    .run(serviceId, orderId, customerId, opts.status ?? 'active', opts.statusNote ?? null, now - 40 * DAY, opts.expiresAt,
       opts.docker?.containerId ?? null, opts.docker?.nodeId ?? null);
   if (opts.balance !== undefined) {
     db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(opts.balance, customerId);
@@ -84,7 +85,12 @@ afterAll(() => {
 
 test('suspended expired service can create renewal invoice and paying restores it', () => {
   const now = Date.now();
-  const { orderId, serviceId } = seedService({ status: 'suspended', expiresAt: now - 2 * DAY, balance: 0 });
+  // Bughunt40: an expiry suspension carries the sweep's canonical
+  // note; only that suspension is restored by renewal payment.
+  const { orderId, serviceId } = seedService({
+    status: 'suspended', statusNote: 'Tự động tạm ngưng do quá hạn gia hạn',
+    expiresAt: now - 2 * DAY, balance: 0,
+  });
   const invoice = shop.createExpiredRenewalInvoice(serviceId, customerId);
   expect(invoice.created).toBe(true);
   expect(invoice.amount).toBe(49_000);

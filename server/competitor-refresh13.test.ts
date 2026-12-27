@@ -31,9 +31,9 @@ describe('competitor-refresh13 renewal/expiry timeline is public and true', () =
     // Early renewal stacks onto current expiry; expired renewal
     // starts at payment and restores an expiry suspension.
     expect(shop).toContain('const extensionStart = Math.max(existing.expires_at, now);');
-    expect(shop).toContain("const restored = existing.status === 'suspended' && expired && expiresAt > now;");
+    expect(shop).toContain('isExpirySuspensionNote(existing.status_note)');
     // Suspension email + 7-day renew/export window, then terminate.
-    expect(shop).toContain('tải bản chụp .micasnap trong mục Sao lưu của panel trong vòng 7 ngày kể từ ngày hết hạn');
+    expect(shop).toContain('xuất bản chụp .micasnap trong mục Sao lưu của panel (nếu panel hỗ trợ)');
     expect(shop).toContain('export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000)');
     // Quota-full expired renewal: wallet credit + waitlist.
     expect(shop).toContain('khách đã vào danh sách chờ');
@@ -42,7 +42,7 @@ describe('competitor-refresh13 renewal/expiry timeline is public and true', () =
   test('VI copy: FAQ, service page and terms state the timeline', () => {
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain("q4: 'Gia hạn và hết hạn diễn ra thế nào?'");
-    expect(vi).toContain('Hóa đơn gia hạn được tự tạo trước ngày hết hạn (mặc định 7 ngày) và gửi email báo');
+    expect(vi).toContain('hóa đơn gia hạn được tự tạo trước ngày hết hạn (mặc định 7 ngày) và gửi email báo');
     expect(vi).toContain('Micahost không tự trừ ví hay ngân hàng');
     expect(vi).toContain('ân hạn mặc định 24 giờ');
     const customer = read('src/lib/locales/customer-vi.ts');
@@ -50,7 +50,7 @@ describe('competitor-refresh13 renewal/expiry timeline is public and true', () =
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('Gia hạn gói tháng (game/code, không gồm buổi chơi và gói trả theo giờ chơi)');
     expect(legal).toContain('kỳ mới cộng dồn vào ngày hết hạn hiện tại nên không mất ngày đã trả');
-    expect(legal).toContain('Khách hàng có 7 ngày kể từ ngày hết hạn để xuất file .micasnap hoặc gia hạn khôi phục');
+    expect(legal).toContain('Khách hàng có mặc định 7 ngày kể từ ngày hết hạn để xuất file .micasnap');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q4, m.landing.faq.a4],');
   });
@@ -66,6 +66,6 @@ describe('competitor-refresh13 renewal/expiry timeline is public and true', () =
     const legal = read('src/lib/locales/legal-en.ts');
     expect(legal).toContain('Monthly renewal (game/code; play sessions excluded, as are pay-by-play-hour plans)');
     expect(legal).toContain('the new term stacks onto the current expiry so no paid days are lost');
-    expect(legal).toContain('The customer has 7 days from the expiry date to renew and restore it or export a .micasnap file');
+    expect(legal).toContain('The customer has 7 days from the expiry date by default to renew and restore it or export a .micasnap file');
   });
 });
