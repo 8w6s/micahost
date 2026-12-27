@@ -46,7 +46,7 @@ describe('competitor-refresh12 prorated upgrade terms are public and true', () =
     expect(vi).toContain('chỉ bù chênh lệch cho số ngày còn lại (làm tròn nghìn, tối thiểu 1.000đ)');
     expect(vi).toContain('Hạ cấp giữa kỳ chưa hỗ trợ');
     const legal = read('src/lib/locales/legal-vi.ts');
-    expect(legal).toContain('Nâng cấp gói tháng: dịch vụ tháng đang hoạt động và còn hạn nâng lên gói cao hơn cùng loại dịch vụ và cùng khu vực');
+    expect(legal).toContain('Nâng cấp gói tháng: dịch vụ tháng đang hoạt động và còn hạn nâng lên gói cao hơn cùng game/runtime và cùng khu vực');
     expect(legal).toContain('World, dữ liệu, địa chỉ server và ngày hết hạn giữ nguyên');
     expect(legal).toContain('Chỉ nâng lên, chưa hỗ trợ hạ cấp giữa kỳ');
     expect(legal).toContain('khoản đã trả được cộng vào ví Micahost thay vì áp nâng cấp');
@@ -60,7 +60,7 @@ describe('competitor-refresh12 prorated upgrade terms are public and true', () =
     expect(en).toContain('you only pay the difference for the days left (rounded to the nearest 1,000 VND, minimum 1,000 VND)');
     expect(en).toContain('Mid-term downgrades are not supported yet');
     const legal = read('src/lib/locales/legal-en.ts');
-    expect(legal).toContain('Monthly plan upgrades: an active monthly service still in term can move up to a bigger plan of the same service type and location');
+    expect(legal).toContain('Monthly plan upgrades: an active monthly service still in term can move up to a bigger plan of the same game/runtime and location');
     expect(legal).toContain('Your world, data, server address and expiry date stay the same');
     expect(legal).toContain('Upgrades only — mid-term downgrades are not supported yet');
     expect(legal).toContain('credited to your Micahost wallet instead of applying the upgrade');
