@@ -175,6 +175,20 @@ export function summarizeAgentHealth(
   }
 }
 
+/** UX30: timestamp of the most recent agent probe across enabled
+ *  mica-agent nodes, for the public status page freshness line. Time
+ *  only — no node identity. Null when never probed / pre-migration DB. */
+export function latestAgentProbeAt(db: Database): number | null {
+  try {
+    const row = db.query<{ latest: number | null }, []>(
+      "SELECT MAX(agent_last_probe_at) AS latest FROM infra_nodes WHERE driver = 'mica-agent' AND enabled = 1",
+    ).get();
+    return row?.latest ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Hunt64: counts-only agent summary per node location, for the public
  *  status page region rows. Locations are the marketing region labels
  *  already shown there; node names/endpoints never leave the admin UI.

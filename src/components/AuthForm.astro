@@ -103,7 +103,17 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       <h1 id="auth-title">{title}</h1>
       {!(nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') && <p>{isOtpStep ? (isEn ? `Enter the 6-digit code sent to your email. It expires in ${securitySettings.otp_ttl_minutes} minutes — check Spam/Promotions if you do not see it.` : `Nhập mã 6 chữ số vừa gửi tới email của bạn. Mã hết hạn sau ${securitySettings.otp_ttl_minutes} phút — chưa thấy thư thì kiểm tra mục Spam/Quảng cáo.`) : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>}
       {securitySettings.login_banner_enabled === 1 && securitySettings.login_banner_text && !isOtpStep && (
-        <Notice tone="info" title={isEn ? 'Notice' : 'Thông báo'}>{securitySettings.login_banner_text}</Notice>
+        <div data-login-banner>
+          <Notice tone="info" title={isEn ? 'Notice' : 'Thông báo'}>{securitySettings.login_banner_text}</Notice>
+          {/* UX30: an incident banner must not dead-end — the reader's
+              next step is the status page or a ticket, reachable
+              without signing in first. */}
+          <p class="auth-banner-links">
+            <a href="/status/">{isEn ? 'Check service status' : 'Xem trạng thái dịch vụ'}</a>
+            {' · '}
+            <a href="/contact/">{isEn ? 'Contact Micahost' : 'Liên hệ Micahost'}</a>
+          </p>
+        </div>
       )}
       {mode === 'forgot' && !emailDeliveryReady && <Notice tone="warning" title={t.forgotUnavailableTitle}>{t.forgotUnavailableDesc}</Notice>}
       {sent && mode === 'forgot' && emailDeliveryReady && <p class="auth-success" role="status">{t.forgotSent}</p>}
@@ -270,6 +280,8 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }
   .auth-security-note { margin: 14px 0 0; font-size: 12px; line-height: 1.5; }
   .auth-card :global(.auth-otp-input) { min-height: 60px; font-size: 26px; font-weight: 700; letter-spacing: .35em; text-align: center; }
+  .auth-banner-links { margin: 8px 0 0; font-size: 13px; }
+  .auth-banner-links a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; margin: -12px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   .auth-switch { margin: 18px 0 0; text-align: center; }
   .auth-switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
   .auth-switch a:hover { color: var(--ink); }
