@@ -5,6 +5,7 @@ import {
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { database } from './accounts';
+import { parseSpecMb } from './pricing';
 import { getInfraNode, isValidServiceId, type InfraNode } from './shop';
 import { ensureSleepSchema, isPayByPlayService, noteExternalPower } from './shop/sleep';
 import { loadGameEggs } from './games-catalog';
@@ -258,13 +259,11 @@ export function eggBackupPaths(ctx: Pick<ServiceCtx, 'provision_config'>): { egg
 }
 
 export function parseDiskBytes(disk: string): number {
-  const match = /([\d.,]+)\s*(TB|GB|MB|GiB|MiB)?/i.exec(disk ?? '');
-  if (!match) return 0;
-  const value = Number(match[1].replace(',', '.'));
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  const unit = (match[2] ?? 'GB').toUpperCase();
-  const factor = unit.startsWith('T') ? 1024 ** 4 : unit.startsWith('M') ? 1024 ** 2 : 1024 ** 3;
-  return Math.round(value * factor);
+  // Bughunt52: same number provisioning applies (parseSpecMb handles
+  // "2x20 GB", decimal commas, TB/MB). The old first-number parse
+  // sized backup quota / restore / snap / world caps off 2 GB for a
+  // "2x20 GB" plan provisioned with 40 GB.
+  return parseSpecMb(disk ?? '', 0) * 1024 * 1024;
 }
 
 export function backupQuotaBytes(ctx: Pick<ServiceCtx, 'disk'>, cfg = backupConfig()): number {

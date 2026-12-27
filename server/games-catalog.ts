@@ -97,7 +97,7 @@ const DISPLAY: Array<{ id: string; title: string; blurb: string }> = [
   { id: 'minecraft-modded', title: 'Minecraft Modded', blurb: 'Mặc định Fabric (Forge/NeoForge theo gói/công thức) cho modpack — cả nhóm cài đúng mod như server.' },
   { id: 'minecraft-bedrock', title: 'Minecraft Bedrock', blurb: 'Server chính thức cho điện thoại, Windows và console, nhẹ hơn bản Java.' },
   { id: 'terraria', title: 'Terraria / tModLoader', blurb: 'Mặc định Terraria vanilla; tModLoader (Calamity) theo gói/công thức.' },
-  { id: 'palworld', title: 'Palworld', blurb: 'Bắt Pal, xây base co-op; cần nhiều RAM và SSD.' },
+  { id: 'palworld', title: 'Palworld', blurb: 'Bắt Pal, xây base co-op; cần nhiều RAM.' },
   { id: 'rust', title: 'Rust', blurb: 'Survival PvP theo chu kỳ wipe hàng tháng, plugin Oxide/Carbon.' },
   { id: 'ark-evolved', title: 'ARK: Survival Evolved', blurb: 'Thuần hóa khủng long, cluster nhiều map; RAM tính theo map.' },
   { id: 'valheim', title: 'Valheim', blurb: 'Co-op Viking tối đa 10 người trong world riêng.' },

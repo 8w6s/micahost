@@ -9101,10 +9101,12 @@ export function createCustomOrder(
     id: productId,
     kind: kind === 'vps' ? 'vps' : 'hosting',
     panelType,
-    name: `Custom ${kindLabel} (${cpu} vCPU · ${ram} GB RAM · ${disk} GB NVMe)`,
+    // Bughunt52: custom plans are auto-generated; no drive type is
+    // verified for them, so the name/disk state capacity only.
+    name: `Custom ${kindLabel} (${cpu} vCPU · ${ram} GB RAM · ${disk} GB)`,
     cpu: `${cpu} vCPU`,
     ram: `${ram} GB`,
-    disk: `${disk} GB NVMe`,
+    disk: `${disk} GB`,
     useCase: 'Cấu hình tự chọn',
     price: monthlyPrice,
     enabled: true,

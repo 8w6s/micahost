@@ -96,6 +96,7 @@ export const errorsVi = {
   'panel.legacyCore': 'Server chưa được gắn máy chủ nên panel chưa điều khiển được. Dữ liệu của bạn vẫn nguyên — nhắn hỗ trợ để gắn máy và mở lại panel.',
   'panel.powerInvalid': 'Lệnh nguồn không hợp lệ.',
   'panel.cmdLength': 'Lệnh cần từ 1 đến 500 ký tự.',
+  'panel.diskQuota': 'Đĩa của gói đã đầy: ghi tệp này sẽ vượt dung lượng đĩa của gói. Xóa bớt tệp cũ hoặc nâng gói rồi thử lại.',
   'panel.fileLimit': 'Tệp vượt quá giới hạn 1 MB.',
   'panel.folderParams': 'Chọn thư mục và nhập tên thư mục mới.',
   'panel.renameParams': 'Tên tệp hoặc thư mục chưa hợp lệ.',

@@ -444,7 +444,7 @@ export function assertPlanSpecTruth(input: {
   }
   const diskMb = parseSpecMb(input.disk, 0);
   if (diskMb <= 0) {
-    throw new Error(`${input.name}: đĩa "${input.disk}" chưa rõ dung lượng cấp phát (ghi dạng "50 GB NVMe") — chưa mở bán được.`);
+    throw new Error(`${input.name}: đĩa "${input.disk}" chưa rõ dung lượng cấp phát (ghi dạng "50 GB") — chưa mở bán được.`);
   }
   // Bughunt50: a plan name promising "N slot" sells a slot count no
   // mechanism guarantees per plan (shipped MAX_PLAYERS default is

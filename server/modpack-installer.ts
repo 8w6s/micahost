@@ -50,6 +50,7 @@ import {
   writeDockerFileBytes,
 } from './docker';
 import { getInfraNode, isPayByPlayService, type InfraNode } from './shop';
+import { parseSpecMb } from './pricing';
 
 /**
  * One-click modpack/plugin installer for the Minecraft panel.
@@ -322,16 +323,12 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
   };
 }
 
-/** "20 GB NVMe" / "512 MB" -> bytes; null when unparseable. */
+/** "20 GB" / "512 MB" -> bytes; null when unparseable. Bughunt52:
+ *  parseSpecMb semantics, identical to provisioning, so the addon
+ *  disk budget cannot diverge from the provisioned cap. */
 export function parseDiskBytes(raw: string | null | undefined): number | null {
-  const match = /([\d]+(?:[.,]\d+)?)\s*(TB|GB|MB|G|M)\b/i.exec(raw ?? '');
-  if (!match) return null;
-  const value = Number(match[1].replace(',', '.'));
-  if (!Number.isFinite(value) || value <= 0) return null;
-  const unit = match[2].toUpperCase();
-  const mult = unit.startsWith('T') ? 1024 ** 4
-    : unit.startsWith('G') ? 1024 ** 3 : 1024 ** 2;
-  return Math.floor(value * mult);
+  const mb = parseSpecMb(raw ?? '', 0);
+  return mb > 0 ? mb * 1024 * 1024 : null;
 }
 
 function requireProfile(ctx: InstallerContext): InstallerProfile {

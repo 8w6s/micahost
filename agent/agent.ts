@@ -2688,19 +2688,22 @@ async function sendCommand(server: ManagedServer, rawCommand: string): Promise<R
   return json({ ok: true });
 }
 
-/** Apply new CPU/RAM limits to the running container (Docker update API).
- *  Disk quota (StorageOpt) is create-time only in Docker, so a changed
- *  disk size is reported as diskPending instead of silently pretending. */
+/** Apply new CPU/RAM limits to the running container (Docker update API)
+ *  and the new disk cap to the panel-write quota meta (bind mount). */
 async function updateResources(server: ManagedServer, raw: unknown): Promise<Response> {
   if (youkiMode()) {
     const input = record(raw);
     const cpu = Number(input.cpu);
     const ramMb = Number(input.ramMb);
+    const diskMb = input.diskMb === undefined ? undefined : Number(input.diskMb);
     if (!Number.isFinite(cpu) || cpu < 10 || cpu > 6400) {
       throw new AgentError(400, 'cpu must be 10..6400 (percent)');
     }
     if (!Number.isFinite(ramMb) || ramMb < 64 || ramMb > 1024 * 1024) {
       throw new AgentError(400, 'ramMb must be 64..1048576');
+    }
+    if (diskMb !== undefined && (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024)) {
+      throw new AgentError(400, 'diskMb out of range');
     }
     if (!canEnforceCgroup(nodeCaps()) || config.youkiCgroup === 'off') {
       throw new AgentError(400,
@@ -2717,10 +2720,17 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
         `cgroup update failed: ${error instanceof Error ? error.message : 'unknown'}`);
     }
     if (server.meta) {
-      server.meta.resources = { ...server.meta.resources, cpu, ramMb };
+      // Bughunt52: the meta diskMb is the panel-write quota baseline
+      // over the bind-mounted server dir, so an upgrade applies it
+      // immediately instead of keeping the old plan's cap.
+      server.meta.resources = {
+        ...server.meta.resources, cpu, ramMb,
+        ...(diskMb !== undefined ? { diskMb: Math.round(diskMb) } : {}),
+      };
       writeMeta(server.meta);
+      diskUsageCache.invalidate(server.name);
     }
-    return json({ ok: true, cpu, ramMb, limitsEnforced: true });
+    return json({ ok: true, cpu, ramMb, diskPending: false, limitsEnforced: true });
   }
   const input = record(raw);
   const cpu = Number(input.cpu);
@@ -2747,17 +2757,23 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
       NanoCpus: Math.round((cpu / 100) * 1e9),
     }),
   });
-  const previousDiskMb = server.meta?.resources.diskMb ?? 0;
-  const diskPending = diskMb !== undefined && Math.round(diskMb) !== previousDiskMb;
+  /* Bughunt52: server files live on the bind mount, not the
+     container writable layer StorageOpt sizes, and the panel-write
+     quota reads meta diskMb — so a disk upgrade applies immediately
+     here. Keeping the old value left upgraded customers refused at
+     the old cap until a manual recreate. */
+  const nextDiskMb = diskMb !== undefined
+    ? Math.round(diskMb)
+    : (server.meta?.resources.diskMb ?? 0);
   writeMeta({
     ...server.meta,
-    resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
+    resources: { cpu, ramMb: Math.round(ramMb), diskMb: nextDiskMb },
   });
+  diskUsageCache.invalidate(server.name);
   return json({
     ok: true,
-    resources: { cpu, ramMb: Math.round(ramMb), diskMb: previousDiskMb },
-    diskPending,
-    ...(diskPending ? { requestedDiskMb: Math.round(diskMb!) } : {}),
+    resources: { cpu, ramMb: Math.round(ramMb), diskMb: nextDiskMb },
+    diskPending: false,
   });
 }
 
