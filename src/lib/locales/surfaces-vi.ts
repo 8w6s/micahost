@@ -53,7 +53,7 @@ export const surfacesVi = {
     statOpen: 'game đang mở bán',
     statDraft: 'Giá dự kiến theo RAM, đang duyệt trước khi mở bán',
     statSession: 'Buổi 3h từ {price}',
-    statPayByPlay: 'Giờ chơi từ {price}/giờ ({games}) · trần 30 ngày',
+    statPayByPlay: 'Giờ chơi từ {price}/giờ ({games}) · trần 30 ngày · tự ngủ khi trống ở game hỗ trợ',
     filterGenreAria: 'Lọc theo thể loại',
     filterAll: 'Tất cả',
     groupLabel: 'Nhóm',

@@ -168,7 +168,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <div class="games-empty" data-empty hidden><p>{t.emptyFilter}</p><button type="button" class="games-clear" data-clear-filters>{t.clearFilters}</button></div>
     </div>
     <div class="games-legal-note">
-      <p><strong>{sellableCount}</strong> {t.statSellable}: {lineupEntry.sellableTitles.join(', ')}.{notSellableCount > 0 && <> <strong>{notSellableCount}</strong> {t.statNotSellable}.</>}</p>
+      <p>{fmt(t.leadSellable, { games: lineupEntry.sellableTitles.join(', ') })}{notSellableCount > 0 && <> <strong>{notSellableCount}</strong> {t.statNotSellable}.</>}</p>
       <p>{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
     </div>
   </section>

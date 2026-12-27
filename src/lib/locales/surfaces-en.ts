@@ -51,7 +51,7 @@ export const surfacesEn = {
     statOpen: 'games on sale now',
     statDraft: 'Draft RAM-based pricing, under review before launch',
     statSession: '3h sessions from {price}',
-    statPayByPlay: 'Play hours from {price}/hour ({games}) · 30-day cap',
+    statPayByPlay: 'Play hours from {price}/hour ({games}) · 30-day cap · auto-sleeps when empty on supported games',
     filterGenreAria: 'Filter by genre',
     filterAll: 'All',
     groupLabel: 'Group',
