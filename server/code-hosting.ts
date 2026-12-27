@@ -162,9 +162,17 @@ export function eggAllowsInbound(egg: MicaEgg): boolean {
   return egg.mica.tags.includes('inbound-port') && !egg.mica.tags.includes('outbound-only');
 }
 
+/** Hunt61: secret-looking env names beyond the original
+ *  TOKEN/SECRET/PASSWORD/API_KEY suffixes — a future LICENSE_KEY /
+ *  PRIVATE_KEY / AUTH variable must be masked/encrypted even if its
+ *  egg forgot the `secret` rule. */
+export function looksSecretEnvKey(envVariable: string): boolean {
+  return /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY|_AUTH|LICENSE)/.test(envVariable);
+}
+
 export function isSecretVariable(v: Pick<MicaEggVariable, 'envVariable' | 'rules'>): boolean {
   return v.rules.split('|').map((r) => r.trim()).includes('secret')
-    || /(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(v.envVariable);
+    || looksSecretEnvKey(v.envVariable);
 }
 
 /** Fixed-length mask: never leaks the secret's length (same as env-store). */
@@ -186,7 +194,7 @@ export function validateCodeEgg(egg: MicaEgg): string[] {
     }
   }
   for (const v of egg.variables) {
-    if (/(TOKEN|SECRET|PASSWORD|API_KEY)$/.test(v.envVariable) && !v.rules.split('|').map((r) => r.trim()).includes('secret')) {
+    if (looksSecretEnvKey(v.envVariable) && !v.rules.split('|').map((r) => r.trim()).includes('secret')) {
       errors.push(`variable ${v.envVariable}: token/secret fields must carry the secret rule`);
     }
     if (isSecretVariable(v) && v.defaultValue) {
@@ -424,7 +432,7 @@ export const CODE_TOS_RULES_VI: Array<{ title: string; body: string }> = [
   { title: 'Không spam / DDoS / quét mạng', body: 'Cấm gửi spam, tấn công từ chối dịch vụ, quét cổng (port scanning), dò mật khẩu (credential stuffing/brute-force) và mọi lưu lượng gây hại cho bên thứ ba. Egress bị giới hạn tốc độ và quota tháng theo gói.' },
   { title: 'Chỉ một tiến trình chính', body: 'Mỗi dịch vụ chạy một cây tiến trình duy nhất trong giới hạn CPU/RAM/disk/pids của gói. Không root, không privileged, rootfs chỉ đọc (ghi vào thư mục dịch vụ và /tmp).' },
   { title: 'Cổng mạng', body: 'Bot và tool theo lịch chỉ kết nối ra ngoài (outbound), không mở cổng vào. Gói app/worker mở đúng một cổng HTTP có tên được cấp.' },
-  { title: 'Token là của bạn', body: 'Token bot/API key được che (••••) trong panel, không ghi vào log/backup. Micahost không bao giờ hỏi token qua chat/email; nếu lộ token hãy thu hồi ở Discord/Telegram ngay.' },
+  { title: 'Token là của bạn', body: 'Panel chưa có form tự nhập token/API key. Token đã lưu phía hệ thống được che (••••), không ghi vào log/backup. Micahost không bao giờ hỏi token qua chat, email hay ticket — đừng dán token vào ticket; nếu lộ token hãy thu hồi ở Discord/Telegram ngay.' },
   { title: 'Xử lý vi phạm', body: 'Báo cáo abuse được admin xử lý theo mức độ: cảnh báo, bóp băng thông, tạm ngưng dịch vụ. Vi phạm nặng (DDoS, spam, đào coin) có thể bị tạm ngưng ngay không hoàn tiền phần còn lại.' },
 ];
 
@@ -505,13 +513,32 @@ export function assertCodeServiceAccess(serviceId: string, accountId: number, is
 }
 
 function assertServiceAccess(serviceId: string, accountId: number, isAdmin: boolean) {
-  const svc = database().query<{ id: string; account_id: number; panel_type: string }, [string]>(
-    'SELECT id, account_id, panel_type FROM services WHERE id = ?',
+  const svc = database().query<{ id: string; account_id: number; panel_type: string; status: string }, [string]>(
+    'SELECT id, account_id, panel_type, status FROM services WHERE id = ?',
   ).get(serviceId);
   if (!svc) throw new Error('Không tìm thấy dịch vụ.');
   if (!isAdmin && svc.account_id !== accountId) throw new Error('Bạn không có quyền với dịch vụ này.');
   if (svc.panel_type !== 'code') throw new Error('Dịch vụ này không phải gói code/tool.');
   return svc;
+}
+
+/** Hunt61: writes stay possible while pending/provisioning (token must
+ *  exist before first provision), failed (fix then retry) and suspended
+ *  (rotate a leaked token during an abuse suspension — writing env does
+ *  not start anything). A terminated service will never provision
+ *  again, so storing a fresh token there is pure retention risk. */
+function assertEnvWritable(svc: { status: string }) {
+  if (svc.status === 'terminated') {
+    throw new Error('Dịch vụ đã chấm dứt, không sửa biến môi trường được nữa.');
+  }
+}
+
+/** Bounded, shape-checked env key. The raw key is never echoed into an
+ *  error/log line: it is caller-controlled and unbounded in the body. */
+function cleanEnvKey(rawKey: string): string {
+  const key = rawKey.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key)) throw new Error('Tên biến môi trường không hợp lệ.');
+  return key;
 }
 
 export function listCodeEnv(serviceId: string, accountId: number, isAdmin = false): CodeEnvEntry[] {
@@ -520,13 +547,23 @@ export function listCodeEnv(serviceId: string, accountId: number, isAdmin = fals
   const rows = database().query<{ key: string; value: string; is_secret: number; updated_at: number }, [string]>(
     'SELECT key, value, is_secret, updated_at FROM service_code_env WHERE service_id = ? ORDER BY key',
   ).all(serviceId);
-  return rows.map((r) => ({
-    key: r.key,
-    secret: r.is_secret === 1,
-    displayValue: r.is_secret === 1 ? maskSecretValue(r.value) : r.value,
-    hasValue: r.value.length > 0,
-    updatedAt: r.updated_at,
-  }));
+  /* Hunt61: mask by the CURRENT egg classification too, not only the
+     stored flag — a legacy row written before a variable gained the
+     secret rule (or with is_secret=0 by an older build) must not leak
+     its plaintext to the owner/staff read path. */
+  const egg = eggForCodeService(serviceId);
+  const secretKeys = new Set((egg?.variables ?? [])
+    .filter((v) => isSecretVariable(v)).map((v) => v.envVariable));
+  return rows.map((r) => {
+    const secret = r.is_secret === 1 || secretKeys.has(r.key) || looksSecretEnvKey(r.key);
+    return {
+      key: r.key,
+      secret,
+      displayValue: secret ? maskSecretValue(r.value) : r.value,
+      hasValue: r.value.length > 0,
+      updatedAt: r.updated_at,
+    };
+  });
 }
 
 export function setCodeEnv(input: {
@@ -534,22 +571,51 @@ export function setCodeEnv(input: {
   egg: MicaEgg; key: string; value: string;
 }): CodeEnvEntry[] {
   ensureCodeEnvSchema();
-  assertServiceAccess(input.serviceId, input.accountId, input.isAdmin ?? false);
+  assertEnvWritable(assertServiceAccess(input.serviceId, input.accountId, input.isAdmin ?? false));
   /* M12: never trust a caller-supplied egg object — it must be the egg
      actually attached to this service via its product config. */
   const attachedEgg = eggForCodeService(input.serviceId);
   if (!attachedEgg || attachedEgg.id !== input.egg.id) {
     throw new Error('Egg không khớp dịch vụ này.');
   }
-  const key = input.key.trim().toUpperCase();
-  const variable = input.egg.variables.find((v) => v.envVariable === key);
-  if (!variable) throw new Error(`Biến ${key} không thuộc egg ${input.egg.name}.`);
+  const key = cleanEnvKey(input.key);
+  const variable = attachedEgg.variables.find((v) => v.envVariable === key);
+  if (!variable) throw new Error(`Biến ${key} không thuộc egg ${attachedEgg.name}.`);
   if (isBlockedCodeEnvKey(key) || !variable.userEditable) throw new Error(`Biến ${key} không được sửa.`);
-  const value = input.value;
+  /* Hunt61: trim paste whitespace at the edges (a token copied with a
+     trailing space/newline is the classic silent auth failure); inner
+     spaces stay for values like CRON_COMMAND. */
+  const value = input.value.trim();
   if (value.length > 4096 || /[\0\r\n]/.test(value)) throw new Error('Giá trị tối đa 4096 ký tự, không chứa xuống dòng.');
-  const max = variable.rules.split('|').find((r) => r.startsWith('max:'));
-  if (max && value.length > Number(max.slice(4))) throw new Error(`Biến ${key} vượt quá ${max.slice(4)} ký tự.`);
-  if (variable.rules.split('|').includes('required') && !value) throw new Error(`Biến ${key} là bắt buộc.`);
+  const rules = variable.rules.split('|').map((r) => r.trim());
+  if (rules.includes('required') && !value) throw new Error(`Biến ${key} là bắt buộc.`);
+  const inRule = rules.find((r) => r.startsWith('in:'));
+  if (inRule && value && !inRule.slice(3).split(',').includes(value)) {
+    throw new Error(`Biến ${key} phải là một trong: ${inRule.slice(3)}.`);
+  }
+  const min = rules.find((r) => r.startsWith('min:'));
+  const max = rules.find((r) => r.startsWith('max:'));
+  if (rules.includes('integer') && value) {
+    /* Hunt61: integer/in/min rules were declared in eggs but never
+       enforced here (PORT=abc stored fine, app then listened nowhere
+       the published port points). Same min/max semantics as the
+       recipe/snap validators: for integers max>=10 bounds the value,
+       a small max (PORT max:5) bounds the length. */
+    if (!/^-?\d+$/.test(value)) throw new Error(`Biến ${key} phải là số nguyên.`);
+    const n = Number(value);
+    if (min && n < Number(min.slice(4))) throw new Error(`Biến ${key} phải từ ${min.slice(4)} trở lên.`);
+    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) {
+      throw new Error(`Biến ${key} phải từ ${max.slice(4)} trở xuống.`);
+    }
+    if (max && Number(max.slice(4)) < 10 && value.length > Number(max.slice(4))) {
+      throw new Error(`Biến ${key} vượt quá ${max.slice(4)} ký tự.`);
+    }
+  } else {
+    if (min && value && value.length < Number(min.slice(4))) {
+      throw new Error(`Biến ${key} phải có ít nhất ${min.slice(4)} ký tự.`);
+    }
+    if (max && value.length > Number(max.slice(4))) throw new Error(`Biến ${key} vượt quá ${max.slice(4)} ký tự.`);
+  }
   const secret = isSecretVariable(variable);
   database().query(`INSERT INTO service_code_env (service_id, key, value, is_secret, updated_at)
     VALUES (?, ?, ?, ?, ?)
@@ -560,13 +626,16 @@ export function setCodeEnv(input: {
 
 export function deleteCodeEnv(serviceId: string, accountId: number, key: string, isAdmin = false): CodeEnvEntry[] {
   ensureCodeEnvSchema();
-  assertServiceAccess(serviceId, accountId, isAdmin);
-  const cleanKey = key.trim().toUpperCase();
+  assertEnvWritable(assertServiceAccess(serviceId, accountId, isAdmin));
+  const cleanKey = cleanEnvKey(key);
   /* M12: required variables (bot tokens) cannot be deleted out from
-     under a running service — set a new value instead. */
+     under a running service — set a new value instead. Hunt61: an
+     unknown key is an error, not a fake-success no-op the route then
+     wrote into the panel operation log with attacker-chosen text. */
   const egg = eggForCodeService(serviceId);
   const variable = egg?.variables.find((v) => v.envVariable === cleanKey);
-  if (variable && variable.rules.split('|').includes('required')) {
+  if (!variable) throw new Error(`Biến ${cleanKey} không thuộc egg của dịch vụ này.`);
+  if (variable.rules.split('|').includes('required')) {
     throw new Error(`Biến ${cleanKey} là bắt buộc, không thể xoá. Hãy đặt giá trị mới.`);
   }
   database().query('DELETE FROM service_code_env WHERE service_id = ? AND key = ?')
@@ -574,12 +643,20 @@ export function deleteCodeEnv(serviceId: string, accountId: number, key: string,
   return listCodeEnv(serviceId, accountId, isAdmin);
 }
 
-/** Raw env for provisioning only (server-side, never serialized to UI). */
+/** Raw env for provisioning only (server-side, never serialized to UI).
+ *  Hunt61: only current egg variables pass — a legacy/manual row named
+ *  STARTUP or NODE_OPTIONS must never override the startup command or
+ *  loader keys when shop.ts merges this over the product env. */
 export function codeEnvForProvision(serviceId: string): Record<string, string> {
   ensureCodeEnvSchema();
+  const egg = eggForCodeService(serviceId);
+  if (!egg) return {};
+  const allowed = new Set(egg.variables
+    .filter((v) => v.userEditable && !isBlockedCodeEnvKey(v.envVariable))
+    .map((v) => v.envVariable));
   const rows = database().query<{ key: string; value: string; is_secret: number }, [string]>(
     'SELECT key, value, is_secret FROM service_code_env WHERE service_id = ?',
-  ).all(serviceId);
+  ).all(serviceId).filter((r) => allowed.has(r.key));
   // M11: chỉ decrypt dòng secret — giá trị thường bắt đầu bằng enc:v1:
   // là dữ liệu của khách, không phải ciphertext.
   return Object.fromEntries(rows.map((r) => [

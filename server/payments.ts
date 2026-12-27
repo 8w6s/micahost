@@ -945,6 +945,7 @@ async function fetchPaypalAccessToken(settings: PaypalSettings): Promise<string>
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: 'grant_type=client_credentials',
+    signal: AbortSignal.timeout(10_000),
   });
   const data = (await res.json()) as { access_token?: string; error_description?: string };
   if (!res.ok || !data.access_token) throw new Error(data.error_description || 'PayPal auth failed');
@@ -1088,9 +1089,23 @@ export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: st
   const settings = getPaypalSettings();
   if (!settings.enabled || !settings.webhook_id || !settings.client_id || !settings.client_secret
     || paypalSandboxBlockedInProduction(settings.mode)) return false;
+  /* Hunt61: cheap local rejects BEFORE any outbound PayPal call — a
+     flood of unsigned POSTs used to mint an access token + verify
+     call each. Real PayPal deliveries always carry all five
+     transmission headers and a JSON body. */
+  for (const name of ['paypal-auth-algo', 'paypal-cert-url', 'paypal-transmission-id',
+    'paypal-transmission-sig', 'paypal-transmission-time']) {
+    if (!headers.get(name)?.trim()) return false;
+  }
+  let event: unknown;
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    return false;
+  }
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
   try {
     const token = await fetchPaypalAccessToken(settings);
-    const event = JSON.parse(rawBody);
     const res = await fetch(`${paypalBaseUrl(settings.mode)}/v1/notifications/verify-webhook-signature`, {
       method: 'POST',
       headers: {
@@ -1106,6 +1121,7 @@ export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: st
         webhook_id: settings.webhook_id,
         webhook_event: event,
       }),
+      signal: AbortSignal.timeout(10_000),
     });
     const data = (await res.json()) as { verification_status?: string };
     return res.ok && data.verification_status === 'SUCCESS';

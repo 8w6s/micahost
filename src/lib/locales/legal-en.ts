@@ -95,7 +95,7 @@ export const legalEn = {
       {
         "title": "7. Code/bot plans",
         "paragraphs": [
-          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables declared in the panel are masked in the UI and are not written to logs or backups. Only the data/ folder in the workspace is backed up; files you write outside data/ — including files containing tokens — are not in backups, so keep your own copy. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3.",
+          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. The panel has no form yet for customers to declare tokens/secret environment variables themselves; secret values stored on the system side are masked in the UI and are not written to logs or backups, and customers must not send tokens over chat, email or a ticket. Only the data/ folder in the workspace is backed up; files you write outside data/ — including files containing tokens — are not in backups, so keep your own copy. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3.",
           "Code/bot files are managed through the panel file manager only (no FTP/SFTP login yet, each file uploaded at most 64 MB, at most 30 files and 256 MB/10 minutes; the file editor opens files up to 1 MB); on some nodes file management needs the server running. A code plan does not include MySQL. Bots/cron open no inbound port and apps/workers open exactly 1 HTTP port; an extra port cannot be opened in the panel — send a support request and rely on an extra port only once Micahost has confirmed it."
         ]
       },
@@ -124,7 +124,7 @@ export const legalEn = {
       {
         "title": "2. Security & Encryption",
         "paragraphs": [
-          "Passwords are hashed one-way with Argon2id (Micahost does not store the original password); login sessions use HTTP-only cookies lasting at most 7 days, and sign-in history (IP address, browser/device, time) is kept for customers to view on the account page — Micahost does not send new-sign-in email alerts and does not yet offer per-account authenticator-app two-factor authentication (TOTP). Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; only the data/ folder in the workspace is backed up, files outside data/ are not. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
+          "Passwords are hashed one-way with Argon2id (Micahost does not store the original password); login sessions use HTTP-only cookies lasting at most 7 days, and sign-in history (IP address, browser/device, time) is kept for customers to view on the account page — Micahost does not send new-sign-in email alerts and does not yet offer per-account authenticator-app two-factor authentication (TOTP). The panel has no self-declare form for tokens/secret variables yet; secret values stored on the system side are masked in the UI and not written to logs or backups; only the data/ folder in the workspace is backed up, files outside data/ are not. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
         ]
       },
       {

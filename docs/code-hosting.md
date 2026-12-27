@@ -57,9 +57,22 @@ dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md
 3. **Provisioning** (`server/shop.ts#autoProvisionService`): nhánh `code` lấy
    egg+tier từ provision config, merge env/token khách đã lưu (bảng
    `service_code_env`), áp hardening. Thiếu egg hợp lệ → fail rõ ràng.
-4. **Env/token API** (`/api/code/[id]/env`): chỉ chủ dịch vụ/admin; secret
-   write-only (GET trả masked), validate theo biến của egg + chặn key nguy
-   hiểm (`LD_*`, `NODE_OPTIONS`...). Đổi env cần restart dịch vụ.
+4. **Env/token endpoint nội bộ** (`/api/code/[id]/env`, hunt61: giữ +
+   harden, không tắt, không phải API công khai): chưa có UI panel nào gọi
+   tới và copy khách hàng nói thẳng điều đó. Session cookie + kiểm tra
+   Origin của middleware như panel API nội bộ; ghi/xoá chỉ chủ dịch vụ
+   hoặc full admin (staff giới hạn chỉ đọc masked với bit 2), rate-limit
+   theo tài khoản+dịch vụ, secret write-only (GET trả masked theo cả cờ
+   lưu trữ lẫn phân loại egg hiện tại), mã hoá AES-256-GCM khi lưu,
+   validate theo rule của egg (integer/in/min/max/required) + chặn key
+   nguy hiểm (`LD_*`, `NODE_OPTIONS`...); dịch vụ đã chấm dứt không ghi
+   được nữa, đang tạm ngưng vẫn ghi được để xoay token bị lộ. Giá trị
+   mới chỉ vào container khi container được **tạo lại/cấp phát lại** —
+   restart thường dùng lại env của container cũ, không áp giá trị mới.
+   Khách không dán token vào chat/email/ticket; đường hiện tại là tệp
+   cấu hình riêng ngoài `data/` qua trình quản lý tệp (không vào bản
+   sao lưu, `.env` bị agent loại khỏi archive) cho tới khi có form
+   trong panel (backlog freeze).
 5. **Panel**: dịch vụ code dùng chung Docker panel với game (console stdin,
    file, power, log) qua `panel_type IN ('game','code')`.
 

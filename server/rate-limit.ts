@@ -16,6 +16,8 @@
  * instead of resetting someone else's limit.
  */
 
+import { envFlagOn } from './env-validation';
+
 interface Bucket {
   hits: number[];
   windowMs: number;
@@ -128,4 +130,24 @@ export class RateLimiter {
     }
     return false;
   }
+}
+
+/* Hunt61: inbound payment webhooks had no rate limit at all. Signature
+   checks are cheap for SePay/NOWPayments/card, but PayPal verification
+   makes outbound API calls per unauthenticated POST, so a flood was
+   an amplification/quota drain. One shared per-provider+IP bucket,
+   generous enough for provider retry bursts from a few egress IPs;
+   a 429 tells the provider to retry later instead of dropping money
+   events silently. IP comes from the socket unless Cloudflare trust
+   is explicitly configured (same rule as wake/guest routes). */
+const webhookLimiter = new RateLimiter();
+export function paymentWebhookRateLimited(
+  provider: string,
+  clientAddress: string | undefined,
+  request: Request,
+): boolean {
+  const trustCf = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE');
+  const cfIp = trustCf ? request.headers.get('cf-connecting-ip') : null;
+  const ip = cfIp && /^[0-9a-f.:]+$/i.test(cfIp) ? cfIp : (clientAddress || 'unknown');
+  return !webhookLimiter.allow(`payment-webhook:${provider}:${ip}`, 240, 60_000);
 }

@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { paymentWebhookRateLimited } from '../../../../../server/rate-limit';
 import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
 import { processSepayWebhook, verifySepayAuthorization } from '../../../../../server/payments';
 import { createLogger } from '../../../../../server/logger';
@@ -13,7 +14,10 @@ const done = (outcome: string, response: Response) => {
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  if (paymentWebhookRateLimited('sepay', clientAddress, request)) {
+    return Response.json({ ok: false, reason: 'rate_limited' }, { status: 429 });
+  }
   if (!verifySepayAuthorization(request.headers.get('authorization'))) {
     return done('unauthorized', Response.json({ ok: false, reason: 'unauthorized' }, { status: 401 }));
   }
