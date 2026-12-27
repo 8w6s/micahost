@@ -877,6 +877,8 @@ export interface SessionProductOption {
   disk: string;
   monthly_price: number;
   locations: string[];
+  /** Ux14: same per-location stock truth as the order pages. */
+  location_remaining: Record<string, number | null>;
   /** Giá buổi 3h/5h + gia hạn/giờ theo RAM (đã gồm override admin). */
   session_3h_vnd: number;
   session_5h_vnd: number;
@@ -937,8 +939,9 @@ export function listSessionProducts(): SessionProductOption[] {
   const rows = database().query<{
     id: string; name: string; cpu: string; ram: string; disk: string;
     monthly_price: number; locations: string; provision_config: string | null;
+    location_stock: string | null;
   }, []>(`
-    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
+    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config, location_stock FROM catalog_products
     WHERE panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     ORDER BY monthly_price ASC, name ASC
   `).all();
@@ -950,10 +953,30 @@ export function listSessionProducts(): SessionProductOption[] {
   ).map((row) => {
     const locations = sessionProductLocations(row.locations);
     const overrides = sessionPriceOverrides(row.provision_config);
-    const { provision_config: _ignored, ...rest } = row;
+    const { provision_config: _ignored, location_stock: _stock, ...rest } = row;
+    // Ux14: mirror shop.product() remaining places per location so the
+    // session picker cannot offer a location the order page calls sold out.
+    let stock: Record<string, unknown> = {};
+    try { stock = JSON.parse(row.location_stock ?? '{}') as Record<string, unknown>; } catch {}
+    const location_remaining: Record<string, number | null> = {};
+    for (const loc of locations) {
+      const limit = stock[loc];
+      if (typeof limit === 'number' && Number.isInteger(limit) && limit >= 0) {
+        const used = database().query<{ cnt: number }, [string, string]>(`
+          SELECT COUNT(*) AS cnt FROM orders o
+          LEFT JOIN services s ON s.order_id = o.id
+          WHERE o.product_id = ? AND o.location = ? AND o.status != 'cancelled'
+            AND (s.id IS NULL OR s.status != 'terminated')
+        `).get(row.id, loc)?.cnt ?? 0;
+        location_remaining[loc] = Math.max(0, limit - used);
+      } else {
+        location_remaining[loc] = null;
+      }
+    }
     return {
       ...rest,
       locations,
+      location_remaining,
       session_3h_vnd: sessionPriceVnd(row.ram, 3, overrides.session3hPriceVnd),
       session_5h_vnd: sessionPriceVnd(row.ram, 5, overrides.session3hPriceVnd),
       session_extend_hourly_vnd: sessionExtendVnd(row.ram, 1, overrides.sessionExtendHourlyVnd),
@@ -2366,6 +2389,7 @@ export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: num
 export interface GuestSessionView {
   title: string;
   product_name: string;
+  location: string;
   duration_hours: number;
   split_count: number;
   total_amount: number;
@@ -2406,6 +2430,7 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
   return {
     title: session.title,
     product_name: session.product_name,
+    location: session.location,
     duration_hours: session.duration_hours,
     split_count: session.split_count,
     total_amount: session.total_amount,

@@ -145,16 +145,25 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length > 0 && (
         <details class="sr-bundle-details">
           <summary>{t.bundleBuyToggle}</summary>
-        <form class="sr-form" data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
+        <form class="sr-form" data-out-of-stock={allMessages.customer.order.outOfStock} data-remaining-prefix={allMessages.customer.order.remainingPrefix} data-remaining-suffix={allMessages.customer.order.remainingSuffix} data-sr-bundle-buy data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-bundle-bps={JSON.stringify({ 5: pricingCfg.bundleDiscountBps.sessions5, 10: pricingCfg.bundleDiscountBps.sessions10, 20: pricingCfg.bundleDiscountBps.sessions20 })}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={`${product.cpu} · ${product.ram} · ${product.disk} · ${product.locations.join(', ')}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
-            <small class="sr-spec-line" data-sr-bundle-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk}` : ''}</small>
+            <small class="sr-spec-line" data-sr-bundle-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk} · ${products[0].locations.join(', ')}` : ''}</small>
+          </label>
+          <label>{t.locationLabel}
+            <select name="location" data-sr-bundle-location>
+              {(products[0]?.locations ?? []).map((loc) => {
+                const rem = products[0]?.location_remaining?.[loc];
+                const out = rem === 0;
+                return <option value={loc} disabled={out}>{loc}{typeof rem === 'number' ? (out ? ` ${allMessages.customer.order.outOfStock}` : ` ${allMessages.customer.order.remainingPrefix} ${rem} ${allMessages.customer.order.remainingSuffix}`) : ''}</option>;
+              })}
+            </select>
           </label>
           <label>{t.bundleHours}
             <select name="session_hours" data-sr-bundle-hours>
@@ -176,6 +185,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <div><span>{t.bundleSaved}</span><strong data-sr-bundle-saved>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
           <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
         </form>
@@ -228,16 +238,25 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {products.length === 0 ? (
         <p class="client-alert">{t.noProducts}</p>
       ) : (
-        <form class="sr-form" data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-promo-vnd={promoEligible ? pricingCfg.promo.firstSessionVnd : 0}>
+        <form class="sr-form" data-out-of-stock={allMessages.customer.order.outOfStock} data-remaining-prefix={allMessages.customer.order.remainingPrefix} data-remaining-suffix={allMessages.customer.order.remainingSuffix} data-sr-create data-account-id={String(account.id)} data-sr-min-price={SESSION_MIN_PRICE_VND} data-sr-factor5h={pricingCfg.session5hFactor} data-sr-promo-vnd={promoEligible ? pricingCfg.promo.firstSessionVnd : 0}>
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-specs={`${product.cpu} · ${product.ram} · ${product.disk}`}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={`${product.cpu} · ${product.ram} · ${product.disk} · ${product.locations.join(', ')}`}>
                   {product.name} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
-            <small class="sr-spec-line" data-sr-create-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk}` : ''}</small>
+            <small class="sr-spec-line" data-sr-create-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk} · ${products[0].locations.join(', ')}` : ''}</small>
+          </label>
+          <label>{t.locationLabel}
+            <select name="location" data-sr-location>
+              {(products[0]?.locations ?? []).map((loc) => {
+                const rem = products[0]?.location_remaining?.[loc];
+                const out = rem === 0;
+                return <option value={loc} disabled={out}>{loc}{typeof rem === 'number' ? (out ? ` ${allMessages.customer.order.outOfStock}` : ` ${allMessages.customer.order.remainingPrefix} ${rem} ${allMessages.customer.order.remainingSuffix}`) : ''}</option>;
+              })}
+            </select>
           </label>
           <label>{t.durationLabel}
             <select name="duration_hours" data-sr-hours>
@@ -260,10 +279,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <div><span>{t.priceFriend}</span><strong data-sr-friend>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
           <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
           <small class="sr-note">{fmt(t.createNote, { maxHours: SESSION_MAX_HOURS })}</small>
-          <small class="sr-note">{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
         </form>
       )}
       <form class="sr-join-row" data-sr-join>
@@ -593,6 +612,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <p>{fmt(preview.session.bundle_id ? t.joinBundleLead : t.joinLead, { host: preview.host_display_name, name: preview.session.product_name, hours: preview.session.duration_hours, split: preview.session.split_count })}</p>
     <dl class="sr-join-dl">
       <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
+      {preview.session.location && <div><dt>{t.joinLocation}</dt><dd>{preview.session.location}</dd></div>}
       <div><dt>{t.joinYourShare}</dt><dd>{preview.session.bundle_id ? t.joinFreeShare : vnd(preview.friend_share)}</dd></div>
       <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
       {preview.session.status === 'collecting' ? (
@@ -603,6 +623,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status]}</dd></div>
       )}
     </dl>
+    <small class="sr-note" data-sr-join-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
     <p class="sr-error" data-sr-error role="alert" hidden></p>
     {preview.already_member ? (
       <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>{t.joinAlready}</a>
@@ -811,6 +832,34 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   }
   const errText = (error: unknown) => (error instanceof Error ? error.message : srCopy.genericError || 'Error');
 
+  /* Ux14: the session/bundle location was silently locations[0] with
+     no picker; keep the select in sync with the chosen product and
+     send it (the API already accepts + validates it). */
+  const syncLocationSelect = (product: HTMLSelectElement, select: HTMLSelectElement | null) => {
+    if (!select) return;
+    let locs: string[] = [];
+    let remainingByLoc: Record<string, number | null> = {};
+    try { locs = JSON.parse(product.selectedOptions[0]?.dataset.locations || '[]'); } catch {}
+    try { remainingByLoc = JSON.parse(product.selectedOptions[0]?.dataset.locationRemaining || '{}'); } catch {}
+    const prev = select.value;
+    const form = select.closest('form');
+    select.replaceChildren(...locs.map((loc) => {
+      const option = document.createElement('option');
+      const remaining = remainingByLoc[loc];
+      option.value = loc;
+      option.textContent = typeof remaining === 'number'
+        ? `${loc} ${remaining === 0 ? (form?.dataset.outOfStock || '(Sold out)') : `${form?.dataset.remainingPrefix || '(Left'} ${remaining} ${form?.dataset.remainingSuffix || 'places)'}`}`
+        : loc;
+      option.disabled = remaining === 0;
+      option.selected = loc === prev && remaining !== 0;
+      return option;
+    }));
+    if (!select.value || select.selectedOptions[0]?.disabled) {
+      const firstOpen = [...select.options].find((option) => !option.disabled);
+      if (firstOpen) select.value = firstOpen.value;
+    }
+  };
+
   // Tạo buổi + xem trước giá (cùng công thức với server).
   const createForm = document.querySelector<HTMLFormElement>('[data-sr-create]');
   if (createForm) {
@@ -832,6 +881,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       createForm.querySelector('[data-sr-friend]')!.textContent = count > 1 ? vnd(friend) : '—';
       const specLine = createForm.querySelector<HTMLElement>('[data-sr-create-specs]');
       if (specLine) specLine.textContent = product.selectedOptions[0]?.dataset.specs || '';
+      syncLocationSelect(product, createForm.querySelector<HTMLSelectElement>('[data-sr-location]'));
       const note = createForm.querySelector<HTMLElement>('[data-sr-small-share]');
       if (note) note.hidden = !(count > 1 && friend < 10000);
     };
@@ -870,6 +920,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           duration_hours: Number(data.get('duration_hours')),
           split_count: Number(data.get('split_count')),
           title: String(data.get('title') ?? ''),
+          location: String(data.get('location') ?? ''),
         });
         /* L9: never overwrite the clipboard unasked — the detail page
            has explicit Copy/Share buttons for the invite link. */
@@ -898,6 +949,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       bundleForm.querySelector('[data-sr-bundle-saved]')!.textContent = vnd(list * count - per * count);
       const bundleSpecs = bundleForm.querySelector<HTMLElement>('[data-sr-bundle-specs]');
       if (bundleSpecs) bundleSpecs.textContent = product.selectedOptions[0]?.dataset.specs || '';
+      syncLocationSelect(product, bundleForm.querySelector<HTMLSelectElement>('[data-sr-bundle-location]'));
     };
     [product, hours, sessions].forEach((el) => el.addEventListener('change', updateBundle));
     updateBundle();
@@ -910,6 +962,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           product_id: String(data.get('product_id') ?? ''),
           session_hours: Number(data.get('session_hours')),
           sessions: Number(data.get('sessions')),
+          location: String(data.get('location') ?? ''),
         });
         location.reload();
       } catch (error) { showError(bundleForm, errText(error)); }

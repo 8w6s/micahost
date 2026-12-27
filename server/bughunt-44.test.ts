@@ -101,11 +101,15 @@ test('H3 DDoS non-promise is visible on the buying path, not only FAQ/terms', ()
     'src/pages/order/index.astro',
     'src/pages/games/index.astro',
     'src/components/PricingCompare.astro',
-    'src/pages/code/index.astro',
     'src/components/SessionRental.astro',
   ]) {
     expect(read(rel)).toContain('ddosShort');
   }
+  // Ux14: the code page states it once via locationNote (which carries
+  // the same non-promise plus the egress consequence) instead of
+  // repeating ddosShort in the same paragraph.
+  expect(read('src/pages/code/index.astro')).toContain('locationNote');
+  expect(surfacesVi).toContain('Chưa gồm lớp chống DDoS riêng: lưu lượng trả lời');
 });
 
 test('H4 ping copy claims no current node, no unmeasured playability, and scopes to the sold location', () => {

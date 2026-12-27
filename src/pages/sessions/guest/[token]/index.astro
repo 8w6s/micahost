@@ -73,6 +73,8 @@ const statusLabel: Record<string, string> = {
         <span class="guest-kicker">{fmt(t.kicker, { status: statusLabel[view.status] })}</span>
         <h1>{view.title || view.product_name}</h1>
         <p class="guest-sub">{fmt(t.lead, { host: view.host_display_name, name: view.product_name, hours: view.duration_hours, split: view.split_count })}</p>
+        {view.location && <p class="guest-sub">{messages.sessions.joinLocation}: <strong>{view.location}</strong></p>}
+        <p class="guest-note" data-guest-network-note>{messages.pricingCompare.pingShort} {messages.pricingCompare.ddosShort}</p>
 
         <div class="guest-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
           <span style={`width:${progress}%`}></span>

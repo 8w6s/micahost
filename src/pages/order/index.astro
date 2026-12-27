@@ -76,8 +76,10 @@ const defaultOsForPlan = (plan?: CatalogProduct) =>
 
 const requestedLocation = Astro.url.searchParams.get('location') ?? '';
 const activeLocation = currentPlan && currentPlan.locations.includes(requestedLocation)
+    && currentPlan.location_remaining?.[requestedLocation] !== 0
   ? requestedLocation
-  : (currentPlan?.locations[0] ?? '');
+  : (currentPlan?.locations.find((loc) => currentPlan.location_remaining?.[loc] !== 0)
+    ?? currentPlan?.locations[0] ?? '');
 
 const requestedOs = (Astro.url.searchParams.get('os') ?? '').trim();
 const activeOs = requestedOs || defaultOsForPlan(currentPlan);
@@ -303,10 +305,10 @@ if (Astro.request.method === 'POST') {
       )}
 
       {plansForType.length && currentPlan ? (
-        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'}>
+        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
-              <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
+              <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-location-remaining={JSON.stringify(plan.location_remaining ?? {})} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
                 <div class="public-plan-top">
                   <label class="public-plan-head">
                     <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
@@ -369,9 +371,11 @@ if (Astro.request.method === 'POST') {
                     <strong data-pub-loc-single-text>{activeLocation}</strong>
                   </div>
                   <select id="pub-location" data-pub-location aria-label={c.order.selectLocation} hidden={currentPlan.locations.length <= 1}>
-                    {currentPlan.locations.map((loc) => (
-                      <option value={loc} selected={activeLocation === loc}>{loc}</option>
-                    ))}
+                    {currentPlan.locations.map((loc) => {
+                      const rem = currentPlan.location_remaining?.[loc];
+                      const out = rem === 0;
+                      return <option value={loc} selected={activeLocation === loc} disabled={out}>{loc}{typeof rem === 'number' ? (out ? ` ${c.order.outOfStock}` : ` ${c.order.remainingPrefix} ${rem} ${c.order.remainingSuffix}`) : ''}</option>;
+                    })}
                   </select>
                 </div>
 
@@ -422,7 +426,7 @@ if (Astro.request.method === 'POST') {
 
               <div class="public-trust-note">
                 <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
-                {(planType === 'game' || planType === 'code') && <p><Icon name="mica-network" size={15} /> <span>{pc.pingShort} {pc.ddosShort}</span></p>}
+                <p><Icon name="mica-network" size={15} /> <span>{(planType === 'game' || planType === 'code') ? `${pc.pingShort} ${pc.ddosShort}` : pc.ddosShort}</span></p>
               </div>
 
               <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>
@@ -477,7 +481,7 @@ if (Astro.request.method === 'POST') {
                 </>
               )}
               <div class="public-sticky-bar" data-pub-sticky-bar>
-                <span class="public-sticky-total"><small>{c.order.totalLabel}</small><strong data-pub-sticky-total>{currency(initialTotal)}</strong></span>
+                <span class="public-sticky-total"><small>{c.order.totalLabel} · <span data-pub-sticky-location>{activeLocation}</span></small><strong data-pub-sticky-total>{currency(initialTotal)}</strong></span>
                 <button type="button" class="button button-primary public-sticky-btn" data-pub-sticky-btn data-pub-checkout-paused={checkoutState.reason === 'checkout-paused' ? '1' : undefined} disabled={checkoutState.reason === 'checkout-paused' && !quotaFullForPlan}>{checkoutState.reason === 'checkout-paused' && !quotaFullForPlan ? (lang === 'en' ? 'Checkout not open yet' : 'Chưa mở thanh toán') : quotaFullForPlan ? (account ? (lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ') : (lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ')) : canDirectCheckout ? (canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')) : (account ? (lang === 'en' ? 'Proceed to Checkout' : 'Tiếp tục đặt hàng') : (lang === 'en' ? 'Sign in & Pay' : 'Đăng nhập để thanh toán'))}</button>
               </div>
               <small class="public-note">{canDirectCheckout ? (lang === 'en' ? 'Creates the invoice and shows the VietQR code.' : 'Bấm để tạo hóa đơn và hiện mã VietQR.') : (lang === 'en' ? 'Your selected configuration is saved automatically.' : 'Cấu hình bạn chọn được giữ nguyên sau khi đăng nhập.')}</small>
@@ -766,6 +770,8 @@ if (Astro.request.method === 'POST') {
         syncQuotaState();
         const term = termInput?.value || '1';
         const loc = locSelect?.value || '';
+        const stickyLoc = root.querySelector<HTMLElement>('[data-pub-sticky-location]');
+        if (stickyLoc && loc) stickyLoc.textContent = loc;
         const os = osSelect?.value || plan.dataset.os || '';
         if (continueBtn) {
           const qs = new URLSearchParams();
@@ -852,13 +858,25 @@ if (Astro.request.method === 'POST') {
         let locs: string[] = [];
         try { locs = JSON.parse(plan.dataset.locations || '[]'); } catch {}
         const prev = locSelect.value;
+        let remainingByLoc: Record<string, number | null> = {};
+        try { remainingByLoc = JSON.parse(plan.dataset.locationRemaining || '{}'); } catch {}
+        /* Ux14: same stock truth as the customer order — sold-out
+           locations stay labelled + disabled after a plan switch. */
         locSelect.replaceChildren(...locs.map((l) => {
           const opt = document.createElement('option');
+          const remaining = remainingByLoc[l];
           opt.value = l;
-          opt.textContent = l;
-          if (l === prev) opt.selected = true;
+          opt.textContent = typeof remaining === 'number'
+            ? `${l} ${remaining === 0 ? (root.dataset.outOfStock || '(Sold out)') : `${root.dataset.remainingPrefix || '(Left'} ${remaining} ${root.dataset.remainingSuffix || 'places)'}`}`
+            : l;
+          opt.disabled = remaining === 0;
+          if (l === prev && remaining !== 0) opt.selected = true;
           return opt;
         }));
+        if (!locSelect.value || locSelect.selectedOptions[0]?.disabled) {
+          const firstOpen = [...locSelect.options].find((opt) => !opt.disabled);
+          if (firstOpen) locSelect.value = firstOpen.value;
+        }
         const multi = locs.length > 1;
         locSelect.hidden = !multi;
         if (locSingle) locSingle.hidden = multi;

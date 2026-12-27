@@ -375,6 +375,10 @@ html { scrollbar-gutter: stable; }
 .gp-repeat-row > div:last-child { text-align: right; }
 .gp-repeat-row > div:last-child strong { font-size: 13px; font-weight: 800; }
 .gp-checkout-btn { width: 100%; justify-content: center; }
+/* Ux14: ping/DDoS truth in the checkout summary, quiet like the
+   public order trust note. */
+.gp-network-note { display: flex; gap: 8px; align-items: start; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.gp-network-note > svg { flex: none; margin-top: 2px; color: var(--dim); }
 .client-order-layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, .82fr); align-items: start; gap: 14px; }
 .client-order-layout-empty { grid-template-columns: minmax(0, 1fr); }
 .gp-order-left { display: grid; gap: 14px; min-width: 0; }

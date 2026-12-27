@@ -69,6 +69,7 @@ const statusLabel: Record<string, string> = {
             <dl class="join-dl">
               <div class="is-share"><dt>{t.joinYourShare}</dt><dd>{vnd(preview.friend_share)}</dd></div>
               <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
+              {preview.session.location && <div><dt>{t.joinLocation}</dt><dd>{preview.session.location}</dd></div>}
               <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
               {preview.session.status === 'collecting' && (
                 <div><dt>{t.joinDeadline}</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
@@ -78,6 +79,7 @@ const statusLabel: Record<string, string> = {
               )}
               <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status] ?? preview.session.status}</dd></div>
             </dl>
+            <p class="join-sub">{messages.pricingCompare.pingShort} {messages.pricingCompare.ddosShort}</p>
             <p class="join-sub">{t.joinAnonLead}</p>
             <div class="join-actions">
               <a class="join-btn" href={`/login/?next=${next}`}><Icon name="users" /> {t.joinAnonLogin}</a>
