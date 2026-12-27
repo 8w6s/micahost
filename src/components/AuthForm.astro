@@ -45,7 +45,7 @@ const errors = {
   limit: t.errLimit,
   expired: t.errExpired,
   banned: t.errBanned,
-  'otp-unavailable': isEn ? 'Login verification is enabled but email delivery is unavailable, so sign-in is paused. Please contact support.' : 'Xác thực đăng nhập đang bật nhưng hệ thống email chưa sẵn sàng nên đăng nhập tạm dừng. Vui lòng liên hệ hỗ trợ.',
+  'otp-unavailable': isEn ? 'Email verification is enabled but email delivery is unavailable, so you cannot get into the account yet. If you just registered, the account was created — sign in again later or contact support.' : 'Xác thực qua email đang bật nhưng hệ thống email chưa sẵn sàng nên chưa vào được tài khoản. Nếu vừa đăng ký, tài khoản đã được tạo — hãy đăng nhập lại sau hoặc liên hệ hỗ trợ.',
 };
 const error = Astro.url.searchParams.get('error') ?? '';
 const message = Object.hasOwn(errors, error) ? errors[error as keyof typeof errors] : mode === 'reset' && !token ? errors.expired : '';
@@ -135,6 +135,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         {mode !== 'reset' && <TurnstileWidget />}
         <button class="button button-primary" type="submit" disabled={mode === 'forgot' && !emailDeliveryReady} data-submit-label={submitLabel} data-loading-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>{submitLabel}</button>
       </form>}
+      {(mode === 'login' || register) && !isOtpStep && <p class="auth-security-note" data-auth-security-note>{isEn ? 'Account security: no authenticator-app 2FA (TOTP) to switch on per account yet and no new-sign-in email alerts. Sessions last at most 7 days and other devices can be signed out from the account page; Micahost may require a 6-digit email OTP at sign-in. Registration does not verify your email first, so use an inbox you control — the password-reset link (30 minutes, single use) goes only to the account email. Never share your password or OTP code with anyone.' : 'Bảo mật tài khoản: chưa có 2FA bằng ứng dụng xác thực (TOTP) tự bật cho từng tài khoản và chưa có email cảnh báo đăng nhập mới. Phiên đăng nhập tối đa 7 ngày, đăng xuất thiết bị khác được trong trang tài khoản; Micahost có thể yêu cầu mã OTP 6 chữ số qua email khi đăng nhập. Đăng ký chưa xác minh email trước, nên dùng đúng hộp thư của bạn — liên kết đặt lại mật khẩu (30 phút, dùng một lần) chỉ gửi tới email tài khoản. Đừng chia sẻ mật khẩu hay mã OTP với bất kỳ ai.'}</p>}
       {showOAuth && (
         <div class="auth-oauth">
           <div class="auth-oauth-sep"><span>{isEn ? 'or continue with' : 'hoặc tiếp tục với'}</span></div>
@@ -246,6 +247,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-hint { margin-top: -4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
   .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }
+  .auth-security-note { margin: 14px 0 0; font-size: 12px; line-height: 1.5; }
   .auth-switch { margin: 18px 0 0; text-align: center; }
   .auth-switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
   .auth-switch a:hover { color: var(--ink); }

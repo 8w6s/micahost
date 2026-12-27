@@ -19,6 +19,9 @@ export const legalEn = {
         "title": "1. Account & Order Acceptance",
         "paragraphs": [
           "Customers must provide accurate contact information and keep account credentials secure. The service is provisioned after payment is confirmed; if no machine is free, Micahost states the wait or refunds under the refund policy."
+        ],
+        "bullets": [
+          "Account security: Micahost does not yet offer authenticator-app two-factor authentication (TOTP) or recovery codes that customers can switch on per account, and it does not send new-sign-in email alerts. New passwords are 8–128 characters and hashed one-way with Argon2id; sign-in, registration and password reset are rate-limited, with a bot check when the system has one enabled. A sign-in session lasts at most 7 days; customers can see active sessions and sign-in history on the account page, sign out one other device or all other devices, and changing the password signs out the other sessions. Micahost can switch on a 6-digit email OTP for every account at sign-in (expiry per configuration, 10 minutes by default) — a system-wide setting, not a per-account option; while it is on, a new registration must also enter the OTP sent to that email. Registering with email/password does not require verifying the email first; the password-reset link is sent only to the account email, is valid for 30 minutes, works once, and resetting signs out every old session. If access to the account inbox is lost, Micahost has not published an alternative recovery process, and the panel has no self-serve account-deletion or full account-data export button yet. Customers must not share their password, OTP code or reset link with anyone, including someone claiming to be support."
         ]
       },
       {
@@ -117,7 +120,7 @@ export const legalEn = {
       {
         "title": "2. Security & Encryption",
         "paragraphs": [
-          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; only the data/ folder in the workspace is backed up, files outside data/ are not. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
+          "Passwords are hashed one-way with Argon2id (Micahost does not store the original password); login sessions use HTTP-only cookies lasting at most 7 days, and sign-in history (IP address, browser/device, time) is kept for customers to view on the account page — Micahost does not send new-sign-in email alerts and does not yet offer per-account authenticator-app two-factor authentication (TOTP). Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; only the data/ folder in the workspace is backed up, files outside data/ are not. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
         ]
       },
       {
