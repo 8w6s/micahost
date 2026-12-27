@@ -11,6 +11,7 @@ import {
 } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
 import { loadGameEggs } from './games-catalog';
+import { isVersionIdentityKey, resolvedProvisionEnv } from './version-profile';
 import { codeEggById } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import {
@@ -236,8 +237,8 @@ function assertQueueable(ctx: SnapCtx, now: number) {
 }
 
 /** Manifest vs target service: same egg, declared paths inside the
- *  egg backup paths, and (when artifacts/modpack ride along) the same
- *  Minecraft version + loader. Runs identically at preview, queue and
+ *  egg backup paths, and the same Minecraft version + loader /
+ *  identity variables. Runs identically at preview, queue and
  *  import time; the egg/profile come from the product config, so it
  *  works before provisioning assigns a node. */
 function assertManifestCompatible(
@@ -263,13 +264,29 @@ function assertManifestCompatible(
         `Bản chụp chứa tệp ngoài các đường dẫn đã khai báo: ${file.path.slice(0, 80)}`, 400);
     }
   }
-  if (manifest.artifacts.length || manifest.modpack) {
-    const profile = getInstallerContext(ctx.id, now)?.profile;
+  // Bughunt48: the version/loader check runs even without artifacts.
+  // A world-only snap from another version restored onto the old jar
+  // (downgrade damage) and its variables flipped the env overrides,
+  // silently switching the profile for the next recreate.
+  const profile = getInstallerContext(ctx.id, now)?.profile;
+  if (manifest.game || manifest.artifacts.length || manifest.modpack) {
     if (!profile || !manifest.game
       || profile.mcVersion !== manifest.game.version
       || profile.loader !== manifest.game.loader) {
       throw new SnapError('egg-mismatch',
-        `Phiên bản Minecraft/loader của server không khớp bản chụp (${manifest.game ? `${manifest.game.version}/${manifest.game.loader}` : 'không rõ'}) nên không cài lại được plugin/mod. Đặt gói đúng phiên bản trong bản chụp, hoặc đổi phiên bản server trước.`, 409);
+        `Phiên bản Minecraft/loader của server không khớp bản chụp (${manifest.game ? `${manifest.game.version}/${manifest.game.loader}` : 'không rõ'}; server này ${profile ? `${profile.mcVersion}/${profile.loader}` : 'không rõ'}) nên không nhập được. Panel chưa có nút tự đổi phiên bản/loader — hãy đặt gói đúng phiên bản/loader trong bản chụp, hoặc gửi yêu cầu hỗ trợ và chờ xác nhận trước khi trả tiền.`, 409);
+    }
+  }
+  // Identity variables in the manifest must match the target too
+  // (Terraria MODE, jarfile…): they are provisioned identity, not
+  // portable config, and import never applies them (below).
+  const { egg } = eggForCtx(ctx);
+  const targetEnv = resolvedEnv(ctx, egg);
+  for (const [key, value] of Object.entries(manifest.variables)) {
+    if (isVersionIdentityKey(key) && targetEnv[key] !== undefined
+      && targetEnv[key].trim().toLowerCase() !== value.trim().toLowerCase()) {
+      throw new SnapError('egg-mismatch',
+        `Bản chụp dùng ${key}=${value}, server này đang cấp ${key}=${targetEnv[key]} nên không nhập được. Panel chưa có nút tự đổi phiên bản/loader — hãy đặt gói đúng phiên bản/loader trong bản chụp, hoặc gửi yêu cầu hỗ trợ và chờ xác nhận trước khi trả tiền.`, 409);
     }
   }
 }
@@ -368,45 +385,42 @@ const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE
 const SHELL_META_RE = /[;&|`$<>\n\r\\'"]/;
 
 function resolvedEnv(ctx: SnapCtx, egg: MicaEgg | null): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const variable of egg?.variables ?? []) {
-    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
-      env[variable.envVariable] = variable.defaultValue;
-    }
-  }
+  // Bughunt48: shared resolver with provisioning precedence (cfg.env
+  // beats legacy environmentJson); this used to resolve in reverse.
+  let cfg: Record<string, unknown> = {};
   try {
-    const cfg = JSON.parse(ctx.provision_config ?? '{}') as Record<string, unknown>;
-    if (typeof cfg.env === 'string') {
-      for (const entry of cfg.env.split(/[\r\n,;]+/)) {
-        const eq = entry.indexOf('=');
-        if (eq > 0 && /^[A-Z][A-Z0-9_]*$/.test(entry.slice(0, eq).trim())) {
-          env[entry.slice(0, eq).trim()] = entry.slice(eq + 1).trim();
-        }
-      }
-    }
-    if (typeof cfg.environmentJson === 'string') {
-      const parsed = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(parsed)) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(key)
-          && (typeof value === 'string' || typeof value === 'number')) {
-          env[key] = String(value);
-        }
-      }
+    const parsed = JSON.parse(ctx.provision_config ?? '{}') as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      cfg = parsed as Record<string, unknown>;
     }
   } catch { /* malformed product config: egg defaults only */ }
+  let overrideRows: Array<{ key: string; value: string }> = [];
   try {
     const db = database();
     const hasOverrides = db.query<{ name: string }, []>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
     ).get();
     if (hasOverrides) {
-      for (const row of db.query<{ key: string; value: string }, [string]>(
+      overrideRows = db.query<{ key: string; value: string }, [string]>(
         'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
-      ).all(ctx.id)) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(row.key)) env[row.key] = row.value;
-      }
+      ).all(ctx.id);
     }
   } catch { /* overrides best-effort */ }
+  const env = resolvedProvisionEnv(
+    {
+      eggId: egg?.id ?? (typeof cfg.eggId === 'string' ? cfg.eggId : null),
+      env: typeof cfg.env === 'string' ? cfg.env : undefined,
+      environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined,
+    },
+    overrideRows.map((row) => [row.key, row.value] as const),
+  );
+  // Code/tool eggs are not in the game catalog: keep their defaults.
+  for (const variable of egg?.variables ?? []) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)
+      && env[variable.envVariable] === undefined) {
+      env[variable.envVariable] = variable.defaultValue;
+    }
+  }
   return env;
 }
 
@@ -422,7 +436,7 @@ export function snapshotVariables(
   for (const variable of egg.variables) {
     const key = variable.envVariable;
     if (!variable.userViewable || SECRET_KEY_RE.test(key)
-      || isSnapAllocationVariable(key)) continue;
+      || isSnapAllocationVariable(key) || isVersionIdentityKey(key)) continue;
     const value = env[key];
     if (typeof value !== 'string' || value.length > 512
       || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)
@@ -1132,6 +1146,7 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
     for (const [key, value] of Object.entries(manifest.variables)) {
       const variable = editable.get(key);
       if (!variable || SECRET_KEY_RE.test(key) || isSnapAllocationVariable(key)
+        || isVersionIdentityKey(key)
         || SHELL_META_RE.test(value) || /^\s*--?[A-Za-z]/.test(value)
         || !variableValueAllowed(variable.rules, value)) continue;
       db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
@@ -1305,7 +1320,7 @@ function summarizeManifest(manifest: SnapManifest): SnapImportSummary {
         || manifest.modpack.projectId,
       versionName: manifest.modpack.versionName,
     } : null,
-    variableKeys: Object.keys(manifest.variables),
+    variableKeys: Object.keys(manifest.variables).filter((key) => !isVersionIdentityKey(key)),
     unmanagedJars: manifest.excluded.unmanagedJars,
     secretFiles: manifest.excluded.secretFiles,
     redactedFiles: manifest.excluded.redactedFiles,

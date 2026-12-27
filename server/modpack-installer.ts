@@ -30,7 +30,7 @@ import {
   throttledUpstream,
   upstreamSpacingMs,
 } from './upstream-throttle';
-import { gameEggById } from './games-catalog';
+import { resolvedProvisionEnv } from './version-profile';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
   deleteAgentPath,
@@ -234,16 +234,6 @@ interface ServiceRow {
   disk: string | null;
 }
 
-function parseEnvLines(raw: string | undefined, into: Record<string, string>) {
-  if (!raw) return;
-  for (const entry of raw.split(/[\r\n,;]+/)) {
-    const eq = entry.indexOf('=');
-    if (eq <= 0) continue;
-    const key = entry.slice(0, eq).trim();
-    if (/^[A-Z][A-Z0-9_]*$/.test(key)) into[key] = entry.slice(eq + 1).trim();
-  }
-}
-
 /** Egg/service config for one service, mirroring provisioning env order. */
 export function getInstallerContext(serviceId: string, now = Date.now()): InstallerContext | null {
   const db = database();
@@ -263,38 +253,28 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
     }
   } catch { /* malformed config = no egg */ }
   const eggId = typeof cfg.eggId === 'string' ? cfg.eggId : null;
-  const env: Record<string, string> = {};
-  const egg = eggId ? gameEggById(eggId) : null;
-  for (const variable of egg?.variables ?? []) {
-    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
-      env[variable.envVariable] = variable.defaultValue;
-    }
-  }
-  parseEnvLines(typeof cfg.env === 'string' ? cfg.env : undefined, env);
-  if (typeof cfg.environmentJson === 'string') {
-    try {
-      const parsed = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(parsed)) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(key)
-          && (typeof value === 'string' || typeof value === 'number')) {
-          env[key] = String(value);
-        }
-      }
-    } catch { /* sanitized at save time; ignore if broken */ }
-  }
+  // Bughunt48: provisioning precedence (cfg.env beats the legacy
+  // environmentJson) via the shared resolver — this used to resolve
+  // in reverse, filtering addons for a version never provisioned.
+  let overrideRows: Array<{ key: string; value: string }> = [];
   try {
     const hasOverrides = db.query<{ name: string }, []>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
     ).get();
     if (hasOverrides) {
-      const overrides = db.query<{ key: string; value: string }, [string]>(
+      overrideRows = db.query<{ key: string; value: string }, [string]>(
         'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
       ).all(serviceId);
-      for (const { key, value } of overrides) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(key)) env[key] = value;
-      }
     }
   } catch { /* overrides are best-effort */ }
+  const env = resolvedProvisionEnv(
+    {
+      eggId,
+      env: typeof cfg.env === 'string' ? cfg.env : undefined,
+      environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined,
+    },
+    overrideRows.map((row) => [row.key, row.value] as const),
+  );
   const { profile, reason } = row.panel_type === 'game'
     ? resolveInstallerProfile(eggId, env)
     : { profile: null, reason: 'not-minecraft' as InstallerReason };
@@ -2938,7 +2918,7 @@ export function parseMrpack(bytes: Uint8Array, profile: InstallerProfile): Modpa
   if (!packMc) invalidPack('Modpack không khai báo phiên bản Minecraft (dependencies.minecraft).');
   if (packMc !== profile.mcVersion) {
     fail('incompatible',
-      `Modpack cần Minecraft ${packMc}, server đang chạy ${profile.mcVersion}. Đổi phiên bản server trước khi cài pack này.`, 409);
+      `Modpack cần Minecraft ${packMc}, server đang chạy ${profile.mcVersion} nên không cài được. Panel chưa có nút tự đổi phiên bản — hãy chọn pack đúng phiên bản server, đặt gói đúng phiên bản, hoặc gửi yêu cầu hỗ trợ và chờ xác nhận.`, 409);
   }
   const loaderDeps = Object.keys(LOADER_DEP_KEYS).filter((key) => key in dependencies);
   if (loaderDeps.length !== 1) {
@@ -2955,7 +2935,7 @@ export function parseMrpack(bytes: Uint8Array, profile: InstallerProfile): Modpa
   }
   if (packLoader !== profile.loader) {
     fail('incompatible',
-      `Modpack cần loader ${packLoader}${loaderVersion ? ` ${loaderVersion}` : ''}, server đang chạy ${profile.loader}. Đổi loader của server trước khi cài pack này.`, 409);
+      `Modpack cần loader ${packLoader}${loaderVersion ? ` ${loaderVersion}` : ''}, server đang chạy ${profile.loader} nên không cài được. Panel chưa có nút tự đổi loader — hãy chọn pack đúng loader server, đặt gói đúng loader, hoặc gửi yêu cầu hỗ trợ và chờ xác nhận.`, 409);
   }
 
   const plan = new Map<string, ModpackPlanFile>();

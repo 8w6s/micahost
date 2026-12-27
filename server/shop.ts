@@ -92,6 +92,7 @@ import {
 } from './pricing';
 export * from './pricing';
 import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
+import { versionIdentity } from './version-profile';
 import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
 import {
   buildCodeContainerLimits,
@@ -2030,7 +2031,11 @@ export function nonMonthlyBillingReason(
  *  become a different game. */
 function upgradeIdentity(panelType: string, cfg: ProductProvisionConfig | null | undefined): string {
   if (!cfg) return '';
-  if (panelType === 'game') return cfg.eggId ? `egg:${cfg.eggId}` : cfg.dockerImage || cfg.image ? `image:${cfg.dockerImage || cfg.image}` : '';
+  // Bughunt48: egg alone is not identity — a bigger plan on the same
+  // egg but another Minecraft version / software / loader / Terraria
+  // mode would flip the addon+micasnap profile at payment while the
+  // jar/world stay on the old version (upgrade never reinstalls).
+  if (panelType === 'game') return cfg.eggId ? versionIdentity(cfg) : cfg.dockerImage || cfg.image ? `image:${cfg.dockerImage || cfg.image}` : '';
   if (panelType === 'code') return cfg.codeEggId ? `code:${cfg.codeEggId}` : '';
   if (panelType === 'web') return cfg.dockerImage || cfg.image || cfg.os ? `web:${cfg.dockerImage || cfg.image || cfg.os}` : '';
   return '';

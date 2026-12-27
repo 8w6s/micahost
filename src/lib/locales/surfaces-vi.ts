@@ -1052,6 +1052,8 @@ export const surfacesVi = {
     fileShort: 'Tệp server game chỉ quản lý trong panel (chưa có FTP/SFTP cho server game, mỗi tệp tối đa 64 MB), gói game không kèm MySQL, cổng phụ công khai theo egg (query/Geyser/Dynmap…) được mở sẵn và hiện trong panel, cổng quản trị của egg (RCON/telnet/txAdmin…) không mở public — cổng ngoài egg cần gửi yêu cầu hỗ trợ và chờ xác nhận, đừng mua dựa trên giả định chắc chắn có.',
     codeFileShort: 'Tệp code/bot chỉ quản lý trong panel (chưa có FTP/SFTP, mỗi tệp tối đa 64 MB), gói code không kèm MySQL — bot/cron không mở cổng vào, app/worker mở đúng 1 cổng HTTP, cổng thêm cần gửi yêu cầu hỗ trợ và chờ xác nhận.',
     fileStickyTag: 'Tệp trong panel · không MySQL',
+    versionShort: 'Phiên bản và loại server (vd Minecraft Paper/Folia/Purpur, Fabric/Forge/NeoForge, Terraria vanilla/tModLoader) được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát; panel chưa có nút tự đổi phiên bản, loại server/loader, cài lại sạch hay đổi game cho dịch vụ đang chạy — cần phiên bản/loại cụ thể thì kiểm tra gói/công thức trước khi mua hoặc gửi yêu cầu hỗ trợ và chờ xác nhận trước khi trả tiền.',
+    versionStickyTag: 'Phiên bản theo gói · panel chưa tự đổi được',
     ddosShort: 'Chưa gồm lớp chống DDoS riêng cho mọi gói/game/cổng: mức lọc tấn công (nếu có) tùy node, nhà cung cấp hạ tầng và cấu hình từng game/cổng khi vận hành thật — đừng hiểu là đã gồm nếu gói/panel không ghi rõ.',
     ctaSession: 'Mở buổi chơi',
     ctaPlans: 'Xem gói máy',

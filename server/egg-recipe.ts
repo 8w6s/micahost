@@ -44,7 +44,7 @@ export const BASE_EGGS = [
     description: 'PaperMC server, tối ưu TPS, hỗ trợ plugin.',
     features: { plugins: true, mods: false, datapacks: true } },
   { id: 'minecraft-modded', name: 'Minecraft Modded (Fabric/Forge/NeoForge)', category: 'minecraft', icon: 'mod', color: '#a78bfa',
-    description: 'Minecraft Java chạy mod/modpack Fabric, Forge, NeoForge.',
+    description: 'Minecraft Java chạy mod/modpack; mặc định Fabric, Forge/NeoForge khi công thức đặt LOADER.',
     features: { plugins: false, mods: true, datapacks: true } },
   { id: 'minecraft-bedrock', name: 'Minecraft Bedrock', category: 'minecraft', icon: 'world', color: '#38bdf8',
     description: 'Bedrock Dedicated Server chính thức cho điện thoại/Windows/console.',
@@ -89,7 +89,7 @@ export const BASE_EGGS = [
     description: 'Sons of the Forest dedicated server tối đa 8 người (Wine).',
     features: { plugins: false, mods: true, datapacks: false } },
   { id: 'terraria', name: 'Terraria / tModLoader', category: 'game', icon: 'map', color: '#f472b6',
-    description: 'Terraria vanilla hoặc tModLoader chơi mod.',
+    description: 'Mặc định Terraria vanilla; tModLoader chơi mod khi công thức đặt MODE=tmodloader.',
     features: { plugins: false, mods: true, datapacks: false } },
   { id: 'v-rising', name: 'V Rising', category: 'game', icon: 'moon', color: '#7c3aed',
     description: 'V Rising dedicated server (Wine), hỗ trợ mod.',
@@ -400,7 +400,9 @@ export interface MicaRecipe {
   name: string;
   description: string;
   baseEggId: string;
-  /** Phiên bản runtime gợi ý, vd "26.3" cho Paper. Chỉ là biến gợi ý. */
+  /** Phiên bản runtime, vd "26.3" cho Paper. Bughunt48: với egg
+   *  Minecraft đây là phiên bản được cấp phát thật (parseRecipe ghim
+   *  vào variables.MINECRAFT_VERSION); egg khác chỉ là nhãn gợi ý. */
   runtimeVersion?: string;
   tags: string[];
   artifacts: RecipeArtifact[];
@@ -622,6 +624,21 @@ export function parseRecipe(
     if (text.length > 200 || /[\r\n]/.test(text)) throw new Error(`invalid recipe: variable value ${key}`);
     validateVariableValue(key, text, allowedVariables[key]);
     variables[key] = text;
+  }
+
+  // Bughunt48: the detail page publishes runtimeVersion as the
+  // recipe's version, but provisioning only applied variables — a
+  // recipe could advertise 1.21.4 and provision the egg default.
+  // Pin it into MINECRAFT_VERSION for Minecraft eggs; a conflicting
+  // variable is a hard error instead of a silent divergence.
+  if (runtimeVersion
+    && (baseEggId === 'minecraft-paper' || baseEggId === 'minecraft-modded')) {
+    if (variables.MINECRAFT_VERSION
+      && variables.MINECRAFT_VERSION !== runtimeVersion) {
+      throw new Error(
+        'invalid recipe: runtimeVersion must match variables.MINECRAFT_VERSION');
+    }
+    variables.MINECRAFT_VERSION = runtimeVersion;
   }
 
   let attribution: RecipeAttribution | undefined;

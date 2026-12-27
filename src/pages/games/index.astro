@@ -175,6 +175,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <p>{fmt(t.leadSellable, { games: lineupEntry.sellableTitles.join(', ') })}{notSellableCount > 0 && <> <strong>{notSellableCount}</strong> {t.statNotSellable}.</>}</p>
       <p>{getMessages(lang).surfaces.pricingCompare.pingShort} {getMessages(lang).surfaces.pricingCompare.ddosShort}</p>
       <p data-games-file-note>{getMessages(lang).surfaces.pricingCompare.fileShort}</p>
+      <p data-games-version-note>{getMessages(lang).surfaces.pricingCompare.versionShort}</p>
     </div>
   </section>
 

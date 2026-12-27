@@ -19,6 +19,7 @@ import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 import { slugifySubdomain } from '../lib/addon-ux';
+import { getInstallerContext } from '../../server/modpack-installer';
 
 interface Props {
   service: ShopService | null;
@@ -118,6 +119,19 @@ const extraPortSupportLabelLower = isAdmin && !isOwnerService && !preview
   : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
 const legacyTabAliases = ['sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports'];
 const legacyTab = legacyTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+/* Bughunt48: version-changer tab names scroll to the version/type card. */
+const legacyVersionTabAliases = ['version', 'versions', 'jar', 'reinstall', 'egg', 'startup', 'software', 'loader', 'game', 'type'];
+const legacyVersionTab = legacyVersionTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+const versionSupportHref = preview
+  ? '/contact/'
+  : isAdmin && !isOwnerService
+    ? '/admin/support/'
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Version / server type request' : 'Yêu cầu phiên bản / loại server')}`;
+const versionSupportLabel = isAdmin && !isOwnerService && !preview
+  ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
+  : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
+const installerProfile = !preview && service?.panel_type === 'game'
+  ? getInstallerContext(serverId)?.profile ?? null : null;
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -743,7 +757,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <section class="game-panel-card game-tab-card gp-settings-card">
               <div class="game-card-heading gp-card-head-compact">
                 <div>
-                  <h2>{lang === 'en' ? 'Plan & Billing' : 'Loại server'}</h2>
+                  <h2>{lang === 'en' ? 'Plan & Billing' : 'Gói & thanh toán'}</h2>
                   <p class="gp-inline-note">
                     {!preview && !isAdmin ? (
                       <>{lang === 'en' ? 'To change plan or renew, open your service billing page ' : 'Để đổi gói hoặc gia hạn, vào trang dịch vụ '}
@@ -776,6 +790,22 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </section>
           </div>
         </div>
+
+        {isGameOrCode && service?.panel_type !== 'code' && <section class="game-panel-card game-tab-card gp-settings-card" id="version-type-switch" data-panel-version-type data-legacy-tab={legacyVersionTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Version, server type and game switching' : 'Phiên bản, loại server và đổi game'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'Version, server type and game switching' : 'Phiên bản, loại server và đổi game'}</h2>
+              <p>{preview
+                ? (lang === 'en' ? 'Sample: Minecraft Paper 1.21.4. On a real server the version and server type/loader are set from the plan configuration, egg or community recipe at provisioning.' : 'Mẫu: Minecraft Paper 1.21.4. Trên server thật, phiên bản và loại server/loader được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')
+                : installerProfile
+                  ? (lang === 'en' ? `This server is provisioned as Minecraft ${installerProfile.mcVersion} · ${installerProfile.loader}. Plugins, mods and modpacks are filtered to that exact version and loader.` : `Server này đang được cấp Minecraft ${installerProfile.mcVersion} · ${installerProfile.loader}. Plugin, mod và modpack được lọc theo đúng phiên bản và loader đó.`)
+                  : (lang === 'en' ? 'The version and server type/loader of this server were set from the plan configuration, egg or community recipe at provisioning.' : 'Phiên bản và loại server/loader của server này được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')}</p>
+              <p>{lang === 'en'
+                ? 'The panel has no self-serve button to change the version, change the server type/loader, do a clean reinstall or switch this service to a different game. Downgrading Minecraft is not safe for a world already opened on a newer version. If you need a different version/type, '
+                : 'Panel chưa có nút tự đổi phiên bản, đổi loại server/loader, cài lại sạch hay đổi dịch vụ này sang game khác. Hạ phiên bản Minecraft không an toàn cho world đã mở ở phiên bản mới hơn. Cần phiên bản/loại khác thì '}<a class="gp-inline-link" href={versionSupportHref}>{versionSupportLabel}</a>{lang === 'en' ? ' before relying on the change.' : ' trước khi dựa vào thay đổi đó.'}</p>
+            </div>
+          </div>
+        </section>}
 
         {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" id="files-mysql-ports" data-panel-file-mysql-port data-legacy-tab={legacyTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}>
           <div class="game-card-heading gp-card-head-compact">

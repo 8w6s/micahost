@@ -251,7 +251,9 @@ test('export -> import round-trip: files identical, artifacts resolved, secrets 
   expect(manifest.artifacts[0].sha256).toBe(sha256('jar-bytes-essentials'));
   expect(manifest.excluded.unmanagedJars).toContain('Unmanaged.jar');
   expect(manifest.excluded.secretFiles).toBeGreaterThanOrEqual(1);
-  expect(manifest.variables.MINECRAFT_VERSION).toBe('1.21.4');
+  // Bughunt48: version identity lives in manifest.game, not in the
+  // portable variables (import must never apply it as an override).
+  expect(manifest.variables.MINECRAFT_VERSION).toBeUndefined();
   const level = manifest.files.find((f) => f.path === 'world/level.dat');
   expect(level?.sha256).toBe(sha256('level-data-v1'));
 
@@ -731,7 +733,7 @@ test('re-rent: egg/version mismatch blocks at preview with plain reason', async 
     .run(target.serviceId);
   await expect(snap.previewSnapshotImport(
     target.serviceId, exported.filePath, { accountId, now: T0 }))
-    .rejects.toThrow(/không khớp bản chụp \(1\.21\.4\/paper\)/);
+    .rejects.toThrow(/không khớp bản chụp \(1\.21\.4\/paper; server này 1\.21\.0\/paper\)/);
   await expect(snap.submitSnapshotImport(
     target.serviceId, exported.filePath, { accountId, now: T0, deps: fakeDeps() }))
     .rejects.toThrow(/không khớp/);

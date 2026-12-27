@@ -165,8 +165,9 @@ test('M5/L6: variables/config/kind subset checks and deep-nesting guard', () => 
   ]) {
     expect(() => parseRecipe({ ...base, variables })).toThrow('invalid recipe: variable');
   }
+  // Bughunt48: runtimeVersion pins MINECRAFT_VERSION into variables.
   expect(parseRecipe({ ...base, variables: { SERVER_SOFTWARE: 'purpur' } }).variables)
-    .toEqual({ SERVER_SOFTWARE: 'purpur' });
+    .toEqual({ SERVER_SOFTWARE: 'purpur', MINECRAFT_VERSION: '26.3' });
   for (const configOverrides of [
     { 'ops.json': { x: 'y' } },
     { 'plugins/Evil/config.yml': { 'rcon.password': 'x' } },

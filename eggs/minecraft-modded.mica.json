@@ -3,7 +3,7 @@
   "id": "minecraft-modded",
   "name": "Minecraft Modded (Fabric/Forge/NeoForge)",
   "author": "Micahost",
-  "description": "Minecraft Java chạy mod/modpack: Fabric nhẹ, Forge cho pack cũ, NeoForge cho pack mới. Người chơi phải cài đúng loader + mod như server.",
+  "description": "Minecraft Java chạy mod/modpack: mặc định Fabric; Forge/NeoForge chỉ khi gói hoặc công thức ghi rõ loader đó (Forge cho pack cũ, NeoForge cho pack mới) — panel chưa tự đổi loader sau khi mua. Người chơi phải cài đúng loader + mod như server.",
   "dockerImages": {
     "Java 25": "ghcr.io/pterodactyl/yolks:java_25@sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
     "Java 21": "ghcr.io/pterodactyl/yolks:java_21@sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6"

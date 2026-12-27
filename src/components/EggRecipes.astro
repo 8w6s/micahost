@@ -231,6 +231,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
     <section class="er-panel er-use">
       <h3><Icon name="rocket" /> {t.useTitle}</h3>
+      <p class="er-muted" data-er-version-note>{messages.pricingCompare.versionShort}</p>
       {!account ? (
         <>
           <p class="er-muted">{fmt(t.useLoginBody, { version: detail.version })}</p>

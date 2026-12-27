@@ -3,7 +3,7 @@
   "id": "minecraft-paper",
   "name": "Minecraft Paper",
   "author": "Micahost",
-  "description": "PaperMC (plugin) tối ưu TPS; chọn Folia cho server rất đông nhiều core (chỉ plugin folia-supported) hoặc Purpur để chỉnh gameplay sâu. Thêm Geyser+Floodgate để Bedrock/điện thoại vào cùng world qua UDP 19132.",
+  "description": "Mặc định Paper (plugin) tối ưu TPS; Folia/Purpur chỉ khi gói hoặc công thức ghi rõ loại đó (Folia cho server rất đông nhiều core, chỉ plugin folia-supported; Purpur để chỉnh gameplay sâu) — panel chưa tự đổi loại server sau khi mua. Thêm Geyser+Floodgate để Bedrock/điện thoại vào cùng world qua UDP 19132.",
   "dockerImages": {
     "Java 25": "ghcr.io/pterodactyl/yolks:java_25@sha256:39e53dda41499311e04c16c7813d846f3162f82966ac3248b4cd413a924cccc2",
     "Java 21": "ghcr.io/pterodactyl/yolks:java_21@sha256:9b06574d0d307b4fa40ac4b713445c187c67ab70359054478241b01b312bfea6"
