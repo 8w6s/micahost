@@ -144,6 +144,18 @@ test('H2: stacked prepaid term prorates all days left, not one capped cycle', ()
   expect(opt.proratedAmount).toBeGreaterThanOrEqual(600_000);
 });
 
+test('H2b: a 31-day calendar month prorates to exactly one month of diff', () => {
+  const { oid, sid } = service({ expiresAt: now + 31 * DAY, termMonths: 1 });
+  db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status,
+      invoice_type, term_months, due_at, period_start, period_end, paid_at)
+    VALUES (?, ?, ?, ?, 50000, 'paid', 'service', 1, ?, ?, ?, ?)`)
+    .run(randomUUID(), oid, customerId, `MICA-H38-${randomUUID().slice(0, 6)}`,
+      now, now, now + 31 * DAY, now);
+  const opt = shop.listEligibleUpgradePlans(sid, customerId)
+    .find((o) => o.productId === 'h38-mc-8')!;
+  expect(opt.proratedAmount).toBe(50_000);
+});
+
 test('H3: stale upgrade invoice after renewal extension credits wallet, no cheap year', () => {
   const acct = insertAccount('stale-renew@hunt38.test', 1_000_000);
   const { oid, sid } = service({ accountId: acct, expiresAt: now + 2 * DAY });
