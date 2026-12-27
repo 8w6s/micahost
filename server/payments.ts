@@ -639,17 +639,28 @@ export function verifyNowPaymentsSignature(rawBody: string, signatureHeader: str
   }
 }
 
+/** hunt57: gateway charges ask only the remainder after a partial
+ *  (VietQR already did); charging the full invoice again forced the
+ *  partial into a wallet overpay. invoice_amount on a PayPal checkout
+ *  row is this remainder, not the invoice total. */
+export function invoiceRemainingVnd(invoice: Pick<InvoiceRow, 'amount' | 'partial_paid_amount'>): number {
+  const partial = Math.min(invoice.amount, Math.max(0, Math.trunc(invoice.partial_paid_amount ?? 0)));
+  return Math.max(0, invoice.amount - partial);
+}
+
 export async function createNowPaymentsInvoice(
   invoice: InvoiceRow,
   origin: string,
   fiatCode: FiatCode,
-): Promise<{ invoiceUrl: string; id: string; priceAmount: number; priceCurrency: string }> {
+): Promise<{ invoiceUrl: string; id: string; priceAmount: number; priceCurrency: string; amountVnd: number }> {
   if (invoice.is_demo) throw new Error('legacy demo invoice is read-only');
   const settings = getCryptoSettings();
   if (!settings.enabled || !settings.nowpayments_api_key || settings.mode === 'direct') {
     throw new Error('nowpayments disabled');
   }
-  const adjustedVnd = invoice.amount * (1 + settings.markup_percent / 100);
+  const amountVnd = invoiceRemainingVnd(invoice);
+  if (amountVnd <= 0) throw new Error('invoice already covered');
+  const adjustedVnd = amountVnd * (1 + settings.markup_percent / 100);
   const fiatAmount = convertVndToFiat(adjustedVnd, fiatCode);
   const priceAmount = fiatCode === 'VND'
     ? convertVndToFiat(adjustedVnd, 'USD')
@@ -677,7 +688,7 @@ export async function createNowPaymentsInvoice(
   if (!response.ok || !data.invoice_url || !data.id) {
     throw new Error(data.message || 'NOWPayments create failed');
   }
-  return { invoiceUrl: data.invoice_url, id: String(data.id), priceAmount, priceCurrency };
+  return { invoiceUrl: data.invoice_url, id: String(data.id), priceAmount, priceCurrency, amountVnd };
 }
 
 export function processNowPaymentsWebhook(payload: {
@@ -712,7 +723,7 @@ export function processNowPaymentsWebhook(payload: {
   });
   if (!checkout) return { ok: true, status: 200, ignored: 'checkout_attempt_not_found' };
 
-  let quote: { priceAmount?: number; priceCurrency?: string };
+  let quote: { priceAmount?: number; priceCurrency?: string; amountVnd?: number };
   try {
     quote = JSON.parse(checkout.metadata ?? '{}') as typeof quote;
   } catch {
@@ -746,7 +757,8 @@ export function processNowPaymentsWebhook(payload: {
     provider: 'crypto',
     externalId,
     reference: `NOWPAY-${externalId}`,
-    amountVnd: invoice.amount,
+    amountVnd: Number.isSafeInteger(quote.amountVnd) && (quote.amountVnd ?? 0) > 0
+      ? Math.min(invoice.amount, quote.amountVnd as number) : invoice.amount,
     currency: String(payload.pay_currency ?? 'CRYPTO').toUpperCase(),
     amountDisplay: display || `${invoice.amount} VND`,
     metadata: {
@@ -946,10 +958,12 @@ export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: str
     || paypalSandboxBlockedInProduction(settings.mode)) {
     throw new Error('paypal disabled');
   }
-  const quote = computePaypalQuote(invoice.amount, settings);
+  const remainingVnd = invoiceRemainingVnd(invoice);
+  if (remainingVnd <= 0) throw new Error('invoice already covered');
+  const quote = computePaypalQuote(remainingVnd, settings);
   if (!quote) throw new Error('missing paypal currency rate');
   const callbackOrigin = (process.env.MICAHOST_ORIGIN || origin).replace(/\/+$/, '');
-  const requestKey = [invoice.id, settings.mode, quote.currency, quote.valueStr, callbackOrigin].join('|');
+  const requestKey = [invoice.id, settings.mode, quote.currency, quote.valueStr, remainingVnd, callbackOrigin].join('|');
   const token = await fetchPaypalAccessToken(settings);
 
   const res = await fetch(`${paypalBaseUrl(settings.mode)}/v2/checkout/orders`, {
@@ -1002,7 +1016,7 @@ export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: str
     Date.now(),
   );
   const saved = getPaypalCheckoutOrder(data.id);
-  if (!saved || saved.invoice_id !== invoice.id || saved.account_id !== invoice.account_id || saved.invoice_amount !== invoice.amount || saved.currency !== quote.currency || saved.amount_value !== quote.valueStr || saved.mode !== settings.mode) {
+  if (!saved || saved.invoice_id !== invoice.id || saved.account_id !== invoice.account_id || saved.invoice_amount !== remainingVnd || saved.currency !== quote.currency || saved.amount_value !== quote.valueStr || saved.mode !== settings.mode) {
     throw new Error('PayPal order record mismatch');
   }
   return { orderId: data.id, approveUrl, quote };
@@ -1013,7 +1027,7 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
   if (!order || order.invoice_id !== expectedInvoiceId) throw new Error('PayPal order unavailable');
 
   const invoice = getAdminInvoiceById(expectedInvoiceId);
-  if (!invoice || invoice.is_demo || invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
+  if (!invoice || invoice.is_demo || invoice.account_id !== order.account_id || order.invoice_amount <= 0 || order.invoice_amount > invoice.amount) {
     throw new Error('invoice unavailable');
   }
   if (order.status === 'captured') {
@@ -1141,7 +1155,7 @@ export function processPaypalWebhook(event: {
   }
   const invoice = getAdminInvoiceById(order.invoice_id);
   if (!invoice || invoice.is_demo) return { ok: true, status: 200, ignored: 'invoice_not_found' };
-  if (invoice.account_id !== order.account_id || invoice.amount !== order.invoice_amount) {
+  if (invoice.account_id !== order.account_id || order.invoice_amount <= 0 || order.invoice_amount > invoice.amount) {
     return { ok: true, status: 200, ignored: 'invoice_changed' };
   }
 
