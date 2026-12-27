@@ -59,45 +59,7 @@ const holdPayloadDetail = (hold: PaymentReconciliationHold) => {
 };
 // Ux10: holds showed raw reason codes, JSON invoice lists and id slices.
 // Plain labels first; the code stays as a small reference for support.
-const holdReasonLabel = (reason: string) => {
-  const vi: Record<string, string> = {
-    stranded_partial: 'Khách chuyển một phần, buổi đã đóng trước khi đủ tiền',
-    guest_overpay: 'Khách chuyển thừa phần chia của mình',
-    manual_review_partial: 'Khoản chuyển trước của khách, hóa đơn đã duyệt đủ tiền',
-    session_closed_before_credit: 'Buổi đã đóng trước khi khoản của khách được ghi nhận',
-    host_active_session_cap: 'Chủ phòng đã chạm giới hạn buổi đang chạy',
-    invoice_cancelled: 'Hóa đơn đã hủy khi khoản của khách tới',
-    invoice_paid: 'Hóa đơn đã thanh toán khi khoản của khách tới',
-    invoice_unpaid: 'Khoản của khách tới khi hóa đơn chưa ghi nhận được',
-    unknown_transfer_type: 'Chuyển khoản không phải tiền vào',
-    empty_content: 'Chuyển khoản không có nội dung',
-    account_mismatch: 'Nội dung khớp hóa đơn nhưng sai tài khoản nhận',
-    invoice_not_found: 'Nội dung không khớp hóa đơn nào',
-    multiple_invoices: 'Nội dung nhắc tới nhiều hóa đơn',
-    missing_tx_id: 'Ngân hàng không gửi mã giao dịch',
-    paypal_sandbox_in_production: 'PayPal sandbox báo về môi trường thật',
-    paypal_mode_mismatch: 'PayPal báo sai chế độ (sandbox/thật)',
-  };
-  const en: Record<string, string> = {
-    stranded_partial: 'Guest paid part, session closed before it was complete',
-    guest_overpay: 'Guest overpaid their share',
-    manual_review_partial: 'Guest prepayment, invoice approved at full amount',
-    session_closed_before_credit: 'Session closed before the guest payment credited',
-    host_active_session_cap: 'Host hit the active-session cap',
-    invoice_cancelled: 'Invoice was cancelled when the guest payment arrived',
-    invoice_paid: 'Invoice was already paid when the guest payment arrived',
-    invoice_unpaid: 'Guest payment arrived before the invoice could credit',
-    unknown_transfer_type: 'Transfer is not incoming money',
-    empty_content: 'Transfer has no memo',
-    account_mismatch: 'Memo matches an invoice but the receiving account differs',
-    invoice_not_found: 'Memo matches no invoice',
-    multiple_invoices: 'Memo names more than one invoice',
-    missing_tx_id: 'Bank sent no transaction id',
-    paypal_sandbox_in_production: 'PayPal sandbox reported to production',
-    paypal_mode_mismatch: 'PayPal reported the wrong mode (sandbox/live)',
-  };
-  return (lang === 'en' ? en : vi)[reason] ?? reason;
-};
+const holdReasonLabel = (reason: string) => (m.holdReasons as Record<string, string>)[reason] ?? reason;
 const holdInvoiceNumbers = (raw: string) => {
   try {
     const parsed = JSON.parse(raw || '[]') as unknown;
