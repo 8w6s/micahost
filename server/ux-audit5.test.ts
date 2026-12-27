@@ -8,8 +8,12 @@ describe('ux-audit5 regressions (catalog/home/order after GSP licensing)', () =>
   test('games hero counts sellable vs not-sellable instead of claiming all 19', () => {
     const src = read('src/pages/games/index.astro');
     expect(src).toContain('sellableCount');
-    expect(src).toContain('t.statSellable');
+    // Concise hero (user 2026-12-27): licensing counts sit in the legal
+    // note below the catalog, not as a wall before it.
+    expect(src).toContain('games-legal-note');
+    expect(src).toContain('t.leadSellable');
     expect(src).toContain('t.statNotSellable');
+    expect(src.indexOf('games-legal-note')).toBeGreaterThan(src.indexOf('games-grid'));
     expect(src).not.toContain('t.statGames');
     // Session/pay-by-play prices are qualified while nothing is open.
     expect(src).toContain('t.draftPricePrefix');
