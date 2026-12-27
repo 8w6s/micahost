@@ -103,6 +103,64 @@ bun agent/agent.ts
 | `MICA_DOCKER_HTTP` | tắt | Chỉ để test với mock Engine API |
 | `MICA_AGENT_WAKE_PROXY` | tắt | `=1` bật wake-on-join proxy trên node (cần panel `MICAHOST_WAKE_MODE=node`, mở firewall cổng nghe — mặc định 25565/tcp — và SRV hostname trỏ về node). Agent chỉ trả MOTD ngủ + xin panel đánh thức qua callback ký HMAC; panel không liên lạc được thì kick fail-closed, không tự start container |
 | `MICA_AGENT_WAKE_HOST` | `0.0.0.0` | Địa chỉ nghe của wake proxy |
+| `MICA_AGENT_CONTAINER_RUNTIME` | tắt (Docker) | `=youki` bật backend youki trực tiếp (OCI bundle + youki CLI, không Docker). Mặc định production không đổi |
+| `MICA_AGENT_YOUKI_BIN` | `youki` | Đường dẫn binary youki (khi runtime=youki) |
+| `MICA_AGENT_YOUKI_ROOTFS` | (bắt buộc khi youki) | Rootfs đã chuẩn bị sẵn (vd Alpine đã extract), mount readonly |
+| `MICA_AGENT_YOUKI_JRE` | tắt | Thư mục JRE bind ro vào `/jre`, PATH được prefix `/jre/bin` (egg Java) |
+| `MICA_AGENT_YOUKI_EGRESS_PROXY` | tắt | `=1` truyền proxy lowercase của process agent vào bundle (node bắt buộc egress qua proxy; không ghi vào meta) |
+| `MICA_AGENT_YOUKI_NETWORK` | `host` | `isolated` = netns riêng + veth + bridge `mica0` + nftables DNAT/masquerade/chặn bridge-to-bridge (node root thật; probe không đủ khả năng thì fail closed) |
+| `MICA_AGENT_YOUKI_WAN_IFACE` | `eth0` | Interface WAN cho DNAT/masquerade khi isolated |
+| `MICA_AGENT_YOUKI_CGROUP` | `auto` | `auto` enforce CPU/RAM/pids/devices qua cgroup v2 khi probe chứng minh được, không thì báo degraded; `required` fail closed; `off` không enforce |
+| `MICA_AGENT_YOUKI_RESOLV_CONF` | `/etc/resolv.conf` | resolv.conf bind vào bundle; trên VM đã chứng minh phải dùng bản IPv4-only (nameserver IPv6 + `trust-ad` làm musl wget hỏng DNS trong container) |
+
+## Backend youki (opt-in, test)
+
+`MICA_AGENT_CONTAINER_RUNTIME=youki` thay Docker bằng youki (OCI
+runtime viết bằng Rust) trực tiếp: agent sinh OCI bundle cho từng
+server từ egg (`agent/youki-backend.ts`: rootfs readonly đã chuẩn bị,
+bind rw thư mục server vào `/home/container`, installer ở
+`/mnt/server`, JRE ro ở `/jre` nếu cấu hình, resolv.conf ro, cap tối
+thiểu, `noNewPrivileges`, masked/readonly `/proc`), rồi chạy vòng đời
+bằng youki CLI. API panel/agent giữ nguyên (create/power/logs/stats/
+files/command/backup/delete); health báo `containerRuntime:"youki"`
++ `youkiVersion`.
+
+Đã chứng minh trên VM Muse 2026-12-27 (youki 0.9.0): Alpine rootfs +
+JRE bind + Paper Minecraft thật vào tới `Done` trong container, và
+toàn bộ vòng đời qua agent (provision → console/files/plugin →
+stop/start → backup + .micasnap export/import container mới →
+delete). Giới hạn thật của VM/node kiểu này, ghi rõ để không hứa lố:
+
+- **Host network** (không network namespace): VM không có
+  CAP_NET_ADMIN/RAW, loopback trong netns không lên, veth/ping hỏng.
+  Cổng container = cổng host, không cách ly mạng giữa khách.
+- **Không sysfs** (EPERM), **không devices cgroup** (BPF EPERM),
+  **không systemd cgroup**, **không cgroup cpu** (controller thiếu):
+  quota RAM/CPU/disk KHÔNG được enforce; stats báo RSS thật +
+  `memoryLimitEnforced:false`. Code/tool limits bị từ chối thẳng.
+- Rootfs là bản chuẩn bị sẵn dùng chung (không pull image của egg);
+  egg cần runtime ngoài rootfs/JRE thì chưa chạy được.
+- Console stdin là pipe agent giữ: agent restart thì container vẫn
+  chạy nhưng gửi lệnh console bị 409 cho tới lần stop/start sau;
+  stop vẫn graceful qua SIGTERM nếu mất stdin.
+- Chạy uid 0 trong container như bundle đã chứng minh; chưa có
+  user-namespace mapping.
+
+Vì vậy youki là backend test/opt-in từng node, mặc định production
+vẫn Docker. Dọn dẹp: delete server qua API xóa container + bundle +
+state youki; tắt backend chỉ cần bỏ biến môi trường và restart agent
+(container youki đang chạy phải delete trước).
+
+Trên node root thật (Oracle/OVH): `MICA_AGENT_YOUKI_NETWORK=isolated`
++ `MICA_AGENT_YOUKI_CGROUP=required` bật cách ly mạng thật (netns +
+veth + bridge + nftables, xem `agent/youki-network.ts`) và giới hạn
+cgroup v2 thật qua OCI `linux.resources`; health báo
+`nodeCapabilities` + danh sách degraded, create báo
+`limitsEnforced`/`containerIp` — không bao giờ báo thành công giả.
+Bootstrap một lệnh: `agent/bootstrap-node.sh --runtime youki|docker
+--token <token>`; nghiệm thu trên node thật:
+`agent/acceptance-test.ts --require-isolated --require-limits`.
+Lựa chọn thư viện/chuẩn và phiên bản đã verify: `docs/runtime-choices.md`.
 
 ## Test
 
