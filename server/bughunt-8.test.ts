@@ -488,12 +488,14 @@ test('L10: managed-addon disk budget with replaced-bytes credit', async () => {
   expect(addons.parseDiskBytes('512 MB')).toBe(512 * 1024 ** 2);
   expect(addons.parseDiskBytes('unlimited')).toBeNull();
   const serviceId = insertService();
+  // Bughunt52: addon budget parses disk exactly like provisioning
+  // (parseSpecMb, 1 MB floor), so the tiny spec provisions 1 MB.
   database().query("UPDATE services SET disk = '0.000001 GB' WHERE id = ?").run(serviceId);
   serveVersion(version(), { 'Vault.jar': 'jar-bytes-v1' });
   await install(serviceId);
   // Inflate the managed total beyond the tiny disk, then a NEW addon
   // must be refused while a same-row update (credit) still fits.
-  database().query('UPDATE service_addons SET size_bytes = 2000 WHERE service_id = ?')
+  database().query('UPDATE service_addons SET size_bytes = 2000000 WHERE service_id = ?')
     .run(serviceId);
   const vB = version({
     id: 'verB', project_id: 'projB',

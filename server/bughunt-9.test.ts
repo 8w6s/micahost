@@ -508,10 +508,17 @@ test('H1: pack refused on disk budget before index downloads (and before body)',
   expect(addons.getInstalledModpack(serviceId)).toBeNull();
 
   // Pack body alone larger than the disk: refused before body fetch.
+  // Bughunt52: disk parses like provisioning (1 MB floor), so the
+  // declared pack size must exceed a real 1 MB plan disk.
   const tiny = fabricCtx();
-  database().query("UPDATE services SET disk = '0.0000001 GB' WHERE id = ?")
+  database().query("UPDATE services SET disk = '1 MB' WHERE id = ?")
     .run(tiny.serviceId);
-  packRoutes(packZip());
+  const tinyZip = packZip();
+  packRoutes(tinyZip, { files: [{
+    url: 'https://cdn.modrinth.com/data/projPack/versions/verPack1/cozy.mrpack',
+    filename: 'cozy.mrpack', primary: true, size: 2 * 1024 * 1024,
+    hashes: { sha512: sha512(tinyZip) },
+  }] });
   httpCalls.length = 0;
   const ctx2 = addons.getInstallerContext(tiny.serviceId, T0)!;
   const err2 = await installPack(ctx2 as never).then(() => null, (e: unknown) => e);

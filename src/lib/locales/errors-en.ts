@@ -91,6 +91,7 @@ export const errorsEn = {
   'panel.legacyCore': 'This server is not attached to a machine yet, so the panel cannot control it. Your data is untouched — message support to attach it and reopen the panel.',
   'panel.powerInvalid': 'Invalid power signal.',
   'panel.cmdLength': 'Command must be between 1 and 500 characters.',
+  'panel.diskQuota': 'Plan disk is full: this write would exceed the plan disk capacity. Delete old files or upgrade, then retry.',
   'panel.fileLimit': 'File exceeds the 1 MB limit.',
   'panel.folderParams': 'Select a directory and enter a new folder name.',
   'panel.renameParams': 'Invalid file or folder name.',

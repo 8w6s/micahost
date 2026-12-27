@@ -61,14 +61,14 @@ describe('competitor-refresh19 disk truth is public and true', () => {
     expect(vi).toContain('trần dung lượng cố định theo gói, không phải không giới hạn');
     expect(vi).toContain('world, tệp server, plugin/mod và log trong thư mục server cùng tính vào trần đó');
     expect(vi).toContain('Bản sao lưu quản lý có hạn mức riêng trong panel, không tính vào đĩa của server');
-    expect(vi).toContain('ghi tệp qua panel bị từ chối khi vượt trần');
+    expect(vi).toContain('ghi/tải tệp qua trình quản lý tệp của panel bị từ chối khi vượt trần');
     expect(vi).toContain('chưa công bố loại ổ (NVMe/SSD) hay tốc độ đọc/ghi theo từng gói');
     expect(vi).toContain('không cam kết một mức tốc độ đĩa cụ thể');
     const en = read('src/lib/locales/en.ts');
     expect(en).toContain('fixed per-plan capacity cap, not unlimited');
     expect(en).toContain('world, server files, plugins/mods and logs in the server folder all count toward that cap');
     expect(en).toContain('Managed backups have their own separate quota in the panel and do not count toward the server disk');
-    expect(en).toContain('file writes through the panel are refused past the cap');
+    expect(en).toContain('file writes/uploads through the panel file manager are refused past the cap');
     expect(en).toContain('does not publish the drive type (NVMe/SSD) or read/write speed per plan');
     expect(en).toContain('does not promise a specific disk speed');
     expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q10, m.landing.faq.a10]');
@@ -76,12 +76,12 @@ describe('competitor-refresh19 disk truth is public and true', () => {
 
   test('terms publish the same disk truth in VI and EN', () => {
     const vi = read('src/lib/locales/legal-vi.ts');
-    expect(vi).toContain('Dung lượng đĩa (server game)');
+    expect(vi).toContain('Dung lượng đĩa (server game và code/tool)');
     expect(vi).toContain('trần dung lượng cố định theo gói, không phải không giới hạn');
     expect(vi).toContain('Bản sao lưu quản lý có hạn mức riêng, không tính vào đĩa của server');
     expect(vi).toContain('không công bố loại ổ (NVMe/SSD) hay tốc độ đọc/ghi theo gói trừ khi trang gói ghi rõ');
     const en = read('src/lib/locales/legal-en.ts');
-    expect(en).toContain('Disk capacity (game servers)');
+    expect(en).toContain('Disk capacity (game servers and code/tool services)');
     expect(en).toContain('fixed per-plan capacity cap, not unlimited');
     expect(en).toContain('Managed backups have their own separate quota and do not count toward the server disk');
     expect(en).toContain('does not publish the drive type (NVMe/SSD) or read/write speed per plan unless the plan page states it');

@@ -920,6 +920,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <div>
           <h3><Icon name="upgrade" /> {c.services.upgradeTitle}</h3>
           {upgradeOptions[0].freeExpired ? <p>{c.services.upgradeDescFreeExpired}</p> : <p>{c.services.upgradeDescPrefix} ({money(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>}
+          <p>{c.services.upgradeDiskNote}</p>
         </div>
       </div>
       {service.panel_type === 'game' && <p class="service-detail-note" data-upgrade-version-note>{upgradeOptions[0].versionLabel ? (lang === 'en' ? `Upgrading only changes resources. This server stays on ${upgradeOptions[0].versionLabel} — the version, server type/loader and game do not change, and the server is not reinstalled.` : `Nâng cấp chỉ đổi tài nguyên. Server này giữ nguyên ${upgradeOptions[0].versionLabel} — phiên bản, loại server/loader và game không đổi, và server không cài lại.`) : (lang === 'en' ? 'Upgrading only changes resources. It does not change the version, server type/loader or game, and does not reinstall the server.' : 'Nâng cấp chỉ đổi tài nguyên. Nâng cấp không đổi phiên bản, loại server/loader hay game, và không cài lại server.')}</p>}
