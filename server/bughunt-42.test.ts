@@ -21,7 +21,8 @@ import { join } from 'node:path';
  *   30-day expiry was nowhere in public copy.
  * - Session host truth: every member saw an "open panel" button that
  *   only the host can use (panel is owner-only), while paid members
- *   got no server address to actually join the game. The invite code
+ *   got no server address to actually join the game (credited guests
+ *   neither). The invite code
  *   was shown to every member and the host could never rotate it, so
  *   a leaked code (free bundle seats included) could not be killed.
  */
@@ -138,6 +139,31 @@ test('session member gets join address after paying, panel stays host-only', () 
   expect(ui).toContain('view.is_host && view.session.service_id');
   expect(ui).toContain('view.service_address');
   expect(ui).not.toContain("{view.session.service_id && (\n            <a class=\"ws-primary\" href={`/panel/${view.session.service_id}/`}>");
+});
+
+test('credited guest payment status carries the join address, pending does not', () => {
+  const session = rental.createRentalSession({
+    hostAccountId: hostId, productId: PRODUCT_ID, durationHours: 3, splitCount: 2,
+  });
+  rental.payShareWithWallet(session.id, hostId);
+  const view = rental.getRentalSessionView(session.id, hostId)!;
+  accounts.database().query(
+    "UPDATE services SET hostname = 'node1.example.net', published_host_port = 25565, status = 'active' WHERE id = ?",
+  ).run(view.session.service_id!);
+  const link = rental.createGuestLink(session.id, hostId);
+  const paymentId = crypto.randomUUID();
+  accounts.database().query(`INSERT INTO rental_session_payments
+    (id, session_id, kind, display_name, amount, status, created_at)
+    VALUES (?, ?, 'guest_share', 'Khách', 4000, 'pending', ?)`)
+    .run(paymentId, session.id, Date.now());
+  expect(rental.getGuestPaymentStatus(link.token, paymentId)?.service_address).toBeNull();
+  accounts.database().query(
+    "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ?",
+  ).run(Date.now(), paymentId);
+  expect(rental.getGuestPaymentStatus(link.token, paymentId)?.service_address)
+    .toBe('node1.example.net:25565');
+  const guestPage = read('src/pages/sessions/guest/[token]/index.astro');
+  expect(guestPage).toContain('data-guest-address-box');
 });
 
 test('host can rotate the invite code; members cannot, old code dies', () => {
