@@ -116,6 +116,7 @@ interface SnapCtx {
   account_id: number;
   status: string;
   status_note: string | null;
+  suspended_at: number | null;
   panel_type: string;
   product_name: string;
   disk: string;
@@ -130,7 +131,10 @@ function serviceCtx(serviceId: string): SnapCtx | null {
   return database().query<SnapCtx, [string]>(`
     SELECT s.id, s.account_id, s.status, s.status_note, s.panel_type,
       s.product_name, s.disk, s.expires_at, s.docker_container_id,
-      s.infra_node_id, cp.provision_config
+      s.infra_node_id, cp.provision_config,
+      (SELECT MAX(e.created_at) FROM service_events e
+        WHERE e.service_id = s.id AND e.to_status = 'suspended'
+          AND e.note LIKE '%Tự động tạm ngưng do quá hạn gia hạn') AS suspended_at
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
@@ -284,7 +288,8 @@ export interface SnapshotWindow {
 }
 
 export function snapshotWindow(
-  ctx: Pick<SnapCtx, 'id' | 'status' | 'expires_at' | 'panel_type'>,
+  ctx: Pick<SnapCtx, 'id' | 'status' | 'expires_at' | 'panel_type'>
+    & { suspended_at?: number | null },
   now = Date.now(),
   cfg = snapConfig(),
 ): SnapshotWindow {
@@ -294,8 +299,17 @@ export function snapshotWindow(
     || !['active', 'suspended'].includes(ctx.status)) {
     return { ...base, state: 'none', deadline: null, daysLeft: null };
   }
-  const deadline = ctx.expires_at + cfg.windowDays * 86_400_000;
-  if (ctx.status === 'active' && ctx.expires_at > now) {
+  const windowMs = cfg.windowDays * 86_400_000;
+  // Bughunt40: a suspension that only landed after expiry+window
+  // (suspend grace longer than the window) starts the window at
+  // that suspension; otherwise the deadline is expiry+window.
+  const deadline = ctx.suspended_at && ctx.suspended_at > ctx.expires_at + windowMs
+    ? ctx.suspended_at + windowMs
+    : ctx.expires_at + windowMs;
+  // Bughunt40: still active (inside suspend grace, or the sweep is
+  // behind) means export stays open — closing it at expiry+window
+  // while the service runs only traps the owner's data.
+  if (ctx.status === 'active') {
     return { ...base, state: 'active', deadline, daysLeft: null };
   }
   if (now < deadline) {

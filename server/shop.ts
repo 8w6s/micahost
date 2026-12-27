@@ -2077,6 +2077,14 @@ function parseProvisionConfig(raw: string | null | undefined): ProductProvisionC
   try { return sanitizeProvisionConfig(JSON.parse(raw)); } catch { return null; }
 }
 
+/** Canonical expiry-sweep suspension note (bughunt40). Only this
+ *  exact note is a non-payment suspension a renewal may restore;
+ *  an admin/abuse note that merely mentions expiry must not match. */
+export const EXPIRY_SUSPENSION_NOTE = 'Tự động tạm ngưng do quá hạn gia hạn';
+export function isExpirySuspensionNote(note: string | null | undefined): boolean {
+  return note === EXPIRY_SUSPENSION_NOTE;
+}
+
 /** Bughunt38: free code tier upgrades in place while active, or after
  *  expiry when the suspension is the expiry sweep's — never while
  *  admin/abuse-suspended (published terms: suspended at payment ->
@@ -2088,7 +2096,7 @@ function freeCodeUpgradeEligible(
   if (panelType !== 'code' || monthlyPrice !== 0) return false;
   if (status === 'active') return true;
   return status === 'suspended' && expiresAt <= now
-    && /quá hạn|hết hạn/i.test(statusNote ?? '');
+    && isExpirySuspensionNote(statusNote);
 }
 
 /** Bughunt38: prorate against the actual paid segment ending at the
@@ -2500,7 +2508,7 @@ export function applyInvoicePaidTransition(
       const svcRow = db.query<{ status_note: string | null }, [string]>(
         'SELECT status_note FROM services WHERE id = ?').get(existing.id);
       const expirySuspended = existing.status === 'suspended'
-        && /quá hạn|hết hạn/i.test(svcRow?.status_note ?? '');
+        && isExpirySuspensionNote(svcRow?.status_note);
       db.query('UPDATE invoices SET period_start = ?, period_end = ? WHERE id = ?')
         .run(now, newExpiresAt, invoiceId);
       db.query(`UPDATE services SET expires_at = ?${expirySuspended ? ", status = 'active', status_note = NULL" : ''} WHERE id = ?`)
@@ -2566,9 +2574,12 @@ export function applyInvoicePaidTransition(
     const expiresAt = addBillingMonths(periodStart, renewalMonths, anchor);
     if (expiresAt <= periodStart) throw new Error('invalid billing period');
     db.query('UPDATE invoices SET period_start = ?, period_end = ? WHERE id = ?').run(periodStart, expiresAt, invoiceId);
-    /* Dịch vụ bị tạm ngưng vì quá hạn mà gia hạn thì khôi phục luôn;
-       tạm ngưng bởi admin khi còn hạn thì giữ nguyên trạng thái suspended. */
-    const restored = existing.status === 'suspended' && expired && expiresAt > now;
+    /* Bughunt40: only an expiry (non-payment) suspension is restored
+       by renewal payment. An admin/abuse suspension keeps holding
+       even when the paid term expired meanwhile — the renewal extends
+       the term, it does not lift the hold. */
+    const restored = existing.status === 'suspended' && expired && expiresAt > now
+      && isExpirySuspensionNote(existing.status_note);
     if (restored) {
       db.query("UPDATE services SET expires_at = ?, status = 'active', status_note = NULL WHERE id = ?").run(expiresAt, existing.id);
       db.query("UPDATE orders SET status = 'active' WHERE id = ?").run(order.id);
@@ -3374,7 +3385,18 @@ function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number)
   const run = db.transaction(() => {
     // L3: hoá đơn đơn-coupon hủy ngay khi quá due_at (2h) để nhả lượt
     // coupon; hoá đơn thường giữ ân hạn graceDays như cũ.
-    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number, number]>(`
+    // Bughunt40: a game/code renewal invoice must stay payable
+    // through the published restore/export window (default 7 days
+    // from expiry, MICAHOST_SNAP_WINDOW_DAYS). Stale-cancelling it at
+    // expiry+3d meant paying its QR inside the window only
+    // wallet-credited instead of restoring the service. Termination
+    // at the window end cancels it; after the window stale rules
+    // apply again.
+    const snapWindowDaysRaw = Number(process.env.MICAHOST_SNAP_WINDOW_DAYS);
+    const snapWindowMs = (Number.isInteger(snapWindowDaysRaw)
+      && snapWindowDaysRaw >= 1 && snapWindowDaysRaw <= 90
+      ? snapWindowDaysRaw : 7) * 86_400_000;
+    const stale = db.query<{ id: string; order_id: string; account_id: number; number: string }, [number, number, number, number, number]>(`
       UPDATE invoices SET status = 'cancelled'
       WHERE id IN (
         SELECT id FROM invoices
@@ -3384,10 +3406,19 @@ function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number)
               SELECT 1 FROM orders o WHERE o.id = invoices.order_id
                 AND o.coupon_code IS NOT NULL AND o.status = 'pending_payment')))
           AND NOT EXISTS (SELECT 1 FROM payments WHERE payments.invoice_id = invoices.id AND payments.status = 'pending')
+          AND NOT EXISTS (
+            SELECT 1 FROM services s
+            WHERE s.order_id = invoices.order_id
+              AND s.panel_type IN ('game', 'code')
+              AND s.status IN ('active', 'suspended')
+              AND COALESCE(invoices.invoice_type, 'service') = 'service'
+              AND invoices.period_start >= s.expires_at
+              AND s.expires_at <= ?
+              AND s.expires_at > ?)
         ORDER BY due_at LIMIT ?
       )
       RETURNING id, order_id, account_id, number
-    `).all(now - grace, now, limit);
+    `).all(now - grace, now, now, now - snapWindowMs, limit);
     return stale.map((invoice) => {
       const service = db.query<{ id: string }, [string]>(
         'SELECT id FROM services WHERE order_id = ?'
@@ -4282,26 +4313,35 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
       'SELECT status, product_name, panel_type, proxmox_node, proxmox_vmid FROM services WHERE id = ?'
     ).get(serviceId);
     if (!before) throw new Error('service unavailable');
-    if (before.status === status) return false;
+    customerNote = customerNote.trim();
+    if (customerNote.length > 240 || (customerNote && (customerNote.length < 4 || /[<>\r\n]/.test(customerNote)))) throw new Error('invalid status note');
+    // Bughunt40: suspending an already-suspended service with a note
+    // converts the hold (e.g. expiry suspension -> abuse hold) instead
+    // of silently keeping the old reason a renewal would restore.
+    const noteOnlyHold = before.status === status && status === 'suspended' && customerNote.length > 0;
+    if (before.status === status && !noteOnlyHold) return false;
     if (status === 'active' && before.panel_type === 'vps' && (!before.proxmox_node || !before.proxmox_vmid)) {
       throw new Error('Cần gắn VPS với Proxmox Node và VMID trước khi kích hoạt.');
     }
-    customerNote = customerNote.trim();
-    if (customerNote.length > 240 || (customerNote && (customerNote.length < 4 || /[<>\r\n]/.test(customerNote)))) throw new Error('invalid status note');
-    const service = db.query<{ order_id: string }, [string, string, string, string, string, string, string]>(`
-      UPDATE services SET status = ? WHERE id = ? AND (
+    const statusNotes = { active: 'Dịch vụ đã được khôi phục', suspended: 'Dịch vụ đang tạm ngưng', terminated: 'Dịch vụ đã chấm dứt', failed: 'Chưa thể cấp phát máy chủ', provisioning: 'Tiếp tục xử lý cấp phát' };
+    // Bughunt40: stamp the reason on the row. Renewal/termination
+    // decisions read status_note; leaving a stale expiry note (or
+    // null) made an admin suspension indistinguishable from the
+    // expiry sweep's. Active clears it.
+    const stampedNote = status === 'active' ? null : (customerNote || statusNotes[status]);
+    const service = db.query<{ order_id: string }, [string, string | null, string, string, string, string, string, string]>(`
+      UPDATE services SET status = ?, status_note = ? WHERE id = ? AND (
         (? = 'active' AND status = 'suspended') OR
-        (? = 'suspended' AND status = 'active') OR
+        (? = 'suspended' AND status IN ('active', 'suspended')) OR
         (? = 'terminated' AND status IN ('active', 'suspended')) OR
         (? = 'failed' AND status IN ('pending', 'provisioning')) OR
         (? = 'provisioning' AND status IN ('pending', 'failed'))
       ) RETURNING order_id
-    `).get(status, serviceId, status, status, status, status, status);
+    `).get(status, stampedNote, serviceId, status, status, status, status, status);
     if (!service) throw new Error('service unavailable');
-    if (status !== 'suspended') {
+    if (status !== 'suspended' && !noteOnlyHold) {
       db.query('UPDATE orders SET status = ? WHERE id = ?').run(status === 'terminated' ? 'cancelled' : status, service.order_id);
     }
-    const statusNotes = { active: 'Dịch vụ đã được khôi phục', suspended: 'Dịch vụ đang tạm ngưng', terminated: 'Dịch vụ đã chấm dứt', failed: 'Chưa thể cấp phát máy chủ', provisioning: 'Tiếp tục xử lý cấp phát' };
     const eventNote = customerNote ? `${before.product_name}: ${customerNote}` : `${before.product_name}: ${statusNotes[status]}`;
     recordServiceEvent(db, serviceId, adminId, 'status', before.status, status, eventNote, Date.now());
     if (status === 'terminated') {
@@ -6090,10 +6130,16 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
 
     const id = randomUUID();
     const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    // Bughunt40: an early renewal invoice is due at expiry like the
+    // auto-issued one; due=now+24h stale-cancelled it weeks before
+    // expiry, killing the QR the customer was told to pay.
+    const dueAt = service.expires_at > now
+      ? service.expires_at
+      : now + 24 * 60 * 60 * 1000;
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'unpaid', 'service', ?, ?, ?, ?)`)
-      .run(id, service.order_id, accountId, number, amount, requestedMonths, now + 24 * 60 * 60 * 1000, start, end);
+      .run(id, service.order_id, accountId, number, amount, requestedMonths, dueAt, start, end);
     snapshotInvoicePaymentDetails(db, id);
     recordServiceEvent(db, serviceId, accountId, 'renewal_invoice', service.status, service.status, `Đã tạo hóa đơn gia hạn ${requestedMonths} tháng (${number})`, now);
     return { id, number, amount, created: true };
@@ -7372,7 +7418,7 @@ export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAdd
   return outcome;
 }
 
-type ExpiredServiceRow = { id: string; account_id: number; product_name: string };
+type ExpiredServiceRow = { id: string; account_id: number; product_name: string; panel_type: string };
 
 /** One bounded chunk of active->suspended expiry transitions.
  *  Emails go only to rows whose CAS actually landed (the unchunked
@@ -7381,7 +7427,7 @@ type ExpiredServiceRow = { id: string; account_id: number; product_name: string 
 function suspendExpiredChunk(now: number, cutoff: number, limit: number): { selected: number; changed: number } {
   const db = database();
   const expiredRows = db.query<ExpiredServiceRow, [number, string, number]>(`
-    SELECT s.id, s.account_id, s.product_name
+    SELECT s.id, s.account_id, s.product_name, s.panel_type
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'active'
@@ -7396,22 +7442,30 @@ function suspendExpiredChunk(now: number, cutoff: number, limit: number): { sele
   const suspended: ExpiredServiceRow[] = [];
   const run = db.transaction(() => {
     for (const svc of expiredRows) {
-      const changed = db.query("UPDATE services SET status = 'suspended', status_note = 'Tự động tạm ngưng do quá hạn gia hạn' WHERE id = ? AND status = 'active'")
-        .run(svc.id);
+      const changed = db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ? AND status = 'active'")
+        .run(EXPIRY_SUSPENSION_NOTE, svc.id);
       if (changed.changes) {
-        recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: Tự động tạm ngưng do quá hạn gia hạn`, now);
+        recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: ${EXPIRY_SUSPENSION_NOTE}`, now);
         suspended.push(svc);
       }
     }
   });
   run.immediate();
   for (const svc of suspended) {
+    // Bughunt40: only game/code have the .micasnap window and the
+    // termination deadline; web/VPS stay suspended with data kept
+    // until renewed. The old mail promised both to every panel.
+    const snapWindow = svc.panel_type === 'game' || svc.panel_type === 'code';
     enqueueCustomerEmailBilingual(
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã bị tạm ngưng do quá hạn`,
       `Service ${svc.product_name} suspended for non-payment`,
-      `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng. Gia hạn để khôi phục, hoặc tải bản chụp .micasnap trong mục Sao lưu của panel trong vòng 7 ngày kể từ ngày hết hạn — sau đó dịch vụ sẽ bị chấm dứt.`,
-      `Service ${svc.product_name} passed its payment deadline and has been suspended. Renew to restore it, or download a .micasnap snapshot from the panel Backups tab within 7 days of expiry — after that the service is terminated.`,
+      snapWindow
+        ? `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng, dữ liệu giữ nguyên. Gia hạn để khôi phục, hoặc xuất bản chụp .micasnap trong mục Sao lưu của panel (nếu panel hỗ trợ) trước hạn chấm dứt hiển thị trong panel — mặc định 7 ngày kể từ ngày hết hạn, sau đó dịch vụ sẽ bị chấm dứt.`
+        : `Dịch vụ ${svc.product_name} đã hết hạn thanh toán và vừa được chuyển sang trạng thái tạm ngưng, dữ liệu giữ nguyên trong lúc tạm ngưng. Gia hạn để khôi phục dịch vụ.`,
+      snapWindow
+        ? `Service ${svc.product_name} passed its payment deadline and has been suspended with data kept intact. Renew to restore it, or export a .micasnap snapshot from the panel Backups tab (where the panel supports it) before the termination deadline shown in the panel — 7 days from expiry by default, after which the service is terminated.`
+        : `Service ${svc.product_name} passed its payment deadline and has been suspended with data kept intact while suspended. Renew to restore the service.`,
       `/customer/services/${svc.id}/`,
     );
   }
@@ -7554,20 +7608,32 @@ export function suspendExpiredServices(now = Date.now(), graceHours = 24) {
 function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limit: number): { selected: number; changed: number } {
   const db = database();
   const cutoff = now - Math.max(0, windowMs);
-  const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string, number]>(`
+  // Bughunt40: exact expiry note only (an admin note mentioning
+  // expiry is not the download window), and a suspension that only
+  // landed after expiry+window (suspend grace longer than the
+  // window) gets the window from that suspension instead of being
+  // terminated in the same tick it was suspended.
+  const rows = db.query<{ id: string; account_id: number; product_name: string; order_id: string }, [number, string, string, number, number, string, number]>(`
     SELECT s.id, s.account_id, s.product_name, s.order_id
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status = 'suspended'
       AND s.panel_type IN ('game', 'code')
       AND s.expires_at <= ?
-      AND COALESCE(s.status_note, '') LIKE '%quá hạn%'
+      AND COALESCE(s.status_note, '') = ?
+      AND NOT EXISTS (
+        SELECT 1 FROM service_events e
+        WHERE e.service_id = s.id AND e.to_status = 'suspended'
+          AND e.note LIKE '%' || ? 
+          AND e.created_at > s.expires_at + ?
+          AND e.created_at > ?)
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
     ORDER BY s.expires_at, s.id LIMIT ?
-  `).all(cutoff, demoProductId, limit);
+  `).all(cutoff, EXPIRY_SUSPENSION_NOTE, EXPIRY_SUSPENSION_NOTE,
+    Math.max(0, windowMs), now - Math.max(0, windowMs), demoProductId, limit);
   if (!rows.length) return { selected: 0, changed: 0 };
   const windowDays = Math.max(1, Math.round(windowMs / 86_400_000));
   const terminated: typeof rows = [];

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
-import { setServiceStatus } from '../shop';
+import { EXPIRY_SUSPENSION_NOTE, isExpirySuspensionNote, setServiceStatus } from '../shop';
 import { recordAdminAudit } from './coupons-audit';
 
 export const ABUSE_CATEGORIES = [
@@ -109,15 +109,20 @@ export function createAbuseReport(input: {
   const severity: AbuseSeverity = ['low', 'medium', 'high'].includes(input.severity) ? input.severity : 'medium';
 
   const db = ensureAbuseColumns();
-  const svc = db.query<{ id: string; account_id: number; status: string; expires_at: number }, [string]>(
-    'SELECT id, account_id, status, expires_at FROM services WHERE id = ?'
+  const svc = db.query<{ id: string; account_id: number; status: string; status_note: string | null; expires_at: number }, [string]>(
+    'SELECT id, account_id, status, status_note, expires_at FROM services WHERE id = ?'
   ).get(input.serviceId.trim());
   if (!svc) throw new Error('Không tìm thấy dịch vụ.');
   /* Validate the suspension BEFORE inserting anything: setServiceStatus
      only allows active -> suspended and rejects notes over 240 chars, so
      a pending/provisioning service or a long summary used to leave an
      inconsistent 'actioned' report behind. */
-  const willSuspend = Boolean(input.suspendNow) && svc.status === 'active';
+  // Bughunt40: an expiry-suspended service can still be put on an
+  // abuse hold (note conversion); a service already held for another
+  // reason keeps that hold and this report does not own it.
+  const willSuspend = Boolean(input.suspendNow)
+    && (svc.status === 'active'
+      || (svc.status === 'suspended' && isExpirySuspensionNote(svc.status_note)));
   if (input.suspendNow && svc.status !== 'active' && svc.status !== 'suspended') {
     throw new Error(`Không thể tạm ngưng dịch vụ đang ở trạng thái ${svc.status}; hãy ghi nhận báo cáo mà không tạm ngưng ngay.`);
   }
@@ -163,8 +168,8 @@ export function actOnAbuseReport(input: {
   // reactivate again (stale re-resolve reactivating a later, unrelated
   // suspension was the repro), and suspended_service is cleared on resolve.
   const run = db.transaction(() => {
-    const report = db.query<{ id: string; service_id: string; category: string; status: string; suspended_service: number }, [string]>(
-      'SELECT id, service_id, category, status, suspended_service FROM abuse_reports WHERE id = ?'
+    const report = db.query<{ id: string; service_id: string; category: string; status: string; suspended_service: number; prev_service_status: string | null }, [string]>(
+      'SELECT id, service_id, category, status, suspended_service, prev_service_status FROM abuse_reports WHERE id = ?'
     ).get(input.id.trim());
     if (!report) throw new Error('Không tìm thấy báo cáo vi phạm.');
     if (report.status === 'resolved') {
@@ -172,12 +177,13 @@ export function actOnAbuseReport(input: {
     }
 
     if (input.action === 'suspend') {
-      const svc = db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?').get(report.service_id);
+      const svc = db.query<{ status: string; status_note: string | null }, [string]>('SELECT status, status_note FROM services WHERE id = ?').get(report.service_id);
       if (!svc) throw new Error('Không tìm thấy dịch vụ.');
       if (svc.status !== 'active' && svc.status !== 'suspended') {
         throw new Error(`Không thể tạm ngưng dịch vụ đang ở trạng thái ${svc.status}.`);
       }
-      const willSuspend = svc.status === 'active';
+      const willSuspend = svc.status === 'active'
+        || (svc.status === 'suspended' && isExpirySuspensionNote(svc.status_note));
       const claimed = db.query(`UPDATE abuse_reports
         SET status = 'actioned', action_taken = 'Tạm ngưng dịch vụ', resolution_note = ?,
             suspended_service = CASE WHEN ? = 1 THEN 1 ELSE suspended_service END,
@@ -213,6 +219,13 @@ export function actOnAbuseReport(input: {
     if (svc && svc.status === 'suspended' && report.suspended_service === 1
       && otherSuspensions === 0 && svc.expires_at > now) {
       setServiceStatus(report.service_id, 'active', input.adminId, statusNote(`Mở khóa sau xử lý vi phạm: ${note}`));
+    } else if (svc && svc.status === 'suspended' && report.suspended_service === 1
+      && otherSuspensions === 0 && report.prev_service_status === 'suspended') {
+      // Bughunt40: the abuse hold converted an expiry suspension;
+      // resolving it hands the service back to the expiry timeline
+      // (renewal may restore it again) instead of stranding the hold.
+      db.query('UPDATE services SET status_note = ? WHERE id = ? AND status = ?')
+        .run(EXPIRY_SUSPENSION_NOTE, report.service_id, 'suspended');
     }
     recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
   });
