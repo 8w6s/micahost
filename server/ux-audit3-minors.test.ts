@@ -45,8 +45,8 @@ describe('ux-audit3 minors + hunt19', () => {
   test('demo .micasnap disabled state is explained', () => {
     const src = read('src/components/GameServerPanel.astro');
     expect(src).toContain('Bản xem trước — xuất/nhập mở trên server thật.');
-    expect(src).toContain('data-msnap-export disabled={preview} title=');
-    expect(src).toContain('data-msnap-import disabled={preview} title=');
+    expect(src).toContain('data-msnap-export disabled title='); // ux11: SSR-disabled until state loads
+    expect(src).toContain('data-msnap-import disabled title=');
   });
 
   test('customer hero mentions Cloud VPS only when VPS is enabled', () => {
