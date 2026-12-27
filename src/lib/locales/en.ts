@@ -300,7 +300,7 @@ export const en = {
     errUnavailable: 'Cannot create an account with this email or username. Try different details, or sign in if you already have an account.',
     errLimit: 'Too many requests. Please try again in a few minutes.',
     errExpired: 'Link is invalid or expired. Please request a new one.',
-    errBanned: 'This account has been locked. Contact support if you think this is a mistake.',
+    errBanned: 'This account is locked, so you cannot sign in or create a ticket. The reason and appeal path are in the email Micahost sent to the account email — appeal by emailing support from that same account email.',
     brandAria: 'Micahost, back to home',
     forgotLeadReady: 'Enter your account email to receive a password reset link.',
     forgotLeadUnavailable: 'Email password recovery is currently unavailable.',

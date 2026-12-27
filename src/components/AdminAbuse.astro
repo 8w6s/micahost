@@ -57,7 +57,7 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
         <p>{m.createSubtitle}</p>
       </div>
     </div>
-    <form class="admin-form-grid" method="post" action="/admin/abuse/">
+    <form class="admin-form-grid" method="post" action="/admin/abuse/" onsubmit={`return !this.querySelector('input[name=suspend_now]')?.checked || confirm(${JSON.stringify(m.createSuspendConfirm)});`}>
       <input type="hidden" name="intent" value="create-abuse" />
       <label>
         <span>{m.serviceLabel}</span>
@@ -144,7 +144,7 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
                 <td><small>{fmtTime(rep.created_at)}</small></td>
                 <td>
                   <strong>{rep.service_label}</strong>
-                  <small class="admin-subline">{rep.ip_address || m.noIp} · {rep.service_status}</small>
+                  <small class="admin-subline">{rep.ip_address || m.noIp} · {rep.service_status === 'suspended' ? m.svcSuspended : rep.service_status === 'active' ? m.svcActive : rep.service_status === 'terminated' ? m.svcTerminated : rep.service_status}</small>
                 </td>
                 <td>{rep.customer_email}</td>
                 <td>
@@ -164,14 +164,14 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
                 <td>
                   <div class="ws-stack-sm">
                     {rep.status === 'pending' && (
-                      <form method="post" action="/admin/abuse/">
+                      <form method="post" action="/admin/abuse/" onsubmit={`return confirm(${JSON.stringify(m.suspendConfirm)});`}>
                         <input type="hidden" name="intent" value="suspend" />
                         <input type="hidden" name="report_id" value={rep.id} />
                         <button class="ws-secondary" type="submit">{m.suspendBtn}</button>
                       </form>
                     )}
                     {rep.status !== 'resolved' && (
-                      <form class="ws-inline-form" method="post" action="/admin/abuse/">
+                      <form class="ws-inline-form" method="post" action="/admin/abuse/" onsubmit={`return confirm(${JSON.stringify(m.resolveConfirm)});`}>
                         <input type="hidden" name="intent" value="resolve" />
                         <input type="hidden" name="report_id" value={rep.id} />
                         <input type="text" name="note" required minlength="3" maxlength="300" placeholder={m.resolvePlaceholder} />

@@ -16,8 +16,8 @@ const page = getMessages(lang).legal.contact;
 const supportEmail = resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL);
 const emailConfigured = Boolean(supportEmail);
 const lead = emailConfigured ? page.lead : (lang === 'en'
-  ? 'Micahost has not opened a support email yet. Open a ticket in the client area — create an account first if you do not have one.'
-  : 'Micahost chưa mở email hỗ trợ. Bạn gửi ticket trong khu vực khách hàng giúp mình — chưa có tài khoản thì đăng ký trước nhé.');
+  ? 'Micahost has not opened a support email yet. Open a ticket in the client area — create an account first if you do not have one. Locked account? You cannot sign in or create a ticket; the lock email sent to your account email carries the reason and appeal path, so check that inbox (including Spam) first.'
+  : 'Micahost chưa mở email hỗ trợ. Bạn gửi ticket trong khu vực khách hàng giúp mình — chưa có tài khoản thì đăng ký trước nhé. Tài khoản bị khóa thì không đăng nhập hay tạo ticket được; email khóa tài khoản gửi tới email của bạn có lý do và đường kháng cáo, hãy kiểm tra hộp thư đó trước (kể cả mục Spam).');
 // Without a support inbox the "direct channels" section has nothing
 // direct left in it; support hours already sit under the heading.
 const visibleSections = emailConfigured ? page.sections : page.sections.slice(0, 1);

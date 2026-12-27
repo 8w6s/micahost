@@ -433,6 +433,12 @@ export const adminVi = {
     suspendBtn: 'Tạm ngưng dịch vụ',
     resolvePlaceholder: 'Lý do mở khóa / giải quyết...',
     resolveBtn: 'Giải quyết',
+    suspendConfirm: 'Tạm ngưng dịch vụ này ngay? Khách nhận email kèm lý do và đường kháng cáo; dữ liệu giữ nguyên, game/code vẫn xuất .micasnap được trong cửa sổ tải.',
+    createSuspendConfirm: 'Lưu báo cáo và tạm ngưng dịch vụ ngay? Khách nhận email kèm lý do và đường kháng cáo.',
+    resolveConfirm: 'Giải quyết hồ sơ này? Nếu báo cáo này gây tạm ngưng và dịch vụ chưa hết hạn, dịch vụ mở lại và khách nhận email kết quả. Nếu đã hết hạn trong lúc bị giữ, dịch vụ chuyển sang tạm ngưng quá hạn — khách gia hạn để khôi phục.',
+    svcSuspended: 'đang tạm ngưng',
+    svcActive: 'đang hoạt động',
+    svcTerminated: 'đã chấm dứt',
   },
   actionQueue: {
     statPendingPay: 'Thanh toán chờ duyệt',

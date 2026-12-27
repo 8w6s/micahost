@@ -300,7 +300,7 @@ export const vi = {
     errUnavailable: 'Không thể tạo tài khoản với email hoặc tên đăng nhập này. Thử thông tin khác, hoặc đăng nhập nếu bạn đã có tài khoản.',
     errLimit: 'Có quá nhiều yêu cầu. Hãy thử lại sau ít phút.',
     errExpired: 'Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.',
-    errBanned: 'Tài khoản đã bị khóa. Liên hệ hỗ trợ nếu bạn cho rằng đây là nhầm lẫn.',
+    errBanned: 'Tài khoản đã bị khóa nên không đăng nhập hay tạo ticket được. Lý do và đường kháng cáo nằm trong email Micahost gửi tới email tài khoản — kháng cáo bằng cách gửi email hỗ trợ từ chính email tài khoản đó.',
     brandAria: 'Micahost, về trang chủ',
     forgotLeadReady: 'Nhập email tài khoản để nhận liên kết đặt lại mật khẩu.',
     forgotLeadUnavailable: 'Khôi phục mật khẩu qua email hiện chưa khả dụng.',
