@@ -68,7 +68,11 @@ const renewPrice = (months: number) => calculateTermCharge(service.monthly_price
 const renewBlockedText = service.renewal_blocked === 'pay_by_play' ? c.services.renewBlockedPayByPlay
   : service.renewal_blocked === 'session' ? c.services.renewBlockedSession
   : service.renewal_blocked === 'free' ? c.services.renewBlockedFree
+  : service.renewal_blocked === 'provisioning' ? c.services.renewBlockedProvisioning
   : service.renewal_blocked === 'licensing' ? c.services.renewBlockedLicensing : '';
+const openRenewalLabel = service.open_renewal_invoice
+  ? `${c.services.openRenewalInvoice} +${termDuration(service.open_renewal_invoice.term_months)} · ${service.open_renewal_invoice.payment_pending ? c.services.openInvoicePending : `${c.services.openRenewalRemaining} ${fmtVnd(service.open_renewal_invoice.remaining_amount)}`}`
+  : '';
 const upgradeSummary = (opt: UpgradePlanOption) => `${opt.freeExpired ? c.services.upgradeSummaryFirstTerm : c.services.upgradeSummaryNow} ${fmtVnd(opt.proratedAmount)} · ${c.services.upgradeSummaryNext} ${fmtVnd(opt.monthlyPrice)}${c.common.perMonth}`;
 
 const statusMeta = (() => {
@@ -187,7 +191,7 @@ const deleteConfirmMsg = en
           <Icon name="console" /> {hasDocker ? (en ? 'Open Console' : 'Mở Console') : (en ? `Open ${providerLabel} Panel` : `Mở Panel`)}
         </a>
       )}
-      {service.status === 'active' && (
+      {service.status === 'active' && !service.renewal_blocked && (
         <a class="hp-btn hp-btn-secondary" href={tabHref('billing')}>
           <Icon name="renew" /> {en ? 'Renew' : 'Gia hạn'}
         </a>
@@ -235,7 +239,7 @@ const deleteConfirmMsg = en
   {service.is_demo !== 1 && isExpired && (
     <div class="hp-banner is-err" role="alert">
       <div><strong>{c.services.expiredTitle}</strong><p>{c.services.expiredDesc}</p></div>
-      <a class="hp-btn hp-btn-primary" href={tabHref('billing')}>{en ? 'Renew now' : 'Gia hạn ngay'}</a>
+      {!service.renewal_blocked && <a class="hp-btn hp-btn-primary" href={tabHref('billing')}>{en ? 'Renew now' : 'Gia hạn ngay'}</a>}
     </div>
   )}
   {service.is_demo !== 1 && ['pending', 'provisioning'].includes(service.status) && (
@@ -543,7 +547,7 @@ const deleteConfirmMsg = en
   {tab === 'billing' && (
     <div class="hp-stack">
       {service.renewal_blocked && service.is_demo !== 1 && ['active', 'suspended'].includes(service.status) && (
-        <article class="hp-card" id="auto-renew"><p class="hp-muted-note">{renewBlockedText}</p></article>
+        <article class="hp-card" id="auto-renew"><p class="hp-muted-note">{renewBlockedText}</p>{service.open_renewal_invoice && service.renewal_blocked !== 'provisioning' && <><p class="hp-muted-note">{openRenewalLabel} ({service.open_renewal_invoice.number}) <a class="hp-link" href={`/customer/invoices/${service.open_renewal_invoice.id}/`}>{c.services.openInvoiceLink}</a></p>{!service.open_renewal_invoice.payment_pending && <form action={baseUrl} method="post"><input type="hidden" name="auto_renew" value="0" /><input type="hidden" name="return_tab" value="billing" /><button class="hp-btn hp-btn-secondary" type="submit">{service.auto_renew === 0 ? c.services.rowCancelRenew : c.services.disableAutoRenew}</button><small> {c.services.cancelOpenRenewalNote}</small></form>}</>}</article>
       )}
       {!service.renewal_blocked && ['active', 'suspended'].includes(service.status) && service.is_demo !== 1 && (
         <article class="hp-card" id="auto-renew">
@@ -558,7 +562,7 @@ const deleteConfirmMsg = en
             </span>
           </div>
           <div class="hp-billing-actions">
-            <form class="hp-inline-form" action={baseUrl} method="post">
+            {service.open_renewal_invoice ? <p class="hp-muted-note">{openRenewalLabel} ({service.open_renewal_invoice.number}) <a class="hp-link" href={`/customer/invoices/${service.open_renewal_invoice.id}/`}>{c.services.openInvoiceLink}</a></p> : <form class="hp-inline-form" action={baseUrl} method="post">
               <input type="hidden" name="intent" value="renew-now" />
               <label class="visually-hidden" for="hp-renew-months">{c.services.selectRenewTerm}</label>
               <select id="hp-renew-months" name="term_months">
@@ -570,13 +574,14 @@ const deleteConfirmMsg = en
               <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable}>
                 <Icon name="renew" /> {checkoutAvailable ? c.services.createRenewInvoice : c.services.paymentNotConfigured}
               </button>
-            </form>
+            </form>}
             <form action={baseUrl} method="post">
               <input type="hidden" name="auto_renew" value={service.auto_renew === 0 ? '1' : '0'} />
               <input type="hidden" name="return_tab" value="billing" />
-              <button class="hp-btn hp-btn-secondary" type="submit">
+              <button class="hp-btn hp-btn-secondary" type="submit" disabled={service.auto_renew !== 0 && Boolean(service.open_renewal_invoice?.payment_pending)}>
                 {service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}
               </button>
+              {service.auto_renew !== 0 && service.open_renewal_invoice && !service.open_renewal_invoice.payment_pending && <small> {c.services.cancelOpenRenewalNote}</small>}
             </form>
           </div>
         </article>
@@ -590,6 +595,7 @@ const deleteConfirmMsg = en
               {upgradeOptions[0].freeExpired ? <p>{c.services.upgradeDescFreeExpired}</p> : <p>{c.services.upgradeDescPrefix} ({fmtDate(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>}
             </div>
           </div>
+          {service.open_upgrade_invoice && <p class="hp-muted-note">{c.services.openUpgradeInvoice} {service.open_upgrade_invoice.number}{service.open_upgrade_invoice.target_name ? ` · ${service.open_upgrade_invoice.target_name}` : ''} · {service.open_upgrade_invoice.payment_pending ? c.services.openInvoicePending : `${c.services.openRenewalRemaining} ${fmtVnd(service.open_upgrade_invoice.remaining_amount)}`} <a class="hp-link" href={`/customer/invoices/${service.open_upgrade_invoice.id}/`}>{c.services.openInvoiceLink}</a>{!service.open_upgrade_invoice.payment_pending && <> {c.services.openUpgradeWarning}</>}</p>}
           <form class="hp-upgrade-form" action={baseUrl} method="post">
             <input type="hidden" name="intent" value="upgrade-plan" />
             <label>
@@ -603,11 +609,15 @@ const deleteConfirmMsg = en
               </select>
             </label>
             <p class="hp-muted-note" data-upgrade-summary aria-live="polite">{upgradeSummary(upgradeOptions[0])}</p>
-            <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable}>
+            <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable || Boolean(service.open_upgrade_invoice?.payment_pending)}>
               <Icon name="upgrade" /> {checkoutAvailable ? c.services.createUpgradeInvoice : c.services.paymentNotConfigured}
             </button>
           </form>
         </article>
+      )}
+
+      {upgradeOptions.length === 0 && service.is_demo !== 1 && ((service.status === 'active' && service.expires_at > now && !['pay_by_play', 'session', 'licensing', 'provisioning'].includes(service.renewal_blocked ?? '')) || (service.renewal_blocked === 'free' && service.expires_at <= now)) && (
+        <article class="hp-card" id="nang-cap"><p class="hp-muted-note">{c.services.noUpgradeOptions}</p></article>
       )}
 
       <article class="hp-card">
@@ -713,7 +723,7 @@ const deleteConfirmMsg = en
               {upgradeOptions.length > 0 ? (
                 <>
                   {en ? 'Upgrade anytime with prorated pricing at ' : 'Bạn có thể nâng cấp gói theo ngày còn lại tại '}
-                  <a class="hp-link" href={`${tabHref('billing')}#upgrade`}>{en ? 'Billing →' : 'mục Thanh toán →'}</a>
+                  <a class="hp-link" href={`${tabHref('billing')}#nang-cap`}>{en ? 'Billing →' : 'mục Thanh toán →'}</a>
                 </>
               ) : (
                 en ? 'You are on the highest available hosting tier for this region.' : 'Hiện chưa có gói Hosting cao hơn để nâng cấp trực tiếp.'
@@ -757,11 +767,11 @@ const deleteConfirmMsg = en
           <p>{en ? 'If you cancel or delete before expiry, your hosting remains accessible until the end of the current billing cycle, after which it stops automatically.' : 'Nếu hủy gia hạn hoặc xóa gói khi chưa hết hạn, dịch vụ vẫn hoạt động bình thường cho đến hết chu kỳ hiện tại — sau đó hosting sẽ tự động ngừng và thu hồi dữ liệu.'}</p>
         </div>
         <div class="hp-danger-actions">
-          {service.status === 'active' && service.is_demo !== 1 && (
+          {service.status === 'active' && service.is_demo !== 1 && (service.auto_renew !== 0 || !service.renewal_blocked) && (
             <form action={baseUrl} method="post">
               <input type="hidden" name="auto_renew" value={service.auto_renew === 0 ? '1' : '0'} />
               <input type="hidden" name="return_tab" value="settings" />
-              <button class="hp-btn hp-btn-secondary" type="submit">
+              <button class="hp-btn hp-btn-secondary" type="submit" disabled={service.auto_renew !== 0 && Boolean(service.open_renewal_invoice?.payment_pending)}>
                 {service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}
               </button>
             </form>

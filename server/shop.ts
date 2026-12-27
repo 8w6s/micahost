@@ -317,8 +317,24 @@ export interface ShopService {
   expires_at: number;
   term_months?: number;
   monthly_price?: number;
-  /** Ux12: why a monthly renewal invoice must not be offered, if any. */
-  renewal_blocked?: 'session' | 'pay_by_play' | 'free' | 'licensing' | null;
+  /** Ux12 + bughunt39: why a monthly renewal invoice must not be
+   *  offered, if any (provisioning = VPS with no VM/container/IP yet,
+   *  which the renewal core also refuses). */
+  renewal_blocked?: 'session' | 'pay_by_play' | 'free' | 'licensing' | 'provisioning' | null;
+  /** Bughunt39: the already-open renewal invoice, if any — surfaces
+   *  must link it instead of offering a second priced create that
+   *  dead-ends on a different term or a pending payment. */
+  open_renewal_invoice?: {
+    id: string; number: string; amount: number; remaining_amount: number;
+    term_months: number; payment_pending: number;
+  } | null;
+  /** Bughunt39: the already-open upgrade invoice, if any — choosing
+   *  another target cancels it, so the surface must say so first. */
+  open_upgrade_invoice?: {
+    id: string; number: string; amount: number; remaining_amount: number;
+    target_product_id: string | null; target_name: string | null;
+    payment_pending: number;
+  } | null;
   auto_renew?: number;
   email?: string;
   provision_job_status?: 'starting' | 'running' | 'failed' | 'complete' | null;
@@ -3288,7 +3304,7 @@ function issueRenewalInvoicesChunk(
       // already payable — issuing the auto one too double-bills.
       const overlappingOpen = db.query<{ id: string }, [string, number, number]>(`
         SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid'
-          AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup')
+          AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session', 'session_share')
           AND period_start < ? AND period_end > ? LIMIT 1`,
       ).get(service.order_id, end, start);
       if (overlappingOpen) continue;
@@ -3588,23 +3604,118 @@ export function listCustomerServices(accountId: number) {
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
-  // Ux12: the renewal UI must not offer a monthly invoice the billing
-  // core will refuse (session / pay-by-play / free / licensing-held).
+  if (!rows.length) return [];
+  // Bughunt39: batched eligibility + open-invoice truth. Ux12 ran
+  // 3-4 queries per service here (session/sleep/catalog), and this
+  // list loads on every customer page — a heavy account paid it on
+  // every render. Four bounded queries total now, however many
+  // services the account has.
+  const serviceIds = rows.map((row) => row.id);
+  const productIds = [...new Set(rows.map((row) => row.order_product_id))];
+  const orderIds = [...new Set(rows.map((row) => row.order_id))];
+  const marks = (ids: string[]) => ids.map(() => '?').join(',');
+  const tableExists = (name: string) => Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(name));
+  const sessionServiceIds = new Set<string>(tableExists('rental_sessions')
+    ? db.query<{ service_id: string }, string[]>(
+      `SELECT DISTINCT service_id FROM rental_sessions WHERE service_id IN (${marks(serviceIds)})`,
+    ).all(...serviceIds).map((row) => row.service_id)
+    : []);
+  const payByPlayServiceIds = new Set<string>(tableExists('service_sleep_settings')
+    ? db.query<{ service_id: string }, string[]>(
+      `SELECT service_id FROM service_sleep_settings
+       WHERE billing_type = 'pay_by_play' AND service_id IN (${marks(serviceIds)})`,
+    ).all(...serviceIds).map((row) => row.service_id)
+    : []);
+  const provisionConfigByProduct = new Map<string, string | null>(
+    db.query<{ id: string; provision_config: string | null }, string[]>(
+      `SELECT id, provision_config FROM catalog_products WHERE id IN (${marks(productIds)})`,
+    ).all(...productIds).map((row) => [row.id, row.provision_config]),
+  );
+  // Open invoices mirror the core: createManualRenewalInvoice treats
+  // any unpaid non-upgrade/non-topup invoice as the open renewal
+  // (different term = dead end, pending payment = refusal), and
+  // createPlanUpgradeInvoice cancels a different-target open upgrade.
+  type OpenInvoiceRow = {
+    id: string; order_id: string; number: string; amount: number;
+    invoice_type: string | null; term_months: number | null;
+    payment_pending: number; partial_paid_amount: number;
+    upgrade_target_product_id: string | null; target_name: string | null;
+  };
+  ensureGatewayLedger(db);
+  const openInvoices = db.query<OpenInvoiceRow, string[]>(`
+    SELECT i.id, i.order_id, i.number, i.amount,
+      COALESCE(i.invoice_type, 'service') AS invoice_type,
+      COALESCE(i.term_months, o.term_months) AS term_months,
+      EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending,
+      COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
+        WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount,
+      i.upgrade_target_product_id,
+      COALESCE(i.upgrade_target_product_name, cp.name) AS target_name
+    FROM invoices i
+    JOIN orders o ON o.id = i.order_id
+    LEFT JOIN catalog_products cp ON cp.id = i.upgrade_target_product_id
+    WHERE i.order_id IN (${marks(orderIds)}) AND i.status = 'unpaid'
+      AND COALESCE(i.invoice_type, 'service') NOT IN ('topup', 'session', 'session_share')
+    ORDER BY i.period_start DESC`).all(...orderIds);
+  const openRenewalByOrder = new Map<string, NonNullable<ShopService['open_renewal_invoice']>>();
+  const openUpgradeByOrder = new Map<string, NonNullable<ShopService['open_upgrade_invoice']>>();
+  for (const invoice of openInvoices) {
+    const remaining = Math.max(0, invoice.amount - invoice.partial_paid_amount);
+    if (invoice.invoice_type === 'upgrade') {
+      if (!openUpgradeByOrder.has(invoice.order_id)) {
+        openUpgradeByOrder.set(invoice.order_id, {
+          id: invoice.id, number: invoice.number, amount: invoice.amount,
+          remaining_amount: remaining,
+          target_product_id: invoice.upgrade_target_product_id,
+          target_name: invoice.target_name,
+          payment_pending: invoice.payment_pending,
+        });
+      }
+    } else if (!openRenewalByOrder.has(invoice.order_id)) {
+      openRenewalByOrder.set(invoice.order_id, {
+        id: invoice.id, number: invoice.number, amount: invoice.amount,
+        remaining_amount: remaining,
+        term_months: invoice.term_months ?? 1,
+        payment_pending: invoice.payment_pending,
+      });
+    }
+  }
+  // Ux12 + bughunt39: the renewal UI must not offer a monthly invoice
+  // the billing core will refuse (session / pay-by-play / free /
+  // licensing-held / VPS still waiting for infrastructure).
   return rows.map(({ order_product_id, ...service }) => {
     let renewal_blocked: ShopService['renewal_blocked'] = null;
     if (!service.is_demo) {
-      renewal_blocked = nonMonthlyBillingReason(db, service.id, order_product_id)
-        ?? ((service.monthly_price ?? 0) === 0 ? 'free' : null);
-      if (!renewal_blocked && service.panel_type === 'game') {
-        const cfgRow = db.query<{ provision_config: string | null }, [string]>(
-          'SELECT provision_config FROM catalog_products WHERE id = ?',
-        ).get(order_product_id);
-        if (!gspPolicyForEggId(eggIdFromProvisionConfig(cfgRow?.provision_config)).sellable) {
-          renewal_blocked = 'licensing';
-        }
+      const provisionConfig = provisionConfigByProduct.get(order_product_id);
+      let productPayByPlay = false;
+      try {
+        productPayByPlay = (JSON.parse(provisionConfig ?? '{}') as { billingType?: string })
+          .billingType === 'pay_by_play';
+      } catch { /* malformed config: monthly (fail closed elsewhere) */ }
+      if (service.panel_type === 'vps' && ['active', 'suspended'].includes(service.status)
+        && !(service.proxmox_node && service.proxmox_vmid)
+        && !(service.docker_container_id && service.infra_node_id)
+        && !service.ip_address?.trim()) {
+        renewal_blocked = 'provisioning';
+      } else if (sessionServiceIds.has(service.id)) {
+        renewal_blocked = 'session';
+      } else if (payByPlayServiceIds.has(service.id) || productPayByPlay) {
+        renewal_blocked = 'pay_by_play';
+      } else if ((service.monthly_price ?? 0) === 0) {
+        renewal_blocked = 'free';
+      } else if (service.panel_type === 'game'
+        && !gspPolicyForEggId(eggIdFromProvisionConfig(provisionConfig)).sellable) {
+        renewal_blocked = 'licensing';
       }
     }
-    return { ...service, renewal_blocked };
+    return {
+      ...service,
+      renewal_blocked,
+      open_renewal_invoice: service.is_demo ? null : openRenewalByOrder.get(service.order_id) ?? null,
+      open_upgrade_invoice: service.is_demo ? null : openUpgradeByOrder.get(service.order_id) ?? null,
+    };
   });
 }
 
@@ -3687,7 +3798,7 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
     const open = db.query<{ id: string; number: string; amount: number }, [string]>(`
       SELECT id, number, amount FROM invoices
       WHERE order_id = ? AND status = 'unpaid'
-        AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup')
+        AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session', 'session_share')
       ORDER BY period_start DESC LIMIT 1
     `).get(service.order_id);
     if (open) return { ...open, created: false };
@@ -3745,7 +3856,7 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
         SELECT i.id, i.number, EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
         FROM invoices i
         WHERE i.order_id = ? AND i.status = 'unpaid'
-          AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup')
+          AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session', 'session_share')
         ORDER BY i.period_start
       `).all(service.order_id);
       if (renewals.some((renewal) => renewal.payment_pending)) throw new Error('payment pending');
@@ -5955,7 +6066,7 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
       SELECT i.id, i.number, i.amount, COALESCE(i.term_months, o.term_months) AS term_months,
         EXISTS(SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending') AS payment_pending
       FROM invoices i JOIN orders o ON o.id = i.order_id
-      WHERE i.order_id = ? AND i.status = 'unpaid' AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup')
+      WHERE i.order_id = ? AND i.status = 'unpaid' AND COALESCE(i.invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session', 'session_share')
       ORDER BY i.period_start DESC LIMIT 1
     `).get(service.order_id);
 
