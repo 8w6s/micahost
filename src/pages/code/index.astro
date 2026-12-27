@@ -165,7 +165,7 @@ const freeVcpu = lang === 'en'
         </article>
       </div>
       <p class="code-payment-note"><Icon name="mica-card" size={15} /> <span>{fmt(cardTopupOpen ? t.cardOpenNote : t.cardClosedNote, { percent: cardCreditPercent })}</span></p>
-      <p class="code-payment-note"><Icon name="mica-network" size={15} /> <span>{t.locationNote}</span></p>
+      <p class="code-payment-note"><Icon name="mica-network" size={15} /> <span>{t.locationNote} {m.surfaces.pricingCompare.ddosShort}</span></p>
       <div class="code-tier-grid">
         <article class="code-tier-card">
           <h3>{FREE_CODE_TIER.name}</h3>

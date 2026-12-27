@@ -173,7 +173,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
     </div>
     <div class="games-legal-note">
       <p>{fmt(t.leadSellable, { games: lineupEntry.sellableTitles.join(', ') })}{notSellableCount > 0 && <> <strong>{notSellableCount}</strong> {t.statNotSellable}.</>}</p>
-      <p>{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
+      <p>{getMessages(lang).surfaces.pricingCompare.pingShort} {getMessages(lang).surfaces.pricingCompare.ddosShort}</p>
     </div>
   </section>
 

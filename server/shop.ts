@@ -5365,14 +5365,16 @@ export function selectBestNatNode(location?: string): InfraNode | null {
   const nodes = listInfraNodes().filter((n) => n.enabled === 1 && n.nat_enabled === 1);
   if (!nodes.length) return null;
   const loc = (location ?? '').trim().toLowerCase();
+  // Bughunt44: location is a hard filter, not a preference (same rule
+  // as the IP pool). A service sold in one location must never land
+  // on a NAT node in another while its row keeps claiming the sold
+  // location; no matching node fails loudly for the admin instead.
   const candidates = nodes
+    .filter((node) => !loc || node.location.trim().toLowerCase() === loc)
     .map((node) => ({ node, stats: getInfraNodeNatStats(node) }))
     .filter((entry) => entry.stats.freeSlots > 0);
   if (!candidates.length) return null;
   candidates.sort((a, b) => {
-    const aLoc = loc && a.node.location.toLowerCase() === loc ? 0 : 1;
-    const bLoc = loc && b.node.location.toLowerCase() === loc ? 0 : 1;
-    if (aLoc !== bLoc) return aLoc - bLoc;
     const aRatio = a.stats.totalSlots > 0 ? a.stats.usedSlots / a.stats.totalSlots : 1;
     const bRatio = b.stats.totalSlots > 0 ? b.stats.usedSlots / b.stats.totalSlots : 1;
     return aRatio - bRatio;
@@ -5571,11 +5573,18 @@ export function selectContainerNode(
     if (node.disk_gb > 0 && used.diskMb + need.diskMb > node.disk_gb * 1024) return false;
     return true;
   };
+  // Bughunt44: the sold location is a hard filter. Previously, when
+  // no node declared the location (plan published ahead of its node,
+  // node disabled/blank-location/legacy label), placement silently
+  // fell back to any node — a "Hà Nội, VN" order provisioned in
+  // Singapore while the service row kept claiming Hà Nội. Now it
+  // returns null and provisioning fails loudly with the location in
+  // the message. 'Buổi chơi' is the legacy session placeholder, not
+  // a place, so it (and blank) may use any node.
   const wanted = location.trim().toLowerCase();
-  const located = wanted
+  const pool = wanted && wanted !== 'buổi chơi'
     ? nodes.filter((node) => node.location.trim().toLowerCase() === wanted)
-    : [];
-  const pool = located.length ? located : nodes;
+    : nodes;
   const candidates = pool.filter(fits);
   if (!candidates.length) return null;
   const loadRatio = (node: InfraNode) => {
@@ -5765,6 +5774,10 @@ export async function autoProvisionService(
         throw new Error('Chưa cấu hình biến môi trường PROXMOX_* hoặc Node Proxmox đang bật.');
       }
       const assignedNode = cfg.infraNodeId ? getInfraNode(cfg.infraNodeId) : null;
+      if (assignedNode && row.location.trim() && assignedNode.location.trim()
+        && assignedNode.location.trim().toLowerCase() !== row.location.trim().toLowerCase()) {
+        throw new Error(`Node được ghim (${assignedNode.name}) ở ${assignedNode.location} khác khu vực đã bán (${row.location}); sửa khu vực của node hoặc bỏ ghim node trong cấu hình gói.`);
+      }
       const targetPveNode = cfg.pveNode || assignedNode?.default_node || assignedNode?.name || '';
       if (!targetPveNode || !cfg.templateVmid) {
         throw new Error('Thiếu Proxmox Node hoặc Template VMID trong cấu hình gói VPS.');
@@ -5820,6 +5833,11 @@ export async function autoProvisionService(
     /* An admin-configured node is respected as-is; automatic placement is
        location/capacity-aware and fails loudly when nothing fits instead
        of overselling the first node. */
+    if (configuredNode && row.location.trim() && row.location.trim().toLowerCase() !== 'buổi chơi'
+      && configuredNode.location.trim()
+      && configuredNode.location.trim().toLowerCase() !== row.location.trim().toLowerCase()) {
+      throw new Error(`Node được ghim (${configuredNode.name}) ở ${configuredNode.location} khác khu vực đã bán (${row.location}); sửa khu vực của node hoặc bỏ ghim node trong cấu hình gói.`);
+    }
     const targetNode = configuredNode
       ?? selectContainerNode(
         nodes,

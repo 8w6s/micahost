@@ -422,7 +422,7 @@ if (Astro.request.method === 'POST') {
 
               <div class="public-trust-note">
                 <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
-                {(planType === 'game' || planType === 'code') && <p><Icon name="mica-network" size={15} /> <span>{pc.pingShort}</span></p>}
+                {(planType === 'game' || planType === 'code') && <p><Icon name="mica-network" size={15} /> <span>{pc.pingShort} {pc.ddosShort}</span></p>}
               </div>
 
               <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>

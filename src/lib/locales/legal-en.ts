@@ -42,7 +42,7 @@ export const legalEn = {
           "Strictly prohibited: DDoS/DoS attacks, port scanning, phishing, malware distribution, or unauthorized crypto mining.",
           "Violating services may be suspended or terminated without refund.",
           "Account and management access: the panel is for the account owner only — Micahost has no subusers or per-person panel permissions yet. Customers must not share their password; actions taken under an account are treated as the account owner's, including wallet and invoice actions. In-game rights (for example OP) are granted by the server owner inside the game and are not panel access. The friend wake link (on servers with auto-sleep enabled) only wakes the server, grants no panel access, and expires after 30 days; play hours started from the link are charged to the owner wallet under the cap setting in the panel (the default cap, a cap the owner set, or no cap if the owner removed it), and the owner can rotate or revoke the link in the panel at any time.",
-          "Network, ping and third-party attacks: game servers run in Singapore, with ping from Vietnam estimated around 30–50ms (not yet measured on the real node, and dependent on each player\'s ISP and route); Micahost does not promise in-country ping or any specific ping level. Micahost has not published or promised a dedicated DDoS-protection layer included with every plan, game and port — any attack filtering depends on the node, the infrastructure provider and per-game/port configuration in real operation. Third-party attacks can slow or interrupt a service; report them by ticket with the time, game and server address so Micahost can check, and interruption compensation, if any, follows the current SLA page."
+          "Network, ping and third-party attacks: game servers run in Singapore, with ping from Vietnam estimated around 30–50ms (not yet measured on the real node, and dependent on each player\'s ISP and route); Micahost does not promise in-country ping or any specific ping level. The location printed on the plan when you order is the provisioned location; a plan listing a location other than Singapore has that location's ping. Micahost has not published or promised a dedicated DDoS-protection layer included with every plan, game and port — any attack filtering depends on the node, the infrastructure provider and per-game/port configuration in real operation. Third-party attacks can slow or interrupt a service; report them by ticket with the time, game and server address so Micahost can check, and interruption compensation, if any, follows the current SLA page."
         ]
       },
       {
@@ -183,7 +183,7 @@ export const legalEn = {
       {
         "title": "3. Exclusions",
         "paragraphs": [
-          "Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside a VPS, or force majeure upstream outages are excluded from downtime."
+          "Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside a VPS, or force majeure upstream outages are excluded from downtime. Third-party attacks are not automatically excluded: interruption caused by an attack (including while the infrastructure provider filters or blocks traffic to mitigate it) still counts as downtime, except any part that is a force majeure upstream outage as above."
         ]
       }
     ]

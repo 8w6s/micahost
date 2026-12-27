@@ -384,6 +384,7 @@ export const customerEn = {
     sortDesc: 'Price: High → Low',
     colPlan: 'Plan',
     colNetwork: 'Network',
+    specUnpublished: 'Not published',
     colPrice: 'Price/mo',
     preorderBadge: 'Preorder',
     filterEmpty: 'No plans match your filter. Try clearing keywords or changing region.',

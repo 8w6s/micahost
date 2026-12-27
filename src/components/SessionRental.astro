@@ -263,6 +263,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
           <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
           <small class="sr-note">{fmt(t.createNote, { maxHours: SESSION_MAX_HOURS })}</small>
+          <small class="sr-note">{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
         </form>
       )}
       <form class="sr-join-row" data-sr-join>
@@ -333,6 +334,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <span class="client-kicker">{view.is_host ? fmt(t.detailKicker, { code: view.session.invite_code }) : t.joinKicker}</span>
           <h2>{view.session.title || view.session.product_name}</h2>
           <p>{fmt(t.detailMeta, { name: view.session.product_name, cpu: view.session.cpu, ram: view.session.ram, disk: view.session.disk, location: view.session.location ? ` · ${view.session.location}` : '', hours: view.session.duration_hours })}</p>
+          <p><small>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small></p>
         </div>
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>

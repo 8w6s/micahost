@@ -27,7 +27,7 @@ describe('competitor-refresh15 network/ping/DDoS truth is public and true', () =
   test('logic behind the published network model exists', () => {
     // Singapore + estimated ping already disclosed on buying surfaces.
     const surfacesVi = read('src/lib/locales/surfaces-vi.ts');
-    expect(surfacesVi).toContain('Máy đặt ở Singapore, ping từ Việt Nam ước tính khoảng 30–50ms (ước tính, chưa đo trên node thật). Micahost không hứa ping trong nước.');
+    expect(surfacesVi).toContain('Máy đặt ở Singapore, ping từ Việt Nam ước tính khoảng 30–50ms (ước tính, chưa đo trên node thật). Micahost không hứa ping trong nước. Khu vực ghi trên gói khi đặt là khu vực cấp phát;');
     const surfacesEn = read('src/lib/locales/surfaces-en.ts');
     expect(surfacesEn).toContain('not yet measured on the real node');
     expect(read('src/pages/games/index.astro')).toContain('pingShort');

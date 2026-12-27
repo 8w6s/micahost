@@ -384,6 +384,7 @@ export const customerVi = {
     sortDesc: 'Giá: Cao → Thấp',
     colPlan: 'Gói',
     colNetwork: 'Mạng',
+    specUnpublished: 'Chưa công bố',
     colPrice: 'Giá/tháng',
     preorderBadge: 'Đặt trước',
     filterEmpty: 'Không có gói nào khớp bộ lọc hiện tại. Thử xóa từ khóa hoặc đổi khu vực.',
