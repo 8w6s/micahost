@@ -196,7 +196,7 @@ export const customerEn = {
     quickRenew: 'Quick renew',
     quickUpgrade: 'Upgrade plan',
     rowDelete: 'Delete plan',
-    rowDeleteConfirm: 'Warning: If you delete this plan before it expires, you can keep using it until the expiry date - after that the service is deleted automatically. Continue?',
+    rowDeleteConfirm: 'This sends a support request; it does not delete the service immediately and data is not automatically deleted at expiry. Export a .micasnap file or download the backup/world you want to keep before sending the request. Continue?',
     unit: 'services',
     unitOne: 'service',
     listSub: 'View status, specifications and expiration dates.',
