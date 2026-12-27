@@ -1689,6 +1689,11 @@ const activityItems = [
                   : (lang === 'en'
                     ? 'There is no customer API key, REST API or CLI yet for controlling this service from a script, no outbound webhooks, and no deploy from Git/GitHub (pushing code does not update this service). Bring files in through the file manager in this panel. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
                     : 'Chưa có API key, REST API hay CLI cho khách để điều khiển dịch vụ này bằng script, chưa có webhook gửi ra và chưa deploy từ Git/GitHub (push code không tự cập nhật dịch vụ này). Đưa tệp vào bằng trình quản lý tệp trong panel này. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')}</p>
+                <div class="gp-settings-action-row">
+                  {service.panel_type === 'vps'
+                    ? <a class="btn-power btn-neutral" href={panelUrl('schedules')}>{lang === 'en' ? 'Open panel schedules' : 'Mở lịch tác vụ'}</a>
+                    : <a class="btn-power btn-neutral" href={panelUrl('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>}
+                </div>
               </section>
             </div>
           )}
@@ -1736,7 +1741,11 @@ const activityItems = [
   import { smoothPath } from '../lib/chart';
 
   const legacyApiCard = document.querySelector<HTMLElement>('[data-legacy-tab="true"]');
-  if (legacyApiCard) window.setTimeout(() => legacyApiCard.scrollIntoView({ block: 'start' }), 350);
+  if (legacyApiCard) window.setTimeout(() => {
+    legacyApiCard.scrollIntoView({ block: 'start' });
+    const heading = legacyApiCard.querySelector<HTMLElement>('h2, h3');
+    if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+  }, 350);
   const panelMainEl = document.querySelector<HTMLElement>('.server-panel-main');
   let vi18n: Record<string, string> = {};
   try { vi18n = JSON.parse(panelMainEl?.dataset.vpsI18n ?? '{}'); } catch {}
