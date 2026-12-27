@@ -268,13 +268,21 @@ const statusLabel: Record<string, string> = {
       let hash = 5381;
       for (let i = 0; i < token.length; i += 1) hash = ((hash << 5) + hash + token.charCodeAt(i)) >>> 0;
       const tokenHash = hash.toString(16);
-      let guestKey = sessionStorage.getItem(`mica-guest-key:${tokenHash}`) ?? '';
+      /* Ux13: localStorage (not sessionStorage) so a credited guest who
+         reopens the link in a new tab on the same phone still gets the
+         join address instead of a fresh pay form. Keys stay token-hash
+         scoped; values are the guest key / payment id only. */
+      const store = {
+        get: (key: string) => { try { return localStorage.getItem(key) ?? sessionStorage.getItem(key); } catch { return null; } },
+        set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* private mode */ } },
+      };
+      let guestKey = store.get(`mica-guest-key:${tokenHash}`) ?? '';
       if (!guestKey) {
         guestKey = Array.from(crypto.getRandomValues(new Uint8Array(18)))
           .map((byte) => byte.toString(36).padStart(2, '0')).join('').slice(0, 36);
-        sessionStorage.setItem(`mica-guest-key:${tokenHash}`, guestKey);
+        store.set(`mica-guest-key:${tokenHash}`, guestKey);
       }
-      let paymentId = sessionStorage.getItem(`mica-guest-payment:${tokenHash}`) ?? '';
+      let paymentId = store.get(`mica-guest-payment:${tokenHash}`) ?? '';
       let pollTimer: ReturnType<typeof setInterval> | undefined;
       let countdownTimer: ReturnType<typeof setInterval> | undefined;
       const payLabel = document.querySelector<HTMLElement>('[data-guest-pay-label]')!;
@@ -420,7 +428,7 @@ const statusLabel: Record<string, string> = {
           const data = (await res.json().catch(() => ({}))) as Record<string, any>;
           if (!res.ok) throw new Error((typeof data.code === 'string' && guestCopy.errors?.[data.code]) || (guestCopy.locale === 'en-US' ? guestCopy.genericError || 'Error' : String(data.error || guestCopy.genericError || 'Error')));
           paymentId = String(data.payment_id ?? data.paymentId ?? '');
-          if (paymentId) sessionStorage.setItem(`mica-guest-payment:${tokenHash}`, paymentId);
+          if (paymentId) store.set(`mica-guest-payment:${tokenHash}`, paymentId);
           if (data.already_credited) { void checkStatus(true); return; }
           const box = qrBox;
           box.hidden = false;

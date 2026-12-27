@@ -112,6 +112,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   bundleRefundConfirm: t.bundleRefundConfirm,
   cancelConfirm: t.cancelConfirm,
   guestRevokeConfirm: t.guestRevokeConfirm,
+  kickConfirm: t.kickConfirm,
+  leaveConfirm: t.leaveConfirm,
+  payWalletConfirm: t.payWalletConfirm,
+  coverConfirm: t.coverConfirm,
+  extendConfirm: t.extendConfirm,
   inviteRotateConfirm: t.inviteRotateConfirm,
   countdownExpired: t.countdownExpired,
   countdownHM: t.countdownHM,
@@ -307,7 +312,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 )}
 
 {mode === 'detail' && view && (
-  <div class="sr-stack" data-sr-detail data-session-id={view.session.id} data-status={view.session.status} data-paid-total={view.paid_total} data-ends-at={view.session.ends_at ?? ''}>
+  <div class="sr-stack" data-sr-detail data-public-origin={publicOrigin} data-session-id={view.session.id} data-status={view.session.status} data-paid-total={view.paid_total} data-ends-at={view.session.ends_at ?? ''}>
     {notices.filter((notice) => notice.session_id === view.session.id).map((notice) => (
       <p class="client-alert warn sr-notice" role="status">
         <Icon name="bell" /> <strong>{noticeCopy(notice).title}</strong> {noticeCopy(notice).body}
@@ -330,30 +335,39 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <span style={`width:${progress}%`}></span>
           </div>
           <p class="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
-          {!view.session.bundle_id && (view.is_host ? (
+          {view.is_host ? (
             <>
               <div class="sr-invite">
                 <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
                 <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
               </div>
-              <small class="sr-note">{t.inviteNote}</small>
+              {!view.session.bundle_id && <small class="sr-note">{t.inviteNote}</small>}
             </>
-          ) : (
+          ) : !view.session.bundle_id && (
             <small class="sr-note">{t.inviteHostOnlyNote}</small>
-          ))}
+          )}
         </>
       )}
-      {view.session.status === 'active' && view.remaining_amount > 0 && (
+      {view.session.status === 'active' && (
         <>
-          <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
-            <span style={`width:${progress}%`}></span>
-          </div>
-          <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
-          {view.is_host && (
-            <div class="sr-invite">
-              <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-              <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
-            </div>
+          {view.remaining_amount > 0 && (
+            <>
+              <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+                <span style={`width:${progress}%`}></span>
+              </div>
+              <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
+            </>
+          )}
+          {/* Ux13: fully-paid sessions with open seats still need the
+              invite link; hiding it stranded the empty seats. */}
+          {view.is_host && view.members.length < view.session.split_count && (
+            <>
+              <div class="sr-invite">
+                <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+                <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
+              </div>
+              {!view.session.bundle_id && <small class="sr-note">{t.inviteActiveNote}</small>}
+            </>
           )}
         </>
       )}
@@ -374,15 +388,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         </div>
       )}
       {view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
-        <>
-          <p class="client-alert">{view.is_host ? t.bundleSessionNote : t.bundleSessionNoteFriend}</p>
-          {view.is_host && (
-            <div class="sr-invite">
-              <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-              <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
-            </div>
-          )}
-        </>
+        <p class="client-alert">{view.is_host ? t.bundleSessionNote : t.bundleSessionNoteFriend}</p>
       )}
 
       {view.session.status === 'active' && view.session.ends_at && (
@@ -395,6 +401,8 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               <input readonly value={view.service_address} data-sr-address aria-label={t.serverAddressLabel} />
               <button class="ws-secondary" type="button" data-sr-copy-address><Icon name="copy" /> {t.copyAddress}</button>
             </div>
+          ) : view.my_member?.status === 'unpaid' ? (
+            <small class="sr-note">{t.memberAddressUnpaid} <a href="#sr-pay">{t.memberPayLink}</a></small>
           ) : (
             <small class="sr-note">{t.addressPendingNote}</small>
           )}
@@ -402,12 +410,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <a class="ws-primary" href={`/panel/${view.session.service_id}/`}><Icon name="play" /> {t.openPanel}</a>
           )}
           {!view.is_host && (
-            <small class="sr-note">{t.memberPanelNote}</small>
+            <small class="sr-note">{view.service_address ? t.memberPanelNote : t.memberPanelOnlyNote}</small>
           )}
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
               <label>{t.extendLabel}
-                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
+                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVnd(view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
               </label>
               <button class="ws-secondary" type="submit">{t.extendWallet}</button>
               <small>{fmt(t.walletBalance, { balance: vnd(account.balance ?? 0) })}<a href="/customer/wallet/">{t.topupLink}</a></small>
@@ -439,7 +447,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
 
       {view.session.status === 'ended' && (
         <>
-          <p class="client-alert">{t.endedNote}{canWake ? t.endedWake : t.endedTooLate}</p>
+          <p class="client-alert">{t.endedNote}{canWake ? (view.is_host ? t.endedWake : t.endedMemberWake) : t.endedTooLate}</p>
           {view.is_host && canWake && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
@@ -447,7 +455,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               </button>
               <form class="sr-extend" data-sr-extend>
                 <label>{t.wakeWalletLabel}
-                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
+                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVnd(view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
                 </label>
                 <button class="ws-secondary" type="submit">{fmt(t.wakeWallet, { balance: vnd(account.balance ?? 0) })}</button>
               </form>
@@ -478,7 +486,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <h2><Icon name="users" /> {t.whoPaidTitle} <span class="ws-count">{view.members.filter((m) => m.status === 'paid').length}/{view.session.split_count}</span></h2>
+          <h2><Icon name="users" /> {t.whoPaidTitle} <span class="ws-count">{Math.min(view.session.split_count, view.members.filter((m) => m.status === 'paid').length + view.guest_payments.length)}/{view.session.split_count}</span></h2>
           <p>{fmt(t.whoPaidLead, { split: view.session.split_count })}</p>
         </div>
       </div>
@@ -494,7 +502,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               {member.status === 'paid' && <Icon name="check" />}{memberLabel[member.status]}
             </span>
             {view.is_host && ['collecting', 'active'].includes(view.session.status) && member.is_host !== 1 && member.status === 'unpaid' && (
-              <button class="sr-kick" type="button" data-sr-kick={member.id} title={t.kickTitle}>{t.kick}</button>
+              <button class="sr-kick" type="button" data-sr-kick={member.id} data-sr-kick-name={member.display_name} title={t.kickTitle}>{t.kick}</button>
             )}
           </li>
         ))}
@@ -518,10 +526,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       </ul>
 
       {['collecting', 'active'].includes(view.session.status) && view.my_member?.status === 'unpaid' && (
-        <div class="sr-pay-box">
+        <div class="sr-pay-box" id="sr-pay">
           <h3>{fmt(t.yourShare, { amount: vnd(view.my_member.share_amount) })}</h3>
           <div class="sr-pay-actions">
-            <button class="ws-primary" type="button" data-sr-pay-wallet>
+            <button class="ws-primary" type="button" data-sr-pay-wallet data-amount={view.my_member.share_amount}>
               <Icon name="wallet" /> {fmt(t.payWallet, { balance: vnd(account.balance ?? 0) })}
             </button>
             <button class="ws-secondary" type="button" data-sr-pay-qr>
@@ -548,7 +556,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       {['collecting', 'active'].includes(view.session.status) && (
         <div class="sr-manage">
           {view.is_host && view.remaining_amount > 0 && (
-            <button class="ws-secondary" type="button" data-sr-cover>{fmt(view.session.status === 'collecting' ? t.coverCollecting : t.coverActive, { amount: vnd(view.remaining_amount) })}</button>
+            <button class="ws-secondary" type="button" data-sr-cover data-amount={view.remaining_amount}>{fmt(view.session.status === 'collecting' ? t.coverCollecting : t.coverActive, { amount: vnd(view.remaining_amount) })}</button>
           )}
           {view.is_host && view.session.status === 'collecting' && (
             <button class="sr-danger" type="button" data-sr-cancel>{t.cancelSession}</button>
@@ -574,10 +582,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   <section class="ws-card sr-join-card" data-sr-join-card data-code={preview.session.invite_code}>
     <span class="client-kicker">{t.joinKicker}</span>
     <h2>{preview.session.title || preview.session.product_name}</h2>
-    <p>{fmt(t.joinLead, { host: preview.host_display_name, name: preview.session.product_name, hours: preview.session.duration_hours, split: preview.session.split_count })}</p>
+    <p>{fmt(preview.session.bundle_id ? t.joinBundleLead : t.joinLead, { host: preview.host_display_name, name: preview.session.product_name, hours: preview.session.duration_hours, split: preview.session.split_count })}</p>
     <dl class="sr-join-dl">
       <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
-      <div><dt>{t.joinYourShare}</dt><dd>{vnd(preview.friend_share)}</dd></div>
+      <div><dt>{t.joinYourShare}</dt><dd>{preview.session.bundle_id ? t.joinFreeShare : vnd(preview.friend_share)}</dd></div>
       <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
       {preview.session.status === 'collecting' ? (
         <div><dt>{t.joinDeadline}</dt><dd>{fmtTime(preview.session.collect_deadline_at)}</dd></div>
@@ -595,9 +603,9 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     ) : preview.member_count >= preview.session.split_count ? (
       <p class="client-alert">{t.joinFull}</p>
     ) : (
-      <button class="ws-primary" type="button" data-sr-join-confirm><Icon name="users" /> {fmt(t.joinConfirm, { share: vnd(preview.friend_share) })}</button>
+      <button class="ws-primary" type="button" data-sr-join-confirm><Icon name="users" /> {preview.session.bundle_id ? t.joinConfirmFree : fmt(t.joinConfirm, { share: vnd(preview.friend_share) })}</button>
     )}
-    <small class="sr-note">{t.joinNote}</small>
+    <small class="sr-note">{preview.session.bundle_id ? t.joinBundleNote : t.joinNote}</small>
   </section>
 )}
 
@@ -954,6 +962,20 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   const detail = document.querySelector<HTMLElement>('[data-sr-detail]');
   if (detail) {
     const sessionId = detail.dataset.sessionId ?? '';
+    // Ux13: money/destructive one-tap actions confirm first (micaConfirm
+    // dialog when the shell provides it, native confirm otherwise).
+    const confirmAction = async (message: string, danger = false) => {
+      const w = window as unknown as { micaConfirm?: (m: string, o?: Record<string, unknown>) => Promise<boolean> };
+      return w.micaConfirm ? w.micaConfirm(message, { danger }) : confirm(message);
+    };
+    const copyWithFeedback = async (btn: HTMLButtonElement, value: string, input?: HTMLInputElement) => {
+      const original = btn.innerHTML;
+      try {
+        await navigator.clipboard.writeText(value);
+        btn.textContent = srCopy.copied || 'Copied!';
+        setTimeout(() => { btn.innerHTML = original; }, 1600);
+      } catch { input?.select(); }
+    };
     const act = async (action: string, body?: Record<string, unknown>) => {
       showError(detail, '');
       try {
@@ -965,19 +987,19 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         return result;
       } catch (error) { showError(detail, errText(error)); return null; }
     };
-    detail.querySelectorAll('[data-sr-share]').forEach((shareBtn) =>
+    detail.querySelectorAll<HTMLButtonElement>('[data-sr-share]').forEach((shareBtn) =>
       shareBtn.addEventListener('click', async () => {
         const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
         try {
           if (navigator.share) await navigator.share({ url: input.value });
-          else await navigator.clipboard.writeText(input.value);
-        } catch { input.select(); }
+          else await copyWithFeedback(shareBtn, input.value, input);
+        } catch (error) {
+          if (!(error instanceof DOMException && error.name === 'AbortError')) input.select();
+        }
       }));
     detail.querySelector('[data-sr-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
-      const btn = event.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
-      catch { input.select(); }
+      await copyWithFeedback(event.currentTarget as HTMLButtonElement, input.value, input);
     });
     detail.querySelectorAll('[data-sr-invite-rotate]').forEach((btn) =>
       btn.addEventListener('click', () => {
@@ -985,22 +1007,34 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       }));
     detail.querySelector('[data-sr-copy-address]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-address]')!;
-      const btn = event.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
-      catch { input.select(); }
+      await copyWithFeedback(event.currentTarget as HTMLButtonElement, input.value, input);
     });
-    detail.querySelector('[data-sr-pay-wallet]')?.addEventListener('click', () => void act('pay-wallet'));
-    detail.querySelector('[data-sr-cover]')?.addEventListener('click', () => void act('cover'));
+    detail.querySelector<HTMLButtonElement>('[data-sr-pay-wallet]')?.addEventListener('click', async (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      if (await confirmAction(fill(srCopy.payWalletConfirm || '{amount}', { amount: vnd(Number(btn.dataset.amount || 0)) }))) void act('pay-wallet');
+    });
+    detail.querySelector<HTMLButtonElement>('[data-sr-cover]')?.addEventListener('click', async (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      if (await confirmAction(fill(srCopy.coverConfirm || '{amount}', { amount: vnd(Number(btn.dataset.amount || 0)) }))) void act('cover');
+    });
     detail.querySelector('[data-sr-cancel]')?.addEventListener('click', () => {
       if (confirm(srCopy.cancelConfirm || '')) void act('cancel');
     });
-    detail.querySelector('[data-sr-leave]')?.addEventListener('click', () => void act('leave'));
+    detail.querySelector('[data-sr-leave]')?.addEventListener('click', async () => {
+      if (await confirmAction(srCopy.leaveConfirm || '', true)) void act('leave');
+    });
     detail.querySelectorAll<HTMLButtonElement>('[data-sr-kick]').forEach((btn) =>
-      btn.addEventListener('click', () => void act('kick', { member_id: btn.dataset.srKick ?? '' })));
-    detail.querySelector<HTMLFormElement>('[data-sr-extend]')?.addEventListener('submit', (event) => {
+      btn.addEventListener('click', async () => {
+        const message = fill(srCopy.kickConfirm || '{name}', { name: btn.dataset.srKickName || '' });
+        if (await confirmAction(message, true)) void act('kick', { member_id: btn.dataset.srKick ?? '' });
+      }));
+    detail.querySelector<HTMLFormElement>('[data-sr-extend]')?.addEventListener('submit', async (event) => {
       event.preventDefault();
       const form = event.currentTarget as HTMLFormElement;
-      void act('extend', { hours: Number(new FormData(form).get('hours')) });
+      const hours = Number(new FormData(form).get('hours'));
+      const price = Number(form.querySelector<HTMLOptionElement>('option:checked')?.dataset.price || 0);
+      const message = fill(srCopy.extendConfirm || '{hours} {price}', { hours, price: vnd(price) });
+      if (await confirmAction(message)) void act('extend', { hours });
     });
     detail.querySelector('[data-sr-pay-qr]')?.addEventListener('click', async () => {
       const result = await act('pay-qr');
@@ -1022,16 +1056,14 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const result = await act('guest-link');
       if (!result?.guest_token) return;
       const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
-      input.value = `${location.origin}/sessions/guest/${result.guest_token}/`;
+      input.value = `${detail.dataset.publicOrigin || location.origin}/sessions/guest/${result.guest_token}/`;
       const copyBtn = detail.querySelector<HTMLButtonElement>('[data-sr-guest-copy]');
       if (copyBtn) copyBtn.hidden = false;
       input.select();
     });
     detail.querySelector('[data-sr-guest-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')!;
-      const btn = event.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
-      catch { input.select(); }
+      await copyWithFeedback(event.currentTarget as HTMLButtonElement, input.value, input);
     });
     detail.querySelector('[data-sr-guest-revoke]')?.addEventListener('click', () => {
       if (confirm(srCopy.guestRevokeConfirm || '')) {
@@ -1073,14 +1105,25 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         try {
           const res = await fetch(`/api/sessions/${sessionId}/`);
           if (!res.ok) return;
-          const data = (await res.json()) as { status: string; paid_total: number; ends_at: number | null; members: Array<{ status: string }> };
-          const paidCount = data.members.filter((m) => m.status === 'paid').length;
+          const data = (await res.json()) as { status: string; paid_total: number; ends_at: number | null; members: Array<{ status: string }>; guest_payments?: unknown[] };
+          /* Ux13: shown rows include credited guests; counting members
+             only made the poll reload the page every 8s forever. */
+          const paidCount = data.members.filter((m) => m.status === 'paid').length
+            + (data.guest_payments?.length ?? 0);
           const shown = detail.querySelectorAll('.sr-member-row .ws-status.is-ok').length;
           if (data.status !== detail.dataset.status || paidCount !== shown
             || data.paid_total !== Number(detail.dataset.paidTotal || -1)
             || String(data.ends_at ?? '') !== (detail.dataset.endsAt ?? '')
-            || data.members.length !== detail.querySelectorAll('.sr-member-row:not(.is-empty)').length) {
-            location.reload();
+            || data.members.length + (data.guest_payments?.length ?? 0) !== detail.querySelectorAll('.sr-member-row:not(.is-empty)').length) {
+            /* Ux13: defer the refresh while a QR is open, a fresh guest
+               link is shown (its token cannot be re-read after reload),
+               or the user is interacting with a field. Next poll retries. */
+            const qrOpen = [...detail.querySelectorAll<HTMLElement>('[data-sr-qr-box], [data-sr-extend-qr-box]')]
+              .some((box) => !box.hidden);
+            const guestShown = Boolean(detail.querySelector<HTMLInputElement>('[data-sr-guest-url]')?.value);
+            const focused = detail.contains(document.activeElement)
+              && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '');
+            if (!qrOpen && !guestShown && !focused) location.reload();
           }
         } catch { /* mất mạng tạm thời: lần poll sau thử lại */ }
       }, 8000);

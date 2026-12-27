@@ -94,7 +94,7 @@ const t = messages.surfaces.wake;
               </button>
             ) : (
               <button type="button" class="wake-button" disabled>
-                <Icon name="mica-moon" size={16} /> <span>{wakeView === 'waking' ? t.awakeButton : t.wakeButton}</span>
+                <Icon name="mica-moon" size={16} /> <span>{wakeView === 'waking' ? t.wakingButton : wakeView === 'stopping' ? t.stoppingButton : t.wakeButton}</span>
               </button>
             )}
             <p class="wake-copy-feedback" data-wake-copy-feedback role="status" hidden></p>
@@ -169,7 +169,7 @@ const t = messages.surfaces.wake;
       .wake-copy-feedback { margin: 0; font-size: 13px; color: var(--danger); }
       .wake-note { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
     </style>
-    <script define:vars={{ token, wakeCopy: t, wakeIsEn: lang === 'en' }}>
+    <script define:vars={{ token, wakeCopy: t, wakeIsEn: lang === 'en', wakeView }}>
       const copyButton = document.querySelector('[data-wake-copy]');
       copyButton?.addEventListener('click', async () => {
         const address = document.querySelector('[data-wake-address]')?.textContent?.trim();
@@ -188,6 +188,14 @@ const t = messages.surfaces.wake;
           }
         }
       });
+      /* Ux13: waking/stopping used to be a dead end (friend had to know
+         to reload). Refresh until the state settles. */
+      if (wakeView === 'waking' || wakeView === 'stopping') {
+        setTimeout(() => { if (!document.hidden) location.reload(); }, 6000);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) setTimeout(() => location.reload(), 6000);
+        });
+      }
       const button = document.querySelector('[data-wake-button]');
       const stateEl = document.querySelector('[data-wake-state]');
       button?.addEventListener('click', async () => {
@@ -202,7 +210,10 @@ const t = messages.surfaces.wake;
           } else if (result.accepted) {
             if (stateEl) stateEl.textContent = wakeCopy.awakeNow;
             const label = button.querySelector('[data-wake-button-label]');
-            if (label) label.textContent = wakeCopy.awakeButton;
+            if (label) label.textContent = wakeCopy.wakingButton;
+            /* Reload once it should be up so copy-address becomes the
+               primary action instead of a stale disabled wake button. */
+            setTimeout(() => { if (!document.hidden) location.reload(); }, 12000);
           } else {
             if (stateEl) stateEl.textContent = wakeIsEn ? wakeCopy.wakeFailed : (result.reason || result.error || wakeCopy.wakeFailed);
             button.disabled = false;

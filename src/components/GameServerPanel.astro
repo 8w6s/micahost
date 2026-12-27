@@ -39,6 +39,9 @@ interface Props {
 
 const { service, services, accountEmail, accountRole, accountId = 0, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
+// Ux13: shared wake links must carry the configured public origin, not
+// whatever dev/internal origin the owner happens to browse from.
+const publicOrigin = (process.env.MICAHOST_ORIGIN || Astro.url.origin).replace(/\/+$/, '');
 const g = getMessages(lang).panel.game;
 const isAdmin = !preview && accountRole === 'admin';
 const serverId = service?.id ?? '';
@@ -184,7 +187,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
     tone: connected && liveState === 'running' ? 'ok' : 'warn',
   }}
 >
-<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-can-manage={String(canManageService)} data-provisioning={String(isProvisioning)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
+<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-can-manage={String(canManageService)} data-public-origin={publicOrigin} data-provisioning={String(isProvisioning)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
       {(tab === 'overview' || tab === 'console') && (
@@ -3523,7 +3526,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             const hasLink = Boolean(st.wakeLinkPath);
             const linkInput = card.querySelector<HTMLInputElement>('[data-sleep-link]');
             if (linkInput) {
-              linkInput.value = hasLink ? `${window.location.origin}${st.wakeLinkPath}` : '';
+              linkInput.value = hasLink ? `${root.dataset.publicOrigin || window.location.origin}${st.wakeLinkPath}` : '';
               linkInput.placeholder = st.wakeLinkConfigured
                 ? (isEn ? 'No active wake link' : 'Chưa có link đang hoạt động')
                 : (isEn ? 'Wake link is not enabled on this system' : 'Link đánh thức chưa được bật trên hệ thống này');

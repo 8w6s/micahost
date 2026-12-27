@@ -1111,8 +1111,12 @@ export function getInvitePreview(code: string, accountId: number, now = Date.now
     session,
     host_display_name: host?.display_name ?? 'Chủ buổi',
     member_count: members.length,
-    friend_share: splitShares(session.total_amount, session.split_count).friendShare,
-    paid_total: paidTotal(members),
+    /* Ux13: bundle seats are host-covered (join charges 0), and guest
+       QR money already collected counts toward the preview total. */
+    friend_share: session.bundle_id
+      ? 0
+      : splitShares(session.total_amount, session.split_count).friendShare,
+    paid_total: paidTotal(members) + guestCreditedTotal(db, session.id),
     already_member: alreadyMember,
   };
 }
@@ -1231,7 +1235,8 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
     members,
     paid_total: paid,
     guest_paid_total: guestPaid,
-    guest_payments: listSessionPayments(db, session.id).filter((p) => p.kind === 'guest_share'),
+    /* Ux13: pending/expired guest QRs are not paid rows. */
+    guest_payments: listSessionPayments(db, session.id).filter((p) => p.kind === 'guest_share' && p.status === 'credited'),
     remaining_amount: Math.max(0, session.total_amount - paid),
     is_host: session.host_account_id === accountId,
     my_member: me,
@@ -1291,7 +1296,7 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
   for (const payment of db.query<RentalSessionPayment, string[]>(
     `SELECT * FROM rental_session_payments WHERE session_id IN (${marks}) ORDER BY session_id, created_at ASC`,
   ).all(...ids)) {
-    if (payment.kind !== 'guest_share') continue;
+    if (payment.kind !== 'guest_share' || payment.status !== 'credited') continue;
     const list = guestPaymentsBySession.get(payment.session_id) ?? [];
     list.push(payment);
     guestPaymentsBySession.set(payment.session_id, list);
