@@ -301,6 +301,7 @@ export const customerVi = {
     upgradeDescMid: 'Chỉ bù phần chênh lệch cho',
     upgradeDescDays: 'ngày',
     upgradeDescSuffix: 'còn lại trong chu kỳ.',
+    upgradeDescFreeExpired: 'Gói Free đã hết hạn: nâng tại chỗ lên gói trả tiền để giữ workspace, tính đủ kỳ trả tiền đầu tiên, ngày hết hạn tính lại từ khi thanh toán.',
     upgradeErrFallback: 'Không tạo được hóa đơn nâng cấp.',
     selectTargetPlan: 'Chọn gói mục tiêu',
     prorateNow: 'Bù phần còn thiếu',

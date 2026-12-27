@@ -629,6 +629,15 @@ export function database() {
   addColumn('invoices', 'upgrade_from_ptero_allocations', 'upgrade_from_ptero_allocations INTEGER');
   addColumn('invoices', 'upgrade_from_ptero_backups', 'upgrade_from_ptero_backups INTEGER');
   addColumn('invoices', 'upgrade_target_monthly_price', 'upgrade_target_monthly_price INTEGER');
+  /* Bughunt38: target specs snapshot at upgrade-invoice creation, so a
+     later catalog edit cannot shrink what the paid invoice delivers. */
+  addColumn('invoices', 'upgrade_target_product_name', 'upgrade_target_product_name TEXT');
+  addColumn('invoices', 'upgrade_target_cpu', 'upgrade_target_cpu TEXT');
+  addColumn('invoices', 'upgrade_target_ram', 'upgrade_target_ram TEXT');
+  addColumn('invoices', 'upgrade_target_disk', 'upgrade_target_disk TEXT');
+  addColumn('invoices', 'upgrade_target_ptero_databases', 'upgrade_target_ptero_databases INTEGER');
+  addColumn('invoices', 'upgrade_target_ptero_allocations', 'upgrade_target_ptero_allocations INTEGER');
+  addColumn('invoices', 'upgrade_target_ptero_backups', 'upgrade_target_ptero_backups INTEGER');
   addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");

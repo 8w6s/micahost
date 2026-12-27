@@ -859,8 +859,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
 {Astro.url.searchParams.has('renew') && <p class="client-alert success" role="status">{c.services.renewalUpdated}</p>}
 {savedState === 'reinstall' && <p class="client-alert success" role="status">{c.services.reinstallSaved}</p>}
 {shopError === 'reinstall' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.reinstallErrFallback}</p>}
-{service.is_demo === 1 ? <p class="service-detail-note">{c.services.demoNoRenewal}</p> : serviceNeedsInfrastructure(service) ? null : service.status === 'active' ? <>
-  <div class="service-renewal service-renewal-pro" id="gia-han">
+{service.is_demo === 1 ? <p class="service-detail-note">{c.services.demoNoRenewal}</p> : serviceNeedsInfrastructure(service) ? null : service.status === 'active' || upgradeOptions.length > 0 ? <>
+  {service.status === 'active' && <div class="service-renewal service-renewal-pro" id="gia-han">
     <div>
       <span class="client-kicker"><Icon name="renew" /> {c.services.renewalKicker}</span>
       <h3>{service.auto_renew === 0 ? c.services.autoRenewOff : c.services.autoRenewOn}</h3>
@@ -885,14 +885,14 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <button class="ws-secondary" type="submit">{service.auto_renew === 0 ? c.services.enableAutoRenew : c.services.disableAutoRenew}</button>
       </form>
     </div>
-  </div>
-{!serviceIsExpired && !serviceNeedsInfrastructure(service) && upgradeOptions.length > 0 && (
+  </div>}
+{!serviceNeedsInfrastructure(service) && upgradeOptions.length > 0 && (
     <section class="service-upgrade-box" id="nang-cap" aria-label={c.services.upgradeAria}>
       <div class="service-upgrade-head">
         <img src="/assets/upgrade-scale.svg" alt="" width="72" height="44" />
         <div>
           <h3><Icon name="upgrade" /> {c.services.upgradeTitle}</h3>
-          <p>{c.services.upgradeDescPrefix} ({money(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>
+          {upgradeOptions[0].freeExpired ? <p>{c.services.upgradeDescFreeExpired}</p> : <p>{c.services.upgradeDescPrefix} ({money(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>}
         </div>
       </div>
       {shopError === 'upgrade' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.upgradeErrFallback}</p>}

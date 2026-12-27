@@ -569,12 +569,12 @@ const deleteConfirmMsg = en
         </article>
       )}
 
-      {!isExpired && upgradeOptions.length > 0 && service.is_demo !== 1 && (
+      {upgradeOptions.length > 0 && service.is_demo !== 1 && (
         <article class="hp-card" id="upgrade">
           <div class="hp-card-head">
             <div>
               <h2>{c.services.upgradeTitle}</h2>
-              <p>{c.services.upgradeDescPrefix} ({fmtDate(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>
+              {upgradeOptions[0].freeExpired ? <p>{c.services.upgradeDescFreeExpired}</p> : <p>{c.services.upgradeDescPrefix} ({fmtDate(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>}
             </div>
           </div>
           <form class="hp-upgrade-form" action={baseUrl} method="post">

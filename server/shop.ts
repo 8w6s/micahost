@@ -2039,6 +2039,39 @@ export function nonMonthlyBillingReason(
   return null;
 }
 
+/** Bughunt38: an upgrade only changes specs/price in place — it never
+ *  reinstalls. The target must therefore be the same game/runtime as
+ *  the current plan (egg for game, code egg for code, image/runtime
+ *  for web); VPS plans are specs-only. Empty identity never matches a
+ *  named one, so a legacy plan with no egg/image cannot silently
+ *  become a different game. */
+function upgradeIdentity(panelType: string, cfg: ProductProvisionConfig | null | undefined): string {
+  if (!cfg) return '';
+  if (panelType === 'game') return cfg.eggId ? `egg:${cfg.eggId}` : cfg.dockerImage || cfg.image ? `image:${cfg.dockerImage || cfg.image}` : '';
+  if (panelType === 'code') return cfg.codeEggId ? `code:${cfg.codeEggId}` : '';
+  if (panelType === 'web') return cfg.dockerImage || cfg.image || cfg.os ? `web:${cfg.dockerImage || cfg.image || cfg.os}` : '';
+  return '';
+}
+
+function parseProvisionConfig(raw: string | null | undefined): ProductProvisionConfig | null {
+  if (!raw) return null;
+  try { return sanitizeProvisionConfig(JSON.parse(raw)); } catch { return null; }
+}
+
+/** Bughunt38: free code tier upgrades in place while active, or after
+ *  expiry when the suspension is the expiry sweep's — never while
+ *  admin/abuse-suspended (published terms: suspended at payment ->
+ *  wallet credit), in-term or expired. */
+function freeCodeUpgradeEligible(
+  panelType: string, monthlyPrice: number, status: string,
+  expiresAt: number, statusNote: string | null | undefined, now: number,
+): boolean {
+  if (panelType !== 'code' || monthlyPrice !== 0) return false;
+  if (status === 'active') return true;
+  return status === 'suspended' && expiresAt <= now
+    && /quá hạn|hết hạn/i.test(statusNote ?? '');
+}
+
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: {
@@ -2061,9 +2094,24 @@ export function applyInvoicePaidTransition(
     term_months: number | null;
     upgrade_target_product_id: string | null;
     upgrade_target_monthly_price: number | null;
+    upgrade_from_product_id: string | null;
+    upgrade_from_monthly_price: number | null;
+    upgrade_target_product_name: string | null;
+    upgrade_target_cpu: string | null;
+    upgrade_target_ram: string | null;
+    upgrade_target_disk: string | null;
+    upgrade_target_ptero_databases: number | null;
+    upgrade_target_ptero_allocations: number | null;
+    upgrade_target_ptero_backups: number | null;
     topup_bonus_vnd: number | null;
   }, [string]>(
-    'SELECT number, amount, period_start, period_end, invoice_type, term_months, upgrade_target_product_id, upgrade_target_monthly_price, topup_bonus_vnd FROM invoices WHERE id = ?'
+    `SELECT number, amount, period_start, period_end, invoice_type, term_months,
+       upgrade_target_product_id, upgrade_target_monthly_price,
+       upgrade_from_product_id, upgrade_from_monthly_price,
+       upgrade_target_product_name, upgrade_target_cpu, upgrade_target_ram,
+       upgrade_target_disk, upgrade_target_ptero_databases,
+       upgrade_target_ptero_allocations, upgrade_target_ptero_backups,
+       topup_bonus_vnd FROM invoices WHERE id = ?`
   ).get(invoiceId);
   if (!invoiceMeta || invoiceMeta.period_end <= invoiceMeta.period_start) throw new Error('invalid billing period');
 
@@ -2117,8 +2165,8 @@ export function applyInvoicePaidTransition(
   }
 
   db.query("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending_payment'").run(orderId);
-  const existing = db.query<{ id: string; product_name: string; status: string; expires_at: number; ram: string }, [string]>(
-    'SELECT id, product_name, status, expires_at, ram FROM services WHERE order_id = ?'
+  const existing = db.query<{ id: string; product_name: string; status: string; status_note: string | null; expires_at: number; ram: string }, [string]>(
+    'SELECT id, product_name, status, status_note, expires_at, ram FROM services WHERE order_id = ?'
   ).get(order.id);
   // H1: tiền về nhưng quota tháng đầy -> cộng ví toàn bộ + vào waitlist,
   // không cấp/gia hạn/nâng cấp vượt quota node.
@@ -2221,26 +2269,31 @@ export function applyInvoicePaidTransition(
     }
   }
   if (existing && invoiceMeta.invoice_type === 'upgrade' && invoiceMeta.upgrade_target_product_id) {
-    if (existing.status === 'terminated') throw new Error('service terminated');
-    // M7 (bughunt13): expired/suspended FREE code tier upgrades in place
-    // (workspace kept): paying a paid tier starts a fresh paid term.
-    const freeCodeUpgrade = order.panel_type === 'code' && order.monthly_price === 0;
-    if (!freeCodeUpgrade && (existing.status !== 'active' || existing.expires_at <= now)) {
-      /* The service expired/was suspended between invoice creation and
-         payment: upgrading specs on a dead service gives the customer
-         nothing usable, so credit the full amount to their wallet. */
-      stampWalletCredited('Đã cộng ví: dịch vụ hết hạn/tạm ngưng trước khi thanh toán nâng cấp');
-      creditWalletAmount(
-        db, order.account_id, invoiceMeta.amount,
-        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (dịch vụ đã hết hạn/tạm ngưng trước khi thanh toán)`,
-        invoiceId, now,
-      );
+    // Bughunt38: every payment-time upgrade refusal credits the wallet
+    // exactly once (published terms) — including terminated, which
+    // used to throw and strand gateway money in reconciliation.
+    const creditUpgradeRefused = (stamp: string, walletNote: string, eventNote: string) => {
+      stampWalletCredited(stamp);
+      creditWalletAmount(db, order.account_id, invoiceMeta.amount, walletNote, invoiceId, now);
       recordServiceEvent(
         db, existing.id, actorId, 'status', existing.status, existing.status,
-        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì dịch vụ không còn hoạt động/còn hạn khi thanh toán`,
-        now,
+        eventNote, now,
       );
-      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: invoiceMeta.amount };
+      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: invoiceMeta.amount };
+    };
+    // M7 (bughunt13) + bughunt38: expired FREE code tier upgrades in
+    // place (workspace kept) only when active or expiry-suspended;
+    // admin/abuse suspension credits the wallet like any suspension.
+    const freeCodeUpgrade = freeCodeUpgradeEligible(
+      order.panel_type, order.monthly_price, existing.status,
+      existing.expires_at, existing.status_note, now,
+    );
+    if (!freeCodeUpgrade && (existing.status !== 'active' || existing.expires_at <= now)) {
+      return creditUpgradeRefused(
+        'Đã cộng ví: dịch vụ hết hạn/tạm ngưng trước khi thanh toán nâng cấp',
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (dịch vụ đã hết hạn/tạm ngưng trước khi thanh toán)`,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì dịch vụ không còn hoạt động/còn hạn khi thanh toán`,
+      );
     }
     const targetPlan = db.query<{
       id: string;
@@ -2254,29 +2307,92 @@ export function applyInvoicePaidTransition(
       ptero_backups: number;
       enabled: number;
       locations: string;
+      panel_type: string;
+      provision_config: string | null;
+      setup_fee: number | null;
+      is_preorder: number | null;
+      location_stock: string | null;
     }, [string]>(
-      'SELECT id, name, cpu, ram, disk, monthly_price, ptero_databases, ptero_allocations, ptero_backups, enabled, locations FROM catalog_products WHERE id = ?'
+      `SELECT id, name, cpu, ram, disk, monthly_price, ptero_databases,
+         ptero_allocations, ptero_backups, enabled, locations, panel_type,
+         provision_config, setup_fee, is_preorder, location_stock
+       FROM catalog_products WHERE id = ?`
     ).get(invoiceMeta.upgrade_target_product_id);
     if (!targetPlan || !targetPlan.monthly_price) throw new Error('target product missing');
-    // L14 (bughunt11): a stale upgrade invoice must not upgrade into a plan
-    // unpublished / moved out of the service location since issuance;
-    // credit the wallet instead (exactly-once via refunded_at stamp).
+    // L14 (bughunt11) + bughunt38: a stale upgrade invoice must not
+    // upgrade into a plan unpublished / moved / turned into another
+    // game, pay-by-play, preorder, setup-fee or stock-full plan since
+    // issuance; credit the wallet instead (exactly-once stamp).
     let targetLocations: string[] = [];
     try { const parsed = JSON.parse(targetPlan.locations); if (Array.isArray(parsed)) targetLocations = parsed.filter((v) => typeof v === 'string'); } catch { targetLocations = []; }
-    if (targetPlan.enabled !== 1 || !targetLocations.includes(order.location)) {
-      stampWalletCredited('Đã cộng ví: gói đích nâng cấp đã gỡ mở bán/đổi khu vực');
-      creditWalletAmount(
-        db, order.account_id, invoiceMeta.amount,
-        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (gói đích không còn mở bán tại khu vực dịch vụ)`,
-        invoiceId, now,
+    const currentCfgRow = db.query<{ provision_config: string | null }, [string]>(
+      'SELECT provision_config FROM catalog_products WHERE id = ?',
+    ).get(order.product_id);
+    const targetCfg = parseProvisionConfig(targetPlan.provision_config);
+    const stockLimit = parseLocationStock(targetPlan.location_stock)[order.location];
+    const stockFull = typeof stockLimit === 'number' && stockLimit <= (db.query<{ cnt: number }, [string, string, string, number]>(`
+      SELECT COUNT(*) AS cnt FROM orders o
+      LEFT JOIN services s ON s.order_id = o.id
+      WHERE o.product_id = ? AND o.location = ? AND o.id <> ? AND o.status != 'cancelled'
+        AND (s.id IS NULL OR (s.status != 'terminated' AND s.expires_at > ?))
+    `).get(targetPlan.id, order.location, order.id, now)?.cnt ?? 0);
+    if (targetPlan.enabled !== 1 || !targetLocations.includes(order.location)
+      || targetPlan.panel_type !== order.panel_type
+      || targetCfg?.billingType === 'pay_by_play'
+      || upgradeIdentity(order.panel_type, targetCfg)
+        !== upgradeIdentity(order.panel_type, parseProvisionConfig(currentCfgRow?.provision_config))
+      || targetPlan.is_preorder === 1
+      || Math.max(0, targetPlan.setup_fee ?? 0) > Math.max(0, order.setup_fee ?? 0)
+      || stockFull) {
+      return creditUpgradeRefused(
+        'Đã cộng ví: gói đích nâng cấp không còn khả dụng như khi tạo hóa đơn',
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (gói đích không còn mở bán/không còn cùng game/runtime tại khu vực dịch vụ)`,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì gói ${targetPlan.name} không còn khả dụng để nâng cấp tại ${order.location}`,
       );
-      recordServiceEvent(
-        db, existing.id, actorId, 'status', existing.status, existing.status,
-        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì gói ${targetPlan.name} không còn mở bán tại ${order.location}`,
-        now,
-      );
-      return { serviceId: existing.id, isRenewal: false, isUpgrade: false, isTopup: false, creditedAmount: invoiceMeta.amount };
     }
+    // Bughunt38: the invoice was priced from a snapshot plan/expiry.
+    // If the service changed plan (another upgrade landed) or renewed
+    // for longer since issuance, applying it would downgrade or sell
+    // the extra term at the old few-days price — credit and let the
+    // customer recreate at the published prorated amount.
+    const targetMonthly = invoiceMeta.upgrade_target_monthly_price ?? targetPlan.monthly_price;
+    const fromMonthly = invoiceMeta.upgrade_from_monthly_price ?? order.monthly_price;
+    const staleFrom = (invoiceMeta.upgrade_from_product_id !== null
+        && invoiceMeta.upgrade_from_product_id !== order.product_id)
+      || (invoiceMeta.upgrade_from_monthly_price !== null
+        && invoiceMeta.upgrade_from_monthly_price !== order.monthly_price)
+      || targetMonthly <= order.monthly_price;
+    const freeExpired = freeCodeUpgrade && existing.expires_at <= now;
+    let staleAmount = false;
+    if (!freeExpired && existing.expires_at > now) {
+      const termMonths = Math.max(1, invoiceMeta.term_months ?? order.term_months);
+      const remainingDays = Math.max(1, Math.ceil((existing.expires_at - now) / 86_400_000));
+      const discountedDiff = calculateTermCharge(targetMonthly, termMonths).finalSubtotal
+        - calculateTermCharge(fromMonthly, termMonths).finalSubtotal;
+      const fullDiff = (targetMonthly - fromMonthly) * termMonths;
+      const expected = Math.max(1_000, Math.round(
+        (Math.min(fullDiff, Math.max(0, discountedDiff))
+          * (remainingDays / (termMonths * 30))) / 1_000) * 1_000);
+      staleAmount = invoiceMeta.amount < expected - 1_000;
+    }
+    if (staleFrom || staleAmount) {
+      return creditUpgradeRefused(
+        'Đã cộng ví: dịch vụ đã gia hạn/đổi gói trước khi thanh toán nâng cấp',
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (dịch vụ đã gia hạn thêm hoặc đổi gói trước khi thanh toán; tạo hóa đơn nâng cấp mới theo số ngày còn lại)`,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì dịch vụ đã gia hạn thêm hoặc đổi gói trước khi thanh toán`,
+      );
+    }
+    // Bughunt38: deliver the specs snapshot sold on the invoice, not
+    // whatever the catalog row says at payment time.
+    const delivered = {
+      name: invoiceMeta.upgrade_target_product_name ?? targetPlan.name,
+      cpu: invoiceMeta.upgrade_target_cpu ?? targetPlan.cpu,
+      ram: invoiceMeta.upgrade_target_ram ?? targetPlan.ram,
+      disk: invoiceMeta.upgrade_target_disk ?? targetPlan.disk,
+      pteroDatabases: invoiceMeta.upgrade_target_ptero_databases ?? targetPlan.ptero_databases,
+      pteroAllocations: invoiceMeta.upgrade_target_ptero_allocations ?? targetPlan.ptero_allocations,
+      pteroBackups: invoiceMeta.upgrade_target_ptero_backups ?? targetPlan.ptero_backups,
+    };
     // M8: backfill pre-upgrade snapshot for invoices issued before the
     // snapshot columns existed, from the still-unmodified order row.
     db.query(`UPDATE invoices SET
@@ -2294,7 +2410,7 @@ export function applyInvoicePaidTransition(
         order.monthly_price, order.ptero_databases, order.ptero_allocations, order.ptero_backups, invoiceId);
     // H2: nâng cấp chỉ kiểm phần RAM tăng thêm so với quota còn lại.
     if (isMonthlyGameOrder(db, order, existing.id)) {
-      const targetRam = parseRamGb(targetPlan.ram);
+      const targetRam = parseRamGb(delivered.ram);
       const currentRam = parseRamGb(existing.ram) ?? 0;
       if (targetRam === null
         || !monthlyQuotaFitsDelta({
@@ -2303,10 +2419,10 @@ export function applyInvoicePaidTransition(
           productId: targetPlan.id,
           now,
         })) {
-        const blocked = quotaBlocked(targetRam ?? 0, targetPlan.id, targetPlan.name);
+        const blocked = quotaBlocked(targetRam ?? 0, targetPlan.id, delivered.name);
         recordServiceEvent(
           db, existing.id, actorId, 'status', existing.status, existing.status,
-          `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì quota gói tháng đã đầy; khách đã vào danh sách chờ gói ${targetPlan.name}`,
+          `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì quota gói tháng đã đầy; khách đã vào danh sách chờ gói ${delivered.name}`,
           now,
         );
         return blocked;
@@ -2317,20 +2433,20 @@ export function applyInvoicePaidTransition(
       WHERE id = ?`)
       .run(
         targetPlan.id,
-        targetPlan.name,
-        targetPlan.cpu,
-        targetPlan.ram,
-        targetPlan.disk,
-        invoiceMeta.upgrade_target_monthly_price ?? targetPlan.monthly_price,
-        targetPlan.ptero_databases,
-        targetPlan.ptero_allocations,
-        targetPlan.ptero_backups,
+        delivered.name,
+        delivered.cpu,
+        delivered.ram,
+        delivered.disk,
+        targetMonthly,
+        delivered.pteroDatabases,
+        delivered.pteroAllocations,
+        delivered.pteroBackups,
         order.id,
       );
     db.query(`UPDATE services
       SET product_name = ?, cpu = ?, ram = ?, disk = ?
       WHERE id = ?`)
-      .run(targetPlan.name, targetPlan.cpu, targetPlan.ram, targetPlan.disk, existing.id);
+      .run(delivered.name, delivered.cpu, delivered.ram, delivered.disk, existing.id);
     if (freeCodeUpgrade && existing.expires_at <= now) {
       // Fresh paid term from payment; unsuspend only an expiry suspension,
       // never an admin/abuse suspension (status_note carries the reason).
@@ -2348,6 +2464,20 @@ export function applyInvoicePaidTransition(
         .run(now, order.id);
       if (expirySuspended) scheduleCorePowerSync(existing.id, 'restore');
     }
+    // Bughunt38: a renewal invoice issued before the upgrade still
+    // carries the old plan price; the published terms charge the new
+    // price from the next renewal, so reprice open renewal invoices
+    // (a partial gateway payment toward one just leaves the rest due).
+    const openRenewals = db.query<{ id: string; term_months: number | null }, [string]>(`
+      SELECT id, term_months FROM invoices
+      WHERE order_id = ? AND status = 'unpaid'
+        AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session_share', 'session')
+    `).all(order.id);
+    for (const renewal of openRenewals) {
+      db.query('UPDATE invoices SET amount = ? WHERE id = ? AND status = ?')
+        .run(calculateTermCharge(targetMonthly, Math.max(1, renewal.term_months ?? order.term_months)).finalSubtotal,
+          renewal.id, 'unpaid');
+    }
     recordServiceEvent(
       db,
       existing.id,
@@ -2355,7 +2485,7 @@ export function applyInvoicePaidTransition(
       'status',
       existing.status,
       existing.status,
-      `Đã nâng cấp gói từ ${existing.product_name} lên ${targetPlan.name} (${targetPlan.cpu} · ${targetPlan.ram} · ${targetPlan.disk})`,
+      `Đã nâng cấp gói từ ${existing.product_name} lên ${delivered.name} (${delivered.cpu} · ${delivered.ram} · ${delivered.disk})${openRenewals.length ? ' · hóa đơn gia hạn đang mở đã tính lại theo giá gói mới' : ''}`,
       now,
     );
     setTimeout(() => { void applyServiceCoreResources(existing.id); }, 0);
@@ -5879,14 +6009,23 @@ export interface UpgradePlanOption {
   currentMonthlyPrice: number;
   proratedAmount: number;
   remainingDays: number;
+  /** Expired free code tier: full first paid term, expiry restarts. */
+  freeExpired: boolean;
+  pteroDatabases: number;
+  pteroAllocations: number;
+  pteroBackups: number;
 }
 
 export function listEligibleUpgradePlans(serviceId: string, accountId: number): UpgradePlanOption[] {
   if (!isValidServiceId(serviceId)) return [];
   const db = database();
   const now = Date.now();
-  const service = db.query<ShopService & { product_id: string; monthly_price: number; term_months: number }, [string, number, string]>(`
-    SELECT s.*, o.product_id, o.monthly_price, o.term_months
+  const service = db.query<ShopService & { product_id: string; monthly_price: number; term_months: number; order_setup_fee: number | null; order_ptero_databases: number; order_ptero_allocations: number; order_ptero_backups: number }, [string, number, string]>(`
+    SELECT s.*, o.product_id, o.monthly_price, o.term_months,
+      o.setup_fee AS order_setup_fee,
+      o.ptero_databases AS order_ptero_databases,
+      o.ptero_allocations AS order_ptero_allocations,
+      o.ptero_backups AS order_ptero_backups
     FROM services s JOIN orders o ON o.id = s.order_id
     WHERE s.id = ? AND s.account_id = ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
   `).get(serviceId, accountId, demoProductId);
@@ -5895,16 +6034,27 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
   // L5 (bughunt13): pay-by-play / session services do not buy a monthly
   // prorated upgrade on top of hourly/session billing.
   if (nonMonthlyBillingReason(db, serviceId, service.product_id)) return [];
-  // M7 (bughunt13): expired/suspended FREE code tier can upgrade in place
-  // at the full first paid month (workspace kept); other expired services
-  // renew first.
-  const freeCode = service.panel_type === 'code' && service.monthly_price === 0
-    && ['active', 'suspended'].includes(service.status);
+  // M7 (bughunt13) + bughunt38: expired FREE code tier can upgrade in
+  // place at the full first paid month (workspace kept) only when
+  // active or expiry-suspended; other expired services renew first.
+  const freeCode = freeCodeUpgradeEligible(
+    service.panel_type, service.monthly_price, service.status,
+    service.expires_at, service.status_note, now,
+  );
   if (!freeCode && (service.status !== 'active' || service.expires_at <= now)) return [];
   const freeExpired = freeCode && service.expires_at <= now;
   const remainingDays = freeExpired ? 0 : Math.max(1, Math.ceil((service.expires_at - now) / 86_400_000));
   const cycleDays = Math.max(30, service.term_months * 30);
-  const ratio = freeExpired ? 1 : Math.min(1, Math.max(0, remainingDays / cycleDays)); // L14: no 5% floor — 1 day left of a 12-month term is ~1 day of diff
+  // Bughunt38: no cap at one cycle — stacked prepaid renewals leave
+  // more days than one term, and the published price is the diff for
+  // ALL days left. L14: no floor either — 1 day left of a 12-month
+  // term is ~1 day of diff.
+  const ratio = freeExpired ? 1 : Math.max(0, remainingDays / cycleDays);
+  const currentCfgRow = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(service.product_id);
+  const currentIdentity = upgradeIdentity(
+    service.panel_type, parseProvisionConfig(currentCfgRow?.provision_config));
 
   return listCatalogProducts(true)
     .filter((plan) =>
@@ -5913,7 +6063,20 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
       && plan.panel_type === service.panel_type
       && plan.monthly_price !== null
       && plan.monthly_price > service.monthly_price
-      && plan.locations.includes(service.location),
+      && plan.locations.includes(service.location)
+      // Bughunt38: same game/runtime monthly plan only — an upgrade
+      // never reinstalls, so another egg, a pay-by-play variant, a
+      // preorder, a setup-fee or stock-full plan, or a disk/backup
+      // shrink cannot be delivered as published.
+      && plan.provision_config?.billingType !== 'pay_by_play'
+      && upgradeIdentity(service.panel_type, plan.provision_config) === currentIdentity
+      && plan.is_preorder !== 1
+      && Math.max(0, plan.setup_fee ?? 0) <= Math.max(0, service.order_setup_fee ?? 0)
+      && plan.location_remaining?.[service.location] !== 0
+      && parseSpecMb(plan.disk, 0) >= parseSpecMb(service.disk, 0)
+      && plan.ptero_databases >= service.order_ptero_databases
+      && plan.ptero_allocations >= service.order_ptero_allocations
+      && plan.ptero_backups >= service.order_ptero_backups,
     )
     .map((plan) => {
       const targetMonthly = plan.monthly_price ?? 0;
@@ -5934,6 +6097,10 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
         currentMonthlyPrice: service.monthly_price,
         proratedAmount,
         remainingDays,
+        freeExpired,
+        pteroDatabases: plan.ptero_databases,
+        pteroAllocations: plan.ptero_allocations,
+        pteroBackups: plan.ptero_backups,
       };
     })
     .sort((a, b) => a.monthlyPrice - b.monthlyPrice);
@@ -5957,8 +6124,10 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       WHERE s.id = ? AND s.account_id = ?
     `).get(serviceId, accountId);
     if (!service) throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn. Gói Free hết hạn vẫn nâng lên gói trả tiền được.');
-    const freeCodeUpgrade = service.panel_type === 'code' && service.order_monthly_price === 0
-      && ['active', 'suspended'].includes(service.status);
+    const freeCodeUpgrade = freeCodeUpgradeEligible(
+      service.panel_type, service.order_monthly_price, service.status,
+      service.expires_at, service.status_note, now,
+    );
     if (!freeCodeUpgrade && (service.status !== 'active' || service.expires_at <= now)) {
       throw new Error('Chỉ có thể nâng cấp dịch vụ đang chạy và còn hạn. Gói Free hết hạn vẫn nâng lên gói trả tiền được.');
     }
@@ -5995,13 +6164,27 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       }
       if (openUpgrade.upgrade_target_product_id === selected.productId) {
         /* Reprice as remaining days shrink instead of leaving a stale
-           (too high) prorated amount payable. */
-        if (openUpgrade.amount !== selected.proratedAmount) {
-          db.query("UPDATE invoices SET amount = ?, due_at = ? WHERE id = ? AND status = 'unpaid'")
-            .run(selected.proratedAmount, (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)), openUpgrade.id);
-          return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
-        }
-        return { id: openUpgrade.id, number: openUpgrade.number, amount: openUpgrade.amount, created: false };
+           (too high) prorated amount payable, and refresh both
+           snapshots to the plan/specs the panel just showed. */
+        db.query(`UPDATE invoices SET amount = ?, due_at = ?,
+            upgrade_target_monthly_price = ?, upgrade_target_product_name = ?,
+            upgrade_target_cpu = ?, upgrade_target_ram = ?, upgrade_target_disk = ?,
+            upgrade_target_ptero_databases = ?, upgrade_target_ptero_allocations = ?,
+            upgrade_target_ptero_backups = ?,
+            upgrade_from_product_id = ?, upgrade_from_product_name = ?,
+            upgrade_from_cpu = ?, upgrade_from_ram = ?, upgrade_from_disk = ?,
+            upgrade_from_monthly_price = ?, upgrade_from_ptero_databases = ?,
+            upgrade_from_ptero_allocations = ?, upgrade_from_ptero_backups = ?
+          WHERE id = ? AND status = 'unpaid'`)
+          .run(selected.proratedAmount,
+            (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)),
+            selected.monthlyPrice, selected.name, selected.cpu, selected.ram, selected.disk,
+            selected.pteroDatabases, selected.pteroAllocations, selected.pteroBackups,
+            service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
+            service.order_monthly_price, service.order_ptero_databases,
+            service.order_ptero_allocations, service.order_ptero_backups,
+            openUpgrade.id);
+        return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
       }
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(openUpgrade.id);
     }
@@ -6018,11 +6201,15 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
 
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, upgrade_target_monthly_price,
+       upgrade_target_product_name, upgrade_target_cpu, upgrade_target_ram, upgrade_target_disk,
+       upgrade_target_ptero_databases, upgrade_target_ptero_allocations, upgrade_target_ptero_backups,
        upgrade_from_product_id, upgrade_from_product_name, upgrade_from_cpu, upgrade_from_ram, upgrade_from_disk,
        upgrade_from_monthly_price, upgrade_from_ptero_databases, upgrade_from_ptero_allocations, upgrade_from_ptero_backups,
        due_at, period_start, period_end)
-      VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, selected.monthlyPrice,
+        selected.name, selected.cpu, selected.ram, selected.disk,
+        selected.pteroDatabases, selected.pteroAllocations, selected.pteroBackups,
         service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
         service.order_monthly_price, service.order_ptero_databases, service.order_ptero_allocations, service.order_ptero_backups,
         (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)), periodStart, periodEnd);
@@ -6106,10 +6293,11 @@ function adminRefundInvoice(
       upgrade_from_ptero_allocations: number | null;
       upgrade_from_ptero_backups: number | null;
       upgrade_target_monthly_price: number | null;
+      order_term_months: number;
     }, [string]>(`
       SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
-        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, o.term_months AS order_term_months
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -6176,6 +6364,19 @@ function adminRefundInvoice(
             .run(invoice.upgrade_from_product_name ?? invoice.product_name, invoice.upgrade_from_cpu,
               invoice.upgrade_from_ram, invoice.upgrade_from_disk, svc.id);
           downgradedServiceId = svc.id;
+          // Bughunt38: open renewal invoices were repriced to the
+          // upgraded plan when the upgrade landed; downgrading by
+          // refund must price them back to the restored plan.
+          const openRenewals = db.query<{ id: string; term_months: number | null }, [string]>(`
+            SELECT id, term_months FROM invoices
+            WHERE order_id = ? AND status = 'unpaid'
+              AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session_share', 'session')
+          `).all(invoice.order_id);
+          for (const renewal of openRenewals) {
+            db.query("UPDATE invoices SET amount = ? WHERE id = ? AND status = 'unpaid'")
+              .run(calculateTermCharge(invoice.upgrade_from_monthly_price,
+                Math.max(1, renewal.term_months ?? invoice.order_term_months)).finalSubtotal, renewal.id);
+          }
           // L5 (bughunt13): renewals already paid at the upgraded price
           // keep their period after downgrade — credit the price-diff
           // share of the still-future part instead of keeping it silently.
