@@ -330,7 +330,7 @@ const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'set
    reinstall/egg/startup/software/loader/game) land on Settings too,
    whose version/type card answers them. */
 const requestedTabLower = requestedTab.toLowerCase();
-const gameTab = ['sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports', 'version', 'versions', 'jar', 'reinstall', 'egg', 'startup', 'software', 'loader', 'game', 'type'].includes(requestedTabLower) ? 'settings' : requestedTabLower === 'console' ? 'overview' : validGameTabs.includes(requestedTabLower) ? requestedTabLower : 'overview';
+const gameTab = ['sftp', 'ftp', 'databases', 'database', 'mysql', 'allocations', 'network', 'ports', 'version', 'versions', 'jar', 'reinstall', 'egg', 'startup', 'software', 'loader', 'game', 'type', 'schedules', 'schedule', 'tasks', 'players', 'whitelist'].includes(requestedTabLower) ? 'settings' : requestedTabLower === 'console' ? 'overview' : validGameTabs.includes(requestedTabLower) ? requestedTabLower : 'overview';
 const gameActive = preview || (service.status === 'active' && (service.expires_at > Date.now() || isPayByPlayService(service.id)));
 let gameConnected = false;
 let gameResources: Record<string, unknown> | null = null;

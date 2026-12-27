@@ -783,7 +783,7 @@ export const panelVi = {
     ovUsageNoLive: 'Chưa có số liệu live',
     conSampleEyebrow: 'CONSOLE MẪU',
     conLiveEyebrow: 'CONSOLE TRỰC TIẾP',
-    conDesc: 'Lệnh chạy trong game server qua panel, không phải shell Linux. Gõ lệnh không cần dấu /; trình duyệt giữ 600 dòng log gần nhất.',
+    conDesc: 'Lệnh chạy trong game server qua panel, không phải shell Linux. Gõ lệnh không cần dấu /; panel hiện 300 dòng log gần nhất.',
     conBadgeConnected: 'Đã kết nối API',
     conBadgeDisconnected: 'Chưa kết nối',
     conSampleNoticeTitle: 'Console mẫu · chỉ xem',

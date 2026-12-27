@@ -129,6 +129,10 @@ const legacyTab = legacyTabAliases.includes(String(Astro.url.searchParams.get('t
 /* Bughunt48: version-changer tab names scroll to the version/type card. */
 const legacyVersionTabAliases = ['version', 'versions', 'jar', 'reinstall', 'egg', 'startup', 'software', 'loader', 'game', 'type'];
 const legacyVersionTab = legacyVersionTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+/* Comp27: competitor panel tab names (schedules/players/whitelist)
+   land on Settings, whose console/tasks card states what exists. */
+const legacyPanelTabAliases = ['schedules', 'schedule', 'tasks', 'players', 'whitelist'];
+const legacyPanelTab = legacyPanelTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
 const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
@@ -917,6 +921,30 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>}
 
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" id="console-players-tasks" data-panel-console-tasks data-legacy-tab={legacyPanelTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Console, players and scheduled tasks' : 'Console, người chơi và lịch tác vụ'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'Console, players and scheduled tasks' : 'Console, người chơi và lịch tác vụ'}</h2>
+              <p>{service?.panel_type === 'code'
+                ? (lang === 'en'
+                  ? 'The console shows the latest 300 log lines, refreshed every few seconds, and sends commands into the service process — not a Linux shell — up to 500 characters per command. Start, stop, restart and force-kill are the buttons on the overview; restart runs immediately with no warning countdown.'
+                  : 'Console hiện 300 dòng log gần nhất, làm mới vài giây một lần, và gửi lệnh vào tiến trình dịch vụ — không phải shell Linux — mỗi lệnh tối đa 500 ký tự. Bật, tắt, khởi động lại và ép dừng là các nút ở mục Console; khởi động lại chạy ngay, không có đếm ngược cảnh báo.')
+                : (lang === 'en'
+                  ? 'The console shows the latest 300 log lines, refreshed every few seconds, and sends commands into the game server process — not a Linux shell — up to 500 characters per command. Start, stop, restart and force-kill are the buttons on the overview; restart runs immediately with no in-game warning countdown, so announce with the game command first if players are on. The panel shows CPU, RAM, disk and uptime; there is no online player list or separate TPS readout yet.'
+                  : 'Console hiện 300 dòng log gần nhất, làm mới vài giây một lần, và gửi lệnh vào tiến trình server game — không phải shell Linux — mỗi lệnh tối đa 500 ký tự. Bật, tắt, khởi động lại và ép dừng là các nút ở mục Console; khởi động lại chạy ngay, không có đếm ngược cảnh báo trong game, nên đang có người chơi hãy thông báo bằng lệnh của game trước. Panel hiện CPU, RAM, đĩa và uptime; chưa có danh sách người chơi đang online hay chỉ số TPS riêng.')}</p>
+              {service?.panel_type !== 'code' && <p>{lang === 'en'
+                ? 'There is no button-based player manager for kick/ban/OP/whitelist yet and no per-setting form editor. Use the game console commands while the server runs (for example whitelist add, op, kick, ban — syntax depends on the game), or edit ops.json, whitelist.json, banned-players.json and banned-ips.json (Minecraft Java) in the file manager and restart; editing those files while the server runs can be overwritten when it stops. Config files such as server.properties are edited as text in the file manager and most changes need a restart.'
+                : 'Panel chưa có trang quản lý người chơi nút bấm kick/ban/OP/whitelist và chưa có form cài đặt từng mục. Hãy dùng lệnh console của game khi server đang chạy (ví dụ whitelist add, op, kick, ban — cú pháp tùy game), hoặc sửa ops.json, whitelist.json, banned-players.json, banned-ips.json (Minecraft Java) trong trình quản lý tệp rồi khởi động lại; sửa các tệp đó lúc server đang chạy có thể bị ghi đè khi server tắt. Tệp cấu hình như server.properties sửa dạng văn bản trong trình quản lý tệp, đa số thay đổi cần khởi động lại.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>}
+              <p>{service?.panel_type === 'code'
+                ? (lang === 'en'
+                  ? 'There are no panel scheduled tasks for code plans: no schedule to restart or send a command at a time you pick. The cron-runner runs its job on the cron schedule in its own configuration in Vietnam time; managed backups run on the Micahost cycle shown in the Backups tab, and panel power/snapshot/backup schedules currently exist only on VPS.'
+                  : 'Gói code chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại hay gửi lệnh theo giờ bạn chọn. Cron-runner chạy job theo lịch cron trong cấu hình của nó theo giờ Việt Nam; sao lưu quản lý chạy theo chu kỳ Micahost hiện ở tab Sao lưu, còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')
+                : (lang === 'en'
+                  ? 'There are no panel scheduled tasks for game servers yet: no schedule to restart, send a command or back up at a time you pick, so periodic restarts are manual for now. Managed backups run on the Micahost cycle shown in the Backups tab (every 24 hours by default, keeping 3 automatic copies), auto-sleep follows idle time if enabled, and panel power/snapshot/backup schedules currently exist only on VPS.'
+                  : 'Server game chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại, gửi lệnh hay sao lưu theo giờ bạn chọn, nên restart định kỳ hiện phải tự bấm. Sao lưu quản lý chạy theo chu kỳ Micahost hiện ở tab Sao lưu (mặc định mỗi 24 giờ, giữ 3 bản tự động), tự ngủ theo thời gian trống nếu bạn bật, còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')}</p>
+            </div>
+          </div>
+        </section>}
 <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">
             <div class="gp-sleep-title">
