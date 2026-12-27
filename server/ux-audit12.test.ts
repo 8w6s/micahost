@@ -28,8 +28,10 @@ describe('ux audit 12: upgrade / renewal / service detail', () => {
   });
 
   test('M2 ineligible renewal is a plain note, not a live form', () => {
-    expect(shop).toContain("renewal_blocked?: 'session' | 'pay_by_play' | 'free' | 'licensing' | null");
-    expect(shop).toContain('nonMonthlyBillingReason(db, service.id, order_product_id)');
+    expect(shop).toContain("renewal_blocked?: 'session' | 'pay_by_play' | 'free' | 'licensing' | 'provisioning' | null");
+    // Bughunt39: same eligibility, batched instead of per-service queries.
+    expect(shop).toContain('sessionServiceIds.has(service.id)');
+    expect(shop).toContain('payByPlayServiceIds.has(service.id)');
     expect(customer).toContain('renewBlockedText(service)');
     expect(hosting).toContain('{renewBlockedText}');
     for (const key of ['renewBlockedPayByPlay', 'renewBlockedSession', 'renewBlockedFree', 'renewBlockedLicensing']) {
@@ -46,7 +48,7 @@ describe('ux audit 12: upgrade / renewal / service detail', () => {
     expect(hosting).toContain('data-upgrade-summary');
     expect(customer).toContain('data-summary={upgradeSummary(opt)}');
     expect(hosting).toContain('data-summary={upgradeSummary(opt)}');
-    expect(customer).toContain('disabled={!checkoutAvailable}><Icon name="upgrade" />');
+    expect(customer).toContain('disabled={!checkoutAvailable || Boolean(service.open_upgrade_invoice?.payment_pending)}><Icon name="upgrade" />');
     expect(hosting).toContain('disabled={!checkoutAvailable}');
     // Free-expired is a full first term, not a prorated difference.
     expect(customer).toContain('opt.freeExpired ? c.services.upgradeSummaryFirstTerm');
