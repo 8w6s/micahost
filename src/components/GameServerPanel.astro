@@ -809,7 +809,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div><dt>RAM</dt><dd>{service?.ram || (preview ? '8 GB' : '—')} — {service?.panel_type === 'code'
               ? (lang === 'en' ? 'total container limit, no extra swap' : 'giới hạn tổng của container, không có swap cộng thêm')
               : (lang === 'en' ? 'total container limit, no extra swap, not Java heap alone' : 'giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java')}</dd></div>
-            <div><dt>Disk</dt><dd>{service?.disk || (preview ? '80 GB NVMe' : '—')}</dd></div>
+            <div><dt>Disk</dt><dd>{service?.disk || (preview ? '80 GB' : '—')}</dd></div>
             {service?.panel_type !== 'code' && <div><dt>{lang === 'en' ? 'Player slots' : 'Slot người chơi'}</dt><dd>{preview
               ? (lang === 'en' ? 'No per-plan slot cap is sold. Sample: ships with max 20 players, editable in server.properties in the file manager.' : 'Không bán trần slot theo gói. Mẫu: cấp phát mặc định tối đa 20 người, sửa max-players trong server.properties ở trình quản lý tệp.')
               : installerSlotInfo

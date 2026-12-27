@@ -1112,7 +1112,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
               <span class="gp-custom-scale"><span>{customCfg.ramMin} GB</span><span>{customCfg.ramMax} GB</span></span>
             </label>
             <label>
-              <span class="gp-custom-row-head"><span>Disk NVMe</span><strong data-custom-disk-val>{customCfg.diskMin} GB</strong></span>
+              <span class="gp-custom-row-head"><span>Disk</span><strong data-custom-disk-val>{customCfg.diskMin} GB</strong></span>
               <span class="gp-custom-track-wrap"><input type="range" min={customCfg.diskMin} max={customCfg.diskMax} step={customCfg.diskStep} value={customCfg.diskMin} data-custom-slider="disk" /></span>
               <span class="gp-custom-scale"><span>{customCfg.diskMin} GB</span><span>{customCfg.diskMax} GB</span></span>
             </label>
@@ -2834,12 +2834,12 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       const summary = document.querySelector<HTMLElement>('[data-order-summary]');
       if (!summary) return;
       const setTxt = (sel: string, val: string) => { const el = summary.querySelector(sel); if (el) el.textContent = val; };
-      setTxt('[data-summary-name]', `Custom ${kindLabel} (${cpu} vCPU · ${ram} GB RAM · ${disk} GB NVMe)`);
+      setTxt('[data-summary-name]', `Custom ${kindLabel} (${cpu} vCPU · ${ram} GB RAM · ${disk} GB)`);
       setTxt('[data-summary-use]', builder.dataset.customUse || '');
       setTxt('[data-summary-price]', fmtVnd(monthly));
       setTxt('[data-summary-cpu]', `${cpu} vCPU`);
       setTxt('[data-summary-ram]', `${ram} GB`);
-      setTxt('[data-summary-disk]', `${disk} GB NVMe`);
+      setTxt('[data-summary-disk]', `${disk} GB`);
 
       const term = Math.max(1, Number(summary.querySelector<HTMLInputElement>('[data-checkout-term]')?.value || 1));
       const rate = term === 12 ? 0.15 : term === 6 ? 0.1 : term === 3 ? 0.05 : 0;

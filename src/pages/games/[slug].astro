@@ -265,7 +265,7 @@ const heroPrice = ctaState === 'license'
                   <td class="game-preset-name"><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong>{product && provisionedVersionLabel(product.provision_config) && <small data-preset-version> · {provisionedVersionLabel(product.provision_config)}</small>}</td>
                   <td class="num" data-label="CPU">{fmtCpu(preset.cpu)}</td>
                   <td class="num" data-label="RAM">{fmtGb(preset.ramMb)}</td>
-                  <td class="num" data-label="Disk">{fmtGb(preset.diskMb)} NVMe</td>
+                  <td class="num" data-label="Disk">{fmtGb(preset.diskMb)}</td>
                   <td class="game-preset-price" data-label={t.colPrice}>{!gspSellable
                     ? g.gspPriceHeld
                     : open
