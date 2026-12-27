@@ -84,7 +84,7 @@ export const customerVi = {
     feedTabStatus: 'Trạng thái',
     feedTabActivity: 'Hoạt động',
     feedNoNoticeTitle: 'Chưa có thông báo mới',
-    feedNoNoticeDesc: 'Thông báo bảo trì, khuyến mãi và cập nhật hạ tầng sẽ hiển thị tại đây.',
+    feedNoNoticeDesc: 'Chưa có dòng thông báo chung nào do quản trị đặt. Việc của tài khoản/dịch vụ (hóa đơn, cấp phát, tạm ngưng, ticket) báo qua email song ngữ tới email tài khoản và hiện ở trang dịch vụ/hóa đơn — chưa có hộp thư thông báo chung hay trang tùy chọn tắt từng loại email.',
     feedStatusReady: 'Sẵn sàng',
     feedStatusNeedsSetup: 'Đang thiết lập',
     feedStatusLink: 'Xem trang trạng thái',

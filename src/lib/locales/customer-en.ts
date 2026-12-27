@@ -84,7 +84,7 @@ export const customerEn = {
     feedTabStatus: 'Status',
     feedTabActivity: 'Activity',
     feedNoNoticeTitle: 'No new announcements',
-    feedNoNoticeDesc: 'Maintenance notices, promos and infrastructure updates will appear here.',
+    feedNoNoticeDesc: 'No admin-set general notice right now. Account/service events (invoices, provisioning, suspension, tickets) are emailed bilingually to the account email and shown on the service/invoice pages — there is no general notification inbox or page to turn off individual email types.',
     feedStatusReady: 'Ready',
     feedStatusNeedsSetup: 'Needs setup',
     feedStatusLink: 'Open status page',
