@@ -5,6 +5,7 @@ import { actOnAbuseReport, activateService, claimServiceProvision, markServicePr
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
+import { resolveSupportEmail } from '../../lib/support-email';
 import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomerBilingual, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmailBilingual, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
@@ -1340,7 +1341,20 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
         const labelEn = status === 'provisioning' ? 'is being provisioned' : status === 'failed' ? 'hit a provisioning error' : status === 'suspended' ? 'has been suspended' : status === 'terminated' ? 'has been terminated' : 'is active';
         const note = statusNote ? ` Ghi chú từ Micahost: ${statusNote}` : '';
         const noteEn = statusNote ? ` Note from Micahost: ${statusNote}` : '';
-        void emailCustomerBilingual(service.account_id, `Cập nhật dịch vụ ${service.product_name}`, `Service update: ${service.product_name}`, `Dịch vụ ${service.product_name} của bạn ${label}.${note}`, `Your ${service.product_name} service ${labelEn}.${noteEn}`, `/customer/services/${id}/`);
+        // Bughunt56: manual suspend/terminate used to send a bare
+        // "service update" with no appeal path, unlike the abuse-queue
+        // suspension email (comp23) — same enforcement, weaker notice.
+        const appeal = status === 'suspended'
+          ? ' Dữ liệu giữ nguyên trong lúc tạm ngưng. Nếu bạn cho rằng việc tạm ngưng chưa đúng hoặc đã khắc phục nguyên nhân, hãy mở ticket hỗ trợ, chọn dịch vụ này và ghi giải trình để Micahost xem xét mở lại.'
+          : status === 'terminated'
+            ? ' Dịch vụ đã chấm dứt không còn cửa sổ xuất file .micasnap và Micahost không cam kết khôi phục dữ liệu; nếu chấm dứt do vi phạm quy định sử dụng thì không hoàn chi phí kỳ đã dùng, kể cả cửa sổ hoàn 72 giờ của đơn đầu. Nếu bạn cho rằng việc chấm dứt chưa đúng, hãy mở ticket hỗ trợ, chọn dịch vụ này và ghi giải trình.'
+            : '';
+        const appealEn = status === 'suspended'
+          ? ' Your data stays intact while suspended. If you believe the suspension is wrong or you have fixed the cause, open a support ticket, pick this service, and explain so Micahost can review restoring it.'
+          : status === 'terminated'
+            ? ' A terminated service has no .micasnap export window and no data-recovery promise; termination for an acceptable-use violation is not refunded for the used period, including the 72-hour first-order window. If you believe the termination is wrong, open a support ticket, pick this service, and explain.'
+            : '';
+        void emailCustomerBilingual(service.account_id, `Cập nhật dịch vụ ${service.product_name}`, `Service update: ${service.product_name}`, `Dịch vụ ${service.product_name} của bạn ${label}.${note}${appeal}`, `Your ${service.product_name} service ${labelEn}.${noteEn}${appealEn}`, `/customer/services/${id}/`);
       }
     }
     return Astro.redirect('/admin/services/?saved=1', 303);
@@ -1490,6 +1504,24 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
         String(targetId),
         `${res.email}${res.reason ? ` (${res.reason})` : ''} · thu hồi ${res.revokedSessions} phiên`,
       );
+      // Bughunt56: locking was silent and sign-in returns a generic
+      // failure (anti-enumeration), so the published appeal path
+      // (email support from the account email) was unreachable — the
+      // customer never learned they were locked or why. Email the
+      // account address with the reason and that appeal path.
+      const supportEmail = resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL);
+      const appealVi = supportEmail
+        ? `Tài khoản bị khóa không đăng nhập hay tạo ticket được. Nếu bạn cho rằng việc khóa chưa đúng hoặc đã khắc phục nguyên nhân, hãy gửi email tới ${supportEmail} từ chính email tài khoản này kèm giải trình.`
+        : 'Tài khoản bị khóa không đăng nhập hay tạo ticket được. Nếu bạn cho rằng việc khóa chưa đúng hoặc đã khắc phục nguyên nhân, hãy gửi email hỗ trợ (địa chỉ ở trang Liên hệ) từ chính email tài khoản này kèm giải trình.';
+      const appealEn = supportEmail
+        ? `A locked account cannot sign in or create a ticket. If you believe the lock is wrong or you have fixed the cause, email ${supportEmail} from this account email with your explanation.`
+        : 'A locked account cannot sign in or create a ticket. If you believe the lock is wrong or you have fixed the cause, email support (address on the Contact page) from this account email with your explanation.';
+      void emailCustomerBilingual(targetId,
+        'Tài khoản Micahost của bạn đã bị khóa',
+        'Your Micahost account has been locked',
+        `Micahost đã khóa tài khoản của bạn và thu hồi mọi phiên đăng nhập.${res.reason ? ` Lý do ghi nhận: ${res.reason}` : ''} ${appealVi}`,
+        `Micahost has locked your account and revoked all sign-in sessions.${res.reason ? ` Recorded reason: ${res.reason}` : ''} ${appealEn}`,
+        '/contact/');
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
     if (intent === 'customer-unban') {
@@ -1501,6 +1533,12 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
         String(targetId),
         res.email,
       );
+      void emailCustomerBilingual(targetId,
+        'Tài khoản Micahost của bạn đã được mở khóa',
+        'Your Micahost account has been unlocked',
+        'Micahost đã mở khóa tài khoản của bạn. Bạn có thể đăng nhập lại bằng email và mật khẩu hiện tại.',
+        'Micahost has unlocked your account. You can sign in again with your current email and password.',
+        '/login/');
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
     if (intent === 'edit-account') {

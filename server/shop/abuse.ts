@@ -182,6 +182,7 @@ export function actOnAbuseReport(input: {
   // Assigned inside the transaction closure; the holder object keeps
   // TS from narrowing it to never at the notify site below.
   const noticeHolder: { value: { accountId: number; serviceId: string; category: string; reason: string } | null } = { value: null };
+  const reopenedHolder: { value: { accountId: number; serviceId: string; note: string; restored: boolean } | null } = { value: null };
   // M3 (bughunt11): CAS on report status inside one transaction with the
   // service status change + audit. A resolved report can never suspend or
   // reactivate again (stale re-resolve reactivating a later, unrelated
@@ -212,11 +213,17 @@ export function actOnAbuseReport(input: {
         .run(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.', willSuspend ? 1 : 0, willSuspend ? 1 : 0, svc.status, now, report.id);
       if (claimed.changes !== 1) throw new Error('Báo cáo vi phạm này đã được giải quyết trước đó.');
       if (willSuspend) {
-        setServiceStatus(report.service_id, 'suspended', input.adminId, statusNote(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.'));
+        // Bughunt56: stamp the violation group on the customer-visible
+        // reason like createAbuseReport does; the act-on path used to
+        // show only the free-text note (or a generic line), so the
+        // banner never named the group the email/terms refer to.
+        const reason = note || 'Tạm ngưng dịch vụ do vi phạm quy định sử dụng.';
+        setServiceStatus(report.service_id, 'suspended', input.adminId,
+          statusNote(`Vi phạm (${report.category.toUpperCase()}): ${reason}`));
         noticeHolder.value = {
           accountId: report.account_id, serviceId: report.service_id,
           category: report.category,
-          reason: note || 'Tạm ngưng dịch vụ do vi phạm chính sách.',
+          reason,
         };
       }
       recordAdminAudit(input.adminId, 'Xử phạt vi phạm (Tạm ngưng)', 'service', report.service_id, note || `Report ${report.id}`, input.adminEmail);
@@ -243,13 +250,21 @@ export function actOnAbuseReport(input: {
     if (svc && svc.status === 'suspended' && report.suspended_service === 1
       && otherSuspensions === 0 && svc.expires_at > now) {
       setServiceStatus(report.service_id, 'active', input.adminId, statusNote(`Mở khóa sau xử lý vi phạm: ${note}`));
+      reopenedHolder.value = { accountId: report.account_id, serviceId: report.service_id, note, restored: true };
     } else if (svc && svc.status === 'suspended' && report.suspended_service === 1
-      && otherSuspensions === 0 && report.prev_service_status === 'suspended') {
+      && otherSuspensions === 0
+      && (report.prev_service_status === 'suspended' || svc.expires_at <= now)) {
       // Bughunt40: the abuse hold converted an expiry suspension;
       // resolving it hands the service back to the expiry timeline
       // (renewal may restore it again) instead of stranding the hold.
+      // Bughunt56: same handback when the term ran out DURING the
+      // abuse hold (prev was active) — otherwise the violation note
+      // stayed forever, renewal extended expiry without reactivating,
+      // and the customer paid into a suspension nothing could lift
+      // short of a manual admin status change.
       db.query('UPDATE services SET status_note = ? WHERE id = ? AND status = ?')
         .run(EXPIRY_SUSPENSION_NOTE, report.service_id, 'suspended');
+      reopenedHolder.value = { accountId: report.account_id, serviceId: report.service_id, note, restored: false };
     }
     recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
   });
@@ -257,5 +272,23 @@ export function actOnAbuseReport(input: {
   if (noticeHolder.value) {
     const n = noticeHolder.value;
     notifyAbuseSuspension(n.accountId, n.serviceId, n.category, n.reason);
+  }
+  if (reopenedHolder.value) {
+    // Bughunt56: a successful appeal/resolve was silent — the customer
+    // who got the suspension email never learned the outcome unless
+    // they kept checking the panel.
+    const n = reopenedHolder.value;
+    enqueueCustomerEmailBilingual(
+      n.accountId,
+      n.restored ? 'Dịch vụ của bạn đã được mở lại' : 'Báo cáo vi phạm đã được giải quyết',
+      n.restored ? 'Your service has been restored' : 'The violation report has been resolved',
+      n.restored
+        ? `Micahost đã xem xét và mở lại dịch vụ của bạn. Ghi chú xử lý: ${n.note}`
+        : `Micahost đã giải quyết báo cáo vi phạm trên dịch vụ của bạn. Ghi chú xử lý: ${n.note} Dịch vụ hiện đã hết hạn thanh toán nên vẫn tạm ngưng; gia hạn để khôi phục.`,
+      n.restored
+        ? `Micahost has reviewed the case and restored your service. Resolution note: ${n.note}`
+        : `Micahost has resolved the violation report on your service. Resolution note: ${n.note} The service term has expired, so it stays suspended for non-payment; renew to restore it.`,
+      `/customer/services/${n.serviceId}/`,
+    );
   }
 }
