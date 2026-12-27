@@ -62,7 +62,7 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
       <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}
   </dl>
-  {(plan.panel_type === 'game' || plan.panel_type === 'code') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? pc.resourceStickyTag : pc.codeResourceShort}</p>}
+  {(plan.panel_type === 'game' || plan.panel_type === 'code' || plan.panel_type === 'web') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? pc.resourceStickyTag : plan.panel_type === 'code' ? pc.codeResourceShort : pc.webResourceShort}</p>}
   <div class="plan-footer">
     {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
       {t.orderNow} <Icon name="arrow-right" />

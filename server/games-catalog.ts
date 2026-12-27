@@ -205,49 +205,90 @@ export function gameCatalog(): GameCatalogEntry[] {
  * editor — while template/config games start at the template value
  * and can be edited in the panel file manager. Minecraft Java has no
  * MAX_PLAYERS variable; the game default is 20 in server.properties.
+ *
+ * Bughunt51: a MAX_PLAYERS variable that neither the startup command
+ * nor a config template consumes (7DTD, Core Keeper, Zomboid,
+ * V-Rising) presets nothing — the game ships its own default and a
+ * plan/recipe env value never reaches it. Mode 'unwired' must not
+ * print the egg number as a shipped default. Valheim's 10 is a hard
+ * game cap ('fixed'), not a config-editable default.
  */
-export function defaultSlotInfo(egg: MicaEgg): { defaultMax: number; mode: 'startup' | 'config' } | null {
+export type SlotMode = 'startup' | 'config' | 'unwired' | 'fixed';
+export interface SlotInfo { defaultMax: number; mode: SlotMode }
+
+export function defaultSlotInfo(egg: MicaEgg): SlotInfo | null {
   const variable = egg.variables.find((v) => v.envVariable === 'MAX_PLAYERS');
   if (variable) {
     const defaultMax = Number(variable.defaultValue);
     if (!Number.isInteger(defaultMax) || defaultMax < 1) return null;
     const templates = JSON.stringify(egg.mica.files?.templates ?? {});
-    const mode = egg.startup.includes('{{MAX_PLAYERS}}') ? 'startup'
+    const mode: SlotMode = egg.startup.includes('{{MAX_PLAYERS}}') ? 'startup'
       : templates.includes('{{MAX_PLAYERS}}') ? 'config'
-      : 'config';
+      : 'unwired';
     return { defaultMax, mode };
   }
   if (egg.id === 'minecraft-paper' || egg.id === 'minecraft-modded') {
     return { defaultMax: 20, mode: 'config' };
   }
-  if (egg.id === 'valheim') return { defaultMax: 10, mode: 'config' };
+  if (egg.id === 'valheim') return { defaultMax: 10, mode: 'fixed' };
   return null;
 }
 
 /** Ux17: plain shipped-slot label for cards/hero/panel, next to any
  *  player-range guidance (the range alone read as the slot sold). */
-export function slotDefaultText(
-  info: { defaultMax: number; mode: 'startup' | 'config' } | null,
-  lang: string,
-): string | null {
+export function slotDefaultText(info: SlotInfo | null, lang: string): string | null {
   if (!info) return null;
   if (lang === 'en') {
+    if (info.mode === 'unwired') {
+      return 'Player maximum is set by the game config file; Micahost does not preset it';
+    }
+    if (info.mode === 'fixed') return `Max ${info.defaultMax} players (game limit)`;
     return info.mode === 'startup'
       ? `Ships with max ${info.defaultMax} players, set at provisioning`
       : `Ships with max ${info.defaultMax} players, editable in the config file`;
   }
+  if (info.mode === 'unwired') {
+    return 'Số người tối đa do tệp cấu hình của game quyết định; Micahost không đặt sẵn';
+  }
+  if (info.mode === 'fixed') return `Tối đa ${info.defaultMax} người (giới hạn của game)`;
   return info.mode === 'startup'
     ? `Cấp phát mặc định tối đa ${info.defaultMax} người, đặt lúc cấp phát`
     : `Cấp phát mặc định tối đa ${info.defaultMax} người, sửa trong tệp cấu hình`;
 }
 
+/**
+ * Bughunt51: the slot maximum a provisioned service actually got.
+ * A plan/recipe MAX_PLAYERS env value only counts when the egg
+ * consumes it (startup arg or config template); for Paper/Valheim/
+ * unwired eggs the env never reaches the game, so the shipped/game
+ * value stands and unwired/null eggs report no number at all.
+ */
+export function slotInfoForEgg(
+  egg: MicaEgg | null | undefined,
+  env: Record<string, string>,
+): { max: number; mode: SlotMode; fromPlan: boolean } | null {
+  if (!egg) return null;
+  const info = defaultSlotInfo(egg);
+  if (!info || info.mode === 'unwired') return null;
+  const wired = egg.variables.some((v) => v.envVariable === 'MAX_PLAYERS')
+    && (info.mode === 'startup' || info.mode === 'config');
+  const planned = Number(env.MAX_PLAYERS);
+  const fromPlan = wired && Number.isInteger(planned) && planned >= 1
+    && planned !== info.defaultMax;
+  return {
+    max: wired && Number.isInteger(planned) && planned >= 1 ? planned : info.defaultMax,
+    mode: info.mode,
+    fromPlan,
+  };
+}
+
 /** Ux17: group-size filter ceiling. Config-editable games can be
  *  raised past the shipped default, so the guidance range stands;
- *  startup-set games cannot be raised in the panel, so the shipped
- *  default is the honest ceiling. */
+ *  startup-set and fixed-cap games cannot be raised in the panel,
+ *  so the shipped/game maximum is the honest ceiling. */
 export function effectiveMaxPlayers(egg: MicaEgg, rangeMax: number): number {
   const info = defaultSlotInfo(egg);
-  return info?.mode === 'startup' ? info.defaultMax : rangeMax;
+  return info?.mode === 'startup' || info?.mode === 'fixed' ? info.defaultMax : rangeMax;
 }
 
 /** Short storefront name: "Minecraft Java — Paper/Folia/Purpur" -> "Minecraft Java". */

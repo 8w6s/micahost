@@ -4,7 +4,8 @@ import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refu
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
 import { eggIdFromProvisionConfig, gspPolicyForEggId } from './gsp-licensing';
-import { provisionedVersionLabelFromJson } from './version-profile';
+import { provisionedVersionLabelFromJson, resolvedProvisionEnv } from './version-profile';
+import { gameEggById, slotInfoForEgg, type SlotMode } from './games-catalog';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
@@ -221,6 +222,8 @@ export interface RentalSessionView {
   service_address: string | null;
   /** Ux16: provisioned version/type of the session plan. */
   version_label: string | null;
+  /** Bughunt51: shipped player-slot maximum of the session game. */
+  slot_default: SessionSlotDefault | null;
 }
 
 /**
@@ -954,6 +957,32 @@ function sessionVersionLabel(db: ReturnType<typeof database>, productId: string)
   return provisionedVersionLabelFromJson(row?.provision_config);
 }
 
+/** Bughunt51: shipped player-slot maximum of the session's game, so
+ *  a friend paying a share sees the real cap (Rust ships 50, not the
+ *  2-100 guidance range) before paying. Null when Micahost presets
+ *  no number for the game. */
+export interface SessionSlotDefault { max: number; mode: SlotMode }
+function sessionSlotDefault(
+  db: ReturnType<typeof database>, productId: string,
+): SessionSlotDefault | null {
+  const row = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  if (!row?.provision_config) return null;
+  let cfg: Record<string, unknown>;
+  try { cfg = JSON.parse(row.provision_config) as Record<string, unknown>; }
+  catch { return null; }
+  const eggId = typeof cfg.eggId === 'string' ? cfg.eggId : null;
+  if (!eggId) return null;
+  const env = resolvedProvisionEnv({
+    eggId,
+    env: typeof cfg.env === 'string' ? cfg.env : undefined,
+    environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined,
+  });
+  const info = slotInfoForEgg(gameEggById(eggId), env);
+  return info ? { max: info.max, mode: info.mode } : null;
+}
+
 function assertSessionSellable(db: ReturnType<typeof database>, productId: string) {
   if (!sessionProductSellable(db, productId)) {
     throw new Error('game licensing hold');
@@ -1114,6 +1143,7 @@ export function createRentalSession(input: {
 export interface InvitePreview {
   session: RentalSession;
   version_label: string | null;
+  slot_default: SessionSlotDefault | null;
   host_display_name: string;
   member_count: number;
   friend_share: number;
@@ -1147,6 +1177,7 @@ export function getInvitePreview(code: string, accountId: number, now = Date.now
   return {
     session,
     version_label: sessionVersionLabel(db, session.product_id),
+    slot_default: sessionSlotDefault(db, session.product_id),
     host_display_name: host?.display_name ?? 'Chủ buổi',
     member_count: members.length,
     /* Ux13: bundle seats are host-covered (join charges 0), and guest
@@ -1282,6 +1313,7 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
     has_guest_link: hasGuestLink,
     service_address: sessionServiceAddress(db, session, me.is_host === 1 || me.status === 'paid'),
     version_label: sessionVersionLabel(db, session.product_id),
+    slot_default: sessionSlotDefault(db, session.product_id),
   };
 }
 
@@ -1378,6 +1410,7 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
       has_guest_link: guestLinkSessions.has(id),
       service_address: null,
       version_label: sessionVersionLabel(db, session.product_id),
+    slot_default: sessionSlotDefault(db, session.product_id),
     });
   }
   return views;
@@ -2417,6 +2450,7 @@ export interface GuestSessionView {
   ram: string;
   disk: string;
   version_label: string | null;
+  slot_default: SessionSlotDefault | null;
   location: string;
   duration_hours: number;
   split_count: number;
@@ -2462,6 +2496,7 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     ram: session.ram,
     disk: session.disk,
     version_label: sessionVersionLabel(db, session.product_id),
+    slot_default: sessionSlotDefault(db, session.product_id),
     location: session.location,
     duration_hours: session.duration_hours,
     split_count: session.split_count,

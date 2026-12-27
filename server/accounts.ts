@@ -51,11 +51,25 @@ function verifyPassword(password: string, hash: string) {
   return withHashSlot(() => Bun.password.verify(password, hash));
 }
 let db: Database | undefined;
+let dbOpenedPath: string | undefined;
 let dummyHash: Promise<string> | undefined;
 
 export function database() {
-  if (db) return db;
   const path = process.env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
+  if (db && dbOpenedPath === path) return db;
+  if (db) {
+    // Bughunt51 (CI 52107489231): the singleton stuck to whichever
+    // file opened it first. In the test suite a stray timer could
+    // reopen a previous file's DB after its afterAll close, and the
+    // next file then seeded that DB while its own path was never
+    // created — its locked-DB locker opened a fresh empty file and
+    // failed "no such table: accounts". Key the singleton by path:
+    // production env never changes, so this only makes a changed
+    // MICAHOST_DB actually take effect instead of silently lying.
+    db.close();
+    db = undefined;
+    dbOpenedPath = undefined;
+  }
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   db = new Database(path, { create: true, strict: true });
   // Rollback guard (prod3 drill): restore already refuses backups
@@ -72,6 +86,7 @@ export function database() {
       + 'deploy the newer build or restore the pre-update backup';
     db.close();
     db = undefined;
+    dbOpenedPath = undefined;
     throw new Error(message);
   }
   db.run(`
@@ -777,12 +792,14 @@ export function database() {
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
   if (userVersion < DB_SCHEMA_VERSION) db.run(`PRAGMA user_version = ${DB_SCHEMA_VERSION}`);
+  dbOpenedPath = path;
   return db;
 }
 
 export function closeDatabase() {
   db?.close();
   db = undefined;
+  dbOpenedPath = undefined;
 }
 
 export interface SupportTicket {

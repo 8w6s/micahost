@@ -145,7 +145,12 @@ test('outbox flush failure backs off instead of blocking every enqueue', async (
   // from an earlier test) holds the lock at this instant — that is
   // what failed CI on the ux15 push (0.47ms, line of the UPDATE).
   await notifications.customerEmailQueueDrained();
-  const locker = new Database(dbPath);
+  // Bughunt51: lock the file the live connection actually has open
+  // (PRAGMA database_list), not the assumed dbPath — CI 52107489231
+  // failed "no such table: accounts" because the singleton was on
+  // another file and dbPath was a fresh empty DB.
+  const livePath = db.query<{ file: string }, []>('PRAGMA database_list').get()?.file || dbPath;
+  const locker = new Database(livePath);
   locker.run('PRAGMA busy_timeout = 5000');
   locker.run('BEGIN IMMEDIATE');
   locker.query('UPDATE accounts SET balance = balance WHERE id = ?').run(customerId);

@@ -1,6 +1,7 @@
 ---
 import Icon from '../../../../components/Icon.astro';
 import { getGuestSessionView, splitShares } from '../../../../../server/session-rental';
+import { slotDefaultText } from '../../../../../server/games-catalog';
 import '../../../../styles/global.css';
 import LangToggle from '../../../../components/LangToggle.astro';
 import { fmt, formatVndLang, getMessages, intlLocale, resolveLang } from '../../../../lib/i18n';
@@ -77,6 +78,7 @@ const statusLabel: Record<string, string> = {
         {view.version_label && <p class="guest-sub" data-guest-version-label>{lang === 'en' ? 'Version / type' : 'Phiên bản / loại'}: <strong>{view.version_label}</strong></p>}
         <p class="guest-note" data-guest-network-note>{messages.pricingCompare.pingShort} {messages.pricingCompare.ddosShort}</p>
         <p class="guest-sub" data-guest-specs>{view.cpu} · {view.ram} · {view.disk}</p>
+        {view.slot_default && <p class="guest-sub" data-guest-slot>{slotDefaultText({ defaultMax: view.slot_default.max, mode: view.slot_default.mode }, lang)}</p>}
         <p class="guest-note" data-guest-version-note>{messages.pricingCompare.versionShort}</p>
         <p class="guest-note" data-guest-resource-note>{messages.pricingCompare.resourceShort}</p>
 

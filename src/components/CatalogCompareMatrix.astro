@@ -15,6 +15,7 @@ const pc = getMessages(lang).surfaces.pricingCompare;
 const { plans, orderable = true, title = t.defaultTitle } = Astro.props;
 const hasGame = plans.some((p) => p.panel_type === 'game');
 const hasCode = plans.some((p) => p.panel_type === 'code');
+const hasWeb = plans.some((p) => p.panel_type === 'web');
 const currency = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
 const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b) => a.localeCompare(b, lang));
 ---
@@ -81,7 +82,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
                   <strong>{plan.name}</strong>
                   <small>{localizeCatalogUseCase(plan.use_case, lang)}</small>
                 </td>
-                <td><span class="catalog-kind-pill">{plan.panel_type === 'game' ? (lang === 'en' ? 'Game server' : 'Server game') : plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</span></td>
+                <td><span class="catalog-kind-pill">{plan.panel_type === 'game' ? (lang === 'en' ? 'Game server' : 'Server game') : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'vps' ? 'Cloud VPS' : 'Hosting'}</span></td>
                 <td><span class="catalog-compare-mobile-label">{t.colCpu}</span>{plan.cpu}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colRam}</span>{plan.ram}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colDisk}</span>{plan.disk}</td>
@@ -89,7 +90,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
                 <td><span class="catalog-compare-mobile-label">{t.colPrice}</span><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.contactPrice}</strong></td>
                 <td>
                   {orderable ? (
-                    <a class="catalog-compare-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.kind}&plan=${plan.id}`}>
+                    <a class="catalog-compare-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`}>
                       {t.orderNow} <Icon name="arrow-right" />
                     </a>
                   ) : (
@@ -103,6 +104,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
       </div>
       {hasGame && <p class="catalog-resource-note" data-matrix-resource-note>{pc.resourceShort}</p>}
       {hasCode && <p class="catalog-resource-note" data-matrix-code-resource-note>{pc.codeResourceShort}</p>}
+      {hasWeb && <p class="catalog-resource-note" data-matrix-web-resource-note>{pc.webResourceShort}</p>}
       <p class="catalog-filter-empty" data-catalog-empty hidden>{t.empty}</p>
     </div>
   </div>

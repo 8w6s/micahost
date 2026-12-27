@@ -135,10 +135,14 @@ export type BaseEggId = (typeof BASE_EGGS)[number]['id'];
  * userEditable variables, excluding secrets/passwords/tokens, loader keys,
  * MAIN_FILE/CRON_COMMAND/SERVER_JARFILE, ports and download URLs).
  * Generated from eggs/*.mica.json; a test asserts sync with the egg files.
+ * Bughunt51: MAX_PLAYERS is excluded for eggs where nothing consumes
+ * it (7DTD/Core Keeper/Zomboid/V-Rising — no startup arg, no config
+ * template): a recipe setting it sold a slot number that never
+ * applied. Existing recipes carrying it now fail parse before any
+ * charge instead of silently provisioning the game default.
  */
 export const BASE_EGG_VARIABLES: Record<string, Record<string, string>> = {
   "7-days-to-die": {
-    "MAX_PLAYERS": "required|integer|min:1|max:64",
     "SERVER_NAME": "nullable|string|max:120"
   },
   "ark-evolved": {
@@ -149,7 +153,6 @@ export const BASE_EGG_VARIABLES: Record<string, Record<string, string>> = {
   "bun-bot": {},
   "bun-worker": {},
   "core-keeper": {
-    "MAX_PLAYERS": "required|integer|min:1|max:8",
     "WORLD_NAME": "required|string|max:64"
   },
   "cron-runner": {},
@@ -201,7 +204,6 @@ export const BASE_EGG_VARIABLES: Record<string, Record<string, string>> = {
     "SERVER_NAME": "nullable|string|max:120"
   },
   "project-zomboid": {
-    "MAX_PLAYERS": "required|integer|min:1|max:100",
     "SERVER_NAME": "required|string|max:64",
     "WORKSHOP_ITEMS": "nullable|string|max:500"
   },
@@ -225,7 +227,6 @@ export const BASE_EGG_VARIABLES: Record<string, Record<string, string>> = {
     "WORLD_NAME": "required|string|max:64"
   },
   "v-rising": {
-    "MAX_PLAYERS": "required|integer|min:1|max:100",
     "SAVE_NAME": "required|string|max:64",
     "SERVER_NAME": "nullable|string|max:120"
   },
