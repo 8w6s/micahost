@@ -295,6 +295,7 @@ const heroPrice = ctaState === 'license'
           ? 'Player slots: no per-plan slot cap is sold and Micahost does not preset a maximum for this game — the maximum is set by the game/server configuration file, editable in the panel file manager. A higher maximum does not make that many players run smoothly.'
           : 'Slot người chơi: không bán trần slot theo gói và Micahost không đặt sẵn số người tối đa cho game này — số tối đa do tệp cấu hình game/server quyết định, sửa được trong trình quản lý tệp của panel. Đặt tối đa cao hơn không có nghĩa chừng đó người vào sẽ mượt.'}</p>}
         <p data-game-resource-note>{messages.pricingCompare.resourceShort}</p>
+        <p data-game-disk-note>{messages.pricingCompare.diskShort}</p>
         <p>{eggDescription}</p>
       </div>
 
@@ -352,7 +353,7 @@ const heroPrice = ctaState === 'license'
       ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
       : ctaState === 'session'
         ? fmt(t.stickyFrom, { price: sessionFrom })
-        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}{ctaState !== 'license' && <> · <span data-sticky-file-tag>{messages.pricingCompare.fileStickyTag}</span> · <span data-sticky-version-tag>{messages.pricingCompare.versionStickyTag}</span></>}</small></span>
+        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}{ctaState !== 'license' && <> · <span data-sticky-file-tag>{messages.pricingCompare.fileStickyTag}</span> · <span data-sticky-version-tag>{messages.pricingCompare.versionStickyTag}</span> · <span data-sticky-disk-tag>{messages.pricingCompare.diskStickyTag}</span></>}</small></span>
     {ctaState === 'license' && game.gspStatus === 'held'
       ? <a class="button button-primary" href="/games/">{t.otherGames}</a>
       : ctaState === 'open' && cheapestOpen

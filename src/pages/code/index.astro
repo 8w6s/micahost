@@ -168,6 +168,7 @@ const freeVcpu = lang === 'en'
       <p class="code-payment-note"><Icon name="mica-network" size={15} /> <span>{t.locationNote}</span></p>
       <p class="code-payment-note" data-code-file-note><Icon name="folder" size={15} /> <span>{m.surfaces.pricingCompare.codeFileShort}</span></p>
       <p class="code-payment-note" data-code-resource-note><Icon name="gauge" size={15} /> <span>{m.surfaces.pricingCompare.codeResourceShort}</span></p>
+      <p class="code-payment-note" data-code-disk-note><Icon name="mica-disk" size={15} /> <span>{m.surfaces.pricingCompare.codeDiskShort}</span></p>
       <div class="code-tier-grid">
         <article class="code-tier-card">
           <h3>{FREE_CODE_TIER.name}</h3>
@@ -272,7 +273,7 @@ const freeVcpu = lang === 'en'
       </details>
     </section>
     <div class="code-sticky-cta">
-      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}<small data-sticky-file-tag>{m.surfaces.pricingCompare.fileStickyTag}</small></span>
+      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}<small data-sticky-file-tag>{m.surfaces.pricingCompare.fileStickyTag}</small><small data-sticky-disk-tag>{m.surfaces.pricingCompare.diskStickyTag}</small></span>
       {published.length && checkoutAvailable
         ? <a class="button button-primary" href="/order/?type=code">{t.stickyOrder}</a>
         : <a class="button button-primary" href="/register/?next=%2Fcode%2F">{t.stickyRegister}</a>}

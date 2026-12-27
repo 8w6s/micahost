@@ -594,6 +594,7 @@ const deleteConfirmMsg = en
               <h2>{c.services.upgradeTitle}</h2>
               {upgradeOptions[0].freeExpired ? <p>{c.services.upgradeDescFreeExpired}</p> : <p>{c.services.upgradeDescPrefix} ({fmtDate(service.expires_at)}). {c.services.upgradeDescMid} <strong>{upgradeOptions[0].remainingDays} {c.services.upgradeDescDays}</strong> {c.services.upgradeDescSuffix}</p>}
               <p>{c.services.upgradeDiskNote}</p>
+              <p data-upgrade-disk-note>{getMessages(lang).surfaces.pricingCompare.diskShort}</p>
             </div>
           </div>
           {service.open_upgrade_invoice && <p class="hp-muted-note">{c.services.openUpgradeInvoice} {service.open_upgrade_invoice.number}{service.open_upgrade_invoice.target_name ? ` · ${service.open_upgrade_invoice.target_name}` : ''} · {service.open_upgrade_invoice.payment_pending ? c.services.openInvoicePending : `${c.services.openRenewalRemaining} ${fmtVnd(service.open_upgrade_invoice.remaining_amount)}`} <a class="hp-link" href={`/customer/invoices/${service.open_upgrade_invoice.id}/`}>{c.services.openInvoiceLink}</a>{!service.open_upgrade_invoice.payment_pending && <> {c.services.openUpgradeWarning}</>}</p>}

@@ -27,6 +27,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).surfaces.interest;
 const fileStickyTag = getMessages(lang).surfaces.pricingCompare.fileStickyTag;
 const versionStickyTag = getMessages(lang).surfaces.pricingCompare.versionStickyTag;
+const diskStickyTag = getMessages(lang).surfaces.pricingCompare.diskStickyTag;
 const billingLabel = entry
   ? entry.billing_type === 'session' ? t.billingSession
     : entry.billing_type === 'hourly' ? t.billingHourly : t.billingMonthly
@@ -36,7 +37,7 @@ const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
 {entry && entry.status === 'notified' && entry.salesOpen ? (
   <div class:list={['interest-box', { compact }]} role="status">
     <Icon name="mica-bell" />
-    <p><strong>{t.openNow}</strong> {entry.product_name} · {billingLabel} <small data-interest-file-tag>{fileStickyTag}</small>{panelType === 'game' && <> <small data-interest-version-tag>{versionStickyTag}</small></>}</p>
+    <p><strong>{t.openNow}</strong> {entry.product_name} · {billingLabel} <small data-interest-file-tag>{fileStickyTag}</small>{panelType === 'game' && <> <small data-interest-version-tag>{versionStickyTag}</small></>} <small data-interest-disk-tag>{diskStickyTag}</small></p>
     <a class="interest-btn" href={`/order/?type=${panelType}&plan=${encodeURIComponent(productId)}`}>
       {t.orderBtn} <Icon name="arrow-right" />
     </a>
@@ -64,7 +65,7 @@ const loginHref = `/register/?next=${encodeURIComponent(actionPath)}`;
     <div>
       {!compact && <p><strong>{t.title}</strong></p>}
       <p>{compact ? t.title : t.lead}{note ? ` ${note}` : ''}</p>
-      <p><small data-interest-file-tag>{fileStickyTag}</small>{panelType === 'game' && <> <small data-interest-version-tag>{versionStickyTag}</small></>}</p>
+      <p><small data-interest-file-tag>{fileStickyTag}</small>{panelType === 'game' && <> <small data-interest-version-tag>{versionStickyTag}</small></>} <small data-interest-disk-tag>{diskStickyTag}</small></p>
     </div>
     {signedIn ? (
       <form method="post" action={actionPath} class="interest-form">
