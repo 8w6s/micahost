@@ -436,6 +436,7 @@ if (Astro.request.method === 'POST') {
               </div>
 
               <p class="public-tax-note" data-order-tax-note><Icon name="mica-invoice" size={15} /> <span>{pc.taxShort}</span></p>
+              {planType === 'game' && <p class="public-tax-note" data-order-address-note><Icon name="globe" size={15} /> <span>{pc.addressShort}</span></p>}
               <div class="public-trust-note">
                 <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
                 <p><Icon name="mica-network" size={15} /> <span>{(planType === 'game' || planType === 'code') ? `${pc.pingShort} ${pc.ddosShort}` : pc.ddosShort}</span></p>

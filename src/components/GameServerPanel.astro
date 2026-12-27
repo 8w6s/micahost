@@ -349,6 +349,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                   </ul>
                 )}
                 {isGameOrCode && !preview && connected && allocations.length === 0 && service?.panel_type === 'code' && <span class="gp-address-hint" data-no-inbound-port>{lang === 'en' ? 'No inbound port is opened for this service (bots/cron are outbound-only; apps/workers open exactly 1 HTTP port).' : 'Dịch vụ này không mở cổng vào (bot/cron chỉ kết nối ra ngoài; app/worker mở đúng 1 cổng HTTP).'}</span>}
+                {(preview || service?.panel_type === 'game') && <span class="gp-address-hint" data-shared-address-note>{lang === 'en' ? 'Shared node IP/host with an assigned port — not a dedicated IP or the game default port (e.g. 25565). The address stays the same across restarts, sleep/wake and upgrades; recreating the container or moving node can change it.' : 'IP/host node dùng chung kèm cổng được cấp — không phải IP riêng hay cổng mặc định của game (vd 25565). Địa chỉ giữ nguyên khi khởi động lại, ngủ/thức và nâng gói; tạo lại container hoặc chuyển node có thể đổi địa chỉ.'}</span>}
                 {isGameOrCode && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need an inbound or extra port beyond the egg? ' : 'Cần cổng vào hoặc cổng thêm ngoài egg? '}<a class="gp-inline-link" href={extraPortSupportHref}>{extraPortSupportLabel}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
               </div>
             </article>
