@@ -53,7 +53,10 @@
   .gp-mobile-checkout > span { color: var(--ink); font-size: 16px; font-weight: 900; white-space: nowrap; }
   /* Ux14: price + provisioned location, so the one-tap sticky bar
      never hides where the server lands. */
-  .gp-mobile-meta { display: grid; gap: 0; min-width: 0; }
+  /* Ux28: the meta column must yield — with a long panel tag it
+     squeezed the one primary CTA until its label clipped off the
+     right edge of the phone. */
+  .gp-mobile-meta { display: grid; gap: 0; min-width: 0; flex: 1 1 0; }
   .gp-mobile-meta small { color: var(--dim); font-size: 11px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
   /* Ux26: comp rounds stacked ~10 disclosure tags into the sticky bar
      until it covered half the phone. The full notes stay in the order
@@ -61,7 +64,7 @@
      location and the panel-capability tag only. */
   .gp-mobile-meta small:not([data-mobile-location]):not([data-mobile-panel-tag]) { display: none; }
   .gp-mobile-meta small[data-mobile-panel-tag] { white-space: normal; line-height: 1.35; }
-  .gp-mobile-checkout > button { min-width: 0; flex: 1; min-height: 46px; padding-inline: 12px; white-space: nowrap; }
+  .gp-mobile-checkout > button { min-width: 0; flex: 0 1 auto; min-height: 46px; padding-inline: 12px; white-space: normal; line-height: 1.25; text-align: center; }
   .gp-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .48; }
   .gp-mobile-checkout { transition: transform .18s ease; }
   html.gp-keyboard-open .gp-mobile-checkout {

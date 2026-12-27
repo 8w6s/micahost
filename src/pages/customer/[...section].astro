@@ -294,7 +294,13 @@ if (section === 'mua-server' && Astro.request.method === 'POST') {
             ? 'coupon'
             : 'unavailable';
     const params = new URLSearchParams({ type: String(form.get('kind') ?? ''), plan: productId, term: message === 'pay-by-play deposit is one month' ? '1' : term, location, error: reason });
-    return Astro.redirect(`/customer/order/?${params}`, 303);
+    /* Ux28: a rejected coupon used to vanish on redirect — generic
+       banner, collapsed empty box, retype from scratch. Keep the
+       code (box reopens, auto-validate shows the specific reason)
+       and land the buyer on the box. */
+    const keptCoupon = couponCode.trim().toUpperCase();
+    if (reason === 'coupon' && /^[A-Z0-9_-]{1,32}$/.test(keptCoupon)) params.set('coupon', keptCoupon);
+    return Astro.redirect(`/customer/order/?${params}${reason === 'coupon' ? '#checkout-coupon' : ''}`, 303);
   }
 }
 if (section === 'tai-khoan' && Astro.request.method === 'POST') {

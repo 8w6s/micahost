@@ -85,6 +85,7 @@ export const errorsEn = {
   'coupon custom unavailable': 'Custom plans are unavailable.',
   'coupon invalid': 'This coupon code is invalid or does not apply to this order.',
   'coupon pay by play': 'Coupons do not apply to pay-by-play plans.',
+  'coupon free plan': 'Coupons do not apply to the Free plan. Your first-month code is still there for your first paid order.',
   'panel.infraConnFailed': 'Unable to connect to the infrastructure server. Check your configuration and try again.',
   'panel.loginRequired': 'Please sign in again.',
   'panel.serverNotFound': 'Server not found.',

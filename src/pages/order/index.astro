@@ -307,7 +307,7 @@ if (Astro.request.method === 'POST') {
       )}
 
       {plansForType.length && currentPlan ? (
-        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix} data-month-label={c.common.month} data-months-label={c.common.months} data-for-prefix={c.order.forPrefix} data-plus-setup={c.order.plusSetup} data-wallet-short-prefix={c.order.walletShortPrefix} data-wallet-topup-link={c.order.walletTopupLink}>
+        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-coupon-first-month-suffix={c.order.couponFirstMonthSuffix} data-coupon-first-month-note={c.order.couponFirstMonthNote} data-coupon-code-prefix={c.order.couponCodePrefix} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix} data-month-label={c.common.month} data-months-label={c.common.months} data-for-prefix={c.order.forPrefix} data-plus-setup={c.order.plusSetup} data-wallet-short-prefix={c.order.walletShortPrefix} data-wallet-topup-link={c.order.walletTopupLink}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
               <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-location-remaining={JSON.stringify(plan.location_remaining ?? {})} data-os={defaultOsForPlan(plan)} data-version={plan.panel_type === 'game' ? (provisionedVersionLabel(plan.provision_config) ?? '') : ''} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
@@ -386,7 +386,9 @@ if (Astro.request.method === 'POST') {
                 </div>
 
                 <details class="public-power-box" open={Boolean(requestedOs || requestedCoupon)}>
-                  <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'Tùy chọn nâng cao (OS / Runtime, Mã giảm giá)'}</summary>
+                  {(planType === 'game' || planType === 'code')
+                      ? <summary><Icon name="coupon" /> {c.order.couponBoxLabel} ({c.common.optional})</summary>
+                      : <summary>{lang === 'en' ? 'Advanced options (OS / Coupon)' : 'Tùy chọn nâng cao (OS / Runtime, Mã giảm giá)'}</summary>}
                   <div class="public-power-inner">
                     {planType !== 'game' && planType !== 'code' && (
                       <label>
@@ -402,11 +404,11 @@ if (Astro.request.method === 'POST') {
                     <div class="public-coupon-field">
                       <label for="pub-coupon">{c.order.couponLabel} <small>({c.common.optional})</small></label>
                       <div class="public-coupon-row">
-                        <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="done" />
+                        <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="done" aria-describedby="pub-coupon-hint pub-coupon-msg" />
                         <button type="button" class="public-coupon-btn" data-pub-apply-coupon>{c.order.applyBtn}</button>
                       </div>
-                      <small class="public-coupon-hint">{c.order.couponPlanOnlyHint}</small>
-                      <small class="public-coupon-msg" data-pub-coupon-msg role="status" aria-live="polite" hidden></small>
+                      <small class="public-coupon-hint" id="pub-coupon-hint">{c.order.couponPlanOnlyHint}{!account && (planType === 'game' || planType === 'code') ? (lang === 'en' ? ' First-month codes need sign-in; the code you type here is kept through sign-in.' : ' Mã tháng đầu cần đăng nhập mới áp được; mã bạn nhập ở đây được giữ qua bước đăng nhập.') : ''}</small>
+                      <small class="public-coupon-msg" id="pub-coupon-msg" data-pub-coupon-msg role="status" aria-live="polite" hidden></small>
                     </div>
                   </div>
                 </details>
@@ -893,7 +895,9 @@ if (Astro.request.method === 'POST') {
         if (termRateEl) termRateEl.textContent = String(Math.round(rate * 100));
         if (termDiscEl) termDiscEl.textContent = `-${fmtVnd(termDisc)}`;
         if (couponRow) couponRow.hidden = finalCoupon <= 0;
-        if (couponLabelEl && appliedCouponCode) couponLabelEl.textContent = appliedCouponCode;
+        /* Ux28: label (code + first-month suffix) is owned by
+           checkCoupon; totals sync must not strip it back to the
+           bare code. */
         if (couponDiscEl) couponDiscEl.textContent = `-${fmtVnd(finalCoupon)}`;
         if (setupRow) setupRow.hidden = setupFee <= 0;
         if (setupFeeEl) setupFeeEl.textContent = fmtVnd(setupFee);
@@ -976,19 +980,22 @@ if (Astro.request.method === 'POST') {
             term: termInput?.value || '1',
           });
           const res = await fetch(`/api/coupons/validate?${qs.toString()}`, { headers: { Accept: 'application/json' } });
-          const data = (await res.json()) as { valid?: boolean; discountAmount?: number; code?: string; error?: string };
+          const data = (await res.json()) as { valid?: boolean; discountAmount?: number; code?: string; error?: string; firstMonthPromo?: boolean };
           if (!stillCurrent()) return; // M6: stale response, a newer check owns the total
           if (data.valid && typeof data.discountAmount === 'number') {
             couponDiscount = data.discountAmount;
             appliedCouponCode = data.code || code;
+            couponInput?.removeAttribute('aria-invalid');
+            if (couponLabelEl) couponLabelEl.textContent = `${root.dataset.couponCodePrefix || 'Code'} ${appliedCouponCode}${data.firstMonthPromo ? ` ${root.dataset.couponFirstMonthSuffix || '· first month'}` : ''}`;
             if (couponMsg) {
               couponMsg.hidden = false;
               couponMsg.className = 'public-coupon-msg is-ok';
-              couponMsg.textContent = `${appliedCouponCode}: -${fmtVnd(couponDiscount)}`;
+              couponMsg.textContent = `${appliedCouponCode}: -${fmtVnd(couponDiscount)}.${data.firstMonthPromo ? ` ${root.dataset.couponFirstMonthNote || ''}` : ''}`;
             }
           } else {
             couponDiscount = 0;
             appliedCouponCode = '';
+            couponInput?.setAttribute('aria-invalid', 'true');
             if (couponMsg) {
               couponMsg.hidden = false;
               couponMsg.className = 'public-coupon-msg is-err';
