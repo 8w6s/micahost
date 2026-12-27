@@ -93,6 +93,7 @@ const nextStepText = isProvisioning ? g.nextProvisioning
   : liveState === 'offline' ? g.nextOffline : '';
 
 const showAddons = preview || service?.panel_type === 'game';
+const isGameOrCode = preview || service?.panel_type === 'game' || service?.panel_type === 'code';
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -302,10 +303,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                       <li>
                         <code>{connectHost ? `${formattedAllocationHost}:${item.port}` : item.port}</code>
                         <span>{String(item.protocol ?? 'tcp').toUpperCase()}{item.container_port ? ` · ${lang === 'en' ? 'server port' : 'cổng server'} ${item.container_port}` : ''}{item.is_default ? ` · ${lang === 'en' ? 'main' : 'chính'}` : ''}</span>
+                        <button type="button" class="gp-mini-btn" data-port-copy data-copy-text={connectHost ? `${formattedAllocationHost}:${item.port}` : String(item.port)} aria-label={lang === 'en' ? `Copy port ${item.port}` : `Sao chép cổng ${item.port}`} title={g.copyBtn}><Icon name="copy" size={13} /></button>
                       </li>
                     ))}
                   </ul>
                 )}
+                {isGameOrCode && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need a port beyond the egg? ' : 'Cần cổng ngoài egg? '}<a class="gp-inline-link" href={preview ? '/contact/' : `/customer/support/new/?service=${serverId}`}>{lang === 'en' ? 'Send a support request and wait for confirmation' : 'Gửi yêu cầu hỗ trợ và chờ xác nhận'}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
               </div>
             </article>
 
@@ -438,7 +441,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </section>
         )}
 
-        <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
+
+
+<section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">
             <div class="gp-sleep-title">
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="clock" size={16} /></span>
@@ -568,8 +573,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         </div>
         {preview && <p class="game-file-preview-note">{g.uploadSampleTitle} · {g.uploadSampleBadge}</p>}
         <p class="game-file-preview-note" data-files-limit-note>{lang === 'en'
-          ? 'Panel file manager only (no FTP/SFTP login for game servers). Each upload is at most 64 MB across all files in that upload; the editor opens files up to 1 MB.'
-          : 'Chỉ quản lý tệp trong panel (server game chưa có đăng nhập FTP/SFTP). Mỗi lượt tải lên tối đa 64 MB tính tổng các tệp trong lượt; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
+          ? 'Panel file manager only (no FTP/SFTP login for game servers). Each file is at most 64 MB; the editor opens files up to 1 MB.'
+          : 'Chỉ quản lý tệp trong panel (server game chưa có đăng nhập FTP/SFTP). Mỗi tệp tối đa 64 MB; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">
@@ -746,6 +751,23 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </section>
           </div>
         </div>
+
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" data-panel-file-mysql-port aria-label={lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'Files, MySQL and ports' : 'Tệp, MySQL và cổng'}</h2>
+              <p>{lang === 'en'
+                ? 'Files are managed in the panel file manager only — there is no FTP/SFTP login for this server. Each file is at most 64 MB; the editor opens files up to 1 MB.'
+                : 'Tệp chỉ quản lý trong trình quản lý tệp của panel — server này chưa có đăng nhập FTP/SFTP. Mỗi tệp tối đa 64 MB; trình sửa tệp mở được tệp tối đa 1 MB.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>
+              <p>{lang === 'en'
+                ? 'This plan does not include MySQL. Plugins that store data as files/SQLite inside the server work like ordinary files; a plugin that requires an external MySQL database needs one from elsewhere.'
+                : 'Gói này không kèm MySQL. Plugin lưu dữ liệu dạng tệp/SQLite ngay trong server thì chạy như tệp thường; plugin bắt buộc MySQL bên ngoài thì cần tự chuẩn bị nơi khác.'}</p>
+              <p>{lang === 'en'
+                ? 'The main port and egg-declared extra ports are listed on the overview address card. A port beyond the egg cannot be opened in the panel — '
+                : 'Cổng chính và cổng phụ theo egg hiện ở thẻ địa chỉ trong mục Console. Cổng ngoài egg không tự mở được trong panel — '}<a class="gp-inline-link" href={preview ? '/contact/' : `/customer/support/new/?service=${serverId}`}>{lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận'}</a>.</p>
+            </div>
+          </div>
+        </section>}
 
 <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">

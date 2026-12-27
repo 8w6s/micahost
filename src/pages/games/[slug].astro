@@ -288,6 +288,7 @@ const heroPrice = ctaState === 'license'
             ))}
           </tbody>
         </table>
+        <p data-game-file-note>{lang === 'en' ? 'The ports above are the egg defaults inside the server; the address and port you connect to are assigned and listed in the panel after ordering. ' : 'Cổng ở bảng trên là cổng mặc định trong server theo egg; địa chỉ và cổng để kết nối được cấp và ghi trong panel sau khi đặt. '}{messages.pricingCompare.fileShort}</p>
         <h3>{t.backupTitle}</h3>
         <p>{game.egg.mica.files.backupPaths.map((path) => <><code class="game-code">{path}</code>{' '}</>)}</p>
         <h3>{t.panelFeatures}</h3>

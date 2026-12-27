@@ -14,8 +14,8 @@ const read = (rel: string) => readFileSync(join(import.meta.dir, '..', rel), 'ut
 // the same SFTP + MySQL pairing. Micahost truth today: game files
 // live in the panel file manager only (the game panel has no SFTP
 // tab — ?tab=sftp falls back to settings; SFTP in the panel belongs
-// to VPS/hosting SSH), each upload is capped at 64 MB across the
-// batch, game plans include no MySQL database (the databases /
+// to VPS/hosting SSH), each file uploaded is capped at 64 MB
+// (ux15 corrected the batch wording: one file per request), game plans include no MySQL database (the databases /
 // extra-port quotas are legacy fields the custom panel does not
 // deliver and PlanCard deliberately does not sell), and an extra
 // NAT port is a support request, not self-serve. Public copy said
@@ -25,7 +25,7 @@ const read = (rel: string) => readFileSync(join(import.meta.dir, '..', rel), 'ut
 // no FTP/SFTP, MySQL or extra port promised.
 describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', () => {
   test('logic behind the published file model exists', () => {
-    // 64 MB upload cap, enforced per file and across the batch.
+    // 64 MB upload cap per file (server also caps each request total).
     expect(read('server/docker.ts')).toContain('export const DOCKER_UPLOAD_CAP_BYTES = 64 * 1024 * 1024;');
     const action = read('src/pages/api/panel/[id]/[action].ts');
     expect(action).toContain('if (file.size > DOCKER_UPLOAD_CAP_BYTES)');
@@ -38,7 +38,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     // No SFTP tab on the game panel; it falls back to settings.
     const panel = read('src/pages/panel/[id].astro');
     expect(panel).toContain("const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'settings'];");
-    expect(panel).toContain("requestedTab === 'sftp' ? 'settings'");
+    expect(panel).toContain("'sftp', 'databases', 'allocations', 'network'");
     // Databases / extra-port quotas are legacy fields, not sold.
     expect(read('src/components/PlanCard.astro')).toContain('databases/extra-port quotas are legacy Pterodactyl fields');
     expect(read('src/components/PlanCard.astro')).toContain('do not sell them');
@@ -57,7 +57,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
   test('VI copy: FAQ and terms state panel files, 64 MB cap, no FTP/SFTP/MySQL, extra port by request', () => {
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain("q7: 'Server game có FTP/SFTP, MySQL và cổng phụ không?'");
-    expect(vi).toContain('mỗi lượt tải lên tối đa 64 MB tính tổng các tệp trong lượt');
+    expect(vi).toContain('mỗi tệp tải lên tối đa 64 MB');
     expect(vi).toContain('Micahost chưa có đăng nhập FTP/SFTP cho server game');
     expect(vi).toContain('mục SFTP trong panel là cho VPS/hosting có SSH, không dùng cho server game');
     expect(vi).toContain('Gói game cũng không kèm cơ sở dữ liệu MySQL');
@@ -77,7 +77,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
   test('EN copy mirrors VI', () => {
     const en = read('src/lib/locales/en.ts');
     expect(en).toContain("q7: 'Do game servers include FTP/SFTP, MySQL and extra ports?'");
-    expect(en).toContain('each upload is at most 64 MB across all files in that upload');
+    expect(en).toContain('each file uploaded is at most 64 MB');
     expect(en).toContain('Micahost does not offer an FTP/SFTP login for game servers yet');
     expect(en).toContain('the SFTP section in the panel is for VPS/hosting with SSH, not for game servers');
     expect(en).toContain('Game plans do not include a MySQL database either');

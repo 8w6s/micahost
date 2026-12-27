@@ -319,7 +319,9 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
 
 /* Game Server Control Panel state (Docker core) */
 const validGameTabs = ['overview', 'console', 'files', 'addons', 'backups', 'settings'];
-const gameTab = requestedTab === 'sftp' ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
+/* Ux15: Pterodactyl-era tab names land on Settings, whose Files/MySQL/
+   ports card answers them, instead of silently dropping to overview. */
+const gameTab = ['sftp', 'databases', 'allocations', 'network'].includes(requestedTab) ? 'settings' : requestedTab === 'console' ? 'overview' : validGameTabs.includes(requestedTab) ? requestedTab : 'overview';
 const gameActive = preview || (service.status === 'active' && (service.expires_at > Date.now() || isPayByPlayService(service.id)));
 let gameConnected = false;
 let gameResources: Record<string, unknown> | null = null;
