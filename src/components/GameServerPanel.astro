@@ -700,7 +700,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                   <p class="gp-inline-note">
                     {!preview && !isAdmin ? (
                       <>{lang === 'en' ? 'To change plan or renew, open your service billing page ' : 'Để đổi gói hoặc gia hạn, vào trang dịch vụ '}
-                        <a class="gp-inline-link" href={`/customer/services/${serverId}/?tab=billing`}>{lang === 'en' ? 'here' : 'tại đây'}</a>.</>
+                        <a class="gp-inline-link" href={`/customer/services/${serverId}/#gia-han`}>{lang === 'en' ? 'here' : 'tại đây'}</a>.</>
                     ) : (
                       <>{lang === 'en' ? 'Plan upgrades and renewals are managed in the service billing page.' : 'Việc đổi gói và gia hạn được thực hiện tại trang quản lý dịch vụ.'}</>
                     )}

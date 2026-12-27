@@ -2,6 +2,7 @@
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
+import { calculateTermCharge } from '../../server/shop';
 import type {
   InvoiceRow,
   ServiceDomainRow,
@@ -61,6 +62,14 @@ const fmtDateTime = (ts: number) =>
   new Date(ts).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
 const termDuration = (months: number) => `${months} ${months === 1 ? c.common.month : c.common.months}`;
+// Ux12: same renewal price/term/eligibility truth as the non-web detail.
+const renewTerm = service.term_months && [1, 3, 6, 12].includes(service.term_months) ? service.term_months : 1;
+const renewPrice = (months: number) => calculateTermCharge(service.monthly_price ?? 0, months).finalSubtotal;
+const renewBlockedText = service.renewal_blocked === 'pay_by_play' ? c.services.renewBlockedPayByPlay
+  : service.renewal_blocked === 'session' ? c.services.renewBlockedSession
+  : service.renewal_blocked === 'free' ? c.services.renewBlockedFree
+  : service.renewal_blocked === 'licensing' ? c.services.renewBlockedLicensing : '';
+const upgradeSummary = (opt: UpgradePlanOption) => `${opt.freeExpired ? c.services.upgradeSummaryFirstTerm : c.services.upgradeSummaryNow} ${fmtVnd(opt.proratedAmount)} · ${c.services.upgradeSummaryNext} ${fmtVnd(opt.monthlyPrice)}${c.common.perMonth}`;
 
 const statusMeta = (() => {
   if (service.is_demo === 1) return { label: c.common.demoData, cls: 'is-muted' };
@@ -219,6 +228,7 @@ const deleteConfirmMsg = en
   {shopError === 'payment-unavailable' && <p class="client-alert error" role="alert">{c.services.paymentUnavailable}</p>}
   {shopError === 'renewal' && <p class="client-alert error" role="alert">{c.services.renewalErr}</p>}
   {shopError === 'renewal-payment-pending' && <p class="client-alert error" role="alert">{c.services.renewalPendingErr}</p>}
+  {shopError === 'renewal-exists' && <p class="client-alert error" role="alert">{c.services.renewalExistsErr}</p>}
   {shopError === 'upgrade' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.services.upgradeErrFallback}</p>}
 
   {service.is_demo === 1 && <div class="client-alert">{c.services.demoNotice}</div>}
@@ -532,7 +542,10 @@ const deleteConfirmMsg = en
 
   {tab === 'billing' && (
     <div class="hp-stack">
-      {service.status === 'active' && service.is_demo !== 1 && (
+      {service.renewal_blocked && service.is_demo !== 1 && ['active', 'suspended'].includes(service.status) && (
+        <article class="hp-card" id="auto-renew"><p class="hp-muted-note">{renewBlockedText}</p></article>
+      )}
+      {!service.renewal_blocked && ['active', 'suspended'].includes(service.status) && service.is_demo !== 1 && (
         <article class="hp-card" id="auto-renew">
           <div class="hp-card-head">
             <div>
@@ -549,10 +562,10 @@ const deleteConfirmMsg = en
               <input type="hidden" name="intent" value="renew-now" />
               <label class="visually-hidden" for="hp-renew-months">{c.services.selectRenewTerm}</label>
               <select id="hp-renew-months" name="term_months">
-                <option value="1" selected={service.term_months === 1}>{c.services.renewPlus}{termDuration(1)}</option>
-                <option value="3" selected={service.term_months === 3}>{c.services.renewPlus}{termDuration(3)}</option>
-                <option value="6" selected={service.term_months === 6}>{c.services.renewPlus}{termDuration(6)}</option>
-                <option value="12" selected={service.term_months === 12}>{c.services.renewPlus}{termDuration(12)}</option>
+                <option value="1" selected={renewTerm === 1}>{c.services.renewPlus}{termDuration(1)} — {fmtVnd(renewPrice(1))}</option>
+                <option value="3" selected={renewTerm === 3}>{c.services.renewPlus}{termDuration(3)} — {fmtVnd(renewPrice(3))}</option>
+                <option value="6" selected={renewTerm === 6}>{c.services.renewPlus}{termDuration(6)} — {fmtVnd(renewPrice(6))}</option>
+                <option value="12" selected={renewTerm === 12}>{c.services.renewPlus}{termDuration(12)} — {fmtVnd(renewPrice(12))}</option>
               </select>
               <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable}>
                 <Icon name="renew" /> {checkoutAvailable ? c.services.createRenewInvoice : c.services.paymentNotConfigured}
@@ -570,7 +583,7 @@ const deleteConfirmMsg = en
       )}
 
       {upgradeOptions.length > 0 && service.is_demo !== 1 && (
-        <article class="hp-card" id="upgrade">
+        <article class="hp-card" id="nang-cap">
           <div class="hp-card-head">
             <div>
               <h2>{c.services.upgradeTitle}</h2>
@@ -581,16 +594,17 @@ const deleteConfirmMsg = en
             <input type="hidden" name="intent" value="upgrade-plan" />
             <label>
               <span>{c.services.selectTargetPlan}</span>
-              <select name="target_product_id" required>
+              <select name="target_product_id" required data-upgrade-select>
                 {upgradeOptions.map((opt) => (
-                  <option value={opt.productId}>
-                    {opt.name} ({opt.cpu} · {opt.ram} · {opt.disk}) — {c.services.prorateNow} {fmtVnd(opt.proratedAmount)} · {c.services.nextCycle} {fmtVnd(opt.monthlyPrice)}{c.common.perMonth}
+                  <option value={opt.productId} data-summary={upgradeSummary(opt)}>
+                    {opt.name} ({opt.cpu} · {opt.ram} · {opt.disk}) — {opt.freeExpired ? c.services.upgradeSummaryFirstTerm : c.services.prorateNow} {fmtVnd(opt.proratedAmount)} · {c.services.nextCycle} {fmtVnd(opt.monthlyPrice)}{c.common.perMonth}
                   </option>
                 ))}
               </select>
             </label>
-            <button class="hp-btn hp-btn-primary" type="submit">
-              <Icon name="upgrade" /> {c.services.createUpgradeInvoice}
+            <p class="hp-muted-note" data-upgrade-summary aria-live="polite">{upgradeSummary(upgradeOptions[0])}</p>
+            <button class="hp-btn hp-btn-primary" type="submit" disabled={!checkoutAvailable}>
+              <Icon name="upgrade" /> {checkoutAvailable ? c.services.createUpgradeInvoice : c.services.paymentNotConfigured}
             </button>
           </form>
         </article>
@@ -1193,6 +1207,7 @@ const deleteConfirmMsg = en
     .hp-access-grid, .hp-quick-bar { grid-template-columns: 1fr; }
     .hp-head { padding: 14px; }
     .hp-card { padding: 14px; }
+    .hp-btn { min-height: 44px; }
   }
 </style>
 
@@ -1207,6 +1222,15 @@ const deleteConfirmMsg = en
         const next = !revealed;
         btn.setAttribute('aria-pressed', String(next));
         val.textContent = next ? (val.dataset.raw ?? '') : '••••••••••••';
+      });
+    });
+
+    // Ux12: closed select truncates the upgrade price on mobile.
+    root.querySelectorAll<HTMLSelectElement>('[data-upgrade-select]').forEach((select) => {
+      const summary = select.closest('form')?.querySelector('[data-upgrade-summary]');
+      select.addEventListener('change', () => {
+        const opt = select.selectedOptions?.[0];
+        if (summary && opt?.dataset.summary) summary.textContent = opt.dataset.summary;
       });
     });
 

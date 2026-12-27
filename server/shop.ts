@@ -316,6 +316,9 @@ export interface ShopService {
   activated_at: number | null;
   expires_at: number;
   term_months?: number;
+  monthly_price?: number;
+  /** Ux12: why a monthly renewal invoice must not be offered, if any. */
+  renewal_blocked?: 'session' | 'pay_by_play' | 'free' | 'licensing' | null;
   auto_renew?: number;
   email?: string;
   provision_job_status?: 'starting' | 'running' | 'failed' | 'complete' | null;
@@ -3579,11 +3582,30 @@ export function startShopScheduler() {
 }
 
 export function listCustomerServices(accountId: number) {
-  return database().query<ShopService, [number]>(`SELECT s.*, o.ssh_public_key, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew
+  const db = database();
+  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
+  // Ux12: the renewal UI must not offer a monthly invoice the billing
+  // core will refuse (session / pay-by-play / free / licensing-held).
+  return rows.map(({ order_product_id, ...service }) => {
+    let renewal_blocked: ShopService['renewal_blocked'] = null;
+    if (!service.is_demo) {
+      renewal_blocked = nonMonthlyBillingReason(db, service.id, order_product_id)
+        ?? ((service.monthly_price ?? 0) === 0 ? 'free' : null);
+      if (!renewal_blocked && service.panel_type === 'game') {
+        const cfgRow = db.query<{ provision_config: string | null }, [string]>(
+          'SELECT provision_config FROM catalog_products WHERE id = ?',
+        ).get(order_product_id);
+        if (!gspPolicyForEggId(eggIdFromProvisionConfig(cfgRow?.provision_config)).sellable) {
+          renewal_blocked = 'licensing';
+        }
+      }
+    }
+    return { ...service, renewal_blocked };
+  });
 }
 
 const SERVICE_ID_RE = /^[a-z0-9][a-z0-9-]{1,79}$/i;
