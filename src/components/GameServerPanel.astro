@@ -135,6 +135,10 @@ const legacyVersionTab = legacyVersionTabAliases.includes(String(Astro.url.searc
    land on Settings, whose console/tasks card states what exists. */
 const legacyPanelTabAliases = ['schedules', 'schedule', 'tasks', 'players', 'whitelist'];
 const legacyPanelTab = legacyPanelTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+/* Comp28: competitor API tab names (api/cli/webhooks/deploy/git/tokens)
+   land on Settings, whose API card states what exists. */
+const legacyApiTabAliases = ['api', 'api-keys', 'apikeys', 'cli', 'webhooks', 'webhook', 'deploy', 'git', 'tokens', 'automation'];
+const legacyApiTab = legacyApiTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
 const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
@@ -962,6 +966,23 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <div class="gp-settings-action-row">
                 <a class="game-power-button start" href={tabHref('overview')}>{lang === 'en' ? 'Open console' : 'Mở Console'}</a>
                 <a class="game-power-button" href={tabHref('files')}>{isCronRunner ? (lang === 'en' ? 'Open files to edit cron.json' : 'Mở Tệp để sửa cron.json') : (lang === 'en' ? 'Open files' : 'Mở mục Tệp')}</a>
+              </div>
+            </div>
+          </div>
+        </section>}
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" id="api-automation" data-panel-api data-legacy-tab={legacyApiTab ? 'true' : undefined} aria-label={lang === 'en' ? 'API and automation' : 'API và tự động hóa'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'API and automation' : 'API và tự động hóa'}</h2>
+              <p>{service?.panel_type === 'code'
+                ? (lang === 'en'
+                  ? 'There is no customer API key, REST API or CLI yet, no deploy from Git/GitHub (pushing code does not update this service), no CI token or outbound webhooks, and no form in this panel yet to edit environment variables or the bot token yourself. Bring code in through the file manager (upload or edit files, up to 64 MB per file) and restart. Never send a bot token over chat or email; open a ticket to set or change one. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
+                  : 'Chưa có API key, REST API hay CLI cho khách, chưa deploy từ Git/GitHub (push code không tự cập nhật dịch vụ này), chưa có token CI hay webhook gửi ra, và panel này chưa có form để tự sửa biến môi trường hay token bot. Đưa code vào bằng trình quản lý tệp (tải lên hoặc sửa tệp, mỗi tệp tối đa 64 MB) rồi khởi động lại. Đừng gửi token bot qua chat hay email; cần đặt hoặc đổi token hãy mở ticket. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')
+                : (lang === 'en'
+                  ? 'There is no customer API key, REST API or CLI yet for starting/stopping this server, sending console commands, editing files or reading metrics from a script, and no outbound webhooks when the server starts, stops, crashes or expires. Control happens in this web panel. Automation that exists: the shareable wake link for a sleeping server (revoke or rotate it in the sleep settings; it only wakes this server and is rate-limited), auto-sleep/wake-on-join where supported, guest split-bill links and recipe share codes. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
+                  : 'Chưa có API key, REST API hay CLI cho khách để bật/tắt server này, gửi lệnh console, sửa tệp hay đọc chỉ số bằng script, và chưa có webhook gửi ra khi server bật, tắt, crash hay hết hạn. Điều khiển làm trong panel web này. Tự động hóa hiện có: link đánh thức chia sẻ được cho server đang ngủ (thu hồi hoặc đổi link ở cài đặt tự ngủ; link chỉ đánh thức đúng server này và có giới hạn số lần gọi), tự ngủ/đánh thức khi vào game khi được hỗ trợ, link khách mời chia tiền buổi và mã chia sẻ recipe. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')}</p>
+              <div class="gp-settings-action-row">
+                <a class="game-power-button" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
               </div>
             </div>
           </div>
