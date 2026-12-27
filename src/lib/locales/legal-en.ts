@@ -190,7 +190,7 @@ export const legalEn = {
       {
         "title": "3. Exclusions",
         "paragraphs": [
-          "Scheduled maintenance announced in advance, customer software misconfigurations, OS crashes inside a VPS, or force majeure upstream outages are excluded from downtime. Third-party attacks are not automatically excluded: interruption caused by an attack (including while the infrastructure provider filters or blocks traffic to mitigate it) still counts as downtime, except any part that is a force majeure upstream outage as above."
+          "Maintenance announced in advance, customer software misconfigurations, OS crashes inside a VPS, or force majeure upstream outages are excluded from downtime. Third-party attacks are not automatically excluded: interruption caused by an attack (including while the infrastructure provider filters or blocks traffic to mitigate it) still counts as downtime, except any part that is a force majeure upstream outage as above."
         ]
       }
     ]

@@ -105,7 +105,7 @@ const DISPLAY: Array<{ id: string; title: string; blurb: string }> = [
   { id: 'cs2', title: 'Counter-Strike 2', blurb: 'Server 5v5/retake/community, tick 64 + subtick, cần GSLT token.' },
   { id: 'fivem', title: 'FiveM Roleplay', blurb: 'GTA V roleplay với txAdmin, ESX/Qbox và MariaDB.' },
   { id: 'garrys-mod', title: "Garry's Mod", blurb: 'DarkRP, TTT, Prop Hunt; addon qua Workshop.' },
-  { id: 'dayz', title: 'DayZ', blurb: 'Chernarus, persistence, BattlEye; restart định kỳ.' },
+  { id: 'dayz', title: 'DayZ', blurb: 'Chernarus, persistence, BattlEye; tự restart định kỳ trong panel.' },
   { id: '7-days-to-die', title: '7 Days to Die', blurb: 'Xây base chống horde đêm thứ bảy, map RWG theo RAM.' },
   { id: 'satisfactory', title: 'Satisfactory', blurb: 'Nhà máy tự động hóa chạy 24/7 kể cả khi cả nhóm offline.' },
   { id: 'factorio', title: 'Factorio', blurb: 'Headless, Space Age; megabase tính theo UPS.' },
