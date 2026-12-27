@@ -496,6 +496,19 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             </div>
           </section>
         )}
+        {!admin && (
+          <section class="ws-card" data-account-transfer>
+            <div class="ws-card-head">
+              <div><h2><Icon name="users" /> {wsLang === 'en' ? 'Ownership, email and transfers' : 'Chủ sở hữu, email và chuyển nhượng'}</h2><p>{wsLang === 'en'
+                ? 'Services, remaining term and wallet balance belong to this account: there is no button to transfer or gift a service to another account, resell the remaining term, merge two accounts, or move wallet balance to another account, and Micahost does not promise to do a transfer over a ticket. To hand data to someone else, export a .micasnap file from the service panel; they buy their own same-egg service in their account and import it there — term, wallet, address and subdomain do not follow the file. This page changes only your display name and password; there is no self-serve sign-in email change form. If you changed mailbox, open a ticket from this signed-in account and wait for identity/ownership verification — an email change is not promised in advance, signs out existing sessions, and changes who controls the whole account (all services, wallet and invoices), not one service. Never share your password to hand over a server.'
+                : 'Dịch vụ, kỳ hạn còn lại và số dư ví thuộc tài khoản này: chưa có nút chuyển hay tặng dịch vụ sang tài khoản khác, bán lại kỳ còn lại, gộp hai tài khoản hay chuyển số dư ví sang tài khoản khác, và Micahost không cam kết chuyển nhượng qua ticket. Muốn đưa dữ liệu cho người khác, hãy xuất file .micasnap trong panel dịch vụ; họ tự mua dịch vụ cùng egg trong tài khoản của họ và nhập file vào đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo file. Trang này chỉ tự đổi được tên hiển thị và mật khẩu; chưa có form tự đổi email đăng nhập. Nếu bạn đổi hộp thư, hãy mở ticket từ chính tài khoản đang đăng nhập này và chờ xác minh danh tính/chủ sở hữu — đổi email không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản (mọi dịch vụ, ví và hóa đơn) chứ không riêng một dịch vụ. Đừng chia sẻ mật khẩu để bàn giao server.'}</p></div>
+            </div>
+            <div class="service-state-actions">
+              <a class="ws-primary" href="/customer/services/">{wsLang === 'en' ? 'Open services to export .micasnap' : 'Mở dịch vụ để xuất .micasnap'}</a>
+              <a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(wsLang === 'en' ? 'Account email change / ownership question' : 'Đổi email tài khoản / hỏi về chủ sở hữu')}`}>{wsLang === 'en' ? 'Ask via ticket' : 'Hỏi qua ticket'}</a>
+            </div>
+          </section>
+        )}
         <section class="ws-card account-sessions-card">
           <div class="ws-card-head">
             <div><h2><Icon name="activity" /> {wt.account.loginHistoryTitle} <span class="ws-count">{loginHistory.length}</span></h2><p>{wt.account.loginHistorySub}</p></div>
