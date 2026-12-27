@@ -2072,6 +2072,30 @@ function freeCodeUpgradeEligible(
     && /quá hạn|hết hạn/i.test(statusNote ?? '');
 }
 
+/** Bughunt38: prorate against the actual paid segment ending at the
+ *  service expiry (a calendar month is 28-31 days, not 30), falling
+ *  back to term*30 when no paid segment covers the expiry. Stacked
+ *  renewals leave remainingDays >> segmentDays, so the ratio stays
+ *  uncapped and charges the diff for every day left. */
+function upgradeProration(
+  db: ReturnType<typeof database>, orderId: string, expiresAt: number, fallbackTermMonths: number,
+): { segmentDays: number; termMonths: number } {
+  const segment = db.query<{ period_start: number; period_end: number; term_months: number | null }, [string, number]>(`
+    SELECT period_start, period_end, term_months FROM invoices
+    WHERE order_id = ? AND status = 'paid' AND refunded_at IS NULL
+      AND COALESCE(invoice_type, 'service') = 'service' AND period_end >= ?
+    ORDER BY period_end DESC LIMIT 1
+  `).get(orderId, expiresAt - 86_400_000);
+  if (segment && segment.period_end > segment.period_start) {
+    return {
+      segmentDays: Math.max(1, Math.ceil((segment.period_end - segment.period_start) / 86_400_000)),
+      termMonths: Math.max(1, segment.term_months ?? fallbackTermMonths),
+    };
+  }
+  const termMonths = Math.max(1, fallbackTermMonths);
+  return { segmentDays: termMonths * 30, termMonths };
+}
+
 export function applyInvoicePaidTransition(
   db: ReturnType<typeof database>,
   input: {
@@ -2365,14 +2389,16 @@ export function applyInvoicePaidTransition(
     const freeExpired = freeCodeUpgrade && existing.expires_at <= now;
     let staleAmount = false;
     if (!freeExpired && existing.expires_at > now) {
-      const termMonths = Math.max(1, invoiceMeta.term_months ?? order.term_months);
+      const { segmentDays, termMonths } = upgradeProration(
+        db, order.id, existing.expires_at,
+        Math.max(1, invoiceMeta.term_months ?? order.term_months));
       const remainingDays = Math.max(1, Math.ceil((existing.expires_at - now) / 86_400_000));
       const discountedDiff = calculateTermCharge(targetMonthly, termMonths).finalSubtotal
         - calculateTermCharge(fromMonthly, termMonths).finalSubtotal;
       const fullDiff = (targetMonthly - fromMonthly) * termMonths;
       const expected = Math.max(1_000, Math.round(
         (Math.min(fullDiff, Math.max(0, discountedDiff))
-          * (remainingDays / (termMonths * 30))) / 1_000) * 1_000);
+          * (remainingDays / segmentDays)) / 1_000) * 1_000);
       staleAmount = invoiceMeta.amount < expected - 1_000;
     }
     if (staleFrom || staleAmount) {
@@ -6014,6 +6040,8 @@ export interface UpgradePlanOption {
   pteroDatabases: number;
   pteroAllocations: number;
   pteroBackups: number;
+  /** Term of the paid segment the proration is based on. */
+  termMonths: number;
 }
 
 export function listEligibleUpgradePlans(serviceId: string, accountId: number): UpgradePlanOption[] {
@@ -6044,12 +6072,14 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
   if (!freeCode && (service.status !== 'active' || service.expires_at <= now)) return [];
   const freeExpired = freeCode && service.expires_at <= now;
   const remainingDays = freeExpired ? 0 : Math.max(1, Math.ceil((service.expires_at - now) / 86_400_000));
-  const cycleDays = Math.max(30, service.term_months * 30);
-  // Bughunt38: no cap at one cycle — stacked prepaid renewals leave
-  // more days than one term, and the published price is the diff for
-  // ALL days left. L14: no floor either — 1 day left of a 12-month
-  // term is ~1 day of diff.
-  const ratio = freeExpired ? 1 : Math.max(0, remainingDays / cycleDays);
+  // Bughunt38: prorate on the actual paid segment (calendar months
+  // are 28-31 days) with no cap at one cycle — stacked prepaid
+  // renewals leave more days than one term, and the published price
+  // is the diff for ALL days left. L14: no floor either — 1 day left
+  // of a 12-month term is ~1 day of diff.
+  const { segmentDays, termMonths: segmentTermMonths } = upgradeProration(
+    db, service.order_id, service.expires_at, service.term_months);
+  const ratio = freeExpired ? 1 : Math.max(0, remainingDays / segmentDays);
   const currentCfgRow = db.query<{ provision_config: string | null }, [string]>(
     'SELECT provision_config FROM catalog_products WHERE id = ?',
   ).get(service.product_id);
@@ -6080,12 +6110,12 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
     )
     .map((plan) => {
       const targetMonthly = plan.monthly_price ?? 0;
-      const fullDiff = (targetMonthly - service.monthly_price) * Math.max(1, service.term_months);
+      const fullDiff = (targetMonthly - service.monthly_price) * segmentTermMonths;
       // L5 (bughunt13): prorate on the term-discounted diff so upgrading
       // early in a discounted term never costs more than the discounted
       // target term itself.
-      const discountedDiff = calculateTermCharge(targetMonthly, Math.max(1, service.term_months)).finalSubtotal
-        - calculateTermCharge(service.monthly_price, Math.max(1, service.term_months)).finalSubtotal;
+      const discountedDiff = calculateTermCharge(targetMonthly, segmentTermMonths).finalSubtotal
+        - calculateTermCharge(service.monthly_price, segmentTermMonths).finalSubtotal;
       const proratedAmount = Math.max(1_000, Math.round((Math.min(fullDiff, Math.max(0, discountedDiff)) * ratio) / 1_000) * 1_000);
       return {
         productId: plan.id,
@@ -6101,6 +6131,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
         pteroDatabases: plan.ptero_databases,
         pteroAllocations: plan.ptero_allocations,
         pteroBackups: plan.ptero_backups,
+        termMonths: segmentTermMonths,
       };
     })
     .sort((a, b) => a.monthlyPrice - b.monthlyPrice);
@@ -6166,7 +6197,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
         /* Reprice as remaining days shrink instead of leaving a stale
            (too high) prorated amount payable, and refresh both
            snapshots to the plan/specs the panel just showed. */
-        db.query(`UPDATE invoices SET amount = ?, due_at = ?,
+        db.query(`UPDATE invoices SET amount = ?, due_at = ?, term_months = ?,
             upgrade_target_monthly_price = ?, upgrade_target_product_name = ?,
             upgrade_target_cpu = ?, upgrade_target_ram = ?, upgrade_target_disk = ?,
             upgrade_target_ptero_databases = ?, upgrade_target_ptero_allocations = ?,
@@ -6178,6 +6209,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
           WHERE id = ? AND status = 'unpaid'`)
           .run(selected.proratedAmount,
             (freeCodeUpgrade && service.expires_at <= now ? now + 24 * 60 * 60 * 1000 : Math.min(now + 24 * 60 * 60 * 1000, service.expires_at)),
+            selected.termMonths,
             selected.monthlyPrice, selected.name, selected.cpu, selected.ram, selected.disk,
             selected.pteroDatabases, selected.pteroAllocations, selected.pteroBackups,
             service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
@@ -6207,7 +6239,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
        upgrade_from_monthly_price, upgrade_from_ptero_databases, upgrade_from_ptero_allocations, upgrade_from_ptero_backups,
        due_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'unpaid', 'upgrade', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, service.order_id, accountId, number, selected.proratedAmount, service.term_months, selected.productId, selected.monthlyPrice,
+      .run(id, service.order_id, accountId, number, selected.proratedAmount, selected.termMonths, selected.productId, selected.monthlyPrice,
         selected.name, selected.cpu, selected.ram, selected.disk,
         selected.pteroDatabases, selected.pteroAllocations, selected.pteroBackups,
         service.order_product_id, service.product_name, service.cpu, service.ram, service.disk,
