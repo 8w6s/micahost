@@ -293,7 +293,7 @@ test('H8: UI shows eligible expired-free upgrade with honest copy, terms say sam
   expect(customer).not.toContain('!serviceIsExpired && !serviceNeedsInfrastructure(service) && upgradeOptions.length > 0');
   expect(hosting).toContain('freeExpired');
   expect(customer).toContain('freeExpired');
-  expect(customer).toContain("service.status === 'active' || upgradeOptions.length > 0");
+  expect(customer).toContain("['active', 'suspended'].includes(service.status) || upgradeOptions.length > 0");
   const legalVi = readFileSync(join(import.meta.dir, '../src/lib/locales/legal-vi.ts'), 'utf8');
   const legalEn = readFileSync(join(import.meta.dir, '../src/lib/locales/legal-en.ts'), 'utf8');
   expect(legalVi).toContain('cùng game/runtime');
