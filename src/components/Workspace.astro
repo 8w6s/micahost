@@ -405,19 +405,21 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             </dl>
             {savedState === 'profile' && <p class="client-alert success" role="status">{wt.account.profileSaved}</p>}
             {shopError === 'profile' && <p class="client-alert error" role="alert">{wt.account.profileError}</p>}
+            {shopError === 'profile-reserved' && <p class="client-alert error" role="alert">{wt.account.profileReservedError}</p>}
             <form class="account-name-form" action={`${base}account/`} method="post">
               <input type="hidden" name="intent" value="update-profile" />
               <label for="account-full-name">{wt.account.displayNameLabel}</label>
               <div class="account-name-row">
-                <input id="account-full-name" name="full_name" maxlength="80" value={account.full_name} placeholder={wt.account.displayNamePlaceholder} />
+                <input id="account-full-name" name="full_name" maxlength="80" value={(shopError === 'profile' || shopError === 'profile-reserved') ? (Astro.url.searchParams.get('name') ?? account.full_name) : account.full_name} placeholder={wt.account.displayNamePlaceholder} autocomplete="name" aria-describedby="account-full-name-hint" aria-invalid={shopError === 'profile' || shopError === 'profile-reserved' ? 'true' : undefined} />
                 <button class="ws-secondary" type="submit">{wt.account.saveNameBtn}</button>
               </div>
+              <small class="account-name-hint" id="account-full-name-hint">{wt.account.displayNameHint}</small>
             </form>
           </section>
           <section class="client-ticket-form">
             <div class="ws-card-head"><div><h2>{wt.account.changePasswordTitle}</h2><p>{wt.account.changePasswordSub}</p></div></div>
             {actionSaved && (!savedState || savedState === '1') && <p class="client-alert success" role="status">{wt.account.passwordSaved}</p>}
-            {actionError && shopError !== 'ssh-key' && shopError !== 'profile' && <p class="client-alert error" role="alert">{wt.account.passwordError}</p>}
+            {actionError && shopError !== 'ssh-key' && shopError !== 'profile' && shopError !== 'profile-reserved' && <p class="client-alert error" role="alert">{wt.account.passwordError}</p>}
             <form action={`${base}account/`} method="post">
               <label for="current-password">{wt.account.currentPasswordLabel}</label>
               <PasswordInput id="current-password" name="current_password" autocomplete="current-password" maxLength={128} required />
@@ -497,15 +499,24 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           </section>
         )}
         {!admin && (
-          <section class="ws-card" data-account-transfer>
+          <section class="ws-card" id="ownership-transfer" data-account-transfer>
             <div class="ws-card-head">
               <div><h2><Icon name="users" /> {wsLang === 'en' ? 'Ownership, email and transfers' : 'Chủ sở hữu, email và chuyển nhượng'}</h2><p>{wsLang === 'en'
-                ? 'Services, remaining term and wallet balance belong to this account: there is no button to transfer or gift a service to another account, resell the remaining term, merge two accounts, or move wallet balance to another account, and Micahost does not promise to do a transfer over a ticket. To hand data to someone else, export a .micasnap file from the service panel; they buy their own same-egg service in their account and import it there — term, wallet, address and subdomain do not follow the file. This page changes only your display name and password; there is no self-serve sign-in email change form. If you changed mailbox, open a ticket from this signed-in account and wait for identity/ownership verification — an email change is not promised in advance, signs out existing sessions, and changes who controls the whole account (all services, wallet and invoices), not one service. Never share your password to hand over a server.'
-                : 'Dịch vụ, kỳ hạn còn lại và số dư ví thuộc tài khoản này: chưa có nút chuyển hay tặng dịch vụ sang tài khoản khác, bán lại kỳ còn lại, gộp hai tài khoản hay chuyển số dư ví sang tài khoản khác, và Micahost không cam kết chuyển nhượng qua ticket. Muốn đưa dữ liệu cho người khác, hãy xuất file .micasnap trong panel dịch vụ; họ tự mua dịch vụ cùng egg trong tài khoản của họ và nhập file vào đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo file. Trang này chỉ tự đổi được tên hiển thị và mật khẩu; chưa có form tự đổi email đăng nhập. Nếu bạn đổi hộp thư, hãy mở ticket từ chính tài khoản đang đăng nhập này và chờ xác minh danh tính/chủ sở hữu — đổi email không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản (mọi dịch vụ, ví và hóa đơn) chứ không riêng một dịch vụ. Đừng chia sẻ mật khẩu để bàn giao server.'}</p></div>
+                ? 'Services, remaining term and wallet balance belong to this account: there is no button to transfer or gift a service to another account, resell the remaining term, merge two accounts, or move wallet balance to another account, and Micahost does not promise to do a transfer over a ticket. Never share your password to hand over a server — it also opens your wallet, invoices and every service.'
+                : 'Dịch vụ, kỳ hạn còn lại và số dư ví thuộc tài khoản này: chưa có nút chuyển hay tặng dịch vụ sang tài khoản khác, bán lại kỳ còn lại, gộp hai tài khoản hay chuyển số dư ví sang tài khoản khác, và Micahost không cam kết chuyển nhượng qua ticket. Đừng chia sẻ mật khẩu để bàn giao server — mật khẩu đó mở cả ví, hóa đơn và mọi dịch vụ.'}</p></div>
             </div>
+            <p class="account-transfer-lead">{wsLang === 'en' ? 'Handing data to someone else takes 3 steps:' : 'Bàn giao dữ liệu cho người khác gồm 3 bước:'}</p>
+            <ol class="account-transfer-steps" data-transfer-steps>
+              <li>{wsLang === 'en' ? 'Export a .micasnap file from the service panel (Backups tab).' : 'Xuất file .micasnap trong panel dịch vụ (tab Sao lưu).'}</li>
+              <li>{wsLang === 'en' ? 'Give them the file; they buy their own same-egg service in their account.' : 'Đưa file cho họ; họ tự mua dịch vụ cùng egg trong tài khoản của họ.'}</li>
+              <li>{wsLang === 'en' ? 'They import the file there — term, wallet, address and subdomain do not follow the file.' : 'Họ nhập file vào dịch vụ đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo file.'}</li>
+            </ol>
+            <p class="account-transfer-lead">{wsLang === 'en'
+              ? 'This page changes only your display name and password; there is no self-serve sign-in email change form. If you changed mailbox, open a ticket from this signed-in account and wait for identity/ownership verification — an email change is not promised in advance, signs out existing sessions, and changes who controls the whole account (all services, wallet and invoices), not one service.'
+              : 'Trang này chỉ tự đổi được tên hiển thị và mật khẩu; chưa có form tự đổi email đăng nhập. Nếu bạn đổi hộp thư, hãy mở ticket từ chính tài khoản đang đăng nhập này và chờ xác minh danh tính/chủ sở hữu — đổi email không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản (mọi dịch vụ, ví và hóa đơn) chứ không riêng một dịch vụ.'}</p>
             <div class="service-state-actions">
               <a class="ws-primary" href="/customer/services/">{wsLang === 'en' ? 'Open services to export .micasnap' : 'Mở dịch vụ để xuất .micasnap'}</a>
-              <a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(wsLang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`}>{wsLang === 'en' ? 'Ask via ticket' : 'Hỏi qua ticket'}</a>
+              <a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(wsLang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}&body=${encodeURIComponent(wsLang === 'en' ? 'I need to ask about (keep the line that applies, delete the other):\n- Changing my sign-in email. New email: ... Reason: ...\n- Ownership / transferring a service. Service and question: ...\nDo not paste your password into the ticket.' : 'Mình cần hỏi về (giữ lại dòng đúng ý, xóa dòng còn lại):\n- Đổi email đăng nhập. Email mới muốn đổi sang: ... Lý do: ...\n- Chủ sở hữu / chuyển nhượng dịch vụ. Dịch vụ và câu hỏi: ...\nKhông dán mật khẩu vào ticket.')}`}>{wsLang === 'en' ? 'Ask via ticket' : 'Hỏi qua ticket'}</a>
             </div>
           </section>
         )}

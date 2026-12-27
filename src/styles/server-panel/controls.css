@@ -496,6 +496,19 @@
   line-height: 1.6;
 }
 
+.server-transfer-steps {
+  margin: 8px 0 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+[data-panel-transfer] .gp-settings-action-row { margin-top: 14px; }
+[data-panel-transfer] .gp-settings-action-row .btn-power { min-height: 44px; }
+
 .server-panel-empty-tab {
   display: flex;
   flex-direction: column;

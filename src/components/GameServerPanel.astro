@@ -147,7 +147,7 @@ const transferSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
     ? '/admin/support/'
-    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`;
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}&body=${encodeURIComponent(lang === 'en' ? 'I need to ask about (keep the line that applies, delete the other):\n- Changing my sign-in email. New email: ... Reason: ...\n- Ownership / transferring this service. Question: ...\nDo not paste your password into the ticket.' : 'Mình cần hỏi về (giữ lại dòng đúng ý, xóa dòng còn lại):\n- Đổi email đăng nhập. Email mới muốn đổi sang: ... Lý do: ...\n- Chủ sở hữu / chuyển nhượng dịch vụ này. Câu hỏi: ...\nKhông dán mật khẩu vào ticket.')}`;
 const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
@@ -809,6 +809,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div>
               <h3><Icon name="archive-file" size={16} /> {g.msnapTitle}</h3>
               <p class="gp-msnap-desc">{g.msnapDesc}</p>
+              <p class="gp-msnap-desc" data-msnap-handover>{g.msnapHandover}</p>
               {preview && <p class="gp-msnap-desc" role="note">{lang === 'en' ? 'Preview only — export/import unlock on a real server.' : 'Bản xem trước — xuất/nhập mở trên server thật.'}</p>}
               <p class="gp-msnap-desc" data-msnap-unsupported hidden>{g.msnapUnsupported}</p>
               <p class="gp-msnap-desc" data-msnap-provisioning hidden>{g.msnapProvisioningNote}</p>
@@ -1035,9 +1036,15 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <p>{lang === 'en'
                 ? 'This service belongs to the account that bought it. There is no transfer button yet: the service, its remaining term, address, subdomain, backups and invoices cannot be moved, gifted or resold to another account, accounts cannot be merged, and wallet balance cannot be transferred to another account. There are no subusers or per-friend panel permissions either — do not share your password, because it also opens your wallet, invoices and every service on the account. A wake link only starts this server, a split-bill invite only lets friends pay their session share, and in-game OP is not panel access.'
                 : 'Dịch vụ này thuộc tài khoản đã mua. Chưa có nút chuyển nhượng: dịch vụ, kỳ hạn còn lại, địa chỉ, subdomain, bản sao lưu và hóa đơn không chuyển, tặng hay bán lại sang tài khoản khác được, chưa gộp được tài khoản và số dư ví không chuyển sang tài khoản khác được. Panel cũng chưa có người dùng phụ hay phân quyền cho bạn bè — đừng chia sẻ mật khẩu, vì mật khẩu đó mở cả ví, hóa đơn và mọi dịch vụ trong tài khoản. Link đánh thức chỉ bật server này, link mời chia tiền chỉ để bạn bè trả phần buổi của họ, và quyền OP trong game không phải quyền panel.'}</p>
+              <p>{lang === 'en' ? 'Handing the data to someone else takes 3 steps:' : 'Bàn giao dữ liệu cho người khác gồm 3 bước:'}</p>
+              <ol class="gp-transfer-steps" data-transfer-steps>
+                <li>{lang === 'en' ? 'You export a .micasnap file from the Backups tab (where this service/panel/node supports it).' : 'Bạn xuất file .micasnap ở tab Sao lưu (khi dịch vụ/panel/node này hỗ trợ).'}</li>
+                <li>{lang === 'en' ? 'Give them the file; they buy their own same-egg service (Minecraft must also match version/loader) in their own account.' : 'Đưa file cho họ; họ tự mua dịch vụ cùng egg (Minecraft còn phải khớp phiên bản/loader) trong tài khoản của họ.'}</li>
+                <li>{lang === 'en' ? 'They import the file from that service’s Backups tab. The file carries data/config only — term, wallet, address, subdomain and wake link do not follow, and secrets/tokens are removed or masked.' : 'Họ nhập file ở tab Sao lưu của dịch vụ đó. File chỉ mang dữ liệu/cấu hình — kỳ hạn, ví, địa chỉ, subdomain và link đánh thức không đi theo, bí mật/token bị loại hoặc che.'}</li>
+              </ol>
               <p>{lang === 'en'
-                ? 'To hand the data to someone else, export a .micasnap file from the Backups tab (where this service/panel/node supports it) and give them the file; they buy their own same-egg service (Minecraft must also match version/loader) in their own account and import it there. The file carries data/config only — term, wallet, address, subdomain and wake link do not follow, and secrets/tokens are removed or masked. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, and changes who controls the whole account, not just this service.'
-                : 'Muốn đưa dữ liệu cho người khác, hãy xuất file .micasnap ở tab Sao lưu (khi dịch vụ/panel/node này hỗ trợ) rồi đưa file cho họ; họ tự mua dịch vụ cùng egg (Minecraft còn phải khớp phiên bản/loader) trong tài khoản của họ và nhập file vào đó. File chỉ mang dữ liệu/cấu hình — kỳ hạn, ví, địa chỉ, subdomain và link đánh thức không đi theo, bí mật/token bị loại hoặc che. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.'}</p>
+                ? 'The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, and changes who controls the whole account, not just this service.'
+                : 'Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.'}</p>
               <div class="gp-settings-action-row">
                 <a class="game-power-button start" href={tabHref('backups')}>{lang === 'en' ? 'Open backups / .micasnap' : 'Mở Sao lưu / .micasnap'}</a>
                 <a class="game-power-button" href={transferSupportHref}>{lang === 'en' ? 'Ask about email / ownership' : 'Hỏi về email / chủ sở hữu'}</a>
