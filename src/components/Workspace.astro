@@ -1040,6 +1040,22 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         }
       });
     });
+    /* Ux24: one-tap copy of the join address from the service list. */
+    document.querySelectorAll<HTMLButtonElement>('[data-copy-address-value]').forEach((copy) => {
+      copy.addEventListener('click', async () => {
+        const label = copy.querySelector<HTMLElement>('[data-copy-address-label]');
+        const original = label?.textContent || '';
+        try {
+          const value = copy.dataset.copyAddressValue;
+          if (!value || !navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+          await navigator.clipboard.writeText(value);
+          if (label) label.textContent = bodyDs.copied || 'Copied.';
+        } catch {
+          if (label) label.textContent = bodyDs.copyFailed || 'Cannot copy.';
+        }
+        window.setTimeout(() => { if (label) label.textContent = original; }, 1600);
+      });
+    });
     document.querySelectorAll<HTMLButtonElement>('[data-copy-payment]').forEach((copy) => {
       copy.addEventListener('click', async () => {
         const status = copy.closest('.payment-detail')?.querySelector<HTMLElement>('.payment-copy-status');
