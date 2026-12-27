@@ -438,6 +438,8 @@ if (Astro.request.method === 'POST') {
                 {planType === 'code' && <p data-order-file-note><Icon name="folder" size={15} /> <span>{pc.codeFileShort}</span></p>}
                 {planType === 'game' && <p data-order-disk-note><Icon name="disk" size={15} /> <span>{pc.diskShort}</span></p>}
                 {planType === 'code' && <p data-order-disk-note><Icon name="disk" size={15} /> <span>{pc.codeDiskShort}</span></p>}
+                {planType === 'game' && <p data-order-bandwidth-note><Icon name="mica-network" size={15} /> <span>{pc.bandwidthShort}</span></p>}
+                {planType === 'code' && <p data-order-bandwidth-note><Icon name="mica-network" size={15} /> <span>{pc.codeBandwidthShort}</span></p>}
               </div>
 
               <p class="public-note" data-pub-sold-out role="alert" hidden={!(currentPlan.locations.length > 0 && currentPlan.locations.every((loc) => currentPlan.location_remaining?.[loc] === 0))}>{c.order.errOutOfStock}</p>
