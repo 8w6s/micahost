@@ -1194,7 +1194,7 @@ export const adminVi = {
     storageSpecLabel: 'Chi tiết ổ cứng',
     storageSpecPlaceholder: 'Chỉ ghi loại ổ/RAID đã xác nhận trên node',
     networkSpecLabel: 'Băng thông mạng',
-    networkSpecPlaceholder: 'VD: 500 Mbps Riêng',
+    networkSpecPlaceholder: 'Chỉ ghi khi đã xác nhận trên node thật',
     pteroQuotaLegend: 'Giới hạn Game Server',
     pteroDbLabel: 'Cơ sở dữ liệu',
     pteroAllocLabel: 'Cổng bổ sung',

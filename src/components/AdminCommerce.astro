@@ -929,7 +929,8 @@ const rowCapNote = (shown: number, total: number) => total > shown
             if (cpuInput) cpuInput.value = plan.cpu;
             if (ramInput) ramInput.value = plan.ram;
             if (diskInput) diskInput.value = plan.disk;
-            if (netInput && plan.bandwidth) netInput.value = plan.bandwidth;
+            /* Bandwidth is not auto-filled: the OVH reference figure is not a verified per-plan port speed (APAC nodes carry an outbound traffic quota), so network_spec stays admin-entered only. */
+            if (netInput) netInput.value = '';
             if (priceInput) priceInput.value = String(calcSuggested(plan.costVnd));
             updateKpis();
           });
