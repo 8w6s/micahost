@@ -81,6 +81,7 @@ const statusLabel: Record<string, string> = {
         {view.slot_default && <p class="guest-sub" data-guest-slot>{slotDefaultText({ defaultMax: view.slot_default.max, mode: view.slot_default.mode }, lang)}</p>}
         <p class="guest-note" data-guest-version-note>{messages.pricingCompare.versionShort}</p>
         <p class="guest-note" data-guest-resource-note>{messages.pricingCompare.resourceShort}</p>
+        <p class="guest-note" data-guest-disk-note>{messages.pricingCompare.diskShort}</p>
 
         <div class="guest-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
           <span style={`width:${progress}%`}></span>

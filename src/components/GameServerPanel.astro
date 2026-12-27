@@ -373,7 +373,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{g.metricDisk}</span>
-                <strong class="gp-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `0 Bytes / ${service?.disk || '20 GB'}`}</strong>
+                <strong class="gp-stat-val" data-metric-slot="disk">{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong>
               </div>
             </article>
           </aside>
@@ -443,8 +443,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </article>
         </section>
         <p class="gp-inline-note" data-chart-resource-note>{lang === 'en'
-          ? 'CPU % counts 100% as one core; the plan vCPU figure is the quota ceiling (not a dedicated or pinned physical core). RAM is the total container limit with no extra swap, not Java heap alone; exceeding it can get the server stopped by the system.'
-          : 'CPU % tính 100% là một core; số vCPU của gói là trần quota (không phải core vật lý riêng hay core ghim riêng). RAM là giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java; vượt RAM server có thể bị hệ thống dừng.'}</p>
+          ? 'CPU % counts 100% as one core; the plan vCPU figure is the quota ceiling (not a dedicated or pinned physical core). RAM is the total container limit with no extra swap, not Java heap alone; exceeding it can get the server stopped by the system. Disk is a fixed cap: the world, server files, plugins/mods and logs count toward it, managed backups have a separate quota and do not count. Near full, delete old logs/worlds/plugins or upgrade before the server cannot save.'
+          : 'CPU % tính 100% là một core; số vCPU của gói là trần quota (không phải core vật lý riêng hay core ghim riêng). RAM là giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java; vượt RAM server có thể bị hệ thống dừng. Đĩa là trần cố định: world, tệp server, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý có hạn mức riêng không tính vào đĩa. Gần đầy hãy xóa log/world/plugin cũ hoặc nâng gói trước khi server không lưu được.'}</p>
 
         {codeUsage && (
           <section class="game-panel-card gp-sleep-card gp-egress-card" data-egress-card aria-label={g.egressTitle}>
@@ -618,6 +618,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         <p class="game-file-preview-note" data-files-limit-note>{lang === 'en'
           ? 'Panel file manager only (no FTP/SFTP login for this server). Each file is at most 64 MB, at most 30 files and 256 MB/10 minutes; the editor opens files up to 1 MB.'
           : 'Chỉ quản lý tệp trong panel (server này chưa có đăng nhập FTP/SFTP). Mỗi tệp tối đa 64 MB, tối đa 30 tệp/10 phút và 256 MB/10 phút; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
+        <p class="game-file-preview-note" data-files-disk-note>{lang === 'en' ? 'Disk' : 'Đĩa'}: <strong data-files-disk-usage>{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong> — {lang === 'en' ? 'fixed plan cap; world, files, plugins/mods and logs count toward it, managed backups do not. Uploads/writes past the cap are refused: delete old logs/worlds/plugins or upgrade.' : 'trần cố định của gói; world, tệp, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/world/plugin cũ hoặc nâng gói.'}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">
@@ -659,6 +660,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <Icon name="backup" size={14} /> {g.bkCreateNowBtn}
           </button>
         </div>
+        <p class="gp-sleep-note" data-backup-disk-note>{lang === 'en' ? 'Backup storage below is a separate quota: managed backups do not count toward the server disk cap.' : 'Dung lượng sao lưu bên dưới là hạn mức riêng: bản sao lưu quản lý không tính vào trần đĩa của server.'}</p>
         <p class="gp-sleep-note" data-backup-unsupported hidden>{g.bkUnsupported}</p>
         <div class="gp-sleep-grid gp-backup-grid">
           <div class="gp-sleep-stat"><span>{g.bkScheduleLabel}</span><strong data-backup-schedule>—</strong></div>
@@ -809,7 +811,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div><dt>RAM</dt><dd>{service?.ram || (preview ? '8 GB' : '—')} — {service?.panel_type === 'code'
               ? (lang === 'en' ? 'total container limit, no extra swap' : 'giới hạn tổng của container, không có swap cộng thêm')
               : (lang === 'en' ? 'total container limit, no extra swap, not Java heap alone' : 'giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java')}</dd></div>
-            <div><dt>Disk</dt><dd>{service?.disk || (preview ? '80 GB' : '—')}</dd></div>
+            <div><dt>Disk</dt><dd>{service?.disk || (preview ? '80 GB' : '—')} — {service?.panel_type === 'code' ? (lang === 'en' ? 'fixed capacity cap for the service directory, not unlimited; code, data and logs count toward it, managed backups have a separate quota. Drive type/speed are not published per plan.' : 'trần dung lượng cố định cho thư mục dịch vụ, không phải không giới hạn; mã nguồn, dữ liệu và log cùng tính vào trần, bản sao lưu quản lý có hạn mức riêng. Chưa công bố loại ổ/tốc độ đĩa theo gói.') : (lang === 'en' ? 'fixed capacity cap, not unlimited; world, server files, plugins/mods and logs count toward it, managed backups have a separate quota. Drive type/speed are not published per plan. Near full, delete old logs/worlds/plugins or upgrade.' : 'trần dung lượng cố định, không phải không giới hạn; world, tệp server, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý có hạn mức riêng. Chưa công bố loại ổ/tốc độ đĩa theo gói. Gần đầy hãy xóa log/world/plugin cũ hoặc nâng gói.')}</dd></div>
             {service?.panel_type !== 'code' && <div><dt>{lang === 'en' ? 'Player slots' : 'Slot người chơi'}</dt><dd>{preview
               ? (lang === 'en' ? 'No per-plan slot cap is sold. Sample: ships with max 20 players, editable in server.properties in the file manager.' : 'Không bán trần slot theo gói. Mẫu: cấp phát mặc định tối đa 20 người, sửa max-players trong server.properties ở trình quản lý tệp.')
               : installerSlotInfo
@@ -1119,7 +1121,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
       let body: any;
       try { body = await response.json(); } catch { throw new Error(g.jsFetchErr); }
-      if (!response.ok) throw new Error(fileLocale === 'en-US' ? g.jsFetchErr : (typeof body?.error === 'string' ? body.error : g.jsFetchErr));
+      if (!response.ok) throw new Error(typeof body?.error === 'string' && body.error ? body.error : g.jsFetchErr);
       return body;
     };
     const postJson = async (url: string, body: unknown) => {
@@ -1127,7 +1129,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const response = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       let result: any;
       try { result = await response.json(); } catch { throw new Error(g.jsActionErr); }
-      if (!response.ok) throw new Error(fileLocale === 'en-US' ? g.jsActionErr : (typeof result?.error === 'string' ? result.error : g.jsActionErr));
+      if (!response.ok) throw new Error(typeof result?.error === 'string' && result.error ? result.error : g.jsActionErr);
       return result;
     };
     root.querySelector<HTMLSelectElement>('[data-server-switch]')?.addEventListener('change', (event) => {
@@ -3398,6 +3400,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
       setSlot('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—');
       setSlot('memory', usageText(input.memory, memMax));
       setSlot('disk', usageText(input.disk, diskMax));
+      const filesDisk = root.querySelector<HTMLElement>('[data-files-disk-usage]');
+      if (filesDisk) filesDisk.textContent = usageText(input.disk, diskMax);
       setSlot('network', Number.isFinite(input.netRx) && Number.isFinite(input.netTx) ? `${bytes(input.netRx)} / ${bytes(input.netTx)}` : '—');
 
       const uptimeStr = input.state === 'running' ? formatUptime(input.uptime) : '';
