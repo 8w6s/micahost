@@ -740,6 +740,8 @@ export const surfacesEn = {
     qrAlt: 'VietQR code to pay your session share',
     qrNote: 'Transfer the exact amount + memo; this page updates when the bank reports back (usually a few seconds). The QR code expires after 30 minutes. Overpaying or paying twice becomes extra play time for the group and is not refunded. If the session is cancelled before crediting, Micahost holds your payment separately (not in the host wallet) and refunds you via support.',
     done: 'Your payment is recorded. Play hours were added for the whole group.',
+    serverAddressLabel: 'Server address',
+    copyAddress: 'Copy address',
     ended: 'The session has ended.',
     full: 'This session is fully paid — you can join the game.',
     closed: 'This session no longer accepts split payments.',

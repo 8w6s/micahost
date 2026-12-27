@@ -1184,10 +1184,10 @@ function sweepForRead(nowMs: number) {
 function sessionServiceAddress(
   db: ReturnType<typeof database>,
   session: RentalSession,
-  me: RentalMember,
+  canSee: boolean,
 ): string | null {
   if (!session.service_id || session.status !== 'active') return null;
-  if (me.is_host !== 1 && me.status !== 'paid') return null;
+  if (!canSee) return null;
   const row = db.query<{ hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
     'SELECT hostname, ip_address, published_host_port FROM services WHERE id = ?',
   ).get(session.service_id);
@@ -1237,7 +1237,7 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
     my_member: me,
     service_status: serviceStatus,
     has_guest_link: hasGuestLink,
-    service_address: sessionServiceAddress(db, session, me),
+    service_address: sessionServiceAddress(db, session, me.is_host === 1 || me.status === 'paid'),
   };
 }
 
@@ -2516,7 +2516,15 @@ export function getGuestPaymentStatus(token: string, paymentId: string, now = Da
     'SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ?',
   ).get(paymentId, verified.session.id);
   if (!payment) return null;
-  return { status: payment.status, amount: payment.amount, expiresAt: payment.created_at + SESSION_GUEST_QR_TTL_MS };
+  // Bughunt42: a credited guest gets the join address (the panel is
+  // host-only and the guest has no account); pending guests get null.
+  const session = getSessionRow(database(), verified.session.id) ?? verified.session;
+  return {
+    status: payment.status,
+    amount: payment.amount,
+    expiresAt: payment.created_at + SESSION_GUEST_QR_TTL_MS,
+    service_address: sessionServiceAddress(database(), session, payment.status === 'credited'),
+  };
 }
 
 /* ------------------------------------------------------------------ */

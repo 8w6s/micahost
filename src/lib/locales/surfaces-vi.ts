@@ -667,6 +667,8 @@ export const surfacesVi = {
     qrAlt: 'Mã VietQR trả phần chia buổi chơi',
     qrNote: 'Chuyển đúng số tiền + nội dung, trang này tự cập nhật khi ngân hàng báo về (thường vài giây). Mã QR hết hạn sau 30 phút. Trả thừa hoặc trả trùng sẽ cộng thành giờ chơi thêm cho cả nhóm, không hoàn lại. Nếu buổi bị hủy trước khi ghi nhận, khoản của bạn được Micahost giữ riêng (không vào ví chủ buổi) và hoàn lại cho bạn qua hỗ trợ.',
     done: 'Đã ghi nhận khoản của bạn. Giờ chơi đã được cộng cho cả nhóm.',
+    serverAddressLabel: 'Địa chỉ vào game',
+    copyAddress: 'Sao chép địa chỉ',
     ended: 'Buổi chơi đã kết thúc.',
     full: 'Buổi này đã gom đủ tiền. Bạn vào chơi cùng nhóm được rồi.',
     closed: 'Buổi này không còn nhận khoản chia nữa.',
