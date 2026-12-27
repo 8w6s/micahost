@@ -31,6 +31,11 @@ import {
   type WakeConfig,
   type WakeProxyStatus,
 } from './wake-proxy';
+import { YoukiRunner, resolveEntrypoint, writeBundle } from './youki-backend';
+import {
+  Ipam, applyNetwork, canEnforceCgroup, canIsolateNetwork, planNetwork,
+  probeCapabilities, teardownNetwork, type NetworkPlan,
+} from './youki-network';
 
 export const AGENT_VERSION = 'mica-agent/0.5';
 /** Wire protocol + capability list reported on /v1/health so the
@@ -39,6 +44,7 @@ export const AGENT_VERSION = 'mica-agent/0.5';
 export const AGENT_PROTOCOL = 1;
 export const AGENT_FEATURES = [
   'egress', 'wake', 'backup-archive', 'resources', 'files', 'token-rotation',
+  'container-runtime',
 ] as const;
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -48,6 +54,27 @@ export const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_BODY_BYTES = 256 * 1024; // create-server payload (egg JSON)
 const MAX_LIST_ENTRIES = 1000;
 const CONTAINER_HOME = '/home/container'; // Pterodactyl convention
+
+
+/** Container runtime selection (test option, default unchanged).
+ *  Unset/empty/'default'/'runc' -> '' meaning: send no HostConfig.Runtime
+ *  at all, so Docker uses the daemon default (runc) exactly as before.
+ *  'youki' -> direct youki backend (agent/youki-backend.ts): OCI
+ *  bundle per egg server, youki CLI lifecycle, no Docker daemon.
+ *  Needs MICA_AGENT_YOUKI_ROOTFS (prepared rootfs) and optionally
+ *  MICA_AGENT_YOUKI_BIN / MICA_AGENT_YOUKI_JRE; see agent/README.md
+ *  for the proven-VM limits (host network, no cgroup enforcement).
+ *  Anything else is a startup error: a typo must never silently run
+ *  customer containers on an unintended runtime. youki was proven on
+ *  this VM 2026-12-27 (Alpine bundle + real Paper Minecraft reaching
+ *  "Done" in-container); it stays opt-in per node, never the default. */
+export function parseContainerRuntime(raw: string | undefined): string {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === '' || value === 'default' || value === 'runc') return '';
+  if (value === 'youki') return 'youki';
+  throw new Error(
+    `MICA_AGENT_CONTAINER_RUNTIME không hỗ trợ: ${raw} (để trống = runtime mặc định của Docker, hoặc youki)`);
+}
 
 const config = {
   port: Number(process.env.MICA_AGENT_PORT ?? 9710),
@@ -63,6 +90,27 @@ const config = {
   tokenNextExpiresAt: process.env.MICA_AGENT_TOKEN_NEXT_EXPIRES_AT ?? '',
   dockerSocket: process.env.MICA_DOCKER_SOCKET ?? '/var/run/docker.sock',
   dockerHttp: (process.env.MICA_DOCKER_HTTP ?? '').replace(/\/+$/, ''), // test-only override
+  // Opt-in OCI runtime for created containers ('' = daemon default).
+  containerRuntime: parseContainerRuntime(process.env.MICA_AGENT_CONTAINER_RUNTIME),
+  youkiBin: process.env.MICA_AGENT_YOUKI_BIN ?? 'youki',
+  youkiRootfs: process.env.MICA_AGENT_YOUKI_ROOTFS ?? '',
+  youkiJre: process.env.MICA_AGENT_YOUKI_JRE ?? '',
+  // Operator resolv.conf for youki bundles. On the proven VM the host
+  // file (IPv6 nameserver + trust-ad) breaks musl wget DNS inside the
+  // container while nslookup works; a sanitized IPv4-only copy fixes it.
+  youkiResolvConf: process.env.MICA_AGENT_YOUKI_RESOLV_CONF ?? '',
+  // Inherit the agent process's lowercase proxy vars into youki
+  // bundles (nodes whose egress requires a proxy; egg env names are
+  // uppercase-only and GNU wget ignores HTTPS_PROXY). Bundle-time
+  // only: never written into server meta.
+  youkiEgressProxy: process.env.MICA_AGENT_YOUKI_EGRESS_PROXY === '1',
+  // host (VM degradation, default) | isolated (real root node:
+  // netns+veth+bridge+nft, fails closed when probe says impossible)
+  youkiNetwork: (process.env.MICA_AGENT_YOUKI_NETWORK ?? 'host').toLowerCase(),
+  youkiWanIface: process.env.MICA_AGENT_YOUKI_WAN_IFACE ?? 'eth0',
+  // auto (enforce when probe proves it, else report degraded) |
+  // required (fail create when impossible) | off
+  youkiCgroup: (process.env.MICA_AGENT_YOUKI_CGROUP ?? 'auto').toLowerCase(),
   dataDir: path.resolve(process.env.MICA_AGENT_DATA_DIR ?? '/var/lib/mica-agent/servers'),
   // StorageOpt size quotas only work on overlay2+xfs(pquota); opt-in so
   // creating a server never fails on nodes without quota support.
@@ -500,7 +548,20 @@ export function buildContainerSpec(
 /* Docker Engine client (unix socket; HTTP only as test override)      */
 /* ------------------------------------------------------------------ */
 
-async function docker(pathname: string, init?: RequestInit, timeoutMs = 30_000): Promise<Response> {
+/** Docker Engine API version negotiation (docs.docker.com reference
+ *  API, current v1.57; Docker 29 ships API 1.56, min 1.40). The agent
+ *  pins a versioned path instead of relying on unversioned = latest:
+ *  negotiate from the /_ping Api-Version header, clamped to the range
+ *  this client is written against (1.44..1.57). */
+export function negotiateDockerApiVersion(header: string | null): string {
+  const match = /^1\.(\d+)$/.exec((header ?? '').trim());
+  if (!match) return '1.44';
+  const minor = Math.min(57, Math.max(44, Number(match[1])));
+  return `1.${minor}`;
+}
+
+let dockerApiVersion: string | null = null;
+async function dockerRaw(pathname: string, init?: RequestInit, timeoutMs = 30_000): Promise<Response> {
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     if (config.dockerHttp) return await fetch(`${config.dockerHttp}${pathname}`, { ...init, signal });
@@ -508,6 +569,23 @@ async function docker(pathname: string, init?: RequestInit, timeoutMs = 30_000):
   } catch (error) {
     throw new AgentError(502, `cannot reach Docker daemon: ${error instanceof Error ? error.message : 'unknown'}`);
   }
+}
+
+async function docker(pathname: string, init?: RequestInit, timeoutMs = 30_000): Promise<Response> {
+  if (pathname === '/_ping') {
+    const res = await dockerRaw(pathname, init, timeoutMs);
+    dockerApiVersion = negotiateDockerApiVersion(res.headers.get('api-version'));
+    return res;
+  }
+  if (!dockerApiVersion) {
+    const ping = await dockerRaw('/_ping', undefined, 5_000).catch(() => null);
+    dockerApiVersion = negotiateDockerApiVersion(ping?.headers.get('api-version') ?? null);
+  }
+  return dockerRaw(`/v${dockerApiVersion}${pathname}`, init, timeoutMs);
+}
+
+export function dockerApiPrefix(): string {
+  return dockerApiVersion ? `/v${dockerApiVersion}` : '';
 }
 
 async function readCapped(res: { body: ReadableStream<Uint8Array> | null }, cap: number): Promise<{ bytes: Uint8Array; truncated: boolean }> {
@@ -634,6 +712,17 @@ interface ServerMeta {
   /** Code/tool egress policy snapshot so boot reconcile can re-apply
    *  shaping/accounting without asking the panel. */
   egress?: { mbps: number; quotaGb: number; cycleAnchorDay: number };
+  /** youki backend snapshot so start/restart after stop (or agent
+   *  restart) can regenerate the OCI bundle without the panel. */
+  runtime?: {
+    backend: 'youki';
+    startup: string;
+    env: Record<string, string>;
+    networkMode?: 'host' | 'isolated';
+    networkIndex?: number;
+    containerIp?: string;
+    limitsEnforced?: boolean;
+  };
 }
 
 const serverDir = (name: string) => path.join(config.dataDir, name);
@@ -655,6 +744,154 @@ export function readMetaFile(file: string): ServerMeta | null {
 
 function readMeta(name: string): ServerMeta | null {
   return readMetaFile(metaPath(name));
+}
+
+/* ------------------------------------------------------------------ */
+/* youki direct backend dispatch (opt-in, MICA_AGENT_CONTAINER_RUNTIME) */
+/* ------------------------------------------------------------------ */
+
+const youkiMode = () => config.containerRuntime === 'youki';
+let youkiRunner: YoukiRunner | null = null;
+function youki(): YoukiRunner {
+  if (!config.youkiRootfs) {
+    throw new AgentError(500, 'MICA_AGENT_YOUKI_ROOTFS is required when MICA_AGENT_CONTAINER_RUNTIME=youki');
+  }
+  youkiRunner ??= new YoukiRunner(
+    config.youkiBin, path.join(config.dataDir, '.youki-state'));
+  return youkiRunner;
+}
+const youkiId = (name: string) => `mica-${name}`;
+let capsCache: ReturnType<typeof probeCapabilities> | null = null;
+const nodeCaps = () => (capsCache ??= probeCapabilities());
+const youkiIpam = () => new Ipam(path.join(config.dataDir, '.youki-ipam.json'));
+
+function youkiPlan(server: ManagedServer): NetworkPlan | null {
+  const runtime = server.meta?.runtime;
+  if (!runtime || runtime.networkMode !== 'isolated' || !runtime.networkIndex) return null;
+  return planNetwork(server.name, runtime.networkIndex,
+    (server.meta?.ports ?? []).map((port) => ({
+      containerPort: port.containerPort,
+      hostPort: port.hostPort ?? port.containerPort,
+      protocol: port.protocol,
+    })));
+}
+
+function youkiLimits(server: ManagedServer) {
+  if (config.youkiCgroup === 'off') return undefined;
+  if (!canEnforceCgroup(nodeCaps())) {
+    if (config.youkiCgroup === 'required') {
+      throw new AgentError(500,
+        `cgroup limits required but node cannot enforce: ${nodeCaps().degraded.join('; ')}`);
+    }
+    return undefined; // degraded VM: reported, never faked
+  }
+  const resources = server.meta?.resources ?? { cpu: 100, ramMb: 1024, diskMb: 0 };
+  return {
+    cpuPercent: resources.cpu, ramMb: resources.ramMb, pidsLimit: 512,
+    cgroupsPath: `mica/${server.name}`,
+  };
+}
+const youkiBundleDir = (name: string) => path.join(config.dataDir, '.youki', name, 'bundle');
+const youkiLogFile = (name: string) => path.join(config.dataDir, '.youki', name, 'console.log');
+
+function youkiBundleOpts(
+  name: string, dir: string, mountPoint: string, cwd: string,
+  args: string[], env: Record<string, string>,
+  extra: { networkNamespace?: string; limits?: ReturnType<typeof youkiLimits> } = {},
+) {
+  const bundleEnv = { ...env };
+  if (config.youkiEgressProxy) {
+    for (const key of ['https_proxy', 'http_proxy', 'all_proxy', 'no_proxy']) {
+      if (process.env[key]) bundleEnv[key] = process.env[key]!;
+    }
+  }
+  return {
+    name, rootfs: config.youkiRootfs, serverDir: dir, mountPoint, cwd,
+    args, env: bundleEnv, hostname: `mica-${name}`,
+    jreDir: config.youkiJre || undefined,
+    resolvConf: config.youkiResolvConf
+      || (fs.existsSync('/etc/resolv.conf') ? '/etc/resolv.conf' : undefined),
+    networkNamespace: extra.networkNamespace,
+    limits: extra.limits,
+  };
+}
+
+async function resolveYouki(idOrName: string): Promise<ManagedServer> {
+  const name = idOrName.startsWith('mica-') ? idOrName.slice(5) : idOrName;
+  const meta = NAME_RE.test(name) ? readMeta(name) : null;
+  if (!meta || meta.runtime?.backend !== 'youki') {
+    throw new AgentError(404, 'server not found');
+  }
+  const state = await youki().state(youkiId(name)).catch(() => null);
+  const running = state?.status === 'running';
+  const ports: Record<string, Array<{ HostPort: string }>> = {};
+  for (const port of meta.ports) {
+    // Host network: container port is the host port.
+    ports[`${port.containerPort}/${port.protocol}`] =
+      [{ HostPort: String(port.hostPort ?? port.containerPort) }];
+  }
+  return {
+    id: youkiId(name), name, dir: serverDir(name), meta,
+    inspect: {
+      Id: youkiId(name), Name: `/${youkiId(name)}`, RestartCount: 0,
+      State: { Running: running, Status: running ? 'running' : 'exited', Pid: state?.pid ?? 0 },
+      Config: {
+        Image: meta.image, OpenStdin: true, AttachStdin: true,
+        Labels: { 'mica.managed': 'true', 'mica.server': name, 'mica.egg': meta.eggId },
+      },
+      NetworkSettings: { Ports: ports },
+    },
+  };
+}
+
+async function startYoukiServer(server: ManagedServer): Promise<void> {
+  const meta = server.meta;
+  if (!meta?.runtime) throw new AgentError(500, 'youki runtime snapshot missing; recreate the server');
+  const plan = youkiPlan(server);
+  if (plan) {
+    if (!canIsolateNetwork(nodeCaps())) {
+      throw new AgentError(500,
+        `isolated network required but node cannot: ${nodeCaps().degraded.join('; ')}`);
+    }
+    try {
+      await applyNetwork(plan, config.youkiWanIface);
+    } catch (error) {
+      throw new AgentError(502, error instanceof Error ? error.message : 'network setup failed');
+    }
+  }
+  writeBundle(youkiBundleDir(server.name), youkiBundleOpts(
+    server.name, server.dir, CONTAINER_HOME, CONTAINER_HOME,
+    meta.runtime.startup ? ['/bin/sh', '-c', meta.runtime.startup] : ['/bin/sh'],
+    meta.runtime.env,
+    { networkNamespace: plan?.netns, limits: youkiLimits(server) },
+  ));
+  try {
+    await youki().run(youkiId(server.name), youkiBundleDir(server.name), youkiLogFile(server.name));
+  } catch (error) {
+    throw new AgentError(502, error instanceof Error ? error.message : 'youki run failed');
+  }
+}
+
+async function stopYoukiServer(server: ManagedServer, graceful: boolean): Promise<boolean> {
+  const state = await youki().state(youkiId(server.name)).catch(() => null);
+  if (!state || state.status !== 'running') {
+    const plan = youkiPlan(server);
+    if (plan) await teardownNetwork(plan).catch(() => null);
+    return true;
+  }
+  const stopCommand = server.meta?.stopCommand?.trim();
+  if (graceful && stopCommand && !isInterruptStopCommand(stopCommand)
+    && youki().sendCommand(youkiId(server.name), stopCommand)) {
+    if (await youki().waitExit(youkiId(server.name), 30_000)) return true;
+  }
+  await youki().kill(youkiId(server.name),
+    graceful && isInterruptStopCommand(stopCommand) ? 'INT' : 'TERM').catch(() => null);
+  if (await youki().waitExit(youkiId(server.name), 10_000)) return true;
+  await youki().kill(youkiId(server.name), 'KILL').catch(() => null);
+  const exited = await youki().waitExit(youkiId(server.name), 5_000);
+  const plan = youkiPlan(server);
+  if (plan) await teardownNetwork(plan).catch(() => null);
+  return exited;
 }
 
 /** Atomic meta write: tmp file in the same directory + fsync + rename, so
@@ -732,6 +969,7 @@ interface ManagedServer {
 /** Resolve a server by container id or name. Only containers the agent
  *  created (mica.managed label) are visible through /v1/servers/*. */
 async function resolveManaged(idOrName: string): Promise<ManagedServer> {
+  if (youkiMode()) return resolveYouki(idOrName);
   const candidates = idOrName.startsWith('mica-') ? [idOrName] : [idOrName, `mica-${idOrName}`];
   let inspect: Record<string, any> | null = null;
   for (const candidate of candidates) {
@@ -897,6 +1135,37 @@ export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
 /** Run the egg install script in a throwaway container (server dir bound
  *  at /mnt/server, Pterodactyl convention). Non-zero exit = provisioning
  *  failure with the tail of the installer log. */
+
+/** Docker create body for the throwaway egg installer container. The
+ *  installer container (Docker backend). */
+export function buildInstallerSpec(
+  n: NormalizedCreate,
+  opts: { dir: string; network: string },
+): Record<string, unknown> {
+  const install = n.install!;
+  return {
+    Image: install.container,
+    Entrypoint: [install.entrypoint, '-c'],
+    Cmd: [install.script],
+    Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
+    WorkingDir: '/mnt/server',
+    Labels: { 'mica.managed': 'true', 'mica.server': n.name, 'mica.installer': 'true' },
+    HostConfig: {
+      Memory: Math.max(256, n.resources.ramMb) * 1024 * 1024,
+      MemorySwap: Math.max(256, n.resources.ramMb) * 1024 * 1024,
+      NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
+      PidsLimit: 512,
+      CapDrop: ['ALL'],
+      CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER'],
+      SecurityOpt: ['no-new-privileges:true'],
+      Privileged: false,
+      Binds: [`${opts.dir}:/mnt/server`],
+      NetworkMode: opts.network,
+      LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '1' } },
+    },
+  };
+}
+
 async function runInstallScript(n: NormalizedCreate, dir: string, network: string): Promise<void> {
   const install = n.install!;
   await pullImage(install.container);
@@ -904,27 +1173,7 @@ async function runInstallScript(n: NormalizedCreate, dir: string, network: strin
     `/containers/create?name=${encodeURIComponent(`mica-${n.name}-install`)}`,
     {
       method: 'POST',
-      body: JSON.stringify({
-        Image: install.container,
-        Entrypoint: [install.entrypoint, '-c'],
-        Cmd: [install.script],
-        Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
-        WorkingDir: '/mnt/server',
-        Labels: { 'mica.managed': 'true', 'mica.server': n.name, 'mica.installer': 'true' },
-        HostConfig: {
-          Memory: Math.max(256, n.resources.ramMb) * 1024 * 1024,
-          MemorySwap: Math.max(256, n.resources.ramMb) * 1024 * 1024,
-          NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
-          PidsLimit: 512,
-          CapDrop: ['ALL'],
-          CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER'],
-          SecurityOpt: ['no-new-privileges:true'],
-          Privileged: false,
-          Binds: [`${dir}:/mnt/server`],
-          NetworkMode: network,
-          LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '1' } },
-        },
-      }),
+      body: JSON.stringify(buildInstallerSpec(n, { dir, network })),
     },
   );
   if (!created?.Id) throw new AgentError(502, 'Docker daemon did not return an installer container id');
@@ -971,6 +1220,7 @@ export function withServerLock<T>(name: string, fn: () => Promise<T> | T): Promi
 
 async function createServer(raw: unknown): Promise<Response> {
   const n = normalizeCreateInput(raw);
+  if (youkiMode()) return createYoukiServer(n);
   await pullImage(n.image);
 
   const dir = serverDir(n.name);
@@ -1122,7 +1372,132 @@ async function createServer(raw: unknown): Promise<Response> {
   }, 201);
 }
 
+
+/** youki backend create: same egg normalization/templates/meta as the
+ *  Docker path, but the image is the prepared rootfs (no pull), the
+ *  installer and server run as OCI bundles via the youki CLI, and
+ *  ports are host ports in host-network mode (VM degradation) or
+ *  DNAT-published from an isolated netns on a real root node.
+ *  Code/tool limits are refused until egress accounting exists for
+ *  this backend; game CPU/RAM/pids limits are enforced via cgroup
+ *  v2 whenever the node probe proves it, else reported degraded. */
+async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
+  if (n.limits) {
+    throw new AgentError(400, 'youki backend does not support code/tool limits (no cgroup enforcement); use the Docker backend');
+  }
+  youki(); // validates rootfs config early
+  const isolated = config.youkiNetwork === 'isolated';
+  if (isolated && !canIsolateNetwork(nodeCaps())) {
+    throw new AgentError(500,
+      `isolated network required but node cannot: ${nodeCaps().degraded.join('; ')}`);
+  }
+  if (config.youkiCgroup === 'required' && !canEnforceCgroup(nodeCaps())) {
+    throw new AgentError(500,
+      `cgroup limits required but node cannot enforce: ${nodeCaps().degraded.join('; ')}`);
+  }
+  const networkIndex = isolated ? youkiIpam().allocate(n.name) : undefined;
+  const plan = isolated && networkIndex
+    ? planNetwork(n.name, networkIndex, n.ports.map((port) => ({
+      containerPort: port.containerPort,
+      hostPort: port.hostPort ?? port.containerPort,
+      protocol: port.protocol,
+    })))
+    : null;
+  const dir = serverDir(n.name);
+  try {
+    const lst = fs.lstatSync(dir);
+    if (lst.isSymbolicLink() || !lst.isDirectory()) {
+      throw new AgentError(403, 'server directory exists and is not a directory');
+    }
+  } catch (error) {
+    if (error instanceof AgentError) throw error;
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  for (const [tplPath, content] of Object.entries(n.templates)) {
+    try {
+      writeFileWithin(dir, tplPath, new TextEncoder().encode(content), {
+        exclusive: true, containWithin: config.dataDir,
+      });
+    } catch { /* template must not fail provisioning */ }
+  }
+  const existingMeta = readMeta(n.name);
+  writeMeta({
+    name: n.name, eggId: n.eggId, image: n.image, resources: n.resources,
+    ports: n.ports, fileDenylist: n.fileDenylist, stopCommand: n.stopCommand,
+    createdAt: existingMeta?.createdAt ?? Date.now(),
+    runtime: {
+      backend: 'youki', startup: n.startup, env: n.env,
+      networkMode: isolated ? 'isolated' : 'host',
+      networkIndex, containerIp: plan?.containerIp,
+      limitsEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
+    },
+  });
+  // Egg install script once (marker), installer bundle at /mnt/server.
+  if (n.install && !fs.existsSync(path.join(dir, '.mica-installed'))) {
+    const installBundle = path.join(config.dataDir, '.youki', n.name, 'install-bundle');
+    const installLog = path.join(config.dataDir, '.youki', n.name, 'install.log');
+    if (plan) await applyNetwork(plan, config.youkiWanIface);
+    writeBundle(installBundle, youkiBundleOpts(
+      n.name, dir, '/mnt/server', '/mnt/server',
+      [resolveEntrypoint(config.youkiRootfs, n.install.entrypoint), '-c', n.install.script], n.env,
+      { networkNamespace: plan?.netns },
+    ));
+    let code: number;
+    try {
+      code = await youki().runForeground(
+        `${youkiId(n.name)}-install`, installBundle, installLog, config.pullTimeoutMs);
+    } catch (error) {
+      throw new AgentError(502, error instanceof Error ? error.message : 'youki installer failed');
+    }
+    if (code !== 0) {
+      const tail = youki().logTail(installLog, 50).slice(-500);
+      throw new AgentError(502, `egg install script failed (exit ${code})${tail ? `: ${tail}` : ''}`);
+    }
+    try {
+      writeFileWithin(dir, '.mica-installed', new TextEncoder().encode(new Date().toISOString()), {
+        containWithin: config.dataDir,
+      });
+    } catch { /* marker best-effort */ }
+  }
+  applyConfigFiles(n, dir);
+  let running = false;
+  if (n.start) {
+    const server = await resolveYouki(n.name);
+    await startYoukiServer(server);
+    running = true;
+  } else if (plan) {
+    await teardownNetwork(plan).catch(() => null);
+  }
+  return json({
+    id: youkiId(n.name), name: n.name, egg: n.eggId, image: n.image,
+    running, network: isolated ? 'isolated' : 'host', runtime: 'youki',
+    containerIp: plan?.containerIp ?? null,
+    limitsEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
+    degraded: nodeCaps().degraded,
+    resources: n.resources, diskQuotaEnforced: false, egress: null,
+    ports: n.ports.map((port) => ({
+      containerPort: port.containerPort, protocol: port.protocol,
+      hostPort: port.hostPort ?? port.containerPort,
+    })),
+  }, 201);
+}
+
 async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Response> {
+  if (youkiMode()) {
+    const server = await resolveYouki(idOrName).catch(() => null);
+    const name = server?.name ?? idOrName.replace(/^mica-/, '');
+    if (!server && !readMeta(name)) throw new AgentError(404, 'server not found');
+    if (server) await stopYoukiServer(server, true).catch(() => false);
+    await youki().remove(youkiId(name)).catch(() => null);
+    await youki().remove(`${youkiId(name)}-install`).catch(() => null);
+    fs.rmSync(path.join(config.dataDir, '.youki', name), { recursive: true, force: true });
+    youkiIpam().release(name);
+    if (!keepFiles) {
+      fs.rmSync(serverDir(name), { recursive: true, force: true });
+      fs.rmSync(metaPath(name), { force: true });
+    }
+    return json({ ok: true, name, filesKept: keepFiles });
+  }
   let server: ManagedServer | null = null;
   try {
     server = await resolveManaged(idOrName);
@@ -1201,6 +1576,18 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
   if (!['start', 'stop', 'restart', 'kill'].includes(action)) {
     throw new AgentError(400, 'action must be start|stop|restart|kill');
   }
+  if (youkiMode()) {
+    if (action === 'start') await startYoukiServer(server);
+    else if (action === 'stop') await stopYoukiServer(server, true);
+    else if (action === 'kill') {
+      await youki().kill(youkiId(server.name), 'KILL').catch(() => null);
+      await youki().waitExit(youkiId(server.name), 5_000);
+    } else { // restart
+      await stopYoukiServer(server, true);
+      await startYoukiServer(server);
+    }
+    return json({ ok: true, action });
+  }
   const stopCommand = server.meta?.stopCommand?.trim();
   const running = record(server.inspect.State).Running === true;
   let gracefullyStopped = false;
@@ -1255,8 +1642,15 @@ async function powerContainer(id: string, action: string): Promise<Response> {
   return json({ ok: true, action });
 }
 
-async function containerLogs(id: string, tailParam: string | null): Promise<Response> {
+async function containerLogs(server: ManagedServer, tailParam: string | null): Promise<Response> {
   const tail = Math.min(1000, Math.max(1, Number(tailParam ?? 200) || 200));
+  if (youkiMode()) {
+    const text = youki().logTail(youkiLogFile(server.name), tail);
+    return new Response(text.slice(-MAX_LOG_BYTES), {
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    });
+  }
+  const id = server.id;
   const res = await docker(`/containers/${encodeURIComponent(id)}/logs?stdout=1&stderr=1&tail=${tail}`);
   if (res.status === 404) throw new AgentError(404, 'container not found');
   if (!res.ok) throw new AgentError(502, `logs failed (${res.status})`);
@@ -1274,6 +1668,19 @@ async function serverStats(server: ManagedServer): Promise<Response> {
       running: false, cpuPercent: 0, onlineCpus: 0, memoryUsedBytes: 0,
       memoryLimitBytes: server.meta ? server.meta.resources.ramMb * 1024 * 1024 : 0,
       memoryPercent: 0, networkRxBytes: 0, networkTxBytes: 0, networks: {}, pids: 0,
+    });
+  }
+  if (youkiMode()) {
+    const stats = await youki().stats(youkiId(server.name));
+    const limit = server.meta ? server.meta.resources.ramMb * 1024 * 1024 : 0;
+    return json({
+      running: true, runtime: 'youki', pid: stats.pid,
+      cpuPercent: 0, cpuSeconds: Math.round(stats.cpuSeconds * 100) / 100,
+      onlineCpus: 0, memoryUsedBytes: stats.rssBytes,
+      memoryLimitBytes: limit,
+      memoryLimitEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
+      memoryPercent: limit ? Math.round((stats.rssBytes / limit) * 10000) / 100 : 0,
+      networkRxBytes: 0, networkTxBytes: 0, networks: {}, pids: stats.pids,
     });
   }
   const raw = await dockerJson<Record<string, any>>(
@@ -2179,6 +2586,16 @@ async function sendCommand(server: ManagedServer, rawCommand: string): Promise<R
   }
   const state = record(server.inspect.State);
   if (state.Running !== true) throw new AgentError(409, 'server is not running');
+  if (youkiMode()) {
+    if (isInterruptStopCommand(command)) {
+      await youki().kill(youkiId(server.name), 'INT');
+      return json({ ok: true, interrupt: true });
+    }
+    if (!youki().sendCommand(youkiId(server.name), command)) {
+      throw new AgentError(409, 'console stdin unavailable (agent restarted since container start); stop/start the server to restore it');
+    }
+    return json({ ok: true });
+  }
   if (isInterruptStopCommand(command)) {
     // A user typing ^C in the console means interrupt (M3); literal
     // stdin text would do nothing while reporting success.
@@ -2192,7 +2609,7 @@ async function sendCommand(server: ManagedServer, rawCommand: string): Promise<R
   if (!cfg.OpenStdin || !cfg.AttachStdin) {
     throw new AgentError(409, 'container was created without stdin console; recreate it to send commands');
   }
-  const attachPath = `/containers/${encodeURIComponent(server.id)}/attach?stream=true&stdin=true&stdout=false&stderr=false&logs=false`;
+  const attachPath = `${dockerApiPrefix()}/containers/${encodeURIComponent(server.id)}/attach?stream=true&stdin=true&stdout=false&stderr=false&logs=false`;
   const headers = [
     `POST ${attachPath} HTTP/1.1`,
     'Host: docker',
@@ -2257,6 +2674,36 @@ async function sendCommand(server: ManagedServer, rawCommand: string): Promise<R
  *  Disk quota (StorageOpt) is create-time only in Docker, so a changed
  *  disk size is reported as diskPending instead of silently pretending. */
 async function updateResources(server: ManagedServer, raw: unknown): Promise<Response> {
+  if (youkiMode()) {
+    const input = record(raw);
+    const cpu = Number(input.cpu);
+    const ramMb = Number(input.ramMb);
+    if (!Number.isFinite(cpu) || cpu < 10 || cpu > 6400) {
+      throw new AgentError(400, 'cpu must be 10..6400 (percent)');
+    }
+    if (!Number.isFinite(ramMb) || ramMb < 64 || ramMb > 1024 * 1024) {
+      throw new AgentError(400, 'ramMb must be 64..1048576');
+    }
+    if (!canEnforceCgroup(nodeCaps()) || config.youkiCgroup === 'off') {
+      throw new AgentError(400,
+        `youki backend cannot enforce CPU/RAM limits on this node: ${nodeCaps().degraded.join('; ') || 'cgroup mode off'}`);
+    }
+    const cgDir = path.join('/sys/fs/cgroup', 'mica', server.name);
+    try {
+      fs.writeFileSync(path.join(cgDir, 'cpu.max'),
+        `${Math.round((cpu / 100) * 100_000)} 100000`);
+      fs.writeFileSync(path.join(cgDir, 'memory.max'), String(ramMb * 1024 * 1024));
+      fs.writeFileSync(path.join(cgDir, 'memory.swap.max'), '0');
+    } catch (error) {
+      throw new AgentError(502,
+        `cgroup update failed: ${error instanceof Error ? error.message : 'unknown'}`);
+    }
+    if (server.meta) {
+      server.meta.resources = { ...server.meta.resources, cpu, ramMb };
+      writeMeta(server.meta);
+    }
+    return json({ ok: true, cpu, ramMb, limitsEnforced: true });
+  }
   const input = record(raw);
   const cpu = Number(input.cpu);
   const ramMb = Number(input.ramMb);
@@ -3762,13 +4209,21 @@ async function route(req: Request): Promise<Response> {
   if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
 
   if (pathname === '/v1/health' && req.method === 'GET') {
-    const ping = await docker('/_ping').then((r) => r.ok).catch(() => false);
+    const ping = youkiMode()
+      ? (await youki().version().catch(() => null)) !== null
+      : await docker('/_ping').then((r) => r.ok).catch(() => false);
     const capability = await egressCapability().catch(() => null);
     return json({
       ok: ping, agent: AGENT_VERSION, protocol: AGENT_PROTOCOL,
       features: [...AGENT_FEATURES],
       tokenRotation: tokenNextLive() ? 'dual' : 'single',
       diskQuotaEnforced: config.diskQuota,
+      containerRuntime: config.containerRuntime || 'default',
+      ...(youkiMode() ? {
+        youkiVersion: await youki().version().catch(() => null),
+        youkiNetwork: config.youkiNetwork, youkiCgroup: config.youkiCgroup,
+        nodeCapabilities: nodeCaps(),
+      } : {}),
       egressShaping: config.egressShaping,
       egressCapability: capability ? { available: capability.available, reason: capability.reason, tc: capability.tc, nft: capability.nft } : null,
       wake: wakeStatus(),
@@ -3823,7 +4278,7 @@ async function route(req: Request): Promise<Response> {
     }
     if (rest === '/logs' && req.method === 'GET') {
       const server = await resolveManaged(id);
-      return containerLogs(server.id, url.searchParams.get('tail'));
+      return containerLogs(server, url.searchParams.get('tail'));
     }
     if (rest === '/stats' && req.method === 'GET') {
       return serverStats(await resolveManaged(id));
@@ -3912,7 +4367,7 @@ async function route(req: Request): Promise<Response> {
   const logs = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)\/logs$/.exec(pathname);
   if (logs && req.method === 'GET') {
     const server = await resolveManaged(logs[1]);
-    return containerLogs(server.id, url.searchParams.get('tail'));
+    return containerLogs(server, url.searchParams.get('tail'));
   }
 
   const inspect = /^\/v1\/containers\/([a-zA-Z0-9_.-]+)$/.exec(pathname);
@@ -3971,8 +4426,8 @@ if (import.meta.main) {
   // sample counters every 30s so accounting survives panel outages and
   // a crash-restart's unshaped window (M3) / shed counter delta (L9)
   // stay bounded to half a minute.
-  void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
-  setInterval(() => {
+  if (!youkiMode()) void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
+  if (!youkiMode()) setInterval(() => {
     void egressSweep(false).catch((error) => console.warn('mica-agent egress sweep failed:', error));
   }, 30_000);
 }
