@@ -969,10 +969,19 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
   run.immediate();
 }
 
+/**
+ * Hunt65: claim the transition atomically — returns true only when
+ * THIS call changed the status. The admin page used to email the
+ * customer based on its pre-POST snapshot, so a double-submit (or
+ * two staff acting at once) sent duplicate "status changed" mail
+ * for one real transition. Callers email only on true; an unchanged
+ * status is a no-op success, not an error.
+ */
 export function setSupportTicketStatus(ticketId: number, status: 'open' | 'closed') {
   if (!Number.isSafeInteger(ticketId) || ticketId < 1) return false;
-  return Boolean(database().query("UPDATE support_tickets SET status = ? WHERE id = ? RETURNING id")
-    .get(status, ticketId));
+  return Boolean(database().query(
+    'UPDATE support_tickets SET status = ? WHERE id = ? AND status <> ? RETURNING id',
+  ).get(status, ticketId, status));
 }
 
 export function normalizeEmail(value: string) {

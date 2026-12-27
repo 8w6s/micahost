@@ -1471,38 +1471,65 @@ export async function notifyWaitlistIfSlotFree(options: {
   // M4: claim trước trong transaction immediate (hết hạn hold cũ + kiểm
   // quota + UPDATE ... WHERE status='waiting' kiểm changes), email sau.
   // Hai lần chạy đồng thời không thể cùng báo vượt quota hay trùng entry.
+  // Hunt65: a 'mock'/'pending' claim meant the email never left (SMTP
+  // down, or the runner died between claim and send) — interest has
+  // retried those since bughunt15/22, waitlist never did: the hold
+  // shrank to 2h, expired, and the customer lost their queue place
+  // with no email even after SMTP recovered. Retry while the hold is
+  // still live, throttled 1h like interest; the slot is already
+  // reserved in quota, so no quota re-check for the retry itself.
+  const retryIds = new Set<string>();
+  const retryBefore = now - 3_600_000;
   const claim = db.transaction((): WaitlistEntry[] => {
     db.query(
       `UPDATE plan_waitlist SET status = 'expired', updated_at = ?
        WHERE status = 'notified' AND hold_until IS NOT NULL AND hold_until <= ?`,
     ).run(now, now);
+    const queueSql = `SELECT w.*, a.email, a.banned_at FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
+       WHERE (w.status = 'waiting'
+         OR (w.status = 'notified' AND w.notify_channel IN ('mock', 'pending')
+             AND COALESCE(w.notified_at, 0) <= ? AND w.hold_until > ?))
+       ${options.productId ? 'AND w.product_id = ?' : ''}
+       ORDER BY w.created_at`;
     const queue = options.productId
-      ? db.query<WaitlistEntry & { banned_at: number | null }, [string]>(
-          `SELECT w.*, a.email, a.banned_at FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
-           WHERE w.status = 'waiting' AND w.product_id = ? ORDER BY w.created_at`,
-        ).all(options.productId)
-      : db.query<WaitlistEntry & { banned_at: number | null }, []>(
-          `SELECT w.*, a.email, a.banned_at FROM plan_waitlist w JOIN accounts a ON a.id = w.account_id
-           WHERE w.status = 'waiting' ORDER BY w.created_at`,
-        ).all();
+      ? db.query<WaitlistEntry & { banned_at: number | null }, [number, number, string]>(
+          queueSql,
+        ).all(retryBefore, now, options.productId)
+      : db.query<WaitlistEntry & { banned_at: number | null }, [number, number]>(
+          queueSql,
+        ).all(retryBefore, now);
     const claimed: WaitlistEntry[] = [];
     for (const entry of queue) {
       if (entry.banned_at) continue;
-      const state = quotaState(now);
-      if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
+      const isRetry = entry.status === 'notified';
+      if (!isRetry) {
+        const state = quotaState(now);
+        if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
+      }
       const product = db.query<CandidateRow, [string]>(
         'SELECT * FROM catalog_products WHERE id = ?',
       ).get(entry.product_id);
       // GSP + orderability: never hold a slot / notify for a plan
       // createOrder would reject (held game, template, no location…).
       if (!product || !productSalesOpen(product)) continue;
-      const holdUntil = now + config.waitlistHoldHours * 3_600_000;
-      const updated = db.query(
-        `UPDATE plan_waitlist
-         SET status = 'notified', notify_channel = 'pending', notified_at = ?, hold_until = ?, updated_at = ?
-         WHERE id = ? AND status = 'waiting'`,
-      ).run(now, holdUntil, now, entry.id);
+      const holdUntil = isRetry
+        ? entry.hold_until
+        : now + config.waitlistHoldHours * 3_600_000;
+      const updated = isRetry
+        ? db.query(
+            `UPDATE plan_waitlist
+             SET notify_channel = 'pending', notified_at = ?, updated_at = ?
+             WHERE id = ? AND status = 'notified'
+               AND notify_channel IN ('mock', 'pending')
+               AND COALESCE(notified_at, 0) <= ? AND hold_until > ?`,
+          ).run(now, now, entry.id, retryBefore, now)
+        : db.query(
+            `UPDATE plan_waitlist
+             SET status = 'notified', notify_channel = 'pending', notified_at = ?, hold_until = ?, updated_at = ?
+             WHERE id = ? AND status = 'waiting'`,
+          ).run(now, holdUntil, now, entry.id);
       if (updated.changes !== 1) continue;
+      if (isRetry) retryIds.add(entry.id);
       const { banned_at: _bannedAt, ...waitlistEntry } = entry;
       claimed.push({
         ...waitlistEntry, status: 'notified', notify_channel: 'pending',
@@ -1538,16 +1565,24 @@ export async function notifyWaitlistIfSlotFree(options: {
     // L10 (bughunt13): email could not be sent (channel 'mock') — the
     // in-account banner still shows, but do not block the slot for the
     // full hold on a notice the customer may never see.
-    const failedHoldUntil = channel === 'mock'
-      ? Math.min(entry.hold_until ?? now, now + 2 * 3_600_000)
-      : entry.hold_until;
+    // Hunt65: a retry that finally sends earns the full hold the
+    // email promises (the mock-shortened 2h must not undercut it);
+    // a retry that fails again keeps the existing hold — extending
+    // it on every failed retry would block the slot forever while
+    // SMTP stays down.
+    const finalHoldUntil = channel === 'mock'
+      ? (retryIds.has(entry.id)
+          ? entry.hold_until
+          : Math.min(entry.hold_until ?? now, now + 2 * 3_600_000))
+      : Math.max(entry.hold_until ?? now, now + config.waitlistHoldHours * 3_600_000);
     db.query(
       `UPDATE plan_waitlist SET notify_channel = ?, hold_until = ?, updated_at = ?
        WHERE id = ? AND status = 'notified' AND notify_channel = 'pending'`,
-    ).run(channel, failedHoldUntil, Date.now(), entry.id);
+    ).run(channel, finalHoldUntil, Date.now(), entry.id);
+    const holdHours = Math.max(0, Math.round(((finalHoldUntil ?? now) - now) / 360_000) / 10);
     recordAdminAudit(null, 'Báo slot waitlist', 'waitlist', entry.product_id,
-      `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${config.waitlistHoldHours}h`);
-    notified.push({ ...entry, notify_channel: channel });
+      `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${holdHours}h`);
+    notified.push({ ...entry, notify_channel: channel, hold_until: finalHoldUntil });
   }
   return notified;
 }
