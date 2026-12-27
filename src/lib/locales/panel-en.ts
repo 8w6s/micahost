@@ -783,7 +783,7 @@ export const panelEn = {
     ovUsageNoLive: 'No live metrics',
     conSampleEyebrow: 'SAMPLE CONSOLE',
     conLiveEyebrow: 'LIVE CONSOLE',
-    conDesc: 'Commands execute inside the game server via the panel, not a Linux shell. Omit the leading /; the browser keeps the latest 600 log lines.',
+    conDesc: 'Commands execute inside the game server via the panel, not a Linux shell. Omit the leading /; the panel shows the latest 300 log lines.',
     conBadgeConnected: 'API Connected',
     conBadgeDisconnected: 'Disconnected',
     conSampleNoticeTitle: 'Sample console · read only',
