@@ -347,7 +347,7 @@ export function evaluateEgressUsage(input: {
     quotaGb: input.tier.egressQuotaGbPerMonth,
     percent: Math.round(percent * 10) / 10,
     action: verdict === 'exceeded'
-      ? 'Bóp băng thông egress xuống 1 Mbps tới kỳ sau + tạo báo cáo abuse (resource_abuse) để admin xem xét'
+      ? 'Bóp băng thông egress xuống 1 Mbps tới kỳ sau nếu node bật shaping, chưa bật thì dừng container + tạo báo cáo abuse (resource_abuse) để admin xem xét'
       : verdict === 'warn'
         ? 'Gửi cảnh báo cho khách: đã dùng trên 80% quota egress tháng'
         : 'Không cần xử lý',
@@ -617,9 +617,13 @@ export function seedCodeCatalogDrafts(db = database(), allowInsert = true) {
     VALUES (?, 'hosting', 'code', ?, ?, ?, ?, ?, ?, '[]', 0, 1, ?, ?)`);
   // Như seed game: nháp template chưa sửa thì đồng bộ provision_config
   // theo egg (đợt pin image tới được DB cũ), không đụng giá/trạng thái.
+  // Bughunt53: use_case carries the tier egress figures, so refresh the
+  // spec text too — a tier change must not leave stale Mbps/GB numbers
+  // on an untouched draft that later gets published as-is.
   const refreshDraft = db.query(`
-    UPDATE catalog_products SET provision_config = ?
-    WHERE id = ? AND enabled = 0 AND is_template = 1 AND provision_config IS NOT ?
+    UPDATE catalog_products SET provision_config = ?, cpu = ?, ram = ?, disk = ?, use_case = ?
+    WHERE id = ? AND enabled = 0 AND is_template = 1
+      AND (provision_config IS NOT ? OR cpu IS NOT ? OR ram IS NOT ? OR disk IS NOT ? OR use_case IS NOT ?)
   `);
   for (const p of codeDraftProducts()) {
     const provisionJson = JSON.stringify(p.provisionConfig);
@@ -627,7 +631,8 @@ export function seedCodeCatalogDrafts(db = database(), allowInsert = true) {
       insert.run(p.id, p.name, p.cpu, p.ram, p.disk, p.useCase, p.monthlyPriceVnd,
         provisionJson, Date.now());
     }
-    refreshDraft.run(provisionJson, p.id, provisionJson);
+    refreshDraft.run(provisionJson, p.cpu, p.ram, p.disk, p.useCase, p.id,
+      provisionJson, p.cpu, p.ram, p.disk, p.useCase);
   }
 }
 
