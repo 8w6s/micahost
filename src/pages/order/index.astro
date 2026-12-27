@@ -870,7 +870,7 @@ if (Astro.request.method === 'POST') {
         const gross = Math.round(monthly) * months;
         const rate = TERM_RATES[months] ?? 0;
         const termDisc = Math.round(gross * rate);
-        const subtotal = Math.max(0, gross - termDisc);
+        const subtotal = gross > 0 ? Math.max(1000, gross - termDisc) : 0; // hunt57: server floor
         const finalCoupon = Math.min(subtotal, couponDiscount);
         const grand = Math.max(0, subtotal - finalCoupon) + setupFee;
 
@@ -952,10 +952,10 @@ if (Astro.request.method === 'POST') {
             term: termInput?.value || '1',
           });
           const res = await fetch(`/api/coupons/validate?${qs.toString()}`, { headers: { Accept: 'application/json' } });
-          const data = (await res.json()) as { valid?: boolean; discount?: number; code?: string; error?: string };
+          const data = (await res.json()) as { valid?: boolean; discountAmount?: number; code?: string; error?: string };
           if (!stillCurrent()) return; // M6: stale response, a newer check owns the total
-          if (data.valid && typeof data.discount === 'number') {
-            couponDiscount = data.discount;
+          if (data.valid && typeof data.discountAmount === 'number') {
+            couponDiscount = data.discountAmount;
             appliedCouponCode = data.code || code;
             if (couponMsg) {
               couponMsg.hidden = false;

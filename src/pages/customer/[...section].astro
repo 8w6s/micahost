@@ -494,10 +494,10 @@ const sepayQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && in
   ? await createSepayBankQr({ ...invoice, amount: invoice.amount - partialPaidAmount }, sepaySettings)
   : null;
 const cryptoQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isCryptoDirectPaymentReady({ ...cryptoSettings, fx_rates: fxRates })
-  ? await buildCryptoQuote(invoice.amount, selectedCoin, selectedFiat)
+  ? await buildCryptoQuote(invoice.amount - partialPaidAmount, selectedCoin, selectedFiat) // hunt57: remainder after partial
   : null;
 const paypalQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates })
-  ? computePaypalQuote(invoice.amount, paypalSettings)
+  ? computePaypalQuote(invoice.amount - partialPaidAmount, paypalSettings) // hunt57: remainder after partial
   : null;
 const customerSshKeys = listCustomerSshKeys(account.id);
 const walletTransactions = section === 'vi-tien' || section === '' ? listAccountWalletTransactions(account.id, 40) : [];

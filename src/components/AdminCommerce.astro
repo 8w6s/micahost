@@ -397,6 +397,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
       data-ovh-plans={ovhPlansJson}
       data-ovh-default-markup={String(defaultMarkup)}
       data-ovh-round={String(roundTo)}
+      data-ovh-fixed-fee={String(Number(ovhSettings?.fixedFeeVnd ?? 0))}
     >
       {saved && (
         <Notice tone="success" title={lang === 'en' ? 'Plan configuration saved' : 'Đã lưu cấu hình gói dịch vụ'}>
@@ -845,6 +846,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
           } catch {}
           const defaultMarkup = Number(root.getAttribute('data-ovh-default-markup') || '25');
           const roundTo = Math.max(1000, Number(root.getAttribute('data-ovh-round') || '5000'));
+          const fixedFee = Math.max(0, Number(root.getAttribute('data-ovh-fixed-fee') || '0')); // hunt57: server retail adds it
           const fmt = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.round(n))} ₫`;
 
           const planSelect = root.querySelector('[data-ovh-plan-select]');
@@ -872,7 +874,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
 
           const calcSuggested = (costVnd) => {
             const mk = markupInput && markupInput.value !== '' ? Number(markupInput.value) : defaultMarkup;
-            const raw = costVnd * (1 + (Number.isFinite(mk) ? mk : defaultMarkup) / 100);
+            const raw = costVnd * (1 + (Number.isFinite(mk) ? mk : defaultMarkup) / 100) + fixedFee;
             return Math.ceil(raw / roundTo) * roundTo;
           };
 
@@ -1117,11 +1119,17 @@ const rowCapNote = (shown: number, total: number) => total > shown
                       : `${detailInvoice.product_name}${detailInvoice.selected_os ? ` (${detailInvoice.selected_os})` : ''}`}
                 </td>
                 <td>{detailInvoice.invoice_type === 'topup' ? '—' : `${detailInvoice.term_months} ${m.monthsUnit} · ${detailInvoice.location}`}</td>
-                <td class="is-num">{currency(detailInvoice.amount + (detailInvoice.discount_amount ?? 0))}</td>
+                <td class="is-num">{currency(detailInvoice.amount + (detailInvoice.discount_amount ?? 0) - (detailInvoice.setup_fee ?? 0))}</td>
               </tr>
             </tbody>
           </table>
           <div class="invoice-print-totals">
+            {(detailInvoice.setup_fee ?? 0) > 0 && (
+              <div>
+                <span>{isEn ? 'One-time setup fee' : 'Phí cài đặt một lần'}</span>
+                <span>{currency(detailInvoice.setup_fee ?? 0)}</span>
+              </div>
+            )}
             {(detailInvoice.discount_amount ?? 0) > 0 && (
               <div>
                 <span>{isEn ? `Discount (${detailInvoice.coupon_code ?? ''})` : `Giảm giá (${detailInvoice.coupon_code ?? ''})`}</span>
