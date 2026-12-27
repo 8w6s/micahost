@@ -301,6 +301,7 @@ export const customerEn = {
     upgradeDescMid: 'Only pay the difference for the remaining',
     upgradeDescDays: 'days',
     upgradeDescSuffix: 'in your current cycle.',
+    upgradeDiskNote: 'CPU/RAM apply right after payment. The new disk capacity may need a container recreate on some nodes before it applies; Micahost handles that and your data is kept.',
     upgradeDescFreeExpired: 'Your free plan has expired: upgrade in place to a paid plan to keep the workspace, charged the full first paid term, with expiry restarting at payment.',
     upgradeErrFallback: 'Could not create upgrade invoice.',
     selectTargetPlan: 'Select target plan',

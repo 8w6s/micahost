@@ -777,6 +777,57 @@ export async function execDockerArgv(
  * customer owns the whole container. Never use for game console commands
  * (see sendDockerConsoleCommand).
  */
+/** Bughunt52: measured bytes under a container path plus the size of
+ *  files about to be replaced (credit), for the panel-write disk-cap
+ *  check on docker-direct nodes. Agent nodes enforce the same cap in
+ *  the agent; docker-direct previously refused nothing past the cap
+ *  when StorageOpt was unavailable, contradicting the published
+ *  disk-cap copy. Returns null when usage cannot be measured (image
+ *  without du/stat) so callers can fall back to StorageOpt. */
+export async function dockerPathUsageBytes(
+  node: InfraNode,
+  containerId: string,
+  rootPath: string,
+  replacedPaths: string[] = [],
+): Promise<{ usedBytes: number; replacedBytes: number } | null> {
+  const cleanRoot = cleanContainerPath(rootPath);
+  const cleanReplaced = replacedPaths.map((path) => cleanContainerPath(path));
+  try {
+    const { output, truncated } = await execDockerArgv(node, containerId, [
+      '/bin/sh', '-c',
+      'root="$1"; shift; used=$(du -sb "$root" 2>/dev/null | cut -f1); '
+      + 'if [ -z "$used" ]; then k=$(du -sk "$root" 2>/dev/null | cut -f1); '
+      + '[ -n "$k" ] && used=$((k * 1024)); fi; '
+      + '[ -z "$used" ] && exit 3; echo "USED $used"; '
+      + 'for f in "$@"; do s=$(stat -c %s "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null); '
+      + '[ -n "$s" ] && echo "REPL $s"; done',
+      'sh', cleanRoot, ...cleanReplaced,
+    ], { timeoutMs: 30_000, maxOutputBytes: 65_536 });
+    if (truncated) return null;
+    let usedBytes: number | null = null;
+    let replacedBytes = 0;
+    for (const line of output.split(/\r?\n/)) {
+      const used = /^USED (\d+)$/.exec(line.trim());
+      if (used) usedBytes = Number(used[1]);
+      const repl = /^REPL (\d+)$/.exec(line.trim());
+      if (repl) replacedBytes += Number(repl[1]);
+    }
+    return usedBytes === null ? null : { usedBytes, replacedBytes };
+  } catch {
+    return null;
+  }
+}
+
+/** Pure cap decision shared by panel write paths (testable). */
+export function diskCapExceeded(
+  usage: { usedBytes: number; replacedBytes: number } | null,
+  incomingBytes: number,
+  capBytes: number,
+): boolean {
+  if (!usage || capBytes <= 0) return false;
+  return usage.usedBytes - usage.replacedBytes + incomingBytes > capBytes;
+}
+
 export async function execDockerContainerCommand(
   node: InfraNode,
   containerId: string,

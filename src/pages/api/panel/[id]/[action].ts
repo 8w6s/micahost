@@ -22,6 +22,8 @@ import {
 import {
   DOCKER_UPLOAD_CAP_BYTES,
   DockerEngineError,
+  diskCapExceeded,
+  dockerPathUsageBytes,
   chmodDockerPath,
   deleteDockerPath,
   execDockerContainerCommand,
@@ -50,6 +52,7 @@ import {
   writeAgentFileBytes,
 } from '../../../../../server/mica-agent';
 import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
+import { parseSpecMb } from '../../../../../server/pricing';
 import { RateLimiter } from '../../../../../server/rate-limit';
 import { panelAuditDetail, panelAuditNote, shouldAuditPanelAction } from '../../../../../server/panel-audit';
 import type { InfraNode } from '../../../../../server/shop';
@@ -251,6 +254,24 @@ const toContainerPath = (raw: string) => {
 };
 
 const isAgentNode = (node: InfraNode) => node.driver === 'mica-agent';
+
+/* Bughunt52: docker-direct panel writes refuse past the plan disk cap,
+   matching the agent quota and the published disk-cap copy. Usage is
+   measured in the container; when it cannot be measured the write
+   proceeds and StorageOpt (when the node supports it) still applies. */
+async function dockerDiskCapRefused(
+  service: ShopService,
+  node: InfraNode,
+  rootPath: string,
+  replacedPaths: string[],
+  incomingBytes: number,
+): Promise<boolean> {
+  const capBytes = parseSpecMb(service.disk, 0) * 1024 * 1024;
+  if (capBytes <= 0 || incomingBytes <= 0) return false;
+  const usage = await dockerPathUsageBytes(
+    node, service.docker_container_id!, rootPath, replacedPaths);
+  return diskCapExceeded(usage, incomingBytes, capBytes);
+}
 /* Game panel paths are relative to the server root; the agent file API
    takes paths relative to the server directory. */
 const toAgentGameRel = (raw: string) => {
@@ -441,6 +462,14 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
       uploadBytesRelease(actorId, service.id, totalBytes);
       return json({ cancelled: true }, 499);
     }
+    if (!isAgentNode(node) && await dockerDiskCapRefused(
+      service, node, gameRoot,
+      planned.map(({ name }) => toContainerPath(`${directory}/${name}`)),
+      totalBytes,
+    )) {
+      uploadBytesRelease(actorId, service.id, totalBytes);
+      return errJson(m, 'diskQuota', 413);
+    }
     const saved: string[] = [];
     for (const { file, name } of planned) {
       if (request.signal.aborted) break;
@@ -484,7 +513,13 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return errJson(m, 'fileLimit', 413);
     if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
-    else await writeDockerFile(node, containerId, toContainerPath(file), contents, gameFileOpts);
+    else {
+      if (await dockerDiskCapRefused(
+        service, node, gameRoot, [toContainerPath(file)],
+        new TextEncoder().encode(contents).byteLength,
+      )) return errJson(m, 'diskQuota', 413);
+      await writeDockerFile(node, containerId, toContainerPath(file), contents, gameFileOpts);
+    }
     return json({ saved: true });
   }
   if (action === 'file-folder') {
@@ -733,6 +768,10 @@ async function handleDockerPost(service: ShopService, action: string | undefined
       await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
       return json({ path: filePath });
     }
+    if (await dockerDiskCapRefused(
+      service, node, service.workspace_root || '/app', [filePath],
+      new TextEncoder().encode(content).byteLength,
+    )) return errJson(m, 'diskQuota', 413);
     return json(await writeDockerFile(node, service.docker_container_id!, filePath, content));
   }
   if (action === 'files-mkdir') {
