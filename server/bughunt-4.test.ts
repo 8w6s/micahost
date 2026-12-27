@@ -600,9 +600,26 @@ test('L7: health token compare is exact and length-safe', () => {
 test('L8: backup is 0600, schema-stamped; newer schema restore refused', () => {
   const backup = join(dir, 'l8-backup.sqlite');
   const target = join(dir, 'l8-target.sqlite');
-  // Build a minimal micahost-shaped DB via the app schema copy: use the
-  // live test DB file as source (already stamped by database()).
-  const livePath = process.env.MICAHOST_DB!;
+  // Bughunt32 (comp9 full-suite failure, 2/2): do NOT use
+  // process.env.MICAHOST_DB as the source. database() is a cached
+  // singleton that reads the env path only when it first opens, so
+  // in the full suite an earlier test file has already opened a
+  // different DB and this file's test.sqlite is never created —
+  // backupDatabase then throws "database file not found" while the
+  // test passes alone. Build a self-contained micahost-shaped,
+  // schema-stamped source instead (same shape as db-backup.test).
+  const { Database } = require('bun:sqlite') as typeof import('bun:sqlite');
+  const livePath = join(dir, 'l8-source.sqlite');
+  const source = new Database(livePath, { create: true, strict: true });
+  source.run(`
+    CREATE TABLE accounts (id INTEGER PRIMARY KEY);
+    CREATE TABLE orders (id TEXT PRIMARY KEY);
+    CREATE TABLE invoices (id TEXT PRIMARY KEY);
+    CREATE TABLE services (id TEXT PRIMARY KEY);
+    CREATE TABLE catalog_products (id TEXT PRIMARY KEY);
+    PRAGMA user_version = 1;
+  `);
+  source.close();
   const result = dbBackup.backupDatabase(livePath, backup);
   expect(result.sizeBytes).toBeGreaterThan(0);
   expect(statSync(backup).mode & 0o777).toBe(0o600);
@@ -613,7 +630,6 @@ test('L8: backup is 0600, schema-stamped; newer schema restore refused', () => {
   expect(statSync(target).mode & 0o777).toBe(0o600);
 
   // Stamp a future schema version: verify/restore must refuse.
-  const { Database } = require('bun:sqlite') as typeof import('bun:sqlite');
   const future = new Database(backup);
   future.run('PRAGMA user_version = 999');
   future.close();

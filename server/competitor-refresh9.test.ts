@@ -31,7 +31,7 @@ describe('competitor-refresh9 backup numbers are public and true', () => {
     expect(surfaces).toContain('giữ 3 bản gần nhất');
     expect(surfaces).toContain('bản thủ công theo số slot của gói');
     const panel = read('src/lib/locales/panel-vi.ts');
-    expect(panel).toContain('tự động mỗi 24 giờ, giữ 3 bản gần nhất');
+    expect(panel).toContain("bkScheduleValue: 'Mỗi {hours} giờ · giữ {keep} bản'");
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('sao lưu tự động mỗi 24 giờ');
     expect(legal).toContain('không phải cam kết không mất dữ liệu');
@@ -45,7 +45,7 @@ describe('competitor-refresh9 backup numbers are public and true', () => {
     expect(surfaces).toContain('keeping the 3 most recent');
     expect(surfaces).toContain('manual backups within your plan slots');
     const panel = read('src/lib/locales/panel-en.ts');
-    expect(panel).toContain('automatic every 24 hours, keeping the 3 most recent');
+    expect(panel).toContain("bkScheduleValue: 'Every {hours} hours · keep {keep}'");
     const legal = read('src/lib/locales/legal-en.ts');
     expect(legal).toContain('backed up automatically every 24 hours');
     expect(legal).toContain('not a no-data-loss guarantee');

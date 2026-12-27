@@ -365,6 +365,22 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_METRICS_TOKEN/MICAHOST_HEALTH_TOKEN unset: /metrics is admin-session-only and detailed /health is unavailable to monitors.');
   }
 
+  /* Bughunt32: public copy publishes 24h / keep 3 / manual-slot
+     fallback 3 / 7-day .micasnap window (game page, panel, terms).
+     Overriding the env numbers without updating that copy makes the
+     shop lie, so warn instead of silently diverging. */
+  for (const [key, published] of [
+    ['MICAHOST_BACKUP_INTERVAL_HOURS', 24],
+    ['MICAHOST_BACKUP_KEEP_SCHEDULED', 3],
+    ['MICAHOST_BACKUP_MANUAL_SLOTS', 3],
+    ['MICAHOST_SNAP_WINDOW_DAYS', 7],
+  ] as const) {
+    const raw = get(env, key);
+    if (raw && Number(raw) !== published) {
+      warnings.push(`${key}=${raw} differs from the published backup/retention copy (${published}); update the public copy (game page, panel, terms) or revert it.`);
+    }
+  }
+
   if (!get(env, 'MICAHOST_BACKUP_OFFSITE_CMD')) {
     warnings.push('MICAHOST_BACKUP_OFFSITE_CMD unset: game file backups stay on the panel disk only (no offsite copy). See docs/deploy.md section 5 for rclone/restic hook examples.');
   }

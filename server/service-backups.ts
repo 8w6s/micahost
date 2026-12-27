@@ -42,8 +42,8 @@ const log = createLogger({ component: 'service-backups' });
  * Kinds + retention (env-configurable):
  *   scheduled   — scheduler, every MICAHOST_BACKUP_INTERVAL_HOURS (24),
  *                 keep MICAHOST_BACKUP_KEEP_SCHEDULED (3), prune oldest.
- *   manual      — customer-triggered, slots = plan ptero_backups (fallback
- *                 MICAHOST_BACKUP_MANUAL_SLOTS=3); never auto-pruned, the
+ *   manual      — customer-triggered, slots = order ptero_backups snapshot
+ *                 (fallback MICAHOST_BACKUP_MANUAL_SLOTS=3); never auto-pruned, the
  *                 customer deletes to free a slot. Cooldown between manual
  *                 creates (MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES=10).
  *   pre-restore — safety copy before a restore, keep 1.
@@ -53,7 +53,9 @@ const log = createLogger({ component: 'service-backups' });
  *
  * Only mica-agent nodes support file backups (the Docker-driver core has
  * no archive mechanism); other services surface `supported: false` in the
- * panel and are skipped by the scheduler. Suspended/expired services are
+ * panel and are skipped by the scheduler. Terminated services keep no
+ * backups: downloads refuse immediately and the tick purges rows+files
+ * (bughunt32). Suspended/expired services are
  * never scheduled; sleeping services are skipped unless their last
  * scheduled backup is >3 intervals old (then backed up in place, without
  * waking — files are static while asleep).
@@ -223,10 +225,13 @@ interface ServiceCtx {
 
 function serviceCtx(db: ReturnType<typeof database>, serviceId: string): ServiceCtx | null {
   if (!isValidServiceId(serviceId)) return null;
+  // Bughunt32: manual slots are the ORDER snapshot (o.ptero_backups,
+  // updated on upgrade), not the live catalog product — editing a
+  // plan's slots must not retroactively change bought services.
   return db.query<ServiceCtx, [string]>(`
     SELECT s.id, s.account_id, s.status, s.panel_type, s.product_name, s.disk,
       s.expires_at, s.docker_container_id, s.infra_node_id, s.created_at,
-      cp.provision_config, COALESCE(cp.ptero_backups, 0) AS ptero_backups
+      cp.provision_config, COALESCE(o.ptero_backups, 0) AS ptero_backups
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
@@ -452,7 +457,10 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   if (!ctx) return null;
   const cfg = backupConfig();
   const support = supportInfo(ctx);
-  const backups = listServiceBackups(serviceId);
+  // Bughunt32: a terminated service's backups are retention-dead
+  // (7-day window over, abuse termination, session world deleted) —
+  // never list them again; the scheduler purge removes rows+files.
+  const backups = ctx.status === 'terminated' ? [] : listServiceBackups(serviceId);
   const ready = backups.filter((b) => b.status === 'ready');
   const lastScheduled = backups.find((b) => b.kind === 'scheduled');
   // L12: a FAILED manual attempt must not burn the cooldown.
@@ -789,6 +797,17 @@ export function resolveBackupDownload(
   accountId?: number,
 ): { backup: ServiceBackup; filePath: string; fileName: string; sizeBytes: number } {
   const backup = ownedBackup(serviceId, backupId, accountId);
+  // Bughunt32: termination ends backup access immediately, even
+  // before the purge sweep runs — the 7-day export window and the
+  // session-retention deletion must not be bypassable via an old
+  // backup tarball kept on the panel disk forever.
+  const svc = database().query<{ status: string }, [string]>(
+    'SELECT status FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (svc?.status === 'terminated') {
+    throw new BackupError('inactive',
+      'Dịch vụ đã chấm dứt (terminated), bản sao lưu không còn tải được.', 423);
+  }
   if (backup.status !== 'ready') {
     throw new BackupError('conflict', 'Bản sao lưu chưa sẵn sàng để tải.', 409);
   }
@@ -1016,6 +1035,30 @@ export function selectDueBackups(
 
 const STALE_RUNNING_MS = 3 * 3_600_000;
 
+/** Bughunt32: retention end — a terminated service (7-day window
+ *  over, abuse/admin termination, session world deleted) keeps no
+ *  backups: rows + artifacts are purged on the scheduler tick so
+ *  they neither stay downloadable nor count against the global
+ *  panel-disk quota forever. A backup still running when the
+ *  service terminated is skipped and purged on a later tick.
+ *  Returns rows purged. */
+export function purgeTerminatedServiceBackups(cfg = backupConfig()): number {
+  const db = database();
+  ensureBackupSchema(db);
+  const rows = db.query<{ id: string; service_id: string }, []>(`
+    SELECT b.id, b.service_id FROM service_backups b
+    JOIN services s ON s.id = b.service_id
+    WHERE s.status = 'terminated' AND b.status <> 'running'
+    LIMIT 500`).all();
+  let purged = 0;
+  for (const row of rows) {
+    rmSync(assertArtifactInside(cfg, artifactPath(cfg, row.service_id, row.id)), { force: true });
+    db.query('DELETE FROM service_backups WHERE id = ?').run(row.id);
+    purged += 1;
+  }
+  return purged;
+}
+
 /** L6: sweep panel-disk orphans a restart can leave behind: `.tmp-*`
  *  partial uploads older than the stale-running window, and artifact
  *  files with no DB row older than 24h (row insert/prune races). Files
@@ -1098,6 +1141,9 @@ async function runBackupSchedulerTickInner(
   }
   try { sweepBackupArtifacts(now, cfg); } catch (error) {
     log.error('backup.artifact_sweep_failed', { err: error });
+  }
+  try { purgeTerminatedServiceBackups(cfg); } catch (error) {
+    log.error('backup.terminated_purge_failed', { err: error });
   }
 
   const rows = db.query<{

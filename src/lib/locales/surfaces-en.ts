@@ -205,7 +205,7 @@ export const surfacesEn = {
     sessionFactNoPromo: '{session}. A 3h session on the entry plan is {price}; send a VietQR split-bill link to the whole group.',
     runtimeLabel: 'Runtime:',
     noteLabel: 'Note:',
-    backupFact: 'Automatic backups every 24 hours of the game save folder, keeping the 3 most recent; create manual backups within your plan slots, download or restore right in the panel (restore stops the server and takes a safety backup first). Export a .micasnap file to take your world with you — including within 7 days after a rental expires.',
+    backupFact: 'Automatic backups every 24 hours of the game save folder on nodes that support file backups (the panel says so if a server is not supported yet), keeping the 3 most recent; create manual backups within your plan slots, download or restore right in the panel (restore stops the server and takes a safety backup first). Export a .micasnap file to take your world with you — including within 7 days after a rental expires.',
     unsureTitle: 'Not sure which plan?',
     unsureBody: '2-4 players or a fresh map: the small plan. A group playing weekly: the middle plan. RAM upgrades keep your world and server address.',
     otherGames: 'See other games',

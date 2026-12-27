@@ -170,7 +170,7 @@ export const surfacesVi = {
     sessionFactNoPromo: '{session}. Buổi 3h gói vào {price}, gửi link chia tiền VietQR cho cả nhóm.',
     runtimeLabel: 'Runtime:',
     noteLabel: 'Lưu ý:',
-    backupFact: 'Sao lưu tự động mỗi 24 giờ theo thư mục save của game, giữ 3 bản gần nhất; tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục ngay trong panel (khôi phục dừng server và tạo bản an toàn trước). Xuất file .micasnap mang world đi được — kể cả trong 7 ngày sau khi hết hạn thuê.',
+    backupFact: 'Sao lưu tự động mỗi 24 giờ theo thư mục save của game trên node hỗ trợ sao lưu tệp (panel báo rõ nếu server chưa hỗ trợ), giữ 3 bản gần nhất; tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục ngay trong panel (khôi phục dừng server và tạo bản an toàn trước). Xuất file .micasnap mang world đi được — kể cả trong 7 ngày sau khi hết hạn thuê.',
     unsureTitle: 'Chưa chắc chọn gói nào?',
     unsureBody: 'Nhóm 2–4 người hoặc map mới: gói nhỏ. Nhóm chơi đều mỗi tuần: gói giữa. Nâng cấp RAM giữ nguyên world và địa chỉ server.',
     otherGames: 'Xem game khác',

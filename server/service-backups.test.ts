@@ -73,8 +73,8 @@ function insertService(opts: {
   const orderId = crypto.randomUUID();
   const serviceId = crypto.randomUUID();
   const containerId = `ctr-${serviceId.slice(0, 8)}`;
-  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
-    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', ?, 1, 72000, 72000, 'active', ?)`)
+  db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, ptero_backups, created_at)
+    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', ?, 1, 72000, 72000, 'active', 2, ?)`)
     .run(orderId, opts.account ?? accountId, opts.productId ?? 'backup-test-product', opts.disk ?? '20 GB', T0);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
     VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', ?, ?, ?, ?, ?, ?, '127.0.0.1')`)
@@ -138,7 +138,7 @@ test('manual backup stores artifact + metadata (size, sha256, paths, kind)', asy
   expect(consoleCalls).toContain('save-all flush');
   const status = backups.getBackupStatus(serviceId, T0)!;
   expect(status.supported).toBe(true);
-  expect(status.manualSlots).toBe(2); // plan ptero_backups
+  expect(status.manualSlots).toBe(2); // order ptero_backups snapshot
   expect(status.manualUsed).toBe(1);
   expect(status.usedBytes).toBe(128);
 });

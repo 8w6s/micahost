@@ -48,7 +48,7 @@ export const legalEn = {
           "For game servers, the service owner can export the whole server as one .micasnap file in the panel (world and config; plugins/mods installed through the panel are recorded and re-downloaded from Modrinth on import; secret files and keys are excluded or redacted; manually uploaded jars are not in the file and the panel says so before export). The file imports back into the customer's own paid service for the same game."
         ],
         "bullets": [
-          "Active game and code/bot services on nodes that support file backups (the panel says so if a service is not supported yet) are backed up automatically every 24 hours from the egg save/workspace folders, keeping the 3 most recent; customers can create manual backups within their plan slots and download or restore them in the panel (restore stops the server, takes a safety backup before overwriting, and leaves the server stopped). Backups are an operational convenience, not a no-data-loss guarantee: an automatic backup can lag while a server sleeps for a long stretch (up to about 3 days), and suspended/expired services get no new automatic backups — keep your own .micasnap or downloaded copy of worlds that matter.",
+          "Active game and code/bot services on nodes that support file backups (the panel says so if a service is not supported yet) are backed up automatically every 24 hours from the egg save folders (code/bot: the data/ folder), keeping the 3 most recent; customers can create manual backups within their plan slots and download or restore them in the panel (restore stops the server, takes a safety backup before overwriting, and leaves the server stopped). Backups are an operational convenience, not a no-data-loss guarantee: an automatic backup can lag while a server sleeps for a long stretch (up to about 3 days), and suspended/expired services get no new automatic backups — keep your own .micasnap or downloaded copy of worlds that matter.",
           "When a game-server rental expires (play sessions excluded, see section 5), the service is suspended with data kept intact; the customer has 7 days from the expiry date to export a .micasnap file or renew before the service is terminated.",
           "After that 7-day window, the overdue service is terminated and Micahost does not guarantee data recovery. Services terminated for violations (section 3) are not covered by this export window."
         ]
@@ -77,7 +77,7 @@ export const legalEn = {
       {
         "title": "7. Code/bot plans",
         "paragraphs": [
-          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables declared in the panel are masked in the UI and are not written to logs or backups. Files you write in the workspace yourself — including files containing tokens — are your data and are backed up like regular files. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3."
+          "Code/bot plans run in a container with per-plan CPU, RAM, disk, egress bandwidth and process caps; there is no root access. Tokens and secret environment variables declared in the panel are masked in the UI and are not written to logs or backups. Only the data/ folder in the workspace is backed up; files you write outside data/ — including files containing tokens — are not in backups, so keep your own copy. Past a cap the process is limited; abuse (coin mining, spam, attacks) is handled under section 3."
         ]
       },
       {
@@ -105,7 +105,7 @@ export const legalEn = {
       {
         "title": "2. Security & Encryption",
         "paragraphs": [
-          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; files you write in the workspace yourself are backed up as regular data. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
+          "Passwords are hashed one-way; login sessions use HTTP-only cookies. Tokens and secret variables declared in the panel are masked in the UI and not written to logs or backups; only the data/ folder in the workspace is backed up, files outside data/ are not. Infrastructure keys are encrypted at rest, stay server-side, and are not sent to the browser."
         ]
       },
       {

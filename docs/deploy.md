@@ -246,7 +246,7 @@ xóa). Khôi phục tự dừng server, tạo bản an toàn "trước khôi ph�
 sha256 rồi mới ghi đè, và để server dừng để khách tự bật lại. Admin xem
 tổng dung lượng/lỗi ở Admin → Tự động hóa. Server trên node Docker-driver
 cũ chưa hỗ trợ (panel báo rõ, scheduler bỏ qua); server bị tạm ngưng/hết
-hạn không được sao lưu tự động, server đang ngủ tự động bị bỏ qua trừ khi
+hạn không được sao lưu tự động; dịch vụ đã chấm dứt (terminated) không tải được bản sao lưu nữa và scheduler xóa cả row lẫn artifact ở tick kế tiếp. Server đang ngủ tự động bị bỏ qua trừ khi
 bản tự động gần nhất đã quá 3 chu kỳ (khi đó sao lưu tại chỗ, không đánh
 thức). Minecraft được gửi `save-all flush` trước khi sao lưu lúc đang chạy.
 
@@ -257,7 +257,7 @@ Cấu hình (env của API process, mặc định trong ngoặc):
 | `MICAHOST_BACKUP_DIR` | Thư mục artifact trên panel (`data/backups`) — đặt trên đĩa riêng nếu có |
 | `MICAHOST_BACKUP_INTERVAL_HOURS` | Chu kỳ sao lưu tự động (24) |
 | `MICAHOST_BACKUP_KEEP_SCHEDULED` | Giữ N bản tự động gần nhất (3); bản thủ công không tự xóa |
-| `MICAHOST_BACKUP_MANUAL_SLOTS` | Ô sao lưu thủ công khi gói không đặt `ptero_backups` (3) |
+| `MICAHOST_BACKUP_MANUAL_SLOTS` | Ô sao lưu thủ công khi đơn không đặt `ptero_backups` (3); slot lấy từ snapshot của đơn, sửa gói không đổi dịch vụ đã mua |
 | `MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES` | Chờ giữa 2 lần tạo thủ công (10) |
 | `MICAHOST_BACKUP_QUOTA_DISK_FACTOR` | Hạn mức dung lượng = đĩa gói × hệ số, kẹp 4–200GiB (4) |
 | `MICAHOST_BACKUP_CONCURRENCY` | Số sao lưu chạy song song tối đa (2) |

@@ -54,7 +54,7 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
     {plan.panel_type === 'game' && <>
       <div><dt>{t.databases}</dt><dd>{plan.ptero_databases || t.off}</dd></div>
       <div><dt>{t.allocations}</dt><dd>{plan.ptero_allocations || t.off}</dd></div>
-      <div><dt>{t.backups}</dt><dd>{plan.ptero_backups || t.off}</dd></div>
+      <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}
   </dl>
   <div class="plan-footer">

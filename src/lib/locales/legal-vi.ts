@@ -48,7 +48,7 @@ export const legalVi = {
           "Với server game, chủ dịch vụ xuất được toàn bộ server thành một file .micasnap trong panel (world và cấu hình; plugin/mod cài qua panel được ghi lại để tải lại từ Modrinth khi nhập; tệp và khóa bí mật bị loại hoặc che; jar tự tải tay không nằm trong file và panel báo rõ trước khi xuất). File nhập lại được vào dịch vụ cùng game đã thanh toán của chính khách hàng."
         ],
         "bullets": [
-          "Server game và code/bot đang hoạt động trên node hỗ trợ sao lưu tệp (panel báo rõ nếu dịch vụ chưa hỗ trợ) được sao lưu tự động mỗi 24 giờ theo thư mục save/workspace của egg, giữ 3 bản gần nhất; khách hàng tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục trong panel (khôi phục dừng server, tạo bản an toàn trước khi ghi đè và để server ở trạng thái dừng). Sao lưu là tiện ích vận hành, không phải cam kết không mất dữ liệu: bản tự động có thể chậm khi server ngủ dài (tối đa khoảng 3 ngày), và dịch vụ đang tạm ngưng/hết hạn không tạo bản tự động mới — hãy tự giữ bản .micasnap hoặc bản tải xuống của world quan trọng.",
+          "Server game và code/bot đang hoạt động trên node hỗ trợ sao lưu tệp (panel báo rõ nếu dịch vụ chưa hỗ trợ) được sao lưu tự động mỗi 24 giờ theo thư mục save của egg (code/bot: thư mục data/), giữ 3 bản gần nhất; khách hàng tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục trong panel (khôi phục dừng server, tạo bản an toàn trước khi ghi đè và để server ở trạng thái dừng). Sao lưu là tiện ích vận hành, không phải cam kết không mất dữ liệu: bản tự động có thể chậm khi server ngủ dài (tối đa khoảng 3 ngày), và dịch vụ đang tạm ngưng/hết hạn không tạo bản tự động mới — hãy tự giữ bản .micasnap hoặc bản tải xuống của world quan trọng.",
           "Gói thuê server game hết hạn (không gồm buổi chơi, xem mục 5): dịch vụ tạm ngưng, dữ liệu giữ nguyên; khách hàng có 7 ngày kể từ ngày hết hạn để xuất file .micasnap hoặc gia hạn trước khi dịch vụ bị chấm dứt.",
           "Sau mốc 7 ngày trên, dịch vụ quá hạn bị chấm dứt và Micahost không cam kết khôi phục dữ liệu. Dịch vụ bị chấm dứt do vi phạm (mục 3) không thuộc cửa sổ xuất file này."
         ]
@@ -77,7 +77,7 @@ export const legalVi = {
       {
         "title": "7. Gói code/bot",
         "paragraphs": [
-          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật khai trong panel được che khi hiển thị, không ghi vào log hay bản sao lưu. Tệp bạn tự ghi trong workspace — kể cả tệp chứa token — là dữ liệu của bạn và được sao lưu như tệp thường. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3."
+          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật khai trong panel được che khi hiển thị, không ghi vào log hay bản sao lưu. Chỉ thư mục data/ trong workspace được sao lưu; tệp bạn tự ghi ngoài data/ — kể cả tệp chứa token — không nằm trong bản sao lưu, hãy tự giữ bản riêng. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3."
         ]
       },
       {
@@ -105,7 +105,7 @@ export const legalVi = {
       {
         "title": "2. Bảo mật thông tin",
         "paragraphs": [
-          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; tệp bạn tự ghi trong workspace được sao lưu như dữ liệu thường. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
+          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; chỉ thư mục data/ trong workspace được sao lưu, tệp ngoài data/ thì không. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
         ]
       },
       {
