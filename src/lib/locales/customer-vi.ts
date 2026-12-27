@@ -288,6 +288,7 @@ export const customerVi = {
     autoRenewOff: 'Đang tắt tự động tạo hóa đơn gia hạn',
     autoRenewOn: 'Đang bật tự động tạo hóa đơn gia hạn',
     expiredRenewDesc: 'Dịch vụ đã hết hạn. Chọn kỳ gia hạn để tạo hóa đơn thanh toán và khôi phục.',
+    suspendedRenewHoldNote: 'Dịch vụ đang tạm ngưng không phải do quá hạn: gia hạn chỉ cộng thêm thời gian, không tự mở lại dịch vụ. Dịch vụ chỉ mở lại khi Micahost xem xét xong lý do tạm ngưng ở trên (gửi yêu cầu hỗ trợ kèm giải trình nếu bạn cho rằng tạm ngưng chưa đúng hoặc đã khắc phục).',
     activeRenewDesc: 'Hóa đơn gia hạn tự tạo trước ngày hết hạn (mặc định 7 ngày) kèm email báo khi dịch vụ đang hoạt động; Micahost không tự trừ ví hay ngân hàng cho hóa đơn gia hạn này, bạn tự thanh toán hóa đơn. Tạo hóa đơn chủ động bất kỳ lúc nào cũng được (cộng dồn vào ngày hết hạn hiện tại, không mất ngày đã trả) hoặc bật/tắt tự động tạo hóa đơn gia hạn.',
     selectRenewTerm: 'Chọn kỳ gia hạn',
     renewPlus: 'Gia hạn +',

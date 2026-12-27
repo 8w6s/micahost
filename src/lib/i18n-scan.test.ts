@@ -47,6 +47,7 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['wallet-history.ts', '', 'matches stored VI wallet notes'],
   ['CustomerWorkspace.astro', 'ticketDepartmentAliases', 'stored department values (VI+EN)'],
   ['CustomerWorkspace.astro', 'note.trim() ===', 'matches stored legacy queue reject note to render plain copy'],
+  ['CustomerWorkspace.astro', 'data-renewal-hold-note', 'matches stored VI expiry suspension note to classify the hold'],
   ['src/lib/i18n.ts', "': '", 'stored VI catalog/payment copy -> EN map'],
   ['coupons/validate.ts', '.includes(', 'matches VI coupon error to render EN'],
   ['coupons/validate.ts', 'coupon invalid', 'VI message kept for compat, code added'],
