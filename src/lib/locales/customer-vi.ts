@@ -251,7 +251,7 @@ export const customerVi = {
     suspendedTitle: 'Dịch vụ đang tạm ngưng',
     suspendedPendingPay: 'Một hóa đơn đang chờ đối soát. Mở hóa đơn để xem trạng thái và thông tin thanh toán.',
     suspendedUnpaid: 'Có hóa đơn chưa thanh toán liên quan. Mở hóa đơn để xem số tiền và hướng dẫn thanh toán.',
-    suspendedOther: 'Nếu bạn chưa rõ lý do tạm ngưng, gửi yêu cầu hỗ trợ để Micahost kiểm tra.',
+    suspendedOther: 'Lý do tạm ngưng ghi ở dưới. Nếu bạn cho rằng tạm ngưng chưa đúng hoặc đã khắc phục nguyên nhân, gửi yêu cầu hỗ trợ kèm giải trình để Micahost xem xét mở lại.',
     askAboutService: 'Hỏi về dịch vụ',
     terminatedTitle: 'Dịch vụ đã chấm dứt',
     terminatedDesc: 'Dịch vụ này không còn hoạt động. Nếu trạng thái chưa đúng, gửi yêu cầu hỗ trợ; bạn cũng có thể chọn một gói mới.',
