@@ -100,8 +100,10 @@ export function collectHealth(deps: HealthDeps = {}): HealthReport {
       }
       // Live agent liveness: a down/degraded/stale enabled agent node
       // degrades health (shop still serves; game servers on that node
-      // do not). `unknown` alone does not: the probe scheduler runs on
-      // boot, so unknown is the brief pre-first-probe state.
+      // do not). Fresh `unknown` alone does not: the probe scheduler
+      // runs on boot, so unknown is the brief pre-first-probe state.
+      // Hunt64: a node that stays unknown past the stale window counts
+      // as stale (dead scheduler), so it degrades instead of hiding.
       const agents = nodes.agents;
       if (agents && (agents.down > 0 || agents.degraded > 0 || agents.stale > 0)) degrade();
     } catch { /* infra_nodes missing on a very old DB: report null */ }
@@ -191,16 +193,19 @@ export function publicHealthReport(report: HealthReport) {
   };
 }
 
-let healthCache: { at: number; key: string; report: HealthReport } | null = null;
+const healthCache = new Map<string, { at: number; report: HealthReport }>();
 /** Cached collectHealth so unauthenticated polling cannot force a DB +
- *  statfs sweep on every request. */
+ *  statfs sweep on every request. Hunt64: one slot per process kind —
+ *  a single shared slot let alternating web/API pollers evict each
+ *  other and force a fresh sweep on every request. */
 export function collectHealthCached(deps: HealthDeps = {}, maxAgeMs = 5_000): HealthReport {
   const now = Date.now();
   const key = deps.heartbeats === null ? 'web' : 'api';
-  if (healthCache && healthCache.key === key && now - healthCache.at < maxAgeMs) {
-    return healthCache.report;
+  const cached = healthCache.get(key);
+  if (cached && now - cached.at < maxAgeMs) {
+    return cached.report;
   }
   const report = collectHealth(deps);
-  healthCache = { at: now, key, report };
+  healthCache.set(key, { at: now, report });
   return report;
 }

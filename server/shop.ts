@@ -5333,6 +5333,21 @@ export function listInfraNodes(): InfraNode[] {
     .map(hydrateInfraNode);
 }
 
+/** Hunt64: public status page node view — driver/location/enabled only.
+ *  The full row carries the node name, endpoint and decrypted agent
+ *  token; none of that belongs in a public page's scope, even unrendered. */
+export interface PublicInfraNode {
+  driver: string;
+  location: string;
+  enabled: number;
+}
+
+export function listPublicInfraNodes(): PublicInfraNode[] {
+  return database()
+    .query<PublicInfraNode, []>('SELECT driver, location, enabled FROM infra_nodes')
+    .all();
+}
+
 export function getInfraNode(id: string): InfraNode | null {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;

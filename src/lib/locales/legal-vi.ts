@@ -191,7 +191,7 @@ export const legalVi = {
         "title": "1. Mục tiêu uptime 99,5% mỗi tháng",
         "paragraphs": [
           "Micahost đặt mục tiêu độ sẵn sàng hạ tầng mạng và máy chủ đạt 99,5%/tháng cho các dịch vụ đang hoạt động. Đây là mục tiêu vận hành, chưa phải số liệu đã đo: Micahost chưa kiểm tra uptime theo thời gian thực (xem trang trạng thái).",
-          "Trang trạng thái chỉ hiện cấu hình hiện tại (gói mở bán, node bật/tạm dừng trong cấu hình), không hiện phần trăm uptime đã đo, lịch sử sự cố hay đăng ký nhận thông báo sự cố/bảo trì; Micahost chưa có đo uptime tự động công bố cho từng dịch vụ/khu vực và chưa cam kết báo bảo trì trước một số giờ cố định. Việc xét bồi thường ở mục 2 là thủ công qua ticket, đối chiếu nhật ký vận hành của Micahost, không tự động theo số đo uptime công khai."
+          "Trang trạng thái hiện cấu hình hiện tại (gói mở bán, node bật/tạm dừng trong cấu hình) kèm cảnh báo agent không phản hồi ở lần kiểm tra nội bộ gần nhất, không hiện phần trăm uptime đã đo, lịch sử sự cố hay đăng ký nhận thông báo sự cố/bảo trì; Micahost chưa có đo uptime tự động công bố cho từng dịch vụ/khu vực và chưa cam kết báo bảo trì trước một số giờ cố định. Việc xét bồi thường ở mục 2 là thủ công qua ticket, đối chiếu nhật ký vận hành của Micahost, không tự động theo số đo uptime công khai."
         ]
       },
       {

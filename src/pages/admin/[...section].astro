@@ -1090,7 +1090,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
         loginBannerText: bannerText,
         keepSessionToken: currentSessionToken(Astro),
       });
-      recordAdminAudit(account.id, 'Cập nhật bảo mật & OTP', 'settings', 'security', `OTP=${requireOtp}`, account.email);
+      // Hunt64: audit the banner itself — it is public sign-in-page text
+      // any settings-permission staff can change; OTP= alone left no
+      // trail of who put what in front of unauthenticated visitors.
+      recordAdminAudit(account.id, 'Cập nhật bảo mật & OTP', 'settings', 'security', `OTP=${requireOtp} · banner=${bannerEnabled ? 'on' : 'off'} · bannerText=${JSON.stringify(bannerText.slice(0, 280))}`, account.email);
       return Astro.redirect('/admin/settings/?tab=security&saved=security', 303);
     }
     savePaymentSettings({ bank_name: String(form.get('bank_name') ?? ''), bank_bin: String(form.get('bank_bin') ?? ''), account_number: String(form.get('account_number') ?? ''), account_name: String(form.get('account_name') ?? ''), note: String(form.get('note') ?? '') });

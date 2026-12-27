@@ -2019,6 +2019,20 @@ export function getSecuritySettings(): SecuritySettingsRow {
   );
 }
 
+/** Hunt64: the login banner is unauthenticated-facing text a settings
+ *  staff member can set. Strip bidi/zero-width/control characters (visual
+ *  spoofing on the sign-in page) and cap at 280 graphemes so the cut
+ *  never splits a surrogate pair or combining sequence. Rendered escaped
+ *  by Astro, so markup stays inert text. */
+export function cleanLoginBannerText(raw: string): string {
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const graphemes = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(cleaned)];
+  return graphemes.slice(0, 280).map((part) => part.segment).join('').trim();
+}
+
 export function updateSecuritySettings(input: {
   requireCustomerLoginOtp: boolean;
   otpTtlMinutes: number;
@@ -2030,7 +2044,7 @@ export function updateSecuritySettings(input: {
   keepSessionToken?: string;
 }) {
   const ttl = Math.max(3, Math.min(60, Math.round(Number(input.otpTtlMinutes) || 10)));
-  const banner = input.loginBannerText.replace(/[\r\n\0]/g, ' ').trim().slice(0, 280);
+  const banner = cleanLoginBannerText(input.loginBannerText);
   const now = Date.now();
   const db = database();
   const run = db.transaction(() => {
