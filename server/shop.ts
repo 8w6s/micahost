@@ -318,6 +318,13 @@ export interface ShopService {
   nat_public_host?: string | null;
   nat_port_start?: number | null;
   nat_port_end?: number | null;
+  /** Bughunt58: assigned main host port on the shared node host
+   *  (game/code allocation). s.* selects already carried it; the
+   *  type omission hid it from address surfaces. */
+  published_host_port?: number | null;
+  /** Bughunt58: node's current shared public host (joined), preferred
+   *  over the host recorded at provisioning. */
+  node_nat_public_host?: string | null;
   docker_container_id?: string | null;
   docker_image?: string | null;
   workspace_root?: string | null;
@@ -3657,11 +3664,12 @@ export function startShopScheduler() {
 
 export function listCustomerServices(accountId: number) {
   const db = database();
-  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec
+  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
     WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
   if (!rows.length) return [];
   // Bughunt39: batched eligibility + open-invoice truth. Ux12 ran
@@ -3797,9 +3805,80 @@ export function serviceHostname(prefix: string, serviceId: string, domain = 'mic
 
 export function getCustomerService(serviceId: string, accountId: number, isAdmin = false) {
   if (!isValidServiceId(serviceId)) return null;
-  return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key, COALESCE(cp.network_spec, '') AS network_spec FROM services s JOIN orders o ON o.id = s.order_id
+  return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host FROM services s JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
     WHERE s.id = ? AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
+}
+
+/**
+ * Bughunt58: egg primary container port for a service, resolved the
+ * same way provisioning builds the port list (egg specs primary-first,
+ * *_PORT env overrides, admin cfg.port remap, code inbound limits).
+ * Inspect responses do not order ports primary-first, so address
+ * surfaces use this (plus the persisted assigned host port) to pick
+ * the main allocation instead of the smallest extra port.
+ */
+export function primaryContainerPortForService(serviceId: string): number | null {
+  if (!isValidServiceId(serviceId)) return null;
+  const row = database().query<{ panel_type: string; provision_config: string | null }, [string]>(`
+    SELECT s.panel_type, cp.provision_config
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE s.id = ?`).get(serviceId);
+  if (!row) return null;
+  let cfg: ProductProvisionConfig = {};
+  try { cfg = sanitizeProvisionConfig(JSON.parse(row.provision_config ?? '{}')) ?? {}; } catch { cfg = {}; }
+  const env: Record<string, string> = {};
+  for (const entry of (cfg.env ?? '').split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)) {
+    const eq = entry.indexOf('=');
+    if (eq > 0) env[entry.slice(0, eq)] = entry.slice(eq + 1);
+  }
+  if (cfg.environmentJson) {
+    try {
+      const parsed = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(parsed)) {
+        if (!(key in env) && (typeof value === 'string' || typeof value === 'number')) {
+          env[key] = String(value);
+        }
+      }
+    } catch { /* sanitized on save */ }
+  }
+  if (row.panel_type === 'code') {
+    const egg = codeEggById(cfg.codeEggId);
+    if (!egg) return null;
+    const limits = buildCodeContainerLimits(egg, codeTier(cfg.codeTier), cfg.port);
+    if (!limits.publishPort) return null;
+    const provision = buildAgentEggProvision({
+      fullEgg: egg,
+      fallback: { id: 'micahost-code', name: 'code', image: 'x', startup: '' },
+      image: 'x', env, exposedPort: limits.publishPort,
+      allowInbound: eggAllowsInbound(egg),
+    });
+    return provision.ports[0]?.containerPort ?? limits.publishPort;
+  }
+  const egg = gameEggById(cfg.eggId);
+  if (!egg) return cfg.port ?? null;
+  const provision = buildAgentEggProvision({
+    fullEgg: egg,
+    fallback: { id: 'micahost-game', name: 'game', image: 'x', startup: '' },
+    image: 'x', env, exposedPort: cfg.port, allowInbound: true,
+  });
+  return provision.ports[0]?.containerPort ?? null;
+}
+
+/** Bughunt58: keep the persisted assigned port in step with the live
+ *  primary mapping (container recreated outside the shop changed it;
+ *  session/wake/subdomain read the persisted value). */
+export function syncPublishedHostPort(serviceId: string, hostPort: number | null | undefined): void {
+  if (!isValidServiceId(serviceId)) return;
+  if (!hostPort || !Number.isInteger(hostPort) || hostPort < 1 || hostPort > 65_535) return;
+  try {
+    database().query(
+      'UPDATE services SET published_host_port = ? WHERE id = ? AND (published_host_port IS NULL OR published_host_port <> ?)',
+    ).run(hostPort, serviceId, hostPort);
+  } catch { /* column added by migration; best-effort */ }
 }
 
 export function listCustomerServiceEvents(serviceId: string, accountId: number) {
@@ -4177,9 +4256,10 @@ export function listAdminServices(limit = 1000) {
     (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
     (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
     (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
-    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error
+    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error, n.nat_public_host AS node_nat_public_host
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
     ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
     .all(safeLimit);
 }
@@ -6051,7 +6131,15 @@ export async function autoProvisionService(
         );
       } catch { /* event log is best-effort */ }
     }
-    const publicHost = (targetNode.nat_public_host || '').trim() || created.ipAddress || '';
+    /* Bughunt58: the connectable host is the node's shared public
+       host. created.ipAddress on the Docker-direct path is the
+       container's private bridge IP — storing it as the service IP
+       showed players an unreachable 172.x address (and a matching
+       http://172.x:port management URL) whenever the node had no
+       NAT public host configured. Unknown stays unknown. */
+    const publicHost = (targetNode.nat_public_host || '').trim()
+      || getInfraNetworkConfig().natPublicHost.trim()
+      || '';
     attachDockerProvisionedContainer(row.id, actorId, {
       infraNodeId: targetNode.id,
       containerId: created.containerId,
@@ -6071,7 +6159,11 @@ export async function autoProvisionService(
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
         .run('root', created.hostPort ?? 22, row.id);
-    } else if (publicHost && created.hostPort) {
+    } else if (row.panel_type === 'web' && publicHost && created.hostPort) {
+      /* Bughunt58: only web containers serve HTTP on the published
+         port. Game/code rows got http://host:gamePort/ as
+         management_url, rendered as an "open external panel" link
+         straight at the Minecraft/code port. */
       db.query('UPDATE services SET management_url = ? WHERE id = ?')
         .run(`http://${publicHost}:${created.hostPort}/`, row.id);
     }

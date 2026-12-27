@@ -64,7 +64,7 @@ function insertService(opts: { balance?: number; monthly?: number; status?: stri
     .run(orderId, accountId, opts.monthly ?? 72_000, opts.monthly ?? 72_000, T0);
   if (opts.productId) database().query('UPDATE orders SET product_id = ? WHERE id = ?').run(opts.productId, orderId);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
-    VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '127.0.0.1')`)
+    VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '203.0.113.9')`)
     .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId);
   /* Paid invoice for the current period (M1: conversion credit is based
      on amounts actually paid, so the seed must have paid one). */

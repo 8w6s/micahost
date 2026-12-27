@@ -19,6 +19,7 @@ import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 import { slugifySubdomain } from '../lib/addon-ux';
+import { publicDisplayHost } from '../lib/public-address';
 import { getInstallerContext } from '../../server/modpack-installer';
 
 interface Props {
@@ -61,18 +62,24 @@ const allocationData = record(relationships.allocations);
 const allocations = Array.isArray(allocationData.data) ? allocationData.data.map((item) => unwrap(item)) : [];
 const primaryAllocation = allocations.find((item) => item.is_default) ?? allocations[0];
 const allocationHost = String(primaryAllocation?.ip_alias || primaryAllocation?.ip || '').trim();
-const connectHost = ['0.0.0.0', '::'].includes(allocationHost) ? '' : allocationHost;
+/* Bughunt58: private bridge IPs / internal *.local names are not a
+   join address; only a public host may be shown or copied. */
+const connectHost = publicDisplayHost(allocationHost) ?? '';
 /* Bughunt47: a wildcard allocation host (0.0.0.0) hid the host from
    extra-port rows/copy even when the service address was known. */
-const fallbackHost = String(service?.ip_address || service?.hostname || '').trim()
-  .replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-const portHost = connectHost || (fallbackHost.includes(':') && !fallbackHost.startsWith('[')
-  && fallbackHost.split(':').length === 2 ? fallbackHost.split(':')[0] : fallbackHost);
-const allocationPort = Number(primaryAllocation?.port);
+const fallbackHost = publicDisplayHost(
+  service?.node_nat_public_host, service?.nat_public_host,
+  service?.ip_address, service?.hostname,
+) ?? '';
+const portHost = connectHost || fallbackHost;
+const allocationPort = Number(primaryAllocation?.port ?? service?.published_host_port);
 const formattedPortHost = portHost.includes(':') && !portHost.startsWith('[') ? `[${portHost}]` : portHost;
+/* Bughunt58: never a bare host — without the assigned port the address
+   is unassigned, not the shared IP at a default port. The persisted
+   published port also covers inspect failures (node unreachable). */
 const allocationAddress = Number.isInteger(allocationPort) && allocationPort > 0 && formattedPortHost
   ? `${formattedPortHost}:${allocationPort}`
-  : formattedPortHost;
+  : '';
 const gameAddress = allocationAddress;
 const limits = record(serverAttrs.limits);
 const formatBytes = (value: unknown) => {
@@ -154,7 +161,12 @@ const groups = [
 ];
 const tabHref = (value: string) => `${preview ? '/panel/demo/' : `/panel/${serverId}/`}${value === 'overview' ? '' : `?tab=${value}`}`;
 const infraNetwork = getInfraNetworkConfig();
-const externalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
+/* Bughunt58: legacy game/code rows carry management_url =
+   http://host:assignedPort/ (the game port itself). A real external
+   panel URL is https (manual entry enforces it); never link the
+   "external panel" button at the game/code port. */
+const rawExternalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
+const externalPanelUrl = /^https:\/\//i.test(rawExternalPanelUrl) ? rawExternalPanelUrl : '';
 const hasProviderUrl = Boolean(externalPanelUrl);
 const candidateHost = (service?.hostname?.trim() || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
 const liveAppUrl = (

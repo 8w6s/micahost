@@ -17,7 +17,9 @@ import {
   listServerSchedules,
   panelPowerGuard,
   parseSpecCores,
+  primaryContainerPortForService,
   recordPanelOperation,
+  syncPublishedHostPort,
   toggleServerSchedule,
   updateServiceDisplayName,
   updateServiceSelectedOs,
@@ -53,6 +55,7 @@ import {
 } from '../../../server/proxmox';
 import { execDockerContainerCommand, syncDockerSshAuthorizedKey } from '../../../server/docker';
 import { inspectContainerCore, runContainerCorePower } from '../../../server/mica-agent';
+import { publicDisplayHost } from '../../lib/public-address';
 import { getCodeEgressUsage, type CodeEgressUsage } from '../../../server/code-abuse';
 
 export const prerender = false;
@@ -368,8 +371,35 @@ if (isGame) {
     try {
       const node = getInfraNode(service.infra_node_id);
       if (node) {
-        const status = await inspectContainerCore(node, service.docker_container_id);
-        const host = service.ip_address || node.nat_public_host || status.ipAddress;
+        const primaryContainerPort = primaryContainerPortForService(service.id);
+        const status = await inspectContainerCore(node, service.docker_container_id, {
+          publishedHostPort: service.published_host_port,
+          primaryContainerPort,
+        });
+        /* Bughunt58: connectable host is the node's shared public
+           host first (admin may have moved it since provisioning),
+           then the service's recorded public host/IP. The container
+           bridge IP (status.ipAddress / legacy ip_address) is private
+           and must never be shown as the join address. */
+        const host = publicDisplayHost(
+          node.nat_public_host, service.nat_public_host, service.ip_address,
+        ) ?? '';
+        if (status.ports?.length) syncPublishedHostPort(service.id, status.ports[0].hostPort);
+        /* Bughunt58: a stopped/sleeping container reports no port
+           bindings, so the address card went blank even though the
+           assigned address is unchanged across sleep/wake. Fall back
+           to the persisted assigned port. */
+        const allocationPorts = status.ports?.length
+          ? status.ports
+          : service.published_host_port
+            ? [{
+              hostPort: service.published_host_port,
+              containerPort: primaryContainerPort ?? service.published_host_port,
+              protocol: 'tcp' as const,
+            }]
+            : status.hostPort
+              ? [{ hostPort: status.hostPort, containerPort: status.containerPort ?? status.hostPort, protocol: 'tcp' as const }]
+              : [];
         gameServerInfo = {
           attributes: {
             identifier: service.docker_container_id.slice(0, 8),
@@ -381,10 +411,7 @@ if (isGame) {
                 // Bughunt46: list every published mapping (egg extra
                 // ports included), primary first — hiding them made
                 // query/Geyser/Dynmap ports unusable.
-                data: (status.ports?.length
-                  ? status.ports
-                  : status.hostPort ? [{ hostPort: status.hostPort, containerPort: status.containerPort ?? status.hostPort, protocol: 'tcp' as const }] : []
-                ).map((port, index) => ({
+                data: allocationPorts.map((port, index) => ({
                   attributes: {
                     ip: host, ip_alias: '', port: port.hostPort,
                     container_port: port.containerPort, protocol: port.protocol,

@@ -781,6 +781,78 @@ let capsCache: ReturnType<typeof probeCapabilities> | null = null;
 const nodeCaps = () => (capsCache ??= probeCapabilities());
 const youkiIpam = () => new Ipam(path.join(config.dataDir, '.youki-ipam.json'));
 
+/**
+ * Bughunt58: youki published host ports. The shop never passes
+ * hostPort, so isolated DNAT used hostPort = containerPort — two
+ * servers of the same game DNAT'd the same host port and the second
+ * was unreachable while both panels showed the same address. In
+ * isolated mode assign a unique host port per mapping (persisted in
+ * meta, reused on recreate of the same server so the address stays
+ * stable); in host-network mode the process binds the container
+ * port itself, so a clash with another server fails loudly instead
+ * of silently pointing players at the other tenant.
+ */
+export function allocateYoukiHostPorts(
+  ports: PortSpec[],
+  opts: {
+    isolated: boolean;
+    /** `protocol:hostPort` already claimed by other servers. */
+    taken: Set<string>;
+    /** This server's previous meta ports (address stability). */
+    previous?: PortSpec[];
+  },
+): PortSpec[] {
+  const taken = new Set(opts.taken);
+  return ports.map((port) => {
+    const previous = opts.previous?.find(
+      (p) => p.containerPort === port.containerPort && p.protocol === port.protocol,
+    );
+    let hostPort = port.hostPort ?? previous?.hostPort;
+    if (!opts.isolated) {
+      hostPort = port.containerPort;
+      const key = `${port.protocol}:${hostPort}`;
+      if (taken.has(key)) {
+        throw new AgentError(409,
+          `host port ${hostPort}/${port.protocol} is already used by another server on this node (youki host-network mode cannot remap it)`);
+      }
+      taken.add(key);
+      return { ...port, hostPort };
+    }
+    if (hostPort && taken.has(`${port.protocol}:${hostPort}`)) {
+      if (port.hostPort) {
+        throw new AgentError(409,
+          `host port ${hostPort}/${port.protocol} is already used by another server on this node`);
+      }
+      hostPort = undefined; // stale previous claim: allocate fresh
+    }
+    if (!hostPort) {
+      for (let candidate = 40_000; candidate <= 60_999; candidate++) {
+        if (!taken.has(`${port.protocol}:${candidate}`)) { hostPort = candidate; break; }
+      }
+      if (!hostPort) throw new AgentError(507, 'no free host port on this node');
+    }
+    taken.add(`${port.protocol}:${hostPort}`);
+    return { ...port, hostPort };
+  });
+}
+
+/** Host ports claimed by every other server meta on this node. */
+function takenHostPorts(exceptName: string): Set<string> {
+  const taken = new Set<string>();
+  let files: string[] = [];
+  try { files = fs.readdirSync(path.join(config.dataDir, '.meta')); } catch { return taken; }
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue;
+    const name = file.slice(0, -5);
+    if (!NAME_RE.test(name) || name === exceptName) continue;
+    const meta = readMeta(name);
+    for (const port of meta?.ports ?? []) {
+      taken.add(`${port.protocol}:${port.hostPort ?? port.containerPort}`);
+    }
+  }
+  return taken;
+}
+
 function youkiPlan(server: ManagedServer): NetworkPlan | null {
   const runtime = server.meta?.runtime;
   if (!runtime || runtime.networkMode !== 'isolated' || !runtime.networkIndex) return null;
@@ -1074,7 +1146,29 @@ function parseInspectPorts(inspect: Record<string, any>): Array<PortSpec & { hos
       hostPort: Number.isInteger(hostPort) && hostPort > 0 ? hostPort : undefined,
     });
   }
-  return out.sort((a, b) => a.containerPort - b.containerPort);
+  return out.sort((a, b) => a.containerPort - b.containerPort
+    || (a.protocol === b.protocol ? 0 : a.protocol === 'tcp' ? -1 : 1));
+}
+
+/**
+ * Bughunt58: inspect order is not primary-first (numeric sort puts a
+ * Geyser 19132/udp extra ahead of the 25565/tcp primary). The meta
+ * port list is stored in requested order — primary first — so order
+ * inspected mappings by it, appending anything unlisted after.
+ */
+export function orderPortsByMeta<T extends PortSpec>(
+  inspected: T[],
+  metaPorts: PortSpec[] | undefined,
+): T[] {
+  if (!metaPorts?.length) return inspected;
+  const ordered = metaPorts.flatMap((spec) => {
+    const found = inspected.find(
+      (port) => port.containerPort === spec.containerPort && port.protocol === spec.protocol,
+    );
+    return found ? [found] : [];
+  });
+  const rest = inspected.filter((port) => !ordered.includes(port));
+  return ordered.length ? [...ordered, ...rest] : inspected;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1487,9 +1581,17 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     throw new AgentError(500,
       `cgroup limits required but node cannot enforce: ${nodeCaps().degraded.join('; ')}`);
   }
+  const existingMeta = readMeta(n.name);
+  // Bughunt58: unique assigned host ports (isolated) / loud clash
+  // failure (host mode), persisted in meta below.
+  const allocatedPorts = allocateYoukiHostPorts(n.ports, {
+    isolated,
+    taken: takenHostPorts(n.name),
+    previous: existingMeta?.ports,
+  });
   const networkIndex = isolated ? youkiIpam().allocate(n.name) : undefined;
   const plan = isolated && networkIndex
-    ? planNetwork(n.name, networkIndex, n.ports.map((port) => ({
+    ? planNetwork(n.name, networkIndex, allocatedPorts.map((port) => ({
       containerPort: port.containerPort,
       hostPort: port.hostPort ?? port.containerPort,
       protocol: port.protocol,
@@ -1512,10 +1614,9 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
       });
     } catch { /* template must not fail provisioning */ }
   }
-  const existingMeta = readMeta(n.name);
   writeMeta({
     name: n.name, eggId: n.eggId, image: n.image, resources: n.resources,
-    ports: n.ports, fileDenylist: n.fileDenylist, stopCommand: n.stopCommand,
+    ports: allocatedPorts, fileDenylist: n.fileDenylist, stopCommand: n.stopCommand,
     createdAt: existingMeta?.createdAt ?? Date.now(),
     desiredRunning: n.start,
     runtime: {
@@ -1570,7 +1671,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     limitsEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
     degraded: nodeCaps().degraded,
     resources: n.resources, diskQuotaEnforced: false, egress: null,
-    ports: n.ports.map((port) => ({
+    ports: allocatedPorts.map((port) => ({
       containerPort: port.containerPort, protocol: port.protocol,
       hostPort: port.hostPort ?? port.containerPort,
     })),
@@ -4383,7 +4484,8 @@ async function route(req: Request): Promise<Response> {
         image: str(record(server.inspect.Config).Image),
         running: state.Running === true,
         status: str(state.Status),
-        ports: parseInspectPorts(server.inspect),
+        // Bughunt58: primary first via meta order, not numeric sort.
+        ports: orderPortsByMeta(parseInspectPorts(server.inspect), server.meta?.ports),
         resources: server.meta?.resources ?? null,
         restartCount: Number(server.inspect.RestartCount ?? 0) || 0,
       });

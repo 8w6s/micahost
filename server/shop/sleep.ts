@@ -10,14 +10,20 @@ import { gameEggById } from '../games-catalog';
 
 const log = createLogger({ component: 'sleep' });
 import { bilingualEmail, emailCustomer } from '../notifications';
+import type { DockerContainerStatus } from '../docker';
+/* Bughunt58: auto-sleep spoke Docker Engine directly, but Mica Agent
+   nodes (the preferred driver) do not expose it — inspect/power/
+   logs/command all failed there, so sleep/wake never worked on agent
+   nodes. Route through the driver facade like the panel does. */
 import {
-  getDockerContainerLogs,
-  inspectDockerContainer,
-  runDockerContainerPower,
-  sendDockerConsoleCommand,
-  type DockerContainerStatus,
-} from '../docker';
-import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
+  getContainerCoreLogs,
+  inspectContainerCore,
+  runContainerCorePower,
+  sendContainerCoreCommand,
+  type PrimaryPortHints,
+} from '../mica-agent';
+import { publicDisplayHost } from '../../src/lib/public-address';
+import { getInfraNode, isLegacyDemoProduct, isValidServiceId, primaryContainerPortForService, type InfraNode } from '../shop';
 import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkInfo, wakeLinkSecret, type DiscordWakeInfo } from './wake-link';
 import {
   codeTierHourlyVnd,
@@ -115,7 +121,7 @@ export type SleepBillingType = 'monthly' | 'pay_by_play';
 export type SleepState = 'awake' | 'idle_warning' | 'stopping' | 'sleeping' | 'waking';
 
 export interface SleepDeps {
-  inspect: (node: InfraNode, containerId: string) => Promise<DockerContainerStatus>;
+  inspect: (node: InfraNode, containerId: string, hints?: PrimaryPortHints) => Promise<DockerContainerStatus>;
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   logs: (node: InfraNode, containerId: string) => Promise<string>;
   queryPlayers: (host: string, port: number) => Promise<number | null>;
@@ -126,11 +132,11 @@ export interface SleepDeps {
 }
 
 const defaultDeps: SleepDeps = {
-  inspect: inspectDockerContainer,
-  power: (node, containerId, action) => runDockerContainerPower(node, containerId, action),
-  logs: (node, containerId) => getDockerContainerLogs(node, containerId, 300),
+  inspect: inspectContainerCore,
+  power: (node, containerId, action) => runContainerCorePower(node, containerId, action),
+  logs: (node, containerId) => getContainerCoreLogs(node, containerId, 300),
   queryPlayers: probeMinecraftPlayers,
-  sendCommand: sendDockerConsoleCommand,
+  sendCommand: sendContainerCoreCommand,
   notify: (accountId, subject, body, path) => { void emailCustomer(accountId, subject, body, path); },
   discordWake: (info) => { void sendDiscordWakeWebhook(info); },
 };
@@ -406,6 +412,7 @@ interface ServiceCtx extends SleepRow {
   hostname: string | null;
   ip_address: string | null;
   nat_public_host: string | null;
+  published_host_port: number | null;
   balance: number;
   order_id: string;
   provision_config: string | null;
@@ -478,6 +485,7 @@ export function ensureSleepSchema(db: ReturnType<typeof database>) {
 const CTX_SELECT = `
   SELECT ss.*, s.account_id, s.status, s.expires_at, s.panel_type, s.product_name,
     s.docker_container_id, s.infra_node_id, s.hostname, s.ip_address, s.nat_public_host,
+    s.published_host_port,
     o.id AS order_id, o.product_id, o.monthly_price, o.ram, COALESCE(a.balance, 0) AS balance,
     cp.provision_config
   FROM service_sleep_settings ss
@@ -1332,7 +1340,7 @@ export async function setSleepSettings(
     let running = false;
     try {
       const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
-      if (node && ctx.docker_container_id) running = (await deps.inspect(node, ctx.docker_container_id)).state === 'running';
+      if (node && ctx.docker_container_id) running = (await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) })).state === 'running';
     } catch { running = ctx.state === 'awake' || ctx.state === 'idle_warning'; }
     db.query('UPDATE service_sleep_settings SET enabled = 1, idle_minutes = ?, updated_at = ? WHERE service_id = ?')
       .run(idleMinutes, now, serviceId);
@@ -1385,7 +1393,7 @@ async function wakeInternal(
     throw new Error('Server đang thức hoặc đang được đánh thức.');
   }
   try {
-    const before = await deps.inspect(node, ctx.docker_container_id!);
+    const before = await deps.inspect(node, ctx.docker_container_id!, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) });
     if (before.state !== 'running') await deps.power(node, ctx.docker_container_id!, 'start');
   } catch (error) {
     db.query("UPDATE service_sleep_settings SET state = 'sleeping', updated_at = ? WHERE service_id = ? AND state = 'waking'")
@@ -1489,7 +1497,7 @@ async function performSleep(
   const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
   try {
     if (node && ctx.docker_container_id) {
-      const before = await deps.inspect(node, ctx.docker_container_id);
+      const before = await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) });
       if (before.state === 'running') await deps.power(node, ctx.docker_container_id, 'stop');
     }
   } catch (error) {
@@ -1617,7 +1625,7 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
       const end = ctx.expires_at <= now ? Math.min(now, ctx.expires_at) : now;
       const reason = ctx.status !== 'active' ? 'suspended' : 'expired';
       try {
-        const before = await deps.inspect(node, ctx.docker_container_id);
+        const before = await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) });
         if (before.state === 'running') await deps.power(node, ctx.docker_container_id, 'stop');
       } catch { /* existing suspend sync also retries the core stop */ }
       finalizeSession(db, ctx, Math.max(end, ctx.awake_since_at ?? end), now, `Giờ chơi (kết thúc do ${reason})`);
@@ -1627,7 +1635,7 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
     return;
   }
 
-  const inspect = await deps.inspect(node, ctx.docker_container_id);
+  const inspect = await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) });
   const running = inspect.state === 'running';
 
   if (!running) {
@@ -1727,12 +1735,19 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
   let players: number | null = null;
   let source: 'query' | 'logs' | 'unknown' = 'unknown';
   /* L8: UDP query target must be a plain IP/hostname from node/service
-     allocation fields — never a scheme/path-bearing DB string. */
-  const hostCandidate = (node.nat_public_host || ctx.nat_public_host || ctx.ip_address || '').trim();
-  const host = /^[A-Za-z0-9.-]+$/.test(hostCandidate) && !hostCandidate.includes('..')
-    ? hostCandidate : '';
-  if (host && inspect.hostPort) {
-    players = await deps.queryPlayers(host, inspect.hostPort).catch(() => null);
+     allocation fields — never a scheme/path-bearing DB string.
+     Bughunt58: private container IPs are not reachable from the panel
+     host, and the GameSpy query answers on the UDP mapping of the
+     primary container port — a different assigned host port than the
+     TCP join port inspect.hostPort reports. */
+  const host = publicDisplayHost(node.nat_public_host, ctx.nat_public_host, ctx.ip_address) ?? '';
+  const primaryContainerPort = primaryContainerPortForService(ctx.service_id);
+  const queryPort = inspect.ports?.find(
+    (port) => port.protocol === 'udp'
+      && (primaryContainerPort ? port.containerPort === primaryContainerPort : true),
+  )?.hostPort ?? inspect.hostPort;
+  if (host && queryPort && /^[A-Za-z0-9.-]+$/.test(host) && !host.includes('..')) {
+    players = await deps.queryPlayers(host, queryPort).catch(() => null);
     if (players !== null) source = 'query';
   }
   if (players === null) {

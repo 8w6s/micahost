@@ -411,9 +411,14 @@ function rowToView(
     };
   }
   const minecraft = row.minecraft === 1;
-  const address = minecraft || !row.target_port
+  /* Bughunt58: non-Minecraft games have no SRV, so a bare fqdn reads
+     as the default port. Until the assigned port is known/synced
+     there is no joinable subdomain address to show. */
+  const address = minecraft
     ? row.fqdn
-    : `${row.fqdn}:${row.target_port}`;
+    : row.target_port
+      ? `${row.fqdn}:${row.target_port}`
+      : null;
   const renameAvailableAt = row.renamed_at && now - row.renamed_at < SUBDOMAIN_RENAME_COOLDOWN_MS
     ? row.renamed_at + SUBDOMAIN_RENAME_COOLDOWN_MS
     : null;
