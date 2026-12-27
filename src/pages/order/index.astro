@@ -89,7 +89,7 @@ const requestedCoupon = (Astro.url.searchParams.get('coupon') ?? '').trim().toUp
 
 const currentIsPbp = currentPlan?.provision_config?.billingType === 'pay_by_play';
 const effCycle = currentIsPbp ? '1' : cycle;
-const initialTermCalc = currentPlan ? calculateTermCharge(currentPlan.monthly_price ?? 0, Number(effCycle)) : { gross: 0, rate: 0, termDiscount: 0, finalSubtotal: 0 };
+const initialTermCalc = currentPlan ? calculateTermCharge(currentPlan.monthly_price ?? 0, Number(effCycle)) : { grossSubtotal: 0, rate: 0, termDiscount: 0, finalSubtotal: 0 };
 const initialSetupFee = currentPlan ? Math.max(0, Number(currentPlan.setup_fee ?? 0) || 0) : 0;
 const initialTotal = initialTermCalc.finalSubtotal + initialSetupFee;
 const canPayWallet = canDirectCheckout && walletBal >= initialTotal && initialTotal > 0;
@@ -307,7 +307,7 @@ if (Astro.request.method === 'POST') {
       )}
 
       {plansForType.length && currentPlan ? (
-        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix}>
+        <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix} data-month-label={c.common.month} data-months-label={c.common.months} data-for-prefix={c.order.forPrefix} data-plus-setup={c.order.plusSetup} data-wallet-short-prefix={c.order.walletShortPrefix} data-wallet-topup-link={c.order.walletTopupLink}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
               <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-location-remaining={JSON.stringify(plan.location_remaining ?? {})} data-os={defaultOsForPlan(plan)} data-version={plan.panel_type === 'game' ? (provisionedVersionLabel(plan.provision_config) ?? '') : ''} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
@@ -405,13 +405,18 @@ if (Astro.request.method === 'POST') {
                         <input id="pub-coupon" type="text" maxlength="32" value={requestedCoupon} placeholder={c.order.couponPlaceholder} data-pub-coupon autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="done" />
                         <button type="button" class="public-coupon-btn" data-pub-apply-coupon>{c.order.applyBtn}</button>
                       </div>
-                      <small class="public-coupon-msg" data-pub-coupon-msg hidden></small>
+                      <small class="public-coupon-hint">{c.order.couponPlanOnlyHint}</small>
+                      <small class="public-coupon-msg" data-pub-coupon-msg role="status" aria-live="polite" hidden></small>
                     </div>
                   </div>
                 </details>
               </div>
 
               <div class="public-totals">
+                <div class="public-total-row" data-pub-plan-row>
+                  <span>{c.order.planPriceRowLabel} · <span data-pub-plan-term>{effCycle} {Number(effCycle) === 1 ? c.common.month : c.common.months}</span></span>
+                  <strong data-pub-plan-price>{currency(initialTermCalc.grossSubtotal)}</strong>
+                </div>
                 <div class="public-total-row" data-pub-term-row hidden={initialTermCalc.termDiscount <= 0}>
                   <span>{c.order.termDiscountPrefix} (<span data-pub-term-rate>{Math.round(initialTermCalc.rate * 100)}</span>%)</span>
                   <strong class="is-green" data-pub-term-disc>-{currency(initialTermCalc.termDiscount)}</strong>
@@ -425,11 +430,12 @@ if (Astro.request.method === 'POST') {
                   <strong data-pub-setup-fee>{currency(initialSetupFee)}</strong>
                 </div>
                 <div class="public-total-grand">
-                  <span>{c.order.totalLabel}</span>
+                  <span>{c.order.totalLabel} <small data-pub-total-term>{c.order.forPrefix} {effCycle} {Number(effCycle) === 1 ? c.common.month : c.common.months}{initialSetupFee > 0 ? c.order.plusSetup : ''}</small></span>
                   <strong data-pub-total>{currency(initialTotal)}</strong>
                 </div>
               </div>
 
+              <p class="public-tax-note" data-order-tax-note><Icon name="mica-invoice" size={15} /> <span>{pc.taxShort}</span></p>
               <div class="public-trust-note">
                 <p><Icon name="mica-refund" size={15} /> <span><strong>{pc.refundTitle}.</strong> {pc.refundBody} <a href="/refund/">{pc.refundLink}</a></span></p>
                 <p><Icon name="mica-network" size={15} /> <span>{(planType === 'game' || planType === 'code') ? `${pc.pingShort} ${pc.ddosShort}` : pc.ddosShort}</span></p>
@@ -484,6 +490,7 @@ if (Astro.request.method === 'POST') {
                     <span>{c.order.payWithWalletLabel} ({currency(walletBal)})</span>
                   </label>
                   {canPayWallet && <small class="public-wallet-note" data-pub-wallet-note>{c.order.walletFirstNote}</small>}
+                  {walletBal > 0 && !canPayWallet && initialTotal > walletBal && <small class="public-wallet-note" data-pub-wallet-short>{c.order.walletShortPrefix} {currency(initialTotal - walletBal)} · <a href="/customer/wallet/">{c.order.walletTopupLink}</a></small>}
                   <button type="submit" class="button button-primary public-continue-btn" data-pub-checkout-btn disabled={quotaFullForPlan} hidden={quotaFullForPlan}>
                     <span data-pub-pay-label hidden={quotaFullForPlan}>{canPayWallet ? (lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví') : (lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR')} <Icon name="arrow-right" /></span>
                     <span data-pub-quota-label hidden={!quotaFullForPlan}>{account ? (lang === 'en' ? 'Join the waitlist' : 'Vào danh sách chờ') : (lang === 'en' ? 'Sign in to join the waitlist' : 'Đăng nhập để vào danh sách chờ')}</span>
@@ -590,6 +597,10 @@ if (Astro.request.method === 'POST') {
     .public-coupon-btn { min-height: 44px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
     .public-coupon-btn:hover { border-color: var(--brand); }
     .public-coupon-msg { font-size: 12px; font-weight: 600; }
+    .public-coupon-hint { font-size: 12px; color: var(--dim); }
+    .public-tax-note { display: flex; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--dim); margin: 0; }
+    .public-tax-note svg { flex: none; margin-top: 2px; }
+    .public-total-grand small { font-weight: 600; color: var(--dim); }
     .public-coupon-msg.is-ok { color: var(--success); }
     .public-coupon-msg.is-err { color: var(--danger); }
     .public-totals { display: grid; gap: 8px; padding-top: 12px; border-top: 1px dashed var(--border); }
@@ -885,6 +896,18 @@ if (Astro.request.method === 'POST') {
         if (couponDiscEl) couponDiscEl.textContent = `-${fmtVnd(finalCoupon)}`;
         if (setupRow) setupRow.hidden = setupFee <= 0;
         if (setupFeeEl) setupFeeEl.textContent = fmtVnd(setupFee);
+        const planPriceEl = root.querySelector<HTMLElement>('[data-pub-plan-price]');
+        if (planPriceEl) planPriceEl.textContent = fmtVnd(gross);
+        const planTermEl = root.querySelector<HTMLElement>('[data-pub-plan-term]');
+        if (planTermEl) planTermEl.textContent = `${months} ${months === 1 ? (root.dataset.monthLabel || 'month') : (root.dataset.monthsLabel || 'months')}`;
+        const totalTermEl = root.querySelector<HTMLElement>('[data-pub-total-term]');
+        if (totalTermEl) totalTermEl.textContent = `${root.dataset.forPrefix || 'for'} ${months} ${months === 1 ? (root.dataset.monthLabel || 'month') : (root.dataset.monthsLabel || 'months')}${setupFee > 0 ? (root.dataset.plusSetup || '') : ''}`;
+        const walletShortEl = root.querySelector<HTMLElement>('[data-pub-wallet-short]');
+        if (walletShortEl) {
+          const short = grand - walletBal;
+          walletShortEl.hidden = short <= 0;
+          if (short > 0) walletShortEl.innerHTML = `${root.dataset.walletShortPrefix || ''} ${fmtVnd(short)} · <a href="/customer/wallet/">${root.dataset.walletTopupLink || ''}</a>`;
+        }
         if (totalEl) totalEl.textContent = fmtVnd(grand);
         if (stickyTotal) stickyTotal.textContent = fmtVnd(grand);
         syncOutputs(grand);
