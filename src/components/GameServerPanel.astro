@@ -97,7 +97,9 @@ const liveStateLabel = liveState === 'running' ? g.stateRunning : liveState === 
 const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
-const quickCommands = ['help', 'list', 'tps', 'say Xin chào mọi người!'];
+/* Hunt60: Minecraft quick commands only where they exist (preview /
+   Minecraft Java) — code bots and other games got wrong-syntax chips. */
+const quickCommands: string[] = [];
 /* First-run state: one status sentence + one primary action per state. */
 const isProvisioning = !preview && service !== null && ['provisioning', 'pending'].includes(service.status);
 const nextStepText = isProvisioning ? g.nextProvisioning
@@ -145,6 +147,7 @@ const installerCtx = !preview && service?.panel_type === 'game' ? getInstallerCo
 const installerProfile = installerCtx?.profile ?? null;
 const installerVersionLabel = installerCtx?.versionLabel ?? null;
 const installerSlotInfo = installerCtx?.slotInfo ?? null;
+if (preview || installerProfile) quickCommands.push('help', 'list', 'tps', 'say Xin chào mọi người!');
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -352,10 +355,10 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 </div>
               )}
             </div>
-            <div class="game-quick-commands">
+            {quickCommands.length > 0 && <div class="game-quick-commands">
               <span>{g.conQuickLabel}</span>
               {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
-            </div>
+            </div>}
             <form class="gp-terminal-cmd" data-console-command>
               <span class="gp-cmd-prefix" aria-hidden="true">&gt;</span>
               <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
@@ -646,10 +649,10 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>
           )}
         </div>
-        <div class="game-quick-commands">
+        {quickCommands.length > 0 && <div class="game-quick-commands">
           <span>{g.conQuickLabel}</span>
           {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
-        </div>
+        </div>}
         <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
       </section>}
 
@@ -933,15 +936,15 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                   ? 'The console shows the latest 300 log lines, refreshed every few seconds, and sends commands into the game server process — not a Linux shell — up to 500 characters per command. Start, stop, restart and force-kill are the buttons on the overview; restart runs immediately with no in-game warning countdown, so announce with the game command first if players are on. The panel shows CPU, RAM, disk and uptime; there is no online player list or separate TPS readout yet.'
                   : 'Console hiện 300 dòng log gần nhất, làm mới vài giây một lần, và gửi lệnh vào tiến trình server game — không phải shell Linux — mỗi lệnh tối đa 500 ký tự. Bật, tắt, khởi động lại và ép dừng là các nút ở mục Console; khởi động lại chạy ngay, không có đếm ngược cảnh báo trong game, nên đang có người chơi hãy thông báo bằng lệnh của game trước. Panel hiện CPU, RAM, đĩa và uptime; chưa có danh sách người chơi đang online hay chỉ số TPS riêng.')}</p>
               {service?.panel_type !== 'code' && <p>{lang === 'en'
-                ? 'There is no button-based player manager for kick/ban/OP/whitelist yet and no per-setting form editor. Use the game console commands while the server runs (for example whitelist add, op, kick, ban — syntax depends on the game), or edit ops.json, whitelist.json, banned-players.json and banned-ips.json (Minecraft Java) in the file manager and restart; editing those files while the server runs can be overwritten when it stops. Config files such as server.properties are edited as text in the file manager and most changes need a restart.'
-                : 'Panel chưa có trang quản lý người chơi nút bấm kick/ban/OP/whitelist và chưa có form cài đặt từng mục. Hãy dùng lệnh console của game khi server đang chạy (ví dụ whitelist add, op, kick, ban — cú pháp tùy game), hoặc sửa ops.json, whitelist.json, banned-players.json, banned-ips.json (Minecraft Java) trong trình quản lý tệp rồi khởi động lại; sửa các tệp đó lúc server đang chạy có thể bị ghi đè khi server tắt. Tệp cấu hình như server.properties sửa dạng văn bản trong trình quản lý tệp, đa số thay đổi cần khởi động lại.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>}
+                ? 'There is no button-based player manager for kick/ban/OP/whitelist yet and no per-setting form editor. Use the game console commands while the server runs (for example whitelist add, op, kick, ban — syntax depends on the game; if the game has no whitelist/OP, the panel cannot add one), or edit ops.json, whitelist.json, banned-players.json and banned-ips.json (Minecraft Java) in the file manager and restart; editing those files while the server runs can be overwritten when it stops. Config files such as server.properties are edited as text in the file manager and most changes need a restart.'
+                : 'Panel chưa có trang quản lý người chơi nút bấm kick/ban/OP/whitelist và chưa có form cài đặt từng mục. Hãy dùng lệnh console của game khi server đang chạy (ví dụ whitelist add, op, kick, ban — cú pháp tùy game; game không có whitelist/OP thì panel không tạo thêm được), hoặc sửa ops.json, whitelist.json, banned-players.json, banned-ips.json (Minecraft Java) trong trình quản lý tệp rồi khởi động lại; sửa các tệp đó lúc server đang chạy có thể bị ghi đè khi server tắt. Tệp cấu hình như server.properties sửa dạng văn bản trong trình quản lý tệp, đa số thay đổi cần khởi động lại.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>}
               <p>{service?.panel_type === 'code'
                 ? (lang === 'en'
-                  ? 'There are no panel scheduled tasks for code plans: no schedule to restart or send a command at a time you pick. The cron-runner runs its job on the cron schedule in its own configuration in Vietnam time; managed backups run on the Micahost cycle shown in the Backups tab, and panel power/snapshot/backup schedules currently exist only on VPS.'
-                  : 'Gói code chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại hay gửi lệnh theo giờ bạn chọn. Cron-runner chạy job theo lịch cron trong cấu hình của nó theo giờ Việt Nam; sao lưu quản lý chạy theo chu kỳ Micahost hiện ở tab Sao lưu, còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')
+                  ? 'There are no panel scheduled tasks for code plans: no schedule to restart or send a command at a time you pick. The cron-runner runs its job on a Vietnam-time cron schedule (every 15 minutes by default; edit cron.json in the file manager to change the schedule or command, minimum 5 minutes between runs; keep it awake — auto-sleep would miss runs); managed backups run on the Micahost cycle when the node supports them (the Backups tab says plainly when it does not), and panel power/snapshot/backup schedules currently exist only on VPS.'
+                  : 'Gói code chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại hay gửi lệnh theo giờ bạn chọn. Cron-runner chạy job theo lịch cron giờ Việt Nam (mặc định mỗi 15 phút; sửa tệp cron.json trong trình quản lý tệp để đổi lịch/lệnh, tối thiểu 5 phút một lần; giữ thức — tự ngủ sẽ lỡ lịch); sao lưu quản lý chạy theo chu kỳ Micahost khi node hỗ trợ (tab Sao lưu báo rõ nếu chưa hỗ trợ), còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')
                 : (lang === 'en'
-                  ? 'There are no panel scheduled tasks for game servers yet: no schedule to restart, send a command or back up at a time you pick, so periodic restarts are manual for now. Managed backups run on the Micahost cycle shown in the Backups tab (every 24 hours by default, keeping 3 automatic copies), auto-sleep follows idle time if enabled, and panel power/snapshot/backup schedules currently exist only on VPS.'
-                  : 'Server game chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại, gửi lệnh hay sao lưu theo giờ bạn chọn, nên restart định kỳ hiện phải tự bấm. Sao lưu quản lý chạy theo chu kỳ Micahost hiện ở tab Sao lưu (mặc định mỗi 24 giờ, giữ 3 bản tự động), tự ngủ theo thời gian trống nếu bạn bật, còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')}</p>
+                  ? 'There are no panel scheduled tasks for game servers yet: no schedule to restart, send a command or back up at a time you pick, so periodic restarts are manual for now. Managed backups run on the Micahost cycle when the node supports them (every 24 hours by default, keeping 3 automatic copies; the Backups tab says plainly when unsupported), auto-sleep follows idle time if enabled (except no-auto-sleep games such as Rust), and panel power/snapshot/backup schedules currently exist only on VPS.'
+                  : 'Server game chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại, gửi lệnh hay sao lưu theo giờ bạn chọn, nên restart định kỳ hiện phải tự bấm. Sao lưu quản lý chạy theo chu kỳ Micahost khi node hỗ trợ (mặc định mỗi 24 giờ, giữ 3 bản tự động; tab Sao lưu báo rõ nếu chưa hỗ trợ), tự ngủ theo thời gian trống nếu bạn bật (trừ game không tự ngủ như Rust), còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')}</p>
             </div>
           </div>
         </section>}
@@ -1487,19 +1490,23 @@ import { slugifySubdomain } from '../lib/addon-ux';
         const res = await getJson(endpoint('logs'));
         const lines = (Array.isArray(res?.lines) ? res.lines.map((line: unknown) => String(line ?? '')) : [])
           .filter((line: string) => !/^ALLOC_LISTENING=/i.test(line.trim()));
-        const key = `${lines.length}:${lines[lines.length - 1] ?? ''}`;
+        const key = lines.join('\n');
         if (key === lastAgentLogKey) return;
         lastAgentLogKey = key;
         for (const output of consoleOutputs) {
+          /* Hunt60: only follow the tail when the reader is already at
+             the bottom; a 2.5s refresh must not yank them out of history. */
+          const stickToBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 48;
+          const prevScrollTop = output.scrollTop;
           output.replaceChildren();
           if (!lines.length) {
             setConsolePlaceholder(g.jsWsConnected);
             continue;
           }
-          for (const line of lines.slice(-600)) {
+          for (const line of lines.slice(-300)) {
             output.append(createConsoleRow(line));
           }
-          output.scrollTop = output.scrollHeight;
+          output.scrollTop = stickToBottom ? output.scrollHeight : prevScrollTop;
         }
       } catch {
         // Keep last rendered log lines during transient poll failures

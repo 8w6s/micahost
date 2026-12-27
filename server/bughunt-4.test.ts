@@ -389,7 +389,7 @@ test('M6: concurrent schedule runners claim once, single Proxmox call', async ()
     const vn = new Date(now - 60_000 + 7 * 3_600_000);
     db.query(`INSERT INTO server_schedules (id, service_id, account_id, name, action, frequency, run_hour, run_minute, enabled, created_at)
       VALUES (?, ?, ?, 'wake', 'start', 'daily', ?, ?, 1, ?)`)
-      .run(randomUUID(), serviceId, accountId, vn.getUTCHours(), vn.getUTCMinutes(), now);
+      .run(randomUUID(), serviceId, accountId, vn.getUTCHours(), vn.getUTCMinutes(), now - 86_400_000); // hunt60: pre-existing schedule
     const [a, b] = await Promise.all([
       shop.runDueServerSchedules(now),
       shop.runDueServerSchedules(now),
