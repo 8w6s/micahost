@@ -139,6 +139,15 @@ const legacyPanelTab = legacyPanelTabAliases.includes(String(Astro.url.searchPar
    land on Settings, whose API card states what exists. */
 const legacyApiTabAliases = ['api', 'api-keys', 'apikeys', 'cli', 'webhooks', 'webhook', 'deploy', 'git', 'tokens', 'automation'];
 const legacyApiTab = legacyApiTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+/* Comp30: competitor transfer/subuser tab names land on Settings,
+   whose ownership card states what exists. */
+const legacyTransferTabAliases = ['transfer', 'owner', 'ownership', 'subusers', 'subuser', 'users', 'access'];
+const legacyTransferTab = legacyTransferTabAliases.includes(String(Astro.url.searchParams.get('tab') ?? '').toLowerCase());
+const transferSupportHref = preview
+  ? '/contact/'
+  : isAdmin && !isOwnerService
+    ? '/admin/support/'
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question' : 'Đổi email tài khoản / hỏi về chủ sở hữu')}`;
 const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
@@ -578,6 +587,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
 
 
 
+
 <section class="game-panel-card gp-sleep-card" data-sleep-card aria-label={lang === 'en' ? 'Auto-sleep and pay by play hours' : 'Tự ngủ và trả theo giờ chơi'}>
           <div class="gp-sleep-head">
             <div class="gp-sleep-title">
@@ -1014,6 +1024,23 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <div class="gp-settings-action-row">
                 <a class="game-power-button start" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
                 {service?.panel_type === 'code' && <a class="game-power-button" href={tokenSupportHref}>{lang === 'en' ? 'Ask for guidance (no token in the ticket)' : 'Hỏi hướng dẫn (không dán token vào ticket)'}</a>}
+              </div>
+            </div>
+          </div>
+        </section>}
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" id="ownership-transfer" data-panel-transfer data-legacy-tab={legacyTransferTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Ownership and transfer' : 'Chủ sở hữu và chuyển nhượng'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'Ownership and transfer' : 'Chủ sở hữu và chuyển nhượng'}</h2>
+              <p>{lang === 'en'
+                ? 'This service belongs to the account that bought it. There is no transfer button yet: the service, its remaining term, address, subdomain, backups and invoices cannot be moved, gifted or resold to another account, accounts cannot be merged, and wallet balance cannot be transferred to another account. There are no subusers or per-friend panel permissions either — do not share your password, because it also opens your wallet, invoices and every service on the account. A wake link only starts this server, a split-bill invite only lets friends pay their session share, and in-game OP is not panel access.'
+                : 'Dịch vụ này thuộc tài khoản đã mua. Chưa có nút chuyển nhượng: dịch vụ, kỳ hạn còn lại, địa chỉ, subdomain, bản sao lưu và hóa đơn không chuyển, tặng hay bán lại sang tài khoản khác được, chưa gộp được tài khoản và số dư ví không chuyển sang tài khoản khác được. Panel cũng chưa có người dùng phụ hay phân quyền cho bạn bè — đừng chia sẻ mật khẩu, vì mật khẩu đó mở cả ví, hóa đơn và mọi dịch vụ trong tài khoản. Link đánh thức chỉ bật server này, link mời chia tiền chỉ để bạn bè trả phần buổi của họ, và quyền OP trong game không phải quyền panel.'}</p>
+              <p>{lang === 'en'
+                ? 'To hand the data to someone else, export a .micasnap file from the Backups tab (where this service/panel/node supports it) and give them the file; they buy their own same-egg service (Minecraft must also match version/loader) in their own account and import it there. The file carries data/config only — term, wallet, address, subdomain and wake link do not follow, and secrets/tokens are removed or masked. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, and changes who controls the whole account, not just this service.'
+                : 'Muốn đưa dữ liệu cho người khác, hãy xuất file .micasnap ở tab Sao lưu (khi dịch vụ/panel/node này hỗ trợ) rồi đưa file cho họ; họ tự mua dịch vụ cùng egg (Minecraft còn phải khớp phiên bản/loader) trong tài khoản của họ và nhập file vào đó. File chỉ mang dữ liệu/cấu hình — kỳ hạn, ví, địa chỉ, subdomain và link đánh thức không đi theo, bí mật/token bị loại hoặc che. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.'}</p>
+              <div class="gp-settings-action-row">
+                <a class="game-power-button start" href={tabHref('backups')}>{lang === 'en' ? 'Open backups / .micasnap' : 'Mở Sao lưu / .micasnap'}</a>
+                <a class="game-power-button" href={transferSupportHref}>{lang === 'en' ? 'Ask about email / ownership' : 'Hỏi về email / chủ sở hữu'}</a>
               </div>
             </div>
           </div>
