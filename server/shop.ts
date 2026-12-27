@@ -1664,6 +1664,90 @@ function releaseCouponReservation(db: ReturnType<typeof database>, orderId: stri
   db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?').run(order.coupon_code);
 }
 
+export interface ReleasedCouponHold {
+  invoiceId: string;
+  orderId: string;
+  accountId: number;
+  number: string;
+  productId: string;
+}
+
+/**
+ * Hunt62: a coupon order holds its slot for 2 hours (invoice due_at).
+ * The billing sweep releases it eventually, but until it runs the
+ * expired hold still blocks the promo/max_uses — longer than the
+ * published 2 hours if the sweep is delayed or down. Release expired
+ * holds for this code lazily at checkout/preview, exactly like the
+ * sweep would (no service, no pending payment report). Safe inside a
+ * caller transaction or standalone: the conditional order update is
+ * the claim, so the slot is returned exactly once. Callers notify via
+ * notifyReleasedCouponHolds after any surrounding transaction commits.
+ */
+export function releaseExpiredCouponHolds(
+  normalizedCode: string,
+  now = Date.now(),
+): ReleasedCouponHold[] {
+  if (!normalizedCode) return [];
+  const db = database();
+  const stale = db.query<{ invoice_id: string; order_id: string; account_id: number; number: string; product_id: string }, [string, number]>(`
+    SELECT i.id AS invoice_id, i.order_id, i.account_id, i.number, o.product_id
+    FROM invoices i JOIN orders o ON o.id = i.order_id
+    WHERE o.coupon_code = ? AND o.status = 'pending_payment'
+      AND i.status = 'unpaid' AND i.due_at < ?
+      AND NOT EXISTS (SELECT 1 FROM services s WHERE s.order_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending')
+    ORDER BY i.due_at LIMIT 50
+  `).all(normalizedCode, now);
+  const released: ReleasedCouponHold[] = [];
+  for (const row of stale) {
+    const claimed = db.query(
+      "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'",
+    ).run(row.order_id);
+    if (claimed.changes !== 1) continue;
+    db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+      .run(normalizedCode);
+    db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'")
+      .run(row.order_id);
+    restoreWaitlistAfterOrderCancel(row.account_id, row.product_id);
+    released.push({
+      invoiceId: row.invoice_id, orderId: row.order_id,
+      accountId: row.account_id, number: row.number, productId: row.product_id,
+    });
+  }
+  return released;
+}
+
+/** Expiry mail + stranded-partial sweep for lazily released holds,
+ *  mirroring cancelStaleInvoicesChunk. Call outside transactions. */
+export function notifyReleasedCouponHolds(released: ReleasedCouponHold[]) {
+  if (released.length === 0) return;
+  const db = database();
+  const hasLedger = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'gateway_payment_ledger'",
+  ).get();
+  for (const invoice of released) {
+    const partialPaidAmount = hasLedger ? db.query<{ total: number }, [string]>(
+      "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+    ).get(invoice.invoiceId)?.total ?? 0 : 0;
+    if (partialPaidAmount > 0) {
+      enqueueCustomerEmailBilingual(invoice.accountId,
+        `Hóa đơn ${invoice.number} đã quá hạn — ${new Intl.NumberFormat('vi-VN').format(partialPaidAmount)} ₫ đã nhận sẽ cộng vào ví`,
+        `Invoice ${invoice.number} has expired — ${new Intl.NumberFormat('en-US').format(partialPaidAmount)} VND received will be credited to your wallet`,
+        `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn giữ mã giảm giá (2 giờ). Khoản ${new Intl.NumberFormat('vi-VN').format(partialPaidAmount)} ₫ Micahost đã nhận cho hóa đơn này sẽ được cộng vào ví của bạn để dùng cho lần thanh toán sau. Mở cửa hàng trong tài khoản nếu bạn vẫn muốn đặt gói dịch vụ.`,
+        `Invoice ${invoice.number} was cancelled because the 2-hour coupon hold expired. The ${new Intl.NumberFormat('en-US').format(partialPaidAmount)} VND Micahost already received for it will be credited to your wallet for your next payment. Open the store in your account if you still want to order a plan.`,
+        '/customer/order/');
+    } else {
+      enqueueCustomerEmailBilingual(invoice.accountId,
+        `Hóa đơn ${invoice.number} đã quá hạn`,
+        `Invoice ${invoice.number} has expired`,
+        `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn giữ mã giảm giá (2 giờ) và không có giao dịch đang đối soát. Mở cửa hàng trong tài khoản nếu bạn vẫn muốn đặt gói dịch vụ.`,
+        `Invoice ${invoice.number} was cancelled because the 2-hour coupon hold expired with no payment being reconciled. Open the store in your account if you still want to order a plan.`,
+        '/customer/order/');
+    }
+  }
+  sweepStrandedPartialPayments();
+}
+
 export function cancelUnpaidOrder(invoiceId: string, accountId: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
   const db = database();
@@ -2334,6 +2418,12 @@ export function applyInvoicePaidTransition(
         invoiceId, now,
       );
       if (!existing) {
+        // Hunt62: like quota/stock blocks, a licensing-blocked initial
+        // order never consumed the coupon — return the max_uses slot.
+        if (order.coupon_code) {
+          db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+            .run(order.coupon_code);
+        }
         db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'")
           .run(order.id);
       } else {
@@ -6729,8 +6819,9 @@ function adminRefundInvoice(
       upgrade_from_ptero_backups: number | null;
       upgrade_target_monthly_price: number | null;
       order_term_months: number;
+      coupon_code: string | null;
     }, [string]>(`
-      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name,
+      SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name, o.coupon_code,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
         i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, o.term_months AS order_term_months
       FROM invoices i JOIN orders o ON o.id = i.order_id
@@ -6763,6 +6854,22 @@ function adminRefundInvoice(
       db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
     }
     db.query('UPDATE invoices SET refunded_at = ?, refund_note = ?, refund_destination = ? WHERE id = ?').run(now, note, destination, invoice.id);
+    // Hunt62: refunding the coupon order's last paid service invoice
+    // (no paid-unrefunded or open service invoice left) returns the
+    // coupon max_uses slot; promo eligibility follows the same truth
+    // in evaluateCoupon. The refunded_at guard above makes this once.
+    if (invoice.coupon_code) {
+      const remaining = db.query<{ n: number }, [string]>(`
+        SELECT COUNT(*) AS n FROM invoices
+        WHERE order_id = ?
+          AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
+          AND (status = 'unpaid' OR (status = 'paid' AND refunded_at IS NULL))
+      `).get(invoice.order_id)?.n ?? 0;
+      if (remaining === 0) {
+        db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+          .run(invoice.coupon_code);
+      }
+    }
     if (destination === 'wallet') {
       db.query(`INSERT INTO wallet_transactions
         (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)

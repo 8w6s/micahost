@@ -175,8 +175,22 @@ export function evaluateCoupon(
       return { valid: false, error: 'Đăng nhập để dùng mã ưu đãi tháng đầu.' };
     }
     const db = database();
+    // Hunt62: an order whose paid invoices were ALL refunded (and with
+    // no open service invoice left) never consumed the promo — same
+    // truth as the priorPaid guard below. Without this, refunding the
+    // first promo order burned the code forever.
     const usedBefore = db.query<{ n: number }, [number, string]>(
-      "SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND coupon_code = ? AND status <> 'cancelled'",
+      `SELECT COUNT(*) AS n FROM orders o
+       WHERE o.account_id = ? AND o.coupon_code = ? AND o.status <> 'cancelled'
+         AND NOT (
+           EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'paid')
+           AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
+             AND i.status = 'paid' AND i.refunded_at IS NULL
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))
+           AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
+             AND i.status = 'unpaid'
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))
+         )`,
     ).get(options.accountId, code)?.n ?? 0;
     if (usedBefore > 0) {
       return { valid: false, error: 'Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản.' };
