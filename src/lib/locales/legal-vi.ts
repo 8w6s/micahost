@@ -28,6 +28,7 @@ export const legalVi = {
         ],
         "bullets": [
           "Hóa đơn chưa thanh toán quá hạn hiển thị trên trang chi tiết sẽ tự động hết hiệu lực.",
+          "Chuyển khoản VietQR đúng nội dung được đối soát tự động khi ngân hàng báo về, rồi dịch vụ vào hàng chờ cấp phát. Chuyển thiếu: khoản đã nhận được cộng dồn cho hóa đơn, trả bù phần còn thiếu bằng cùng nội dung. Chuyển thừa, hoặc tiền về cho hóa đơn đã thanh toán/đã hủy/hết hiệu lực: phần tiền đó được cộng vào ví Micahost. Sai nội dung chuyển khoản: khoản tiền vào hàng đối soát của Micahost thay vì mất im lặng; mở ticket tại /customer/support/new/ kèm chứng từ chuyển khoản và số hóa đơn để được đối soát tay.",
           "Các gói đặt trước ghi rõ thời gian dự kiến giao máy chủ trước khi bạn xác nhận đặt mua."
         ]
       },

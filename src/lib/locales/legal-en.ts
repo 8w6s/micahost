@@ -28,6 +28,7 @@ export const legalEn = {
         ],
         "bullets": [
           "Unpaid invoices expire automatically at the due timestamp shown on the invoice.",
+          "A VietQR transfer with the invoice code is matched automatically when the bank reports it, and the service then enters the provisioning queue. Underpayment: the amount received accumulates toward the invoice — pay the remainder with the same transfer note. Overpayment, or money arriving for an already-paid, cancelled or expired invoice, is credited to your Micahost wallet. Wrong transfer note: the money enters Micahost\u2019s reconciliation queue instead of vanishing silently; open a ticket at /customer/support/new/ with your transfer receipt and invoice number for manual reconciliation.",
           "Pre-order plans state the estimated delivery window before you confirm the order."
         ]
       },
