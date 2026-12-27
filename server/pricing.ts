@@ -431,7 +431,7 @@ export function parseSpecMb(value: string, fallbackMb: number): number {
  * on the order page would be a CPU the buyer may not get. */
 export function assertPlanSpecTruth(input: {
   name: string; cpu: string; ram: string; disk: string;
-  cpuGroup?: string; infraNodeId?: string | null;
+  cpuGroup?: string; infraNodeId?: string | null; panelType?: string;
 }): void {
   const cores = parseSpecCores(input.cpu);
   if (!/(\d+(?:[.,]\d+)?)\s*(%|vcpu|vcore|cores?|cpu)\b/i.test(input.cpu)
@@ -452,7 +452,9 @@ export function assertPlanSpecTruth(input: {
   if (/\d+\s*slot/i.test(input.name)) {
     throw new Error(`${input.name}: tên gói hứa số slot cụ thể nhưng slot không bán theo gói (mặc định theo game, panel chưa sửa được biến khởi động) — đổi tên gói trước khi mở bán.`);
   }
-  if ((input.cpuGroup ?? '').trim() && !(input.infraNodeId ?? '').trim()) {
+  // VPS cpu_group is the ordered machine's hardware grouping
+  // (preorder/Proxmox template), not a container placement claim.
+  if (input.panelType !== 'vps' && (input.cpuGroup ?? '').trim() && !(input.infraNodeId ?? '').trim()) {
     throw new Error(`${input.name}: nhóm CPU "${(input.cpuGroup ?? '').trim()}" công bố model CPU nhưng gói chưa ghim node (infraNodeId) — placement không khớp model, chưa mở bán được. Ghim node đúng model hoặc bỏ nhóm CPU.`);
   }
 }

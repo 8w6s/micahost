@@ -1046,6 +1046,7 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
           name: row.name, cpu: row.cpu, ram: row.ram, disk: row.disk,
           cpuGroup: row.cpu_group ?? '',
           infraNodeId: typeof provCfg.infraNodeId === 'string' ? provCfg.infraNodeId : null,
+          panelType: row.panel_type,
         });
       } catch (error) {
         productErrors.push(error instanceof Error ? error.message : `${row.name}: thông số gói chưa rõ.`);

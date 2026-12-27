@@ -968,7 +968,7 @@ export function saveCatalogProduct(input: {
       const cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null;
       infraNodeId = cfg?.infraNodeId ?? null;
     } catch { infraNodeId = null; }
-    assertPlanSpecTruth({ name, cpu, ram, disk, cpuGroup, infraNodeId });
+    assertPlanSpecTruth({ name, cpu, ram, disk, cpuGroup, infraNodeId, panelType });
   }
   const networkSpec = input.networkSpec === undefined ? (current?.network_spec ?? '') : input.networkSpec.trim().slice(0, 80);
   const ramType = input.ramType === undefined ? (current?.ram_type ?? '') : input.ramType.trim().slice(0, 60);
