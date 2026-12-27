@@ -219,17 +219,17 @@ const freeVcpu = lang === 'en'
       <div class="code-table-wrap">
         <table class="code-table">
           <caption class="visually-hidden">{t.tableCaption}</caption>
-          <thead><tr><th scope="col">{t.colLimit}</th>{CODE_TIERS.map((tier) => <th scope="col">{tier.name}</th>)}</tr></thead>
+          <thead><tr><th scope="col">{t.colLimit}</th><th scope="col">{FREE_CODE_TIER.name}</th>{CODE_TIERS.map((tier) => <th scope="col">{tier.name}</th>)}</tr></thead>
           <tbody>
-            <tr><th scope="row">CPU</th>{CODE_TIERS.map((tier) => <td>{tier.cpuPercent / 100} vCPU</td>)}</tr>
-            <tr><th scope="row">RAM</th>{CODE_TIERS.map((tier) => <td>{tier.ramMb} MB</td>)}</tr>
-            <tr><th scope="row">Disk</th>{CODE_TIERS.map((tier) => <td>{tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`}</td>)}</tr>
-            <tr><th scope="row">{t.rowPids}</th>{CODE_TIERS.map((tier) => <td>{tier.pidsLimit}</td>)}</tr>
-            <tr><th scope="row">{t.rowEgressMax}</th>{CODE_TIERS.map((tier) => <td>{tier.egressMbps} Mbps</td>)}</tr>
-            <tr><th scope="row">{t.rowEgressQuota}</th>{CODE_TIERS.map((tier) => <td>{tier.egressQuotaGbPerMonth} GB</td>)}</tr>
-            <tr><th scope="row">{t.rowInbound}</th><td colspan="4">{t.inboundValue}</td></tr>
-            <tr><th scope="row">{t.rowPrivileges}</th><td colspan="4">{t.privilegesValue}</td></tr>
-            <tr><th scope="row">{t.rowCrashLoop}</th>{CODE_TIERS.map((tier) => <td>{fmt(t.crashLoopValue, { count: tier.restartMaxRetry })}</td>)}</tr>
+            <tr><th scope="row">CPU</th><td>{FREE_CODE_TIER.cpuPercent / 100} vCPU</td>{CODE_TIERS.map((tier) => <td>{tier.cpuPercent / 100} vCPU</td>)}</tr>
+            <tr><th scope="row">RAM</th><td>{FREE_CODE_TIER.ramMb} MB</td>{CODE_TIERS.map((tier) => <td>{tier.ramMb} MB</td>)}</tr>
+            <tr><th scope="row">Disk</th><td>{FREE_CODE_TIER.diskMb} MB</td>{CODE_TIERS.map((tier) => <td>{tier.diskMb >= 1024 ? `${tier.diskMb / 1024} GB` : `${tier.diskMb} MB`}</td>)}</tr>
+            <tr><th scope="row">{t.rowPids}</th><td>{FREE_CODE_TIER.pidsLimit}</td>{CODE_TIERS.map((tier) => <td>{tier.pidsLimit}</td>)}</tr>
+            <tr><th scope="row">{t.rowEgressMax}</th><td>{FREE_CODE_TIER.egressMbps} Mbps</td>{CODE_TIERS.map((tier) => <td>{tier.egressMbps} Mbps</td>)}</tr>
+            <tr><th scope="row">{t.rowEgressQuota}</th><td>{FREE_CODE_TIER.egressQuotaGbPerMonth} GB</td>{CODE_TIERS.map((tier) => <td>{tier.egressQuotaGbPerMonth} GB</td>)}</tr>
+            <tr><th scope="row">{t.rowInbound}</th><td colspan="5">{t.inboundValue}</td></tr>
+            <tr><th scope="row">{t.rowPrivileges}</th><td colspan="5">{t.privilegesValue}</td></tr>
+            <tr><th scope="row">{t.rowCrashLoop}</th><td>{fmt(t.crashLoopValue, { count: FREE_CODE_TIER.restartMaxRetry })}</td>{CODE_TIERS.map((tier) => <td>{fmt(t.crashLoopValue, { count: tier.restartMaxRetry })}</td>)}</tr>
           </tbody>
         </table>
       </div>

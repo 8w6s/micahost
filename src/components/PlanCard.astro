@@ -4,6 +4,7 @@ import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from 
 import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
 import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
 import { provisionedVersionLabel } from '../../server/version-profile';
+import { codeEgressForTierId } from '../../server/code-hosting';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
@@ -28,6 +29,7 @@ const cap30d = isCode
   : parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
 const versionLabel = plan.panel_type === 'game' ? provisionedVersionLabel(plan.provision_config) : null;
 const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier === 'free';
+const planEgress = plan.panel_type === 'code' ? codeEgressForTierId(plan.provision_config?.codeTier) : null;
 ---
 <article class="plan-card" data-plan-id={plan.id} data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
@@ -61,8 +63,9 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
     {plan.panel_type === 'game' && <>
       <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}
+    {planEgress && <div data-plan-egress><dt><Icon name="mica-network" /> Egress</dt><dd>{planEgress.mbps} Mbps · {planEgress.quotaGb} GB{lang === 'en' ? '/month' : '/tháng'}</dd></div>}
   </dl>
-  {(plan.panel_type === 'game' || plan.panel_type === 'code' || plan.panel_type === 'web') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? `${pc.resourceStickyTag} · ${pc.diskStickyTag}` : plan.panel_type === 'code' ? `${pc.codeResourceShort} ${pc.codeDiskShort}` : pc.webResourceShort}</p>}
+  {(plan.panel_type === 'game' || plan.panel_type === 'code' || plan.panel_type === 'web') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? `${pc.resourceStickyTag} · ${pc.diskStickyTag} · ${pc.bandwidthStickyTag}` : plan.panel_type === 'code' ? `${pc.codeResourceShort} ${pc.codeDiskShort}` : pc.webResourceShort}</p>}
   <div class="plan-footer">
     {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
       {t.orderNow} <Icon name="arrow-right" />

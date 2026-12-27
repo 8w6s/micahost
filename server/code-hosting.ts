@@ -108,6 +108,13 @@ export function codeTier(id: string | null | undefined): CodeTier {
   return ALL_CODE_TIERS.find((t) => t.id === id) ?? CODE_TIERS[1];
 }
 
+// Ux19: exact tier lookup for choice-point labels — no fallback tier,
+// so an unknown/missing codeTier never prints another tier's egress.
+export function codeEgressForTierId(id: string | null | undefined): { mbps: number; quotaGb: number } | null {
+  const tier = ALL_CODE_TIERS.find((t) => t.id === id);
+  return tier ? { mbps: tier.egressMbps, quotaGb: tier.egressQuotaGbPerMonth } : null;
+}
+
 export function isFreeCodeTier(id: string | null | undefined): boolean {
   return id === FREE_CODE_TIER.id;
 }
