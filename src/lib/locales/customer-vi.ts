@@ -196,7 +196,7 @@ export const customerVi = {
     quickRenew: 'Gia hạn nhanh',
     quickUpgrade: 'Nâng cấp gói',
     rowDelete: 'Xóa gói',
-    rowDeleteConfirm: 'Cảnh báo: Nếu xóa gói khi chưa hết hạn, bạn vẫn có thể truy cập bình thường cho đến khi hết hạn — sau đó dịch vụ sẽ tự động bị xóa. Bạn có chắc muốn tiếp tục?',
+    rowDeleteConfirm: 'Đây là yêu cầu gửi hỗ trợ, không xóa dịch vụ ngay và không tự động xóa dữ liệu khi hết hạn. Hãy xuất file .micasnap hoặc tải bản sao lưu/world cần giữ trước khi gửi yêu cầu. Tiếp tục?',
     unit: 'dịch vụ',
     unitOne: 'dịch vụ',
     listSub: 'Xem trạng thái, cấu hình và hạn sử dụng.',
