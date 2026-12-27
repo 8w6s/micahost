@@ -17,8 +17,11 @@ let state: string | null = null;
 let canWake = false;
 let serverAddress: string | null = null;
 if (verified) {
-  const row = database().query<{ product_name: string; display_name: string | null; hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
-    'SELECT product_name, display_name, hostname, ip_address, published_host_port FROM services WHERE id = ?',
+  const row = database().query<{ product_name: string; display_name: string | null; hostname: string | null; ip_address: string | null; published_host_port: number | null; node_nat_public_host: string | null; nat_public_host: string | null }, [string]>(
+    `SELECT s.product_name, s.display_name, s.hostname, s.ip_address, s.published_host_port,
+       s.nat_public_host, n.nat_public_host AS node_nat_public_host
+     FROM services s LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
+     WHERE s.id = ?`,
   ).get(verified.serviceId);
   if (row) {
     productName = row.display_name || row.product_name;
@@ -33,6 +36,7 @@ if (verified) {
     } catch { /* subdomain table unavailable: fall back to host/IP */ }
     serverAddress = selectPublicWakeAddress({
       syncedAddress,
+      publicHost: row.node_nat_public_host || row.nat_public_host,
       hostname: row.hostname,
       ipAddress: row.ip_address,
       port: row.published_host_port,

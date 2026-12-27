@@ -1,9 +1,11 @@
 import {
   DockerEngineError,
+  getDockerContainerLogs,
   inspectDockerContainer,
   removeDockerContainer,
   readResponseCapped,
   runDockerContainerPower,
+  sendDockerConsoleCommand,
   type DockerContainerStatus,
 } from './docker';
 import type { InfraNode } from './shop';
@@ -748,18 +750,83 @@ export async function deleteContainerCore(node: InfraNode, containerId: string):
   return removeDockerContainer(node, containerId);
 }
 
+export interface PublishedPort {
+  containerPort: number;
+  protocol: 'tcp' | 'udp';
+  hostPort: number;
+}
+
+export interface PrimaryPortHints {
+  /** Host port persisted at provisioning (the assigned main port). */
+  publishedHostPort?: number | null;
+  /** Egg primary container port, for when the persisted host port is
+   *  stale (container recreated outside the shop). */
+  primaryContainerPort?: number | null;
+}
+
+/**
+ * Bughunt58: inspect port order is NOT primary-first. Docker returns a
+ * map (Go marshals keys sorted, so "19132/udp" precedes "25565/tcp")
+ * and the agent sorted by container port — a Paper+Geyser server's
+ * main address became the Geyser UDP mapping, and the wake resolver
+ * then persisted that wrong port as published_host_port. Order by
+ * the persisted assigned port first, then the egg primary container
+ * port (TCP before UDP for both-protocol primaries), keeping the
+ * remaining mappings in their incoming order.
+ */
+export function orderPublishedPorts<T extends PublishedPort>(
+  ports: T[],
+  hints: PrimaryPortHints = {},
+): T[] {
+  const published = hints.publishedHostPort;
+  const primaryContainer = hints.primaryContainerPort;
+  const rank = (port: T): number => {
+    if (published && port.hostPort === published) return 0;
+    if (primaryContainer && port.containerPort === primaryContainer) {
+      return port.protocol === 'tcp' ? 1 : 2;
+    }
+    return 3;
+  };
+  return ports
+    .map((port, index) => ({ port, index }))
+    .sort((a, b) => rank(a.port) - rank(b.port) || a.index - b.index)
+    .map(({ port }) => port);
+}
+
+function withPrimaryPort(
+  status: DockerContainerStatus,
+  hints: PrimaryPortHints,
+): DockerContainerStatus {
+  const ports = orderPublishedPorts(status.ports ?? [], hints);
+  return {
+    ...status,
+    ports,
+    hostPort: ports[0]?.hostPort,
+    containerPort: ports[0]?.containerPort ?? status.containerPort,
+  };
+}
+
 /** Driver-dispatching facade so panel/shop code routes by node driver
  *  instead of always speaking Docker Engine directly. */
 export async function inspectContainerCore(
   node: InfraNode,
   containerId: string,
+  hints: PrimaryPortHints = {},
 ): Promise<DockerContainerStatus> {
-  if (node.driver !== 'mica-agent') return inspectDockerContainer(node, containerId);
+  if (node.driver !== 'mica-agent') {
+    return withPrimaryPort(await inspectDockerContainer(node, containerId), hints);
+  }
   const [status, stats] = await Promise.all([
     getAgentServerStatus(node, containerId),
     getAgentServerStats(node, containerId).catch(() => null),
   ]);
-  const primaryPort = status.ports.find((p) => p.hostPort) ?? status.ports[0];
+  const publishedPorts = orderPublishedPorts(
+    status.ports
+      .filter((p) => p.hostPort)
+      .map((p) => ({ containerPort: p.containerPort, protocol: p.protocol, hostPort: p.hostPort! })),
+    hints,
+  );
+  const primaryPort = publishedPorts[0] ?? status.ports[0];
   return {
     id: status.id,
     name: status.name,
@@ -778,9 +845,8 @@ export async function inspectContainerCore(
     containerPort: primaryPort?.containerPort,
     // Bughunt46: every published mapping so the panel can list the
     // egg extra ports (query/Geyser/Dynmap) instead of hiding them.
-    ports: status.ports
-      .filter((p) => p.hostPort)
-      .map((p) => ({ containerPort: p.containerPort, protocol: p.protocol, hostPort: p.hostPort! })),
+    // Bughunt58: primary first (see orderPublishedPorts).
+    ports: publishedPorts,
     restartCount: status.restartCount ?? 0,
   };
 }
@@ -792,4 +858,24 @@ export async function runContainerCorePower(
 ): Promise<void> {
   if (node.driver === 'mica-agent') return runAgentPower(node, containerId, action);
   return runDockerContainerPower(node, containerId, action);
+}
+
+/** Bughunt58: logs/command facades so auto-sleep routes by driver too
+ *  (it spoke Docker Engine directly, which agent nodes do not expose). */
+export async function getContainerCoreLogs(
+  node: InfraNode,
+  containerId: string,
+  tail = 300,
+): Promise<string> {
+  if (node.driver === 'mica-agent') return getAgentLogs(node, containerId, tail);
+  return getDockerContainerLogs(node, containerId, tail);
+}
+
+export async function sendContainerCoreCommand(
+  node: InfraNode,
+  containerId: string,
+  command: string,
+): Promise<void> {
+  if (node.driver === 'mica-agent') return sendAgentConsoleCommand(node, containerId, command);
+  return sendDockerConsoleCommand(node, containerId, command);
 }

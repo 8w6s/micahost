@@ -10,6 +10,7 @@ import { isVpsEnabled } from '../lib/features';
 import { getServicePanelHref, isServiceActiveReady, isServicePending, serviceNeedsInfrastructure } from '../lib/service-state';
 import type { ProxmoxVmStatus } from '../../server/proxmox';
 import type { ShopService } from '../../server/shop';
+import { formatHostPort, publicDisplayHost } from '../lib/public-address';
 
 interface Props {
   services: ShopService[];
@@ -118,7 +119,7 @@ const statusMeta = (srv: ShopService) => {
                     <small>
                       {isWeb
                         ? [srv.hosting_username || srv.selected_os || 'Web Hosting', srv.location, `${pd.expiresPrefix} ${dateStr(srv.expires_at)}`].filter(Boolean).join(' · ')
-                        : `${srv.is_demo === 1 || serviceNeedsVm(srv) ? pd.noIp : srv.ip_address ?? srv.hostname ?? pd.noIp} · ${srv.proxmox_node && srv.proxmox_vmid ? `${srv.proxmox_node} #${srv.proxmox_vmid}` : srv.location} · ${pd.expiresPrefix} ${dateStr(srv.expires_at)}`}
+                        : `${srv.is_demo === 1 || serviceNeedsVm(srv) ? pd.noIp : ['game', 'code'].includes(srv.panel_type) ? formatHostPort(publicDisplayHost(srv.node_nat_public_host, srv.nat_public_host, srv.ip_address, srv.hostname), srv.published_host_port) ?? pd.noIp : publicDisplayHost(srv.ip_address, srv.hostname) ?? pd.noIp} · ${srv.proxmox_node && srv.proxmox_vmid ? `${srv.proxmox_node} #${srv.proxmox_vmid}` : srv.location} · ${pd.expiresPrefix} ${dateStr(srv.expires_at)}`}
                     </small>
                   </div>
                 </div>

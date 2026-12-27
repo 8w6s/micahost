@@ -275,22 +275,30 @@ export function wakePageRateLimited(ip: string): boolean {
  */
 export function selectPublicWakeAddress(input: {
   syncedAddress?: string | null;
+  /** Bughunt58: node's current shared public host — wins over the
+   *  host/IP recorded at provisioning, which goes stale when the
+   *  node host changes (subdomain/wake-proxy already prefer it). */
+  publicHost?: string | null;
   hostname?: string | null;
   ipAddress?: string | null;
   port?: number | null;
 }): string | null {
   const synced = cleanPublicHost(input.syncedAddress);
   if (synced) return synced;
-  for (const candidate of [input.hostname, input.ipAddress]) {
+  for (const candidate of [input.publicHost, input.hostname, input.ipAddress]) {
     const host = cleanPublicHost(candidate);
     if (!host) continue;
     const hasPort = /:\d+$/.test(host) && !host.startsWith('[')
       || /^\[[^\]]+\]:\d+$/.test(host);
+    if (hasPort) return host;
     const port = input.port;
-    if (!hasPort && port && Number.isInteger(port) && port >= 1 && port <= 65_535) {
+    if (port && Number.isInteger(port) && port >= 1 && port <= 65_535) {
       return `${host}:${port}`;
     }
-    return host;
+    /* Bughunt58: no assigned port known — a bare shared host reads
+       as a dedicated IP/default port and cannot be joined. Show no
+       address instead of a wrong one. */
+    return null;
   }
   return null;
 }

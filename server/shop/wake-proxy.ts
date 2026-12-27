@@ -1,7 +1,7 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { database } from '../accounts';
 import { inspectContainerCore } from '../mica-agent';
-import { getInfraNode } from '../shop';
+import { getInfraNode, primaryContainerPortForService, syncPublishedHostPort } from '../shop';
 import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { ensureSubdomainSchema } from './subdomain';
 
@@ -490,14 +490,17 @@ export async function resolveWakeTargetByHostname(address: string): Promise<Wake
       ? row.published_host_port
       : null;
   try {
-    // inspectContainerCore routes Docker vs Mica Agent by node driver.
-    const inspect = await inspectContainerCore(node, row.docker_container_id);
+    /* inspectContainerCore routes Docker vs Mica Agent by node driver.
+       Bughunt58: pass primary hints — inspect order alone picked the
+       smallest extra port (Geyser 19132) as the backend and persisted
+       it over the real assigned port. */
+    const inspect = await inspectContainerCore(node, row.docker_container_id, {
+      publishedHostPort: backendPort,
+      primaryContainerPort: primaryContainerPortForService(row.id),
+    });
     if (inspect.hostPort) {
       backendPort = inspect.hostPort;
-      try {
-        db.query('UPDATE services SET published_host_port = ? WHERE id = ?')
-          .run(inspect.hostPort, row.id);
-      } catch { /* best-effort */ }
+      syncPublishedHostPort(row.id, inspect.hostPort);
     }
   } catch { /* stopped container: keep persisted port, or null if unknown */ }
   const backendHost = plainBackendHost(node.nat_public_host)

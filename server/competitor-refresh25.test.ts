@@ -41,7 +41,9 @@ describe('comp25 IP/port allocation truth anchored to code', () => {
 
   test('subdomain hides port only for Minecraft Java; others keep fqdn:port', () => {
     const sub = read('server/shop/subdomain.ts');
-    expect(sub).toContain('const address = minecraft || !row.target_port');
+    // Bughunt58: non-Minecraft with no synced port shows no address
+    // (a bare fqdn reads as the default port), never fqdn alone.
+    expect(sub).toContain('const address = minecraft');
     expect(sub).toContain('`${row.fqdn}:${row.target_port}`');
     expect(sub).toContain('Bedrock is UDP and must NOT get a _minecraft._tcp SRV record');
     // Feature is off unless the game domain is configured.
