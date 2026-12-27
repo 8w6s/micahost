@@ -149,12 +149,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={`${product.cpu} · ${product.ram} · ${product.disk} · ${product.locations.join(', ')}`}>
-                  {product.name} · {product.cpu} · {product.ram} · {product.disk}
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
+                  {product.name}{product.version_label ? ' · ' + product.version_label : ''} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
-            <small class="sr-spec-line" data-sr-bundle-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk} · ${products[0].locations.join(', ')}` : ''}</small>
+            <small class="sr-spec-line" data-sr-bundle-specs>{products[0] ? (products[0].version_label ? products[0].version_label + ' · ' : '') + products[0].cpu + ' · ' + products[0].ram + ' · ' + products[0].disk + ' · ' + products[0].locations.join(', ') : ''}</small>
           </label>
           <label>{t.locationLabel}
             <select name="location" data-sr-bundle-location>
@@ -243,12 +243,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={`${product.cpu} · ${product.ram} · ${product.disk} · ${product.locations.join(', ')}`}>
-                  {product.name} · {product.cpu} · {product.ram} · {product.disk}
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
+                  {product.name}{product.version_label ? ' · ' + product.version_label : ''} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
             </select>
-            <small class="sr-spec-line" data-sr-create-specs>{products[0] ? `${products[0].cpu} · ${products[0].ram} · ${products[0].disk} · ${products[0].locations.join(', ')}` : ''}</small>
+            <small class="sr-spec-line" data-sr-create-specs>{products[0] ? (products[0].version_label ? products[0].version_label + ' · ' : '') + products[0].cpu + ' · ' + products[0].ram + ' · ' + products[0].disk + ' · ' + products[0].locations.join(', ') : ''}</small>
           </label>
           <label>{t.locationLabel}
             <select name="location" data-sr-location>
@@ -355,6 +355,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <span class="client-kicker">{view.is_host ? fmt(t.detailKicker, { code: view.session.invite_code }) : t.joinKicker}</span>
           <h2>{view.session.title || view.session.product_name}</h2>
           <p>{fmt(t.detailMeta, { name: view.session.product_name, cpu: view.session.cpu, ram: view.session.ram, disk: view.session.disk, location: view.session.location ? ` · ${view.session.location}` : '', hours: view.session.duration_hours })}</p>
+          {view.version_label && <p data-sr-version-label><small>{view.version_label} · {allMessages.surfaces.pricingCompare.versionStickyTag}</small></p>}
           <p><small>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small></p>
         </div>
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
@@ -615,6 +616,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <dl class="sr-join-dl">
       <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
       {preview.session.location && <div><dt>{t.joinLocation}</dt><dd>{preview.session.location}</dd></div>}
+      {preview.version_label && <div data-sr-join-version><dt>{lang === 'en' ? 'Version / type' : 'Phiên bản / loại'}</dt><dd>{preview.version_label}</dd></div>}
       <div><dt>{t.joinYourShare}</dt><dd>{preview.session.bundle_id ? t.joinFreeShare : vnd(preview.friend_share)}</dd></div>
       <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>
       {preview.session.status === 'collecting' ? (
@@ -625,7 +627,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status]}</dd></div>
       )}
     </dl>
-    <small class="sr-note" data-sr-join-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
+    <small class="sr-note" data-sr-join-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.versionShort}</small>
     <p class="sr-error" data-sr-error role="alert" hidden></p>
     {preview.already_member ? (
       <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>{t.joinAlready}</a>

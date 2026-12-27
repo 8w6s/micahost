@@ -4,6 +4,7 @@ import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refu
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
 import { eggIdFromProvisionConfig, gspPolicyForEggId } from './gsp-licensing';
+import { provisionedVersionLabelFromJson } from './version-profile';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
@@ -214,6 +215,8 @@ export interface RentalSessionView {
    *  The panel is host-only, so without this a paid friend had no way
    *  to actually join the game. Unpaid members get null. */
   service_address: string | null;
+  /** Ux16: provisioned version/type of the session plan. */
+  version_label: string | null;
 }
 
 /**
@@ -890,6 +893,8 @@ export interface SessionProductOption {
   session_3h_vnd: number;
   session_5h_vnd: number;
   session_extend_hourly_vnd: number;
+  /** Ux16: provisioned version/type, e.g. "Minecraft Folia 1.21.4". */
+  version_label: string | null;
 }
 
 
@@ -935,6 +940,16 @@ function sessionProductOrderable(row: {
   } catch { return false; }
 }
 
+/** Ux16: provisioned version/type label for a session product, so
+ *  host/friend/guest see e.g. "Minecraft Folia 1.21.4" before paying,
+ *  not just the plan name. Null when the product row/config is gone. */
+function sessionVersionLabel(db: ReturnType<typeof database>, productId: string): string | null {
+  const row = db.query<{ provision_config: string | null }, [string]>(
+    'SELECT provision_config FROM catalog_products WHERE id = ?',
+  ).get(productId);
+  return provisionedVersionLabelFromJson(row?.provision_config);
+}
+
 function assertSessionSellable(db: ReturnType<typeof database>, productId: string) {
   if (!sessionProductSellable(db, productId)) {
     throw new Error('game licensing hold');
@@ -971,6 +986,7 @@ export function listSessionProducts(): SessionProductOption[] {
       session_3h_vnd: sessionPriceVnd(row.ram, 3, overrides.session3hPriceVnd),
       session_5h_vnd: sessionPriceVnd(row.ram, 5, overrides.session3hPriceVnd),
       session_extend_hourly_vnd: sessionExtendVnd(row.ram, 1, overrides.sessionExtendHourlyVnd),
+      version_label: provisionedVersionLabelFromJson(row.provision_config),
     };
   });
 }
@@ -1093,6 +1109,7 @@ export function createRentalSession(input: {
 
 export interface InvitePreview {
   session: RentalSession;
+  version_label: string | null;
   host_display_name: string;
   member_count: number;
   friend_share: number;
@@ -1125,6 +1142,7 @@ export function getInvitePreview(code: string, accountId: number, now = Date.now
   const host = members.find((m) => m.is_host === 1);
   return {
     session,
+    version_label: sessionVersionLabel(db, session.product_id),
     host_display_name: host?.display_name ?? 'Chủ buổi',
     member_count: members.length,
     /* Ux13: bundle seats are host-covered (join charges 0), and guest
@@ -1259,6 +1277,7 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
     service_status: serviceStatus,
     has_guest_link: hasGuestLink,
     service_address: sessionServiceAddress(db, session, me.is_host === 1 || me.status === 'paid'),
+    version_label: sessionVersionLabel(db, session.product_id),
   };
 }
 
@@ -1354,6 +1373,7 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
       service_status: session.service_id ? serviceStatus.get(session.service_id) ?? null : null,
       has_guest_link: guestLinkSessions.has(id),
       service_address: null,
+      version_label: sessionVersionLabel(db, session.product_id),
     });
   }
   return views;
@@ -2384,6 +2404,7 @@ export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: num
 export interface GuestSessionView {
   title: string;
   product_name: string;
+  version_label: string | null;
   location: string;
   duration_hours: number;
   split_count: number;
@@ -2425,6 +2446,7 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
   return {
     title: session.title,
     product_name: session.product_name,
+    version_label: sessionVersionLabel(db, session.product_id),
     location: session.location,
     duration_hours: session.duration_hours,
     split_count: session.split_count,

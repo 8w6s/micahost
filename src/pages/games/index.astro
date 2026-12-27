@@ -7,6 +7,7 @@ import { monthlySlotFits } from '../../../server/publish';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
+import { provisionedVersionLabel } from '../../../server/version-profile';
 
 export const prerender = false;
 
@@ -140,6 +141,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
               {game.playersLabel && <span>{game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
               {state !== 'license' && <span>{t.sessionLabels[game.session as keyof typeof t.sessionLabels] || game.sessionLabel}</span>}
               {game.licenseLabel && <span>{t.licenseLabels[game.license as keyof typeof t.licenseLabels] || game.licenseLabel}</span>}
+              {provisionedVersionLabel({ eggId: game.egg.id }) && <span data-game-version-label>{provisionedVersionLabel({ eggId: game.egg.id })}</span>}
             </div>
             <dl class="game-specs">
               <div><dt>{t.ramFrom}</dt><dd>{fmtGb(small.ramMb)}</dd></div>

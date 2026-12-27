@@ -130,8 +130,9 @@ const versionSupportHref = preview
 const versionSupportLabel = isAdmin && !isOwnerService && !preview
   ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
   : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
-const installerProfile = !preview && service?.panel_type === 'game'
-  ? getInstallerContext(serverId)?.profile ?? null : null;
+const installerCtx = !preview && service?.panel_type === 'game' ? getInstallerContext(serverId) : null;
+const installerProfile = installerCtx?.profile ?? null;
+const installerVersionLabel = installerCtx?.versionLabel ?? null;
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -294,7 +295,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 <>
                   <div class="game-demo-log-line"><span class="gp-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/micahost/runtime:java_21)</div>
-                  <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
+                  <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 26.3 (Paper)</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
                   <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
                   <div class="game-demo-log-line is-info"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
@@ -570,7 +571,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <>
               <div class="game-demo-log-tag">{g.demoLogTagFull}</div>
               <div class="game-demo-log-line is-info"><span>[23:05:10 INFO]:</span> Booting Java 21 (ghcr.io/micahost/runtime:java_21)</div>
-              <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 1.21.4 (Paper build #182)</div>
+              <div class="game-demo-log-line is-info"><span>[23:05:11 INFO]:</span> Starting minecraft server version 26.3 (Paper)</div>
               <div class="game-demo-log-line is-info"><span>[23:05:12 INFO]:</span> Preparing level &quot;world&quot; · Spawn radius: 16</div>
               <div class="game-demo-log-line is-info"><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</div>
               <div class="game-demo-log-line is-info"><span>[23:06:01 INFO]:</span> [Spark] Profiler active · TPS 20.0 · MSPT 8.4ms</div>
@@ -796,10 +797,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div>
               <h2>{lang === 'en' ? 'Version, server type and game switching' : 'Phiên bản, loại server và đổi game'}</h2>
               <p>{preview
-                ? (lang === 'en' ? 'Sample: Minecraft Paper 1.21.4. On a real server the version and server type/loader are set from the plan configuration, egg or community recipe at provisioning.' : 'Mẫu: Minecraft Paper 1.21.4. Trên server thật, phiên bản và loại server/loader được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')
+                ? (lang === 'en' ? 'Sample: Minecraft Paper 26.3. On a real server the version and server type/loader are set from the plan configuration, egg or community recipe at provisioning.' : 'Mẫu: Minecraft Paper 26.3. Trên server thật, phiên bản và loại server/loader được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')
                 : installerProfile
                   ? (lang === 'en' ? `This server is provisioned as Minecraft ${installerProfile.mcVersion} · ${installerProfile.loader}. Plugins, mods and modpacks are filtered to that exact version and loader.` : `Server này đang được cấp Minecraft ${installerProfile.mcVersion} · ${installerProfile.loader}. Plugin, mod và modpack được lọc theo đúng phiên bản và loader đó.`)
-                  : (lang === 'en' ? 'The version and server type/loader of this server were set from the plan configuration, egg or community recipe at provisioning.' : 'Phiên bản và loại server/loader của server này được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')}</p>
+                  : installerVersionLabel
+                    ? (lang === 'en' ? `This server is provisioned as ${installerVersionLabel}. The version and server type/loader were set from the plan configuration, egg or community recipe at provisioning.` : `Server này đang được cấp theo ${installerVersionLabel}. Phiên bản và loại server/loader được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.`)
+                    : (lang === 'en' ? 'The version and server type/loader of this server were set from the plan configuration, egg or community recipe at provisioning.' : 'Phiên bản và loại server/loader của server này được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát.')}</p>
               <p>{lang === 'en'
                 ? 'The panel has no self-serve button to change the version, change the server type/loader, do a clean reinstall or switch this service to a different game. Downgrading Minecraft is not safe for a world already opened on a newer version. If you need a different version/type, '
                 : 'Panel chưa có nút tự đổi phiên bản, đổi loại server/loader, cài lại sạch hay đổi dịch vụ này sang game khác. Hạ phiên bản Minecraft không an toàn cho world đã mở ở phiên bản mới hơn. Cần phiên bản/loại khác thì '}<a class="gp-inline-link" href={versionSupportHref}>{versionSupportLabel}</a>{lang === 'en' ? ' before relying on the change.' : ' trước khi dựa vào thay đổi đó.'}</p>

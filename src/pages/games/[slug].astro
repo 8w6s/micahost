@@ -8,6 +8,7 @@ import { gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
+import { provisionedVersionLabel } from '../../../server/version-profile';
 
 export const prerender = false;
 
@@ -251,7 +252,7 @@ const heroPrice = ctaState === 'license'
               const open = gspSellable && product && product.enabled === 1 && isRealProduct(product) && isCatalogProductOrderable(product) && (product.monthly_price ?? 0) > 0;
               return (
                 <tr>
-                  <td class="game-preset-name"><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong></td>
+                  <td class="game-preset-name"><strong>{t.presetNames[preset.name as keyof typeof t.presetNames] || preset.name}</strong>{product && provisionedVersionLabel(product.provision_config) && <small data-preset-version> · {provisionedVersionLabel(product.provision_config)}</small>}</td>
                   <td class="num" data-label="CPU">{fmtCpu(preset.cpu)}</td>
                   <td class="num" data-label="RAM">{fmtGb(preset.ramMb)}</td>
                   <td class="num" data-label="Disk">{fmtGb(preset.diskMb)} NVMe</td>
@@ -309,6 +310,7 @@ const heroPrice = ctaState === 'license'
           {ctaState !== 'license' && payFactPreset && <li><Icon name="moon" /><span>{(() => { const preset = payFactPreset; const product = productForPreset(preset); return fmt(game.sleep === 'none' ? t.noSleepFact : t.sleepFact, { sleep: sleepLabel, ram: preset.ramMb / 1024, cap: fmtVnd(capOf(preset.ramMb / 1024)), hourly: fmtVnd(hourlyOf(preset.ramMb / 1024, product)), diskFee: fmtVnd(diskFeeOf(preset.ramMb / 1024, product)), waiverHours: pricingCfg.diskWaiverAwakeHoursMonthly }); })()}</span></li>}
           {ctaState !== 'license' && sessionFactPreset && <li><Icon name="users" /><span>{(() => { const preset = sessionFactPreset; const product = productForPreset(preset); const price = fmtVnd(product ? sessionPriceOf(product, preset.ramMb / 1024) : sessionPriceForRamVnd(preset.ramMb / 1024, 3, pricingCfg)); const promoApplies = pricingCfg.promo.firstSessionEnabled && sessionFactPreset.ramMb <= 4096; return promoApplies ? fmt(t.sessionFact, { session: sessionLabel, price, promo: fmtVnd(pricingCfg.promo.firstSessionVnd) }) : fmt(t.sessionFactNoPromo, { session: sessionLabel, price }); })()}</span></li>}
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
+          {provisionedVersionLabel({ eggId: game.egg.id }) && <li data-game-default-version><Icon name="layers" /><span>{lang === 'en' ? 'Default version / type' : 'Phiên bản / loại mặc định'}: <strong>{provisionedVersionLabel({ eggId: game.egg.id })}</strong>{lang === 'en' ? ' — a plan or recipe may set a different one; the order page names it per plan.' : ' — gói hoặc công thức có thể đặt khác; trang đặt hàng ghi rõ theo từng gói.'}</span></li>}
           <li data-game-version-note><Icon name="layers" /><span>{messages.pricingCompare.versionShort}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}
           {ctaState === 'license'

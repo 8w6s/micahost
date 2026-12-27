@@ -282,7 +282,7 @@ export function buildPreviewSeed(
   ];
   return {
     profile: {
-      eggId: 'minecraft-paper', mcVersion: '1.21.4', loader: 'paper',
+      eggId: 'minecraft-paper', mcVersion: '26.3', loader: 'paper',
       kinds: ['plugin', 'datapack', 'resourcepack'],
     },
     modpack: null,
@@ -316,7 +316,7 @@ export function buildPreviewSeed(
         source: 'modrinth', kind: 'plugin', projectId: 'projEss', versionId: 'verEss1',
         versionName: '2.21.1', versionType: 'release', publishedAt: '2026-12-10T00:00:00Z',
         downloads: 120_000, fileName: 'EssentialsX-2.21.1.jar', sizeBytes: 4_100_000,
-        gameVersions: ['1.21.4'], loaders: ['paper'],
+        gameVersions: ['26.3'], loaders: ['paper'],
         dependencies: [{ name: 'Vault', projectId: 'projVault', required: true, type: 'required', installed: false }],
         installable: true, blockedReason: null,
       }],
@@ -324,7 +324,7 @@ export function buildPreviewSeed(
         source: 'modrinth', kind: 'plugin', projectId: 'projLP', versionId: 'verLP2',
         versionName: '5.5.0', versionType: 'release', publishedAt: '2026-12-20T00:00:00Z',
         downloads: 200_000, fileName: 'LuckPerms-Bukkit-5.5.0.jar', sizeBytes: 1_500_000,
-        gameVersions: ['1.21.4'], loaders: ['paper'], dependencies: [],
+        gameVersions: ['26.3'], loaders: ['paper'], dependencies: [],
         installable: true, blockedReason: null,
       }],
     }),

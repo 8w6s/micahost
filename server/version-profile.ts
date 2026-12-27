@@ -105,11 +105,12 @@ const SOFTWARE_LABELS: Record<string, string> = {
  *  plan has no egg (caller falls back to its generic label). */
 export function provisionedVersionLabel(
   cfg: ProvisionEnvConfig | null | undefined,
+  overrides?: Iterable<readonly [string, string]>,
 ): string | null {
   if (!cfg?.eggId) return null;
   const egg = gameEggById(cfg.eggId);
   if (!egg) return null;
-  const env = resolvedProvisionEnv(cfg);
+  const env = resolvedProvisionEnv(cfg, overrides);
   if (cfg.eggId === 'minecraft-paper') {
     const software = SOFTWARE_LABELS[(env.SERVER_SOFTWARE ?? 'paper').trim().toLowerCase()] ?? 'Paper';
     return `Minecraft ${software} ${env.MINECRAFT_VERSION ?? ''}`.trim();
@@ -123,4 +124,48 @@ export function provisionedVersionLabel(
     return `Terraria ${mode}`;
   }
   return egg.name;
+}
+
+/** Label from a raw provision_config JSON string (session/recipe rows
+ *  carry the config as text). Null when unparseable or eggless. */
+export function provisionedVersionLabelFromJson(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  try {
+    const cfg = JSON.parse(raw) as Record<string, unknown>;
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+    return provisionedVersionLabel({
+      eggId: typeof cfg.eggId === 'string' ? cfg.eggId : null,
+      env: typeof cfg.env === 'string' ? cfg.env : undefined,
+      environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Ux16: what a community recipe provisions, e.g. "Minecraft Folia
+ *  1.21.4" — runtimeVersion is pinned into MINECRAFT_VERSION at parse
+ *  time (bughunt48), variables may override software/loader/mode. The
+ *  recipe card/detail/use surfaces print this so the buyer sees the
+ *  version/type before paying, not just raw variable rows. */
+export function recipeVersionLabel(payload: {
+  baseEggId: string;
+  runtimeVersion?: string;
+  variables?: Record<string, string>;
+}): string | null {
+  const vars = { ...(payload.variables ?? {}) };
+  if (!vars.MINECRAFT_VERSION && payload.runtimeVersion?.trim()) {
+    vars.MINECRAFT_VERSION = payload.runtimeVersion.trim();
+  }
+  const env = Object.entries(vars)
+    .filter(([key]) => isVersionIdentityKey(key))
+    .map(([key, value]) => `${key}=${value}`)
+    .join('\n');
+  const label = provisionedVersionLabel({ eggId: payload.baseEggId, env });
+  if (!label) return null;
+  // A recipe with no runtimeVersion and no version variable provisions
+  // the egg default; the label already says that default.
+  return label;
 }

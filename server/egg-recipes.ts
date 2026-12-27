@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { database } from './accounts';
+import { provisionedVersionLabelFromJson } from './version-profile';
 import { isBlockedCodeEnvKey } from './code-hosting';
 import { isNonPublicIpAddress } from './ip-ranges';
 import {
@@ -618,6 +619,8 @@ export interface RecipeProductOption {
   locations: string[];
   location_remaining: Record<string, number | null>;
   egg_id: string | null;
+  /** Ux16: provisioned version/type of this plan. */
+  version_label: string | null;
 }
 
 function productEggId(provisionConfig: string | null): string | null {
@@ -655,6 +658,7 @@ export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
         ...rest, locations,
         location_remaining: locationRemaining(database(), row.id, locations, location_stock),
         egg_id: productEggId(provision_config),
+        version_label: provisionedVersionLabelFromJson(provision_config),
       };
     })
     .filter((row) => !baseEggId || row.egg_id === baseEggId);

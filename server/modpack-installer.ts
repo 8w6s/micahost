@@ -30,7 +30,7 @@ import {
   throttledUpstream,
   upstreamSpacingMs,
 } from './upstream-throttle';
-import { resolvedProvisionEnv } from './version-profile';
+import { provisionedVersionLabel, resolvedProvisionEnv } from './version-profile';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
   deleteAgentPath,
@@ -215,6 +215,8 @@ export interface InstallerContext {
   containerId: string | null;
   nodeId: string | null;
   profile: InstallerProfile | null;
+  /** Ux16: provisioned version/type label for any game egg (panel card). */
+  versionLabel: string | null;
   reason: InstallerReason;
   /** Mutations allowed right now (active + not expired + linked). */
   operable: boolean;
@@ -288,6 +290,11 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
     containerId: row.docker_container_id,
     nodeId: row.infra_node_id,
     profile,
+    versionLabel: provisionedVersionLabel(
+      { eggId, env: typeof cfg.env === 'string' ? cfg.env : undefined,
+        environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined },
+      overrideRows.map((row) => [row.key, row.value] as const),
+    ),
     reason,
     operable: Boolean(profile) && row.status === 'active' && !expired
       && Boolean(row.docker_container_id && row.infra_node_id),

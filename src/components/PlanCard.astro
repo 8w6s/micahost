@@ -3,6 +3,7 @@ import Icon from './Icon.astro';
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
 import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type CatalogProduct } from '../../server/shop';
 import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
+import { provisionedVersionLabel } from '../../server/version-profile';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
@@ -24,6 +25,7 @@ const diskDaily = diskDailyVnd(plan.provision_config?.diskFeeMonthlyVnd
 const cap30d = isCode
   ? plan.monthly_price
   : parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
+const versionLabel = plan.panel_type === 'game' ? provisionedVersionLabel(plan.provision_config) : null;
 const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier === 'free';
 ---
 <article class="plan-card" data-plan-id={plan.id} data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
@@ -54,6 +56,7 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
     {/* Ux9: databases/extra-port quotas are legacy Pterodactyl fields
         the custom panel does not deliver — do not sell them. The
         backup number is the manual-slot count the panel honours. */}
+    {plan.panel_type === 'game' && versionLabel && <div data-plan-version-label><dt><Icon name="layers" /> {lang === 'en' ? 'Version / type' : 'Phiên bản / loại'}</dt><dd>{versionLabel}</dd></div>}
     {plan.panel_type === 'game' && <>
       <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}

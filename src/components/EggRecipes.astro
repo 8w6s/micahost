@@ -12,6 +12,7 @@ import {
   listRecipeProducts,
 } from '../../server/egg-recipes';
 import { fmt, formatVndLang, getMessages, intlLocale, plural, resolveLang } from '../lib/i18n';
+import { recipeVersionLabel } from '../../server/version-profile';
 
 interface Props {
   mode: 'gallery' | 'detail' | 'mine';
@@ -115,6 +116,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
               <div class="er-card-meta">
                 <span><Icon name="plugin" /> {fmt(plural(lang, view.payload.artifacts.length, t.cardArtifactsOne, t.cardArtifactsOther), { count: view.payload.artifacts.length })}</span>
                 <span><Icon name="download" /> {installsLabel(view.recipe.install_count)}</span>
+                {recipeVersionLabel(view.payload) && <span data-er-card-version><Icon name="layers" /> {recipeVersionLabel(view.payload)}</span>}
               </div>
               {view.tags.length > 0 && (
                 <div class="er-card-tags">
@@ -231,6 +233,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
     <section class="er-panel er-use">
       <h3><Icon name="rocket" /> {t.useTitle}</h3>
+      {recipeVersionLabel(detail.payload) && <p class="er-muted" data-er-recipe-version>{lang === 'en' ? 'This recipe provisions' : 'Công thức này cấp'}: <strong>{recipeVersionLabel(detail.payload)}</strong></p>}
       <p class="er-muted" data-er-version-note>{messages.pricingCompare.versionShort}</p>
       {!account ? (
         <>
@@ -247,10 +250,11 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           <label hidden={products.length === 1}>{t.usePlanLabel}
             <select name="product_id" required disabled={products.length === 1}>
               {products.map((product) => (
-                <option value={product.id} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })} · {product.locations.join(', ')}</option>
+                <option value={product.id} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}{product.version_label ? ` · ${product.version_label}` : ''} · {product.locations.join(', ')}</option>
               ))}
             </select>
           </label>
+          {products.length === 1 && products[0].version_label && <p class="er-muted" data-er-use-version>{products[0].name} · {products[0].version_label}</p>}
           <label>{messages.sessions.locationLabel}
             <select name="location" data-er-location>
               {(products[0]?.locations ?? []).map((loc) => {

@@ -12,6 +12,7 @@ import { isVpsEnabled } from '../../lib/features';
 import { PublishError, hasEnabledInfraNode, joinWaitlist, leaveWaitlist, monthlySlotFits, myInterests, myWaitlist, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import InterestBox from '../../components/InterestBox.astro';
 import { parseRamGb } from '../../../server/pricing';
+import { provisionedVersionLabel } from '../../../server/version-profile';
 
 export const prerender = false;
 
@@ -308,7 +309,7 @@ if (Astro.request.method === 'POST') {
         <div class:list={['public-order-grid', { 'is-quota-full': quotaFullForPlan }]} data-public-order data-is-signed-in={account ? '1' : '0'} data-account-id={account ? String(account.id) : ''} data-kind={planType} data-wallet-bal={String(walletBal)} data-invalid-coupon={c.order.invalidCoupon} data-enter-coupon={c.order.enterCoupon} data-label-wallet={lang === 'en' ? 'Pay with wallet' : 'Thanh toán bằng ví'} data-label-vietqr={lang === 'en' ? 'Create VietQR code' : 'Tạo mã VietQR'} data-out-of-stock={c.order.outOfStock} data-remaining-prefix={c.order.remainingPrefix} data-remaining-suffix={c.order.remainingSuffix}>
           <div class="public-order-plans">
             {plansForType.map((plan) => (
-              <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-location-remaining={JSON.stringify(plan.location_remaining ?? {})} data-os={defaultOsForPlan(plan)} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
+              <div class:list={['public-plan-item', { selected: currentPlan.id === plan.id }]} data-pub-plan data-id={plan.id} data-name={plan.name} data-price={String(plan.monthly_price ?? 0)} data-setup={String(plan.setup_fee ?? 0)} data-locations={JSON.stringify(plan.locations)} data-location-remaining={JSON.stringify(plan.location_remaining ?? {})} data-os={defaultOsForPlan(plan)} data-version={plan.panel_type === 'game' ? (provisionedVersionLabel(plan.provision_config) ?? '') : ''} data-quota-full={quotaFullFor(plan) ? '1' : '0'} data-billing={plan.provision_config?.billingType ?? ''}>
                 <div class="public-plan-top">
                   <label class="public-plan-head">
                     <input type="radio" name="pub_plan" value={plan.id} checked={currentPlan.id === plan.id} />
@@ -324,6 +325,7 @@ if (Astro.request.method === 'POST') {
                   <span><Icon name="ram" /> {plan.ram}</span>
                   <span><Icon name="disk" /> {plan.disk}</span>
                   <span><Icon name="location" /> {plan.locations.join(', ')}</span>
+                  {plan.panel_type === 'game' && provisionedVersionLabel(plan.provision_config) && <span data-pub-plan-version><Icon name="layers" /> {provisionedVersionLabel(plan.provision_config)}</span>}
                 </div>
                 {quotaFullFor(plan) && (
                   waitlistProductIds.has(plan.id) ? (
@@ -348,6 +350,7 @@ if (Astro.request.method === 'POST') {
             <div class="public-summary-card">
               <span class="summary-kicker">{planType === 'vps' ? 'Cloud VPS' : planType === 'game' ? c.order.gameCardTitle : planType === 'code' ? 'Code / Bot Hosting' : c.order.hostingCardTitle}</span>
               <h2 data-pub-summary-name>{currentPlan.name}</h2>
+              {planType === 'game' && <p class="public-summary-version" data-pub-summary-version>{provisionedVersionLabel(currentPlan.provision_config) ?? ''}</p>}
 
               <div class="public-form-fields">
                 <div class="public-field-group">
@@ -550,6 +553,8 @@ if (Astro.request.method === 'POST') {
     .public-plan-specs span { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
     .public-summary-card { display: grid; gap: 16px; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); position: sticky; top: 88px; }
     .public-summary-card h2 { margin: 0; font-size: 20px; }
+    .public-summary-version { margin: -8px 0 0; color: var(--muted); font-size: 14px; }
+    .public-summary-version:empty { display: none; }
     .public-form-fields { display: grid; gap: 14px; }
     .public-field-group { display: grid; gap: 7px; }
     .public-field-label { font-size: 13px; font-weight: 700; color: var(--muted); }
@@ -669,6 +674,7 @@ if (Astro.request.method === 'POST') {
       const applyCouponBtn = root.querySelector<HTMLButtonElement>('[data-pub-apply-coupon]');
       const couponMsg = root.querySelector<HTMLElement>('[data-pub-coupon-msg]');
       const summaryName = root.querySelector<HTMLElement>('[data-pub-summary-name]');
+      const summaryVersion = root.querySelector<HTMLElement>('[data-pub-summary-version]');
       const termRow = root.querySelector<HTMLElement>('[data-pub-term-row]');
       const termRateEl = root.querySelector<HTMLElement>('[data-pub-term-rate]');
       const termDiscEl = root.querySelector<HTMLElement>('[data-pub-term-disc]');
@@ -855,6 +861,7 @@ if (Astro.request.method === 'POST') {
         const grand = Math.max(0, subtotal - finalCoupon) + setupFee;
 
         if (summaryName) summaryName.textContent = plan.dataset.name || '';
+        if (summaryVersion) summaryVersion.textContent = plan.dataset.version || '';
         if (termRow) termRow.hidden = termDisc <= 0;
         if (termRateEl) termRateEl.textContent = String(Math.round(rate * 100));
         if (termDiscEl) termDiscEl.textContent = `-${fmtVnd(termDisc)}`;
