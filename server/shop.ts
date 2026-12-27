@@ -1307,9 +1307,10 @@ export function getCustomerInvoiceStatus(invoiceId: string, accountId: number) {
     service_panel_type: 'web' | 'game' | 'vps' | 'code' | null;
     amount: number;
     partial_paid_amount: number;
+    invoice_type: string;
   }, [string, number]>(`
     SELECT i.status, i.paid_at, p.status AS payment_status, s.id AS service_id, s.status AS service_status, s.panel_type AS service_panel_type,
-      i.amount,
+      i.amount, COALESCE(i.invoice_type, 'service') AS invoice_type,
       COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
                 WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount
     FROM invoices i
@@ -1321,6 +1322,8 @@ export function getCustomerInvoiceStatus(invoiceId: string, accountId: number) {
   const { amount, ...status } = row;
   return {
     ...status,
+    // Bughunt35: a paid top-up must land in the wallet, not services.
+    invoice_type: row.invoice_type,
     // Bughunt34: comp10 tells underpayers to pay the remainder, so the
     // live status must carry what was received and what is still due.
     remaining_amount: row.status === 'unpaid'
@@ -1670,6 +1673,12 @@ export function adminCancelUnpaidOrder(orderId: string) {
     ).get(orderId);
     if (!order || order.status !== 'pending_payment') throw new Error('order unavailable');
     if (db.query<{ id: string }, [string]>('SELECT id FROM services WHERE order_id = ?').get(orderId)) throw new Error('service already exists');
+    // Bughunt35: like customer cancel — a pending payment report must be
+    // reviewed first, else the cancelled invoice sits in the approve
+    // queue where approve can only error.
+    if (db.query<{ id: string }, [string]>(
+      "SELECT p.id FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.order_id = ? AND p.status = 'pending'",
+    ).get(orderId)) throw new Error('payment pending');
     releaseCouponReservation(db, orderId);
     db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'").run(orderId);
     db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'").run(orderId);

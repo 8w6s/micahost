@@ -83,6 +83,9 @@ export function paymentReconciliationHoldSummary(): { count: number; amount: num
   return { count: row?.count ?? 0, amount: row?.amount ?? 0 };
 }
 
+/** Bughunt35: pending holds oldest-first at the DB, so the 100-row cap
+ *  can never hide the longest-waiting money (ux10 sorted only the
+ *  newest 100 it had fetched). Resolved/all stay newest-first. */
 export function listPaymentReconciliationHolds(
   status: 'pending' | 'resolved' | 'all' = 'pending',
   limit = 100,
@@ -96,7 +99,7 @@ export function listPaymentReconciliationHolds(
     ).all(capped);
   }
   return db.query<PaymentReconciliationHold, [string, number]>(
-    'SELECT * FROM payment_reconciliation_holds WHERE status = ? ORDER BY created_at DESC LIMIT ?',
+    'SELECT * FROM payment_reconciliation_holds WHERE status = ? ORDER BY created_at ASC, rowid ASC LIMIT ?',
   ).all(status, capped);
 }
 

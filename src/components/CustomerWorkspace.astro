@@ -145,14 +145,6 @@ const walletErrorText = walletError === 'topup-amount' ? c.wallet.topupAmountErr
   : walletError === 'topup' ? c.wallet.topupGenericError
   : walletError.startsWith('card') ? ''
   : walletError;
-const keptTopupAmount = (() => {
-  const raw = Number((Astro.url.searchParams.get('amount') ?? '').replace(/\D/g, ''));
-  if (Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999) return raw;
-  // adhd6: default to the amount that covers unpaid invoices, not a round 200k.
-  const shortfall = walletShortfallFor(invoices.filter((i) => i.status === 'unpaid' && i.is_demo !== 1 && i.payment_status !== 'pending' && (i.partial_paid_amount ?? 0) === 0), account.balance ?? 0);
-  return shortfall > 0 ? Math.max(10_000, Math.ceil(shortfall / 10_000) * 10_000) : 200_000;
-})();
-const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(keptTopupAmount);
 const sepayMethodReady = isSepayPaymentReady(sepaySettings);
 const manualBankMethodReady = Boolean(paymentSettings.bank_name && paymentSettings.account_number && paymentSettings.account_name);
 const bankMethodReady = sepayMethodReady || manualBankMethodReady;
@@ -364,6 +356,14 @@ const walletPartialDue = walletDueInvoices.filter((i) => (i.partial_paid_amount 
 const unpaidTotal = walletDueTotal;
 const walletShortfall = walletShortfallFor(actionableUnpaid.filter((i) => (i.partial_paid_amount ?? 0) === 0), walletBalance);
 const topupEnoughAmount = walletShortfall > 0 ? Math.max(10_000, Math.ceil(walletShortfall / 10_000) * 10_000) : 0;
+// Bughunt35: top-up default from the same actionable shortfall as every
+// other surface — the old ad-hoc filter counted infra-waiting invoices.
+const keptTopupAmount = (() => {
+  const raw = Number((Astro.url.searchParams.get('amount') ?? '').replace(/\D/g, ''));
+  if (Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999) return raw;
+  return topupEnoughAmount > 0 ? topupEnoughAmount : 200_000;
+})();
+const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(keptTopupAmount);
 // Bughunt31: checkoutAvailable also turns on for PayPal/crypto-only
 // shops, but the top-up bonus is VietQR-only at settlement and a
 // scratch card credits only part of face value — copy must key on
@@ -623,7 +623,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     <a class="ws-stat" href="/customer/wallet/">
       <span class="ws-stat-top">{c.overview.walletBalance} <Icon name="wallet" /></span>
       <strong>{currency(account.balance ?? 0)}</strong>
-      <small>{walletShortfall > 0 ? (lang === 'en' ? `Short ${currency(walletShortfall)} for unpaid invoices` : `Thiếu ${currency(walletShortfall)} để trả hết hóa đơn`) : unpaidInvoices.length ? (lang === 'en' ? 'Covers unpaid invoices' : 'Đủ trả hóa đơn chưa trả') : c.overview.instantOneClick}</small>
+      <small>{walletShortfall > 0 ? (lang === 'en' ? `Short ${currency(walletShortfall)} for the invoices the wallet can pay` : `Thiếu ${currency(walletShortfall)} để trả các hóa đơn ví trả được`) : walletPartialDue > 0 ? (lang === 'en' ? `${currency(walletPartialDue)} part-paid remainder needs a bank transfer` : `${currency(walletPartialDue)} còn thiếu của hóa đơn đã nhận một phần cần chuyển khoản bù`) : walletDueInvoices.length ? (lang === 'en' ? 'Covers unpaid invoices' : 'Đủ trả hóa đơn chưa trả') : pendingVerifyCount ? (lang === 'en' ? `${pendingVerifyCount} payment(s) being verified` : `${pendingVerifyCount} khoản đang đối soát`) : c.overview.instantOneClick}</small>
     </a>
     <a class="ws-stat" href="/customer/invoices/?status=unpaid">
       <span class="ws-stat-top">{c.overview.kpiUnpaidInvoices} <Icon name="invoice" /></span>
@@ -1987,7 +1987,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <a slot="actions" class="ws-secondary" href="/customer/order/">{c.invoices.chooseService} <Icon name="arrow-right" /></a>
       </EmptyState>}</section>}
 
-{invoice && section.startsWith('hoa-don/') && <section class="ws-card client-invoice-detail" data-invoice-live-poll={!invoice.is_demo && invoice.status === 'unpaid' ? invoice.id : undefined} data-paid-label={c.common.paid} data-panel-label={c.services.openControlPanel} data-track-label={c.invoices.trackService} data-paid-banner={c.invoices.livePaidBanner}>
+{invoice && section.startsWith('hoa-don/') && <section class="ws-card client-invoice-detail" data-invoice-live-poll={!invoice.is_demo && invoice.status === 'unpaid' ? invoice.id : undefined} data-initial-payment-status={invoice.payment_status ?? ''} data-initial-partial={String(invoicePartialPaid)} data-wallet-label={c.invoices.openMyWallet} data-paid-label={c.common.paid} data-panel-label={c.services.openControlPanel} data-track-label={c.invoices.trackService} data-paid-banner={c.invoices.livePaidBanner}>
   <div class="ws-card-head">
     <div>
       <span class="client-kicker">{invoice.is_demo ? c.invoices.kickerDemo : invoice.invoice_type === 'topup' ? c.invoices.kickerTopup : invoice.invoice_type === 'upgrade' ? c.invoices.kickerUpgrade : c.invoices.kickerDefault}</span>
@@ -2407,6 +2407,9 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           }
           const data = (await res.json()) as {
             status?: string;
+            payment_status?: string | null;
+            partial_paid_amount?: number;
+            invoice_type?: string | null;
             service_id?: string | null;
             service_status?: string | null;
           };
@@ -2418,12 +2421,15 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
               statusPill.className = 'ws-status is-ok';
             }
             if (waitStatus) waitStatus.hidden = true;
-            const targetHref = data.service_id && data.service_status === 'active' ? `/panel/${data.service_id}/` : '/customer/services/';
+            const targetHref = data.invoice_type === 'topup' ? '/customer/wallet/'
+              : data.service_id && data.service_status === 'active' ? `/panel/${data.service_id}/` : '/customer/services/';
             if (liveBanner) {
               liveBanner.hidden = false;
-              const label = data.service_status === 'active'
-                ? (liveInvoiceSection.dataset.panelLabel || '')
-                : (liveInvoiceSection.dataset.trackLabel || '');
+              const label = data.invoice_type === 'topup'
+                ? (liveInvoiceSection.dataset.walletLabel || '')
+                : data.service_status === 'active'
+                  ? (liveInvoiceSection.dataset.panelLabel || '')
+                  : (liveInvoiceSection.dataset.trackLabel || '');
               liveBanner.replaceChildren();
               const msg = document.createElement('strong');
               msg.textContent = liveInvoiceSection.dataset.paidBanner || '';
@@ -2435,7 +2441,17 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
             }
             window.setTimeout(() => { window.location.href = targetHref; }, 3000);
           } else if (data.status && data.status !== 'unpaid') {
+            // Bughunt35: cancelled/expired under an open page — reload so
+            // the QR and waiting state stop looking payable.
             stopped = true;
+            window.location.reload();
+          } else if ((data.payment_status ?? '') !== (liveInvoiceSection.dataset.initialPaymentStatus ?? '')
+            || (data.partial_paid_amount ?? 0) !== Number(liveInvoiceSection.dataset.initialPartial || 0)) {
+            // Bughunt35: an underpayment (or a manual reference / admin
+            // decision) landed while this page was open. The rendered QR
+            // still asks the old amount — reload for received/remaining.
+            stopped = true;
+            window.location.reload();
           } else if (manual && checkFeedback && checkBtn) {
             checkFeedback.textContent = checkBtn.dataset.notYetLabel || '';
           }

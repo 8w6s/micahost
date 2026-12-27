@@ -104,6 +104,7 @@ export function guestRefundHoldSummary(): { count: number; amount: number } {
   return { count: row?.count ?? 0, amount: row?.amount ?? 0 };
 }
 
+/** Bughunt35: pending holds oldest-first at the DB (see reconciliation). */
 export function listGuestRefundHolds(status: 'pending_refund' | 'resolved' | 'all' = 'pending_refund', limit = 100): GuestRefundHold[] {
   const db = database();
   ensureGuestRefundHoldSchema(db);
@@ -114,7 +115,7 @@ export function listGuestRefundHolds(status: 'pending_refund' | 'resolved' | 'al
     ).all(capped);
   }
   return db.query<GuestRefundHold, [string, number]>(
-    'SELECT * FROM rental_guest_refund_holds WHERE status = ? ORDER BY created_at DESC LIMIT ?',
+    'SELECT * FROM rental_guest_refund_holds WHERE status = ? ORDER BY created_at ASC, rowid ASC LIMIT ?',
   ).all(status, capped);
 }
 

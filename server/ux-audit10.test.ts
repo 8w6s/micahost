@@ -17,8 +17,9 @@ describe('ux audit 10: invoice/payment/admin holds', () => {
       { id: 'a', amount: 99_000, partial_paid_amount: 40_000, status: 'unpaid', due_at: 1, invoice_type: 'service' },
       { id: 'b', amount: 149_000, status: 'unpaid', due_at: 2, invoice_type: 'service' },
     ];
-    // 59k + 149k remaining, wallet 50k -> short 158k (not 198k on full amounts)
-    expect(walletShortfallFor(rows as never, 50_000)).toBe(158_000);
+    // Bughunt35: wallet cannot pay the part-paid row at all, so the
+    // shortfall is 149k - 50k = 99k (its 59k remainder is bank-only).
+    expect(walletShortfallFor(rows as never, 50_000)).toBe(99_000);
     // List header + wallet totals use the actionable remaining set.
     expect(customer).toContain('walletDueTotal = walletDueInvoices.reduce((sum, i) => sum + invoiceRemainingAmount(i), 0)');
     expect(customer).not.toContain('unpaidTotal = unpaidInvoices.reduce');

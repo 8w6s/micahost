@@ -13,11 +13,13 @@ interface Props {
   abuseReports: AbuseReportRow[];
   guestRefundHolds?: GuestRefundHold[];
   reconciliationHolds?: PaymentReconciliationHold[];
+  /** True pending-hold total (rows above are capped oldest-first). */
+  moneyHoldSummary?: { count: number; amount: number };
   flash?: string;
   error?: string;
 }
 
-const { invoices, services, tickets, abuseReports, guestRefundHolds = [], reconciliationHolds = [], flash = '', error = '' } = Astro.props;
+const { invoices, services, tickets, abuseReports, guestRefundHolds = [], reconciliationHolds = [], moneyHoldSummary, flash = '', error = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.actionQueue;
 const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
@@ -25,7 +27,7 @@ const now = Date.now();
 const nonDemoInvoices = invoices.filter((item) => item.is_demo !== 1);
 const nonDemoServices = services.filter((item) => item.is_demo !== 1);
 
-const pendingPayments = nonDemoInvoices.filter((item) => item.payment_status === 'pending')
+const pendingPayments = nonDemoInvoices.filter((item) => item.status === 'unpaid' && item.payment_status === 'pending')
   .sort((a, b) => (a.payment_reported_at ?? a.due_at) - (b.payment_reported_at ?? b.due_at));
 const problemServices = nonDemoServices.filter((item) => ['failed', 'provisioning', 'pending'].includes(item.status));
 const pendingAbuse = abuseReports.filter((item) => item.status === 'pending');
@@ -34,8 +36,16 @@ const expiredServices = nonDemoServices.filter((item) => item.status === 'active
 
 const fmtVnd = (n: number) => `${new Intl.NumberFormat(intlLocale).format(n)} ₫`;
 const fmtTime = (ts: number) => new Date(ts).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
-const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length + guestRefundHolds.length + reconciliationHolds.length;
-const holdsAmount = [...guestRefundHolds, ...reconciliationHolds].reduce((sum, h) => sum + h.amount, 0);
+const shownHolds = guestRefundHolds.length + reconciliationHolds.length;
+// Bughunt35: glance/chip use the true summary — capped rows undercounted
+// both count and money once pending holds passed the fetch cap.
+const holdsCount = Math.max(shownHolds, moneyHoldSummary?.count ?? 0);
+const holdsAmount = Math.max(
+  [...guestRefundHolds, ...reconciliationHolds].reduce((sum, h) => sum + h.amount, 0),
+  moneyHoldSummary?.amount ?? 0,
+);
+const holdsTruncated = holdsCount > shownHolds;
+const totalQueue = pendingPayments.length + problemServices.length + pendingAbuse.length + openTickets.length + holdsCount;
 const pendingAmount = pendingPayments.reduce((sum, inv) => sum + inv.amount, 0);
 const moneyAtRisk = holdsAmount + pendingAmount;
 // Bughunt34: the stored gateway payload is what an admin matches a
@@ -46,12 +56,22 @@ const holdPayloadDetail = (hold: PaymentReconciliationHold) => {
     const payload = JSON.parse(hold.payload || '{}') as Record<string, unknown>;
     const pick = (key: string) => typeof payload[key] === 'string' || typeof payload[key] === 'number'
       ? String(payload[key]).slice(0, 160) : '';
+    // Bughunt35: PayPal holds store the webhook event — the useful fields
+    // nest under resource (capture id, invoice custom_id, amount).
+    const resource = (payload.resource && typeof payload.resource === 'object'
+      ? payload.resource : {}) as Record<string, unknown>;
+    const rPick = (key: string) => typeof resource[key] === 'string' || typeof resource[key] === 'number'
+      ? String(resource[key]).slice(0, 160) : '';
+    const rAmount = (resource.amount && typeof resource.amount === 'object'
+      ? resource.amount : {}) as Record<string, unknown>;
+    const paypalAmount = rAmount.value ? `${String(rAmount.value).slice(0, 40)} ${String(rAmount.currency_code ?? '').slice(0, 10)}`.trim() : '';
     return {
-      content: pick('content') || pick('description'),
-      referenceCode: pick('referenceCode'),
-      transactionDate: pick('transactionDate'),
-      accountNumber: pick('accountNumber'),
-      gateway: pick('gateway'),
+      content: pick('content') || pick('description') || pick('code')
+        || (rPick('custom_id') ? `invoice ${rPick('custom_id')}` : ''),
+      referenceCode: pick('referenceCode') || rPick('id'),
+      transactionDate: pick('transactionDate') || pick('create_time'),
+      accountNumber: pick('accountNumber') || paypalAmount,
+      gateway: pick('gateway') || (rPick('id') ? 'PayPal' : ''),
     };
   } catch {
     return { content: '', referenceCode: '', transactionDate: '', accountNumber: '', gateway: '' };
@@ -94,7 +114,7 @@ const fmtAge = (ts: number) => {
           : `${totalQueue} việc đang chờ · ${fmtVnd(moneyAtRisk)} cần quyết định về tiền`}
     </p>
     <nav class="queue-chips" aria-label={lang === 'en' ? 'Jump to queue section' : 'Đi tới mục trong hàng đợi'}>
-      {(guestRefundHolds.length + reconciliationHolds.length) > 0 && <a href="#money-holds"><strong>{guestRefundHolds.length + reconciliationHolds.length}</strong> {lang === 'en' ? 'money holds' : 'khoản tiền giữ'} · {fmtVnd(holdsAmount)}</a>}
+      {holdsCount > 0 && <a href="#money-holds"><strong>{holdsCount}</strong> {lang === 'en' ? 'money holds' : 'khoản tiền giữ'} · {fmtVnd(holdsAmount)}</a>}
       <a href="#pending-payments" class:list={{ 'is-zero': pendingPayments.length === 0 }}><strong>{pendingPayments.length}</strong> {m.statPendingPay}{pendingPayments.length > 0 ? ` · ${fmtVnd(pendingAmount)}` : ''}</a>
       <a href="#problem-services" class:list={{ 'is-zero': problemServices.length === 0 }}><strong>{problemServices.length}</strong> {m.statProblemSrv}</a>
       <a href="#open-tickets" class:list={{ 'is-zero': openTickets.length === 0 }}><strong>{openTickets.length}</strong> {m.statOpenTickets}</a>
@@ -108,12 +128,13 @@ const fmtAge = (ts: number) => {
     </div>
   )}
 
-  {(guestRefundHolds.length > 0 || reconciliationHolds.length > 0) && (
+  {holdsCount > 0 && (
     <section class="ws-card" id="money-holds">
       <div class="ws-card-head">
         <div>
-          <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({guestRefundHolds.length + reconciliationHolds.length})</h2>
+          <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({holdsCount})</h2>
           <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet) and gateway transfers that could not be auto-settled. Refund/reconcile manually, then mark resolved.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng) và chuyển khoản cổng thanh toán chưa tự khớp được. Hoàn/đối soát thủ công rồi đánh dấu đã xử lý.'}</p>
+          {holdsTruncated && <p class="admin-subline">{lang === 'en' ? `Showing the oldest ${shownHolds} of ${holdsCount} holds — resolve these and reload for the rest.` : `Đang hiện ${shownHolds} khoản cũ nhất trong ${holdsCount} khoản — xử lý xong tải lại trang để thấy phần còn lại.`}</p>}
         </div>
       </div>
       <div class="ws-table-wrap">

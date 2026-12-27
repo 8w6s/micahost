@@ -40,13 +40,18 @@ export function actionableUnpaidInvoices<T extends NextActionInvoice>(
     .sort((a, b) => a.due_at - b.due_at);
 }
 
-/** Wallet shortfall against actionable non-topup invoices only. */
+/**
+ * Wallet shortfall against actionable invoices the wallet can actually
+ * pay: non-topup and not part-paid (bughunt35: a gateway partial blocks
+ * wallet payment, so counting its remainder told customers a top-up
+ * would cover an invoice it never can — callers had to pre-filter).
+ */
 export function walletShortfallFor(
   actionable: NextActionInvoice[],
   walletBalance: number,
 ): number {
   const due = actionable
-    .filter((item) => item.invoice_type !== 'topup')
+    .filter((item) => item.invoice_type !== 'topup' && (item.partial_paid_amount ?? 0) === 0)
     .reduce((sum, item) => sum + invoiceRemainingAmount(item), 0);
   return Math.max(0, due - Math.max(0, walletBalance));
 }
