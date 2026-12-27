@@ -58,6 +58,9 @@ interface Props {
   tab: string;
   timeframe?: ProxmoxRrdTimeframe;
   proxmoxReady?: boolean;
+  /** Hunt60: shell exec exists only on Docker-driver nodes; Mica Agent
+   *  deliberately has no exec endpoint, so its terminal form was dead. */
+  dockerShellReady?: boolean;
   proxmoxReadError?: string;
   proxmoxStatus?: ProxmoxVmStatus;
   vmConfig?: ProxmoxVmConfig;
@@ -82,6 +85,7 @@ const {
   tab,
   timeframe = 'hour',
   proxmoxReady = false,
+  dockerShellReady = false,
   proxmoxReadError = '',
   proxmoxStatus,
   vmConfig,
@@ -350,15 +354,26 @@ const scheduleNextRun = (schedule: ServerSchedule, now = Date.now()) => {
   const dayMs = 24 * 60 * 60 * 1000;
   const vnNow = new Date(now + offset);
   const todayStart = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - offset;
-  const runAt = todayStart + (schedule.run_hour * 60 + schedule.run_minute) * 60 * 1000;
+  const slotMs = (schedule.run_hour * 60 + schedule.run_minute) * 60 * 1000;
+  /* Hunt60: mirror the runner — a slot that passed within the 30-minute
+     catch-up window and has not run yet is due now, not tomorrow; a
+     slot from before the schedule was created/re-enabled never fires. */
+  const bornAt = Math.max(schedule.created_at, schedule.enabled_at ?? 0);
+  const catchUp = (slot: number) => slot <= now && now - slot <= 30 * 60 * 1000
+    && slot >= bornAt && (schedule.last_run_at === null || schedule.last_run_at < slot);
 
   if (schedule.frequency === 'weekly') {
     const daysAhead = ((schedule.weekday ?? vnNow.getUTCDay()) - vnNow.getUTCDay() + 7) % 7;
-    const next = todayStart + daysAhead * dayMs + (schedule.run_hour * 60 + schedule.run_minute) * 60 * 1000;
-    return next >= now ? next : next + 7 * dayMs;
+    const next = todayStart + daysAhead * dayMs + slotMs;
+    if (next >= now) return next;
+    return catchUp(next) ? next : next + 7 * dayMs;
   }
 
-  return runAt >= now ? runAt : runAt + dayMs;
+  const runAt = todayStart + slotMs;
+  if (runAt >= now) return runAt;
+  if (catchUp(runAt)) return runAt;
+  const yesterday = runAt - dayMs;
+  return catchUp(yesterday) ? yesterday : runAt + dayMs;
 };
 const serviceEventTag = (eventType: ServiceEvent['event_type']) => ({
   created: pv.logEventCreated,
@@ -733,10 +748,14 @@ const activityItems = [
                   </div>
                   <p class="docker-shell-note">{lang === 'en' ? `Docker memory limit: ${memoryLimit ?? 'unlimited'}. free -h can show host RAM; check cgroups with cat /sys/fs/cgroup/memory.max (v2) or /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).` : `Giới hạn RAM Docker: ${memoryLimit ?? 'không giới hạn'}. free -h có thể hiện RAM host; xem giới hạn bằng cat /sys/fs/cgroup/memory.max (v2) hoặc /sys/fs/cgroup/memory/memory.limit_in_bytes (v1).`}</p>
                   <pre class="docker-shell-output" data-docker-shell-output>{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
+                  {dockerShellReady ? (
                   <form class="scp-u11" data-docker-exec-form>
                     <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} class="docker-shell-input" />
                     <button type="submit" class="btn-power btn-start scp-u12">{lang === 'en' ? 'Run' : 'Chạy'}</button>
                   </form>
+                  ) : (
+                  <p class="docker-shell-note" data-docker-shell-unavailable>{lang === 'en' ? 'This node has no web shell; use SSH or the file manager. Container logs are still available with Reload logs.' : 'Node này không có shell trên web; hãy dùng SSH hoặc trình quản lý tệp. Log container vẫn xem được bằng nút Tải lại log.'}</p>
+                  )}
                 </section>
               ) : (
               <section
@@ -1330,7 +1349,7 @@ const activityItems = [
                           {scheduleActionLabels[sc.action] ?? sc.action} ·{' '}
                           {sc.frequency === 'weekly' && sc.weekday !== null ? `${pv.schWeekly} (${weekdayLabels[sc.weekday]})` : pv.schDaily}{' '}{pv.schAtTime}{' '}
                           {String(sc.run_hour).padStart(2, '0')}:{String(sc.run_minute).padStart(2, '0')}
-                          {preview ? pv.schSampleNote : sc.enabled ? proxmoxReady ? `${pv.schNextPrefix} ${date(scheduleNextRun(sc))}` : pv.schPausedNote : pv.schDisabledNote}
+                          {preview ? pv.schSampleNote : sc.enabled ? (proxmoxReady && service.status === 'active' && !isExpired) ? `${pv.schNextPrefix} ${date(scheduleNextRun(sc))}` : pv.schPausedNote : pv.schDisabledNote}
                           {sc.last_run_at ? `${pv.schLastPrefix} ${date(sc.last_run_at)} (${sc.last_status ?? pv.schUnknownStatus})` : pv.schNeverRun}
                         </small>
                       </div>
