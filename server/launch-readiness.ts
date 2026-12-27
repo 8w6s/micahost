@@ -372,11 +372,13 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       `${s.enabledNodeCount} node đang bật nhưng không agent nào khỏe (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Kiểm tra agent/firewall trước khi mở bán.`,
       `${s.enabledNodeCount} enabled node(s) but no healthy agent (down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}). Check the agent/firewall before selling.`,
       '/admin/infrastructure/'));
-  } else if (agents.down > 0 || agents.degraded > 0 || agents.stale > 0) {
+  } else if (agents.down > 0 || agents.degraded > 0 || agents.stale > 0 || agents.unknown > 0) {
+    // Hunt64: unknown (never probed) must not verdict OK either — a
+    // node the scheduler never reached is unverified capacity.
     checks.push(check('node', 'infra', 'warn',
       'Node game (Mica Agent)', 'Game node (Mica Agent)',
-      `${agents.up}/${agents.total} agent khỏe; còn down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}.`,
-      `${agents.up}/${agents.total} agents healthy; down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale} remain.`,
+      `${agents.up}/${agents.total} agent khỏe; còn down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown}.`,
+      `${agents.up}/${agents.total} agents healthy; down ${agents.down}, degraded ${agents.degraded}, stale ${agents.stale}, unknown ${agents.unknown} remain.`,
       '/admin/infrastructure/'));
   } else {
     checks.push(check('node', 'infra', 'ok',

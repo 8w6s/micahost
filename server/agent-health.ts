@@ -59,10 +59,19 @@ function agentProbeTimeoutMs(env: Record<string, string | undefined> = process.e
 }
 
 /** Stale = last probe older than 3 intervals (+60s slack), same rule as
- *  scheduler heartbeats in /health. Never-probed nodes are `unknown`,
- *  not stale: the scheduler probes immediately on boot. */
-export function isAgentHealthStale(lastProbeAt: number | null, now: number, intervalMs: number): boolean {
-  return lastProbeAt !== null && now - lastProbeAt > intervalMs * 3 + 60_000;
+ *  scheduler heartbeats in /health. Hunt64: a never-probed node is only
+ *  briefly `unknown` (the scheduler probes immediately on boot); once the
+ *  node itself is older than the stale window with no probe ever recorded,
+ *  the probe scheduler is dead or wedged, so it counts as stale too —
+ *  otherwise health/status/launch stay green forever on `unknown`. */
+export function isAgentHealthStale(
+  lastProbeAt: number | null,
+  now: number,
+  intervalMs: number,
+  createdAt?: number | null,
+): boolean {
+  const reference = lastProbeAt ?? createdAt ?? null;
+  return reference !== null && now - reference > intervalMs * 3 + 60_000;
 }
 
 /** Exponential backoff per failing node: interval, 2x, 4x … capped 15m,
@@ -85,6 +94,8 @@ interface StoredRow {
   agent_next_probe_at: number | null;
   agent_features?: string | null;
   agent_protocol?: number | null;
+  created_at?: number | null;
+  location?: string | null;
 }
 
 function toRow(row: StoredRow, now: number, intervalMs: number): AgentHealthRow {
@@ -102,16 +113,16 @@ function toRow(row: StoredRow, now: number, intervalMs: number): AgentHealthRow 
     features: parseAgentFeatures(row.agent_features),
     protocol: row.agent_protocol ?? null,
     nextProbeAt: row.agent_next_probe_at,
-    stale: isAgentHealthStale(row.agent_last_probe_at, now, intervalMs),
+    stale: isAgentHealthStale(row.agent_last_probe_at, now, intervalMs, row.created_at),
   };
 }
 
 const HEALTH_COLUMNS = `id, agent_status, agent_last_seen_at, agent_last_probe_at,
   agent_latency_ms, agent_consecutive_failures, agent_last_error, agent_version,
-  agent_next_probe_at, agent_features, agent_protocol`;
+  agent_next_probe_at, agent_features, agent_protocol, created_at, location`;
 const HEALTH_COLUMNS_LEGACY = `id, agent_status, agent_last_seen_at, agent_last_probe_at,
   agent_latency_ms, agent_consecutive_failures, agent_last_error, agent_version,
-  agent_next_probe_at`;
+  agent_next_probe_at, created_at, location`;
 
 /** Pre-migration DBs lack agent_features/agent_protocol: fall back. */
 function queryHealthRows(db: Database, where: string): StoredRow[] {
@@ -162,6 +173,32 @@ export function summarizeAgentHealth(
   } catch {
     return null;
   }
+}
+
+/** Hunt64: counts-only agent summary per node location, for the public
+ *  status page region rows. Locations are the marketing region labels
+ *  already shown there; node names/endpoints never leave the admin UI.
+ *  Empty map when the health columns do not exist yet. */
+export function summarizeAgentHealthByLocation(
+  db: Database,
+  now = Date.now(),
+  intervalMs = agentProbeIntervalMs(),
+): Map<string, AgentHealthSummary> {
+  const byLocation = new Map<string, AgentHealthSummary>();
+  try {
+    const rows = queryHealthRows(db, "driver = 'mica-agent' AND enabled = 1");
+    for (const stored of rows) {
+      const row = toRow(stored, now, intervalMs);
+      const location = (stored.location ?? '').trim();
+      const summary = byLocation.get(location)
+        ?? { total: 0, up: 0, degraded: 0, down: 0, unknown: 0, stale: 0 };
+      summary.total += 1;
+      summary[row.status] += 1;
+      if (row.stale) summary.stale += 1;
+      byLocation.set(location, summary);
+    }
+  } catch { /* pre-migration DB: no live state to report */ }
+  return byLocation;
 }
 
 export function agentHealthGauges(db: Database = database(), now = Date.now()): GaugeSample[] {

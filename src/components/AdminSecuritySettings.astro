@@ -66,6 +66,7 @@ const settings = getSecuritySettings();
     <label class="admin-publish" style="margin-top: 8px;">
       <input type="checkbox" name="login_banner_enabled" value="1" checked={settings.login_banner_enabled === 1} />
       {isEn ? 'Show promotional / announcement banner on Login & Register pages' : 'Hiển thị banner thông báo / quảng cáo trên trang Đăng nhập & Đăng ký'}
+      <small class="u-block u-dim">{isEn ? 'Only signed-out visitors on Login/Register see it — signed-in customers in the panel do not. It has no expiry: it stays until you turn it off here, so remove incident notices yourself when they end.' : 'Chỉ khách chưa đăng nhập ở trang Đăng nhập/Đăng ký thấy — khách đã vào panel không thấy. Banner không tự hết hạn: nó ở đó tới khi bạn tắt ở đây, nên thông báo sự cố xong phải tự gỡ.'}</small>
     </label>
     <label>
       {isEn ? 'Banner message' : 'Nội dung thông báo / quảng cáo'}

@@ -22,7 +22,7 @@ const serverSrc = () => readdirSync(join(import.meta.dir), { recursive: true })
 // incident/maintenance history.
 // Micahost truth: /status/ is configuration readiness only (published
 // plans, saved payment config, enabled/paused node counts from the
-// enabled flag — it never reads agent probe state). Internal agent
+// enabled flag; hunt64 added counts-only agent-probe warnings). Internal agent
 // probe (60s default) + coarse public /api/health + gated /metrics
 // exist for operators/external monitors (docs only, no monitor
 // configured in code), but there is no measured uptime %, incident
@@ -33,11 +33,16 @@ const serverSrc = () => readdirSync(join(import.meta.dir), { recursive: true })
 describe('comp31 status/uptime/incident truth anchored to code', () => {
   test('status page reads config counts only, never live probe state', () => {
     const page = read('src/pages/status/index.astro');
-    expect(page).toContain('listInfraNodes()');
+    // Hunt64 superseded the config-only rule: the page now also reads
+    // counts-only agent probe summaries so an enabled-but-dead agent
+    // cannot show green, and it loads driver/location/enabled only
+    // (no node names/endpoints/tokens in public scope).
+    expect(page).toContain('listPublicInfraNodes()');
     expect(page).toContain('node.enabled === 1');
     expect(page).not.toContain('agent_status');
     expect(page).not.toContain('agent_last_seen');
-    expect(page).not.toContain('summarizeAgentHealth');
+    expect(page).toContain('summarizeAgentHealth');
+    expect(page).not.toContain('node.name');
     expect(page).toContain('data-status-truth');
     // No incident/announcement/subscription tables or systems.
     const src = serverSrc();
