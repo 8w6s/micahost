@@ -472,7 +472,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <div class="gp-sleep-stat"><span>{g.egressReset}</span><strong>{formatEgressDate(codeUsage.periodEnd)}</strong></div>
               <div class="gp-sleep-stat"><span>{g.egressRx}</span><strong>{formatBytes(codeUsage.rxBytesPeriod)}</strong></div>
             </div>
+            {codeUsage.verdict === 'ok' && <p class="gp-sleep-note" data-egress-ok-note>{g.egressOkNote}</p>}
             {codeUsage.verdict === 'warn' && <p class="gp-sleep-note">{g.egressWarn}</p>}
+            {(codeUsage.verdict === 'warn' || codeUsage.verdict === 'exceeded') && !preview && serverId && <p class="gp-sleep-note"><a class="gp-inline-link" data-egress-upgrade-link href={`/customer/services/${serverId}/#nang-cap`}>{g.egressUpgradeLink}</a></p>}
             {codeUsage.verdict === 'exceeded' && (
               <p class="gp-sleep-note gp-egress-note-danger">
                 {codeUsage.throttledMbps

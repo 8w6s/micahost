@@ -237,6 +237,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       <p class="er-muted" data-er-version-note>{messages.pricingCompare.versionShort}</p>
       <p class="er-muted" data-er-resource-note>{messages.pricingCompare.resourceShort}</p>
       <p class="er-muted" data-er-disk-note>{messages.pricingCompare.diskShort}</p>
+      <p class="er-muted" data-er-bandwidth-note>{messages.pricingCompare.bandwidthShort}</p>
       {!account ? (
         <>
           <p class="er-muted">{fmt(t.useLoginBody, { version: detail.version })}</p>
