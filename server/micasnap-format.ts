@@ -188,10 +188,14 @@ export function isRedactableSnapConfig(path: string, size: number): boolean {
 const EXECUTABLE_RE = /\.(sh|bash|zsh|exe|dll|so|dylib|bat|cmd|ps1|com|msi|appimage)$/i;
 
 /** Payload binaries are never trusted: jars come back only via the
- *  Modrinth manifest, executables/scripts are refused outright. */
+ *  Modrinth manifest, executables/scripts are refused outright.
+ *  session.lock is a live-process lock, not world data: a real
+ *  Paper 26.3 export carried world/session.lock into the snapshot
+ *  (world-import already drops it); never let it ride or return. */
 export function isForbiddenPayloadPath(path: string): boolean {
   const base = path.split('/').pop() ?? '';
-  return /\.jar$/i.test(base) || EXECUTABLE_RE.test(base);
+  return /\.jar$/i.test(base) || EXECUTABLE_RE.test(base)
+    || base.toLowerCase() === 'session.lock';
 }
 
 export function isAddonJarPath(path: string): boolean {

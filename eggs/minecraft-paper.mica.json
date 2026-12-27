@@ -20,7 +20,7 @@
       }
     }
   },
-  "installScript": "#!/bin/ash\ncd /mnt/server\nwget -O server.jar https://api.papermc.io/v2/projects/paper/versions/${MINECRAFT_VERSION}/builds/latest/downloads/paper-${MINECRAFT_VERSION}-latest.jar || true\necho eula=true > eula.txt",
+  "installScript": "#!/bin/ash\n# Paper/Folia: Fill API v3 (api.papermc.io/v2 đã sunset — bản cũ tải\n# thất bại nhưng `|| true` nuốt lỗi, cấp phát \"thành công\" mà không có\n# server.jar). Tải xong đối chiếu sha256 từ Fill, lỗi là dừng hẳn.\nset -eu\ncd /mnt/server\nSOFTWARE=\"${SERVER_SOFTWARE:-paper}\"\ncase \"$SOFTWARE\" in\n  paper|folia)\n    META=\"$(wget -qO- \"https://fill.papermc.io/v3/projects/${SOFTWARE}/versions/${MINECRAFT_VERSION}/builds/latest\")\"\n    URL=\"$(printf '%s' \"$META\" | sed -n 's/.*\"url\":\"\\([^\"]*\\)\".*/\\1/p' | head -n 1)\"\n    SHA=\"$(printf '%s' \"$META\" | sed -n 's/.*\"sha256\":\"\\([0-9a-f]*\\)\".*/\\1/p' | head -n 1)\"\n    if [ -z \"$URL\" ] || [ -z \"$SHA\" ]; then\n      echo \"Fill API không trả link tải ${SOFTWARE} ${MINECRAFT_VERSION}\" >&2\n      exit 1\n    fi\n    wget -O server.jar \"$URL\"\n    echo \"${SHA}  server.jar\" | sha256sum -c -\n    ;;\n  purpur)\n    wget -O server.jar \"https://api.purpurmc.org/v2/purpur/${MINECRAFT_VERSION}/latest/download\"\n    ;;\n  *)\n    echo \"SERVER_SOFTWARE không hỗ trợ: ${SOFTWARE} (paper|folia|purpur)\" >&2\n    exit 1\n    ;;\nesac\nif [ ! -s server.jar ]; then\n  echo \"Tải server.jar thất bại (file rỗng/không có)\" >&2\n  exit 1\nfi\necho eula=true > eula.txt\n",
   "installContainer": "alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1",
   "installEntrypoint": "ash",
   "variables": [
