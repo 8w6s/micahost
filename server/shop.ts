@@ -100,6 +100,7 @@ import { hasShellMetacharacters, substituteStartupCommand } from './startup-quot
 import {
   buildCodeContainerLimits,
   codeEggById,
+  codeEgressForTierId,
   codeEnvForProvision,
   codeTier,
   eggAllowsInbound,
@@ -6263,6 +6264,9 @@ export interface UpgradePlanOption {
    *  overrides, which can differ from the target plan's label.
    *  Null for non-game services / unreadable identity. */
   versionLabel: string | null;
+  /** Ux19: target code-tier egress cap (null for non-code plans). */
+  egressMbps: number | null;
+  egressQuotaGb: number | null;
 }
 
 export function listEligibleUpgradePlans(serviceId: string, accountId: number): UpgradePlanOption[] {
@@ -6372,6 +6376,8 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
         pteroBackups: plan.ptero_backups,
         termMonths: segmentTermMonths,
         versionLabel,
+        egressMbps: codeEgressForTierId(plan.provision_config?.codeTier)?.mbps ?? null,
+        egressQuotaGb: codeEgressForTierId(plan.provision_config?.codeTier)?.quotaGb ?? null,
       };
     })
     .sort((a, b) => a.monthlyPrice - b.monthlyPrice);
