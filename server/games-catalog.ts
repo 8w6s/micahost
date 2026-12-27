@@ -498,7 +498,7 @@ export function gameDraftProducts(): GameDraftProduct[] {
         name: `${title} — ${preset.name}`.slice(0, 80),
         cpu: fmtCpu(preset.cpu),
         ram: fmtGb(preset.ramMb),
-        disk: `${fmtGb(preset.diskMb)} NVMe`,
+        disk: fmtGb(preset.diskMb),
         useCase: egg.description.slice(0, 240),
         // Bughunt46: databases/extra-port quotas are legacy fields the
         // panel does not deliver (comp16); egg ports publish by egg
