@@ -35,8 +35,8 @@
 .wp-metric span { color: var(--dim); font-size: 12px; display: block; margin-bottom: 6px; }
 .wp-metric b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .wp-chart { width: 100%; height: auto; display: block; }
-.wp-tabs { display: flex; gap: 6px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; }
-.wp-tab { min-height: 36px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.wp-tabs { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; }
+.wp-tab { flex: none; min-height: 36px; padding: 6px 12px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .wp-tab:hover { background: var(--surface-hover); color: var(--ink); }
 .wp-tab[aria-selected="true"] { background: var(--brand); color: var(--on-brand); font-weight: 600; }
 .wp-panel[hidden] { display: none; }
