@@ -288,7 +288,7 @@ export const customerEn = {
     autoRenewOff: 'Auto-renewal invoice generation is OFF',
     autoRenewOn: 'Auto-renewal invoice generation is ON',
     expiredRenewDesc: 'This service has expired. Pick a renewal term to generate an invoice and restore access.',
-    activeRenewDesc: 'You can generate an early renewal invoice anytime (stacked onto your current expiry) or toggle automatic renewal invoice generation.',
+    activeRenewDesc: 'A renewal invoice is created automatically before expiry (7 days ahead by default) with an email notice; Micahost never charges your wallet or bank automatically — you pay the invoice yourself. You can also generate an early renewal invoice anytime (stacked onto your current expiry, no paid days lost) or toggle automatic renewal invoice generation.',
     selectRenewTerm: 'Select renewal term',
     renewPlus: 'Renew +',
     createRenewInvoice: 'Create renewal invoice',

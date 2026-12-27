@@ -130,6 +130,8 @@ export const en = {
       a2Paused: 'Specs and pricing are shown for reference. Ordering is paused until payment configuration is complete.',
       q3: 'Can I upgrade or manage backups?',
       a3: 'An active monthly plan can move up to a bigger plan in your client area: you only pay the difference for the days left (rounded to the nearest 1,000 VND, minimum 1,000 VND), your world, server address and expiry date stay the same, and the new price starts at the next renewal. Mid-term downgrades are not supported yet. Backups are managed in the panel; to open extra NAT ports, send a support request.',
+      q4: 'How do renewal and expiry work?',
+      a4: 'A renewal invoice is created automatically before the expiry date (7 days ahead by default) with an email notice; you can also renew early at any time, and the new term stacks onto your current expiry so no paid days are lost. Micahost never charges your wallet or bank automatically — you pay the invoice yourself from wallet balance or by VietQR, and automatic invoice creation can be switched off on the service page. If it is still unpaid after expiry (24-hour grace by default) the service is suspended with data kept intact; within 7 days of expiry you can renew to restore it or export a .micasnap file, after which the service is terminated with no data-recovery promise.',
     },
   },
   status: {

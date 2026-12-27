@@ -130,6 +130,8 @@ export const vi = {
       a2Paused: 'Thông số và giá đang được hiển thị để tham khảo. Micahost tạm dừng nhận đơn cho đến khi hoàn tất cấu hình thanh toán.',
       q3: 'Có thể nâng cấp hoặc sao lưu không?',
       a3: 'Gói tháng đang còn hạn nâng cấp lên gói cao hơn ngay trong khu vực khách hàng: chỉ bù chênh lệch cho số ngày còn lại (làm tròn nghìn, tối thiểu 1.000đ), world, địa chỉ server và ngày hết hạn giữ nguyên, kỳ gia hạn sau tính giá gói mới. Hạ cấp giữa kỳ chưa hỗ trợ. Sao lưu quản lý trong panel; cần mở thêm cổng NAT thì gửi yêu cầu hỗ trợ.',
+      q4: 'Gia hạn và hết hạn diễn ra thế nào?',
+      a4: 'Hóa đơn gia hạn được tự tạo trước ngày hết hạn (mặc định 7 ngày) và gửi email báo; gia hạn sớm lúc nào cũng được, kỳ mới cộng dồn vào ngày hết hạn hiện tại nên không mất ngày đã trả. Micahost không tự trừ ví hay ngân hàng — bạn tự thanh toán hóa đơn bằng số dư ví hoặc VietQR, và tắt được tự tạo hóa đơn trong trang dịch vụ. Chưa trả sau ngày hết hạn (ân hạn mặc định 24 giờ) thì dịch vụ tạm ngưng, dữ liệu giữ nguyên; trong 7 ngày kể từ ngày hết hạn bạn gia hạn để khôi phục hoặc xuất file .micasnap, sau mốc đó dịch vụ bị chấm dứt và không cam kết khôi phục dữ liệu.',
     },
   },
   status: {
