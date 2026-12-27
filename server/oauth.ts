@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { database, dashboard, normalizeEmail, PASSWORD_HASH_OPTIONS, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
+import { cleanDisplayName, database, dashboard, isReservedDisplayName, normalizeEmail, PASSWORD_HASH_OPTIONS, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
 
 export type OAuthProvider = 'google' | 'discord';
 
@@ -136,7 +136,10 @@ export function findOrCreateOAuthAccount(email: string, fullName: string): { id:
   const randomSecret = randomBytes(24).toString('hex');
   const hash = Bun.password.hashSync(randomSecret, PASSWORD_HASH_OPTIONS);
   const now = Date.now();
-  const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim().slice(0, 80);
+  // Hunt63: provider profile names get the same anti-impersonation
+  // rule as self-chosen display names.
+  const rawName = cleanDisplayName(fullName).slice(0, 80);
+  const cleanName = isReservedDisplayName(rawName) ? '' : rawName;
   const res = db.query(
     'INSERT INTO accounts (email, password_hash, role, full_name, created_at, email_verified_at, password_set) VALUES (?, ?, ?, ?, ?, ?, 0)',
   ).run(normalized, hash, 'customer', cleanName, now, now);

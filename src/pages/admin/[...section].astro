@@ -1552,11 +1552,8 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (updated.prevEmail !== updated.email) changes.push(`email: ${updated.prevEmail} -> ${updated.email}`);
       if (updated.prevName !== updated.fullName) changes.push(`tên: "${updated.prevName || '—'}" -> "${updated.fullName || '—'}"`);
       if (updated.passwordChanged) changes.push(`đổi mật khẩu (thu hồi ${updated.sessionsRevoked} phiên)`);
-      if (updated.prevEmail !== updated.email || updated.passwordChanged) {
-        await sendShopEmailBilingual(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi', 'Your sign-in details changed',
-          `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`,
-          `An admin just ${updated.prevEmail !== updated.email ? `changed your sign-in email to ${updated.email}` : 'reset your account password'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' and reset your password' : ''}. If you did not request this change, contact support immediately.`, '/login/');
-      }
+      // Hunt63: audit before notifying, so a mail failure can never
+      // leave a committed email/password change without an audit row.
       recordAdminAudit(
         account.id,
         'Cập nhật thông tin tài khoản',
@@ -1565,6 +1562,19 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
         changes.length ? changes.join('; ') : `Cập nhật hồ sơ #${targetId} (${updated.email})`,
         account.email,
       );
+      if (updated.prevEmail !== updated.email || updated.passwordChanged) {
+        await sendShopEmailBilingual(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi', 'Your sign-in details changed',
+          `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Mọi phiên đăng nhập cũ và link đánh thức đã bị thu hồi. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`,
+          `An admin just ${updated.prevEmail !== updated.email ? `changed your sign-in email to ${updated.email}` : 'reset your account password'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' and reset your password' : ''}. All old sign-in sessions and wake links were revoked. If you did not request this change, contact support immediately.`, '/login/');
+      }
+      if (updated.prevEmail !== updated.email) {
+        // Hunt63: the new mailbox owner also learns the account now
+        // points at them (typo'd addresses surface instead of silently
+        // owning an account). No old address or password is included.
+        await sendShopEmailBilingual(updated.email, 'Email này vừa được gắn với tài khoản Micahost', 'This email was just linked to a Micahost account',
+          'Quản trị viên vừa đổi email đăng nhập của một tài khoản Micahost thành địa chỉ này. Email này chưa được coi là đã xác minh. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ và đừng đăng nhập vào tài khoản không phải của bạn.',
+          'An admin just changed a Micahost account sign-in email to this address. This email is not treated as verified yet. If you did not request this change, contact support and do not sign in to an account that is not yours.', '/login/');
+      }
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
     if (intent === 'adjust-balance') {

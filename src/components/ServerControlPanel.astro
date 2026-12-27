@@ -161,7 +161,12 @@ const tabs = tabGroups.flatMap((group) => group.items);
    of silently dropping to overview. */
 const legacyApiTabAliases = ['api', 'api-keys', 'apikeys', 'cli', 'webhooks', 'webhook', 'deploy', 'git', 'tokens', 'automation'];
 const legacyApiTab = legacyApiTabAliases.includes(tab.toLowerCase());
-const selectedTab = legacyApiTab ? 'settings'
+/* Hunt63: competitor transfer/subuser tab names land on Settings for
+   web/VPS too (game/code already did in comp30), whose ownership
+   card states what exists instead of dropping to overview. */
+const legacyTransferTabAliases = ['transfer', 'owner', 'ownership', 'subusers', 'subuser', 'users', 'access'];
+const legacyTransferTab = legacyTransferTabAliases.includes(tab.toLowerCase());
+const selectedTab = (legacyApiTab || legacyTransferTab) ? 'settings'
   : (['backups', 'snapshots', 'schedules', 'startup'].includes(tab) || tabs.some((item) => item.id === tab)) ? (tab as PanelTab) : 'overview';
 
 
@@ -182,6 +187,11 @@ const proxmoxStatusLabels: Record<string, string> = {
 const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
 const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
 const supportHref = preview ? '/#faq' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
+const transferSupportHref = preview
+  ? '/#faq'
+  : isAdmin
+    ? '/admin/support/'
+    : `/customer/support/new/?service=${service.id}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`;
 const providerStatus = proxmoxStatus?.status?.trim();
 const powerStateKnown = ['running', 'stopped'].includes(providerStatus?.toLowerCase() ?? '');
 const currentStatusLabel = providerStatus
@@ -1693,6 +1703,28 @@ const activityItems = [
                   {service.panel_type === 'vps'
                     ? <a class="btn-power btn-neutral" href={panelUrl('schedules')}>{lang === 'en' ? 'Open panel schedules' : 'Mở lịch tác vụ'}</a>
                     : <a class="btn-power btn-neutral" href={panelUrl('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>}
+                </div>
+              </section>
+              <section class="server-panel-card" id="ownership-transfer" data-panel-transfer data-legacy-tab={legacyTransferTab ? 'true' : undefined}>
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="users" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{lang === 'en' ? 'OWNERSHIP' : 'CHỦ SỞ HỮU'}</span>
+                    <h3>{lang === 'en' ? 'Ownership and transfer' : 'Chủ sở hữu và chuyển nhượng'}</h3>
+                  </div>
+                </div>
+                <p class="server-panel-note">{lang === 'en'
+                  ? 'This service belongs to the account that bought it. There is no transfer button yet: the service, its remaining term, address, backups/snapshots and invoices cannot be moved, gifted or resold to another account, accounts cannot be merged, and wallet balance cannot be transferred to another account. There are no subusers or per-person panel permissions either — do not share your password, because it also opens your wallet, invoices and every service on the account.'
+                  : 'Dịch vụ này thuộc tài khoản đã mua. Chưa có nút chuyển nhượng: dịch vụ, kỳ hạn còn lại, địa chỉ, bản sao lưu/snapshot và hóa đơn không chuyển, tặng hay bán lại sang tài khoản khác được, chưa gộp được tài khoản và số dư ví không chuyển sang tài khoản khác được. Panel cũng chưa có người dùng phụ hay phân quyền cho từng người — đừng chia sẻ mật khẩu, vì mật khẩu đó mở cả ví, hóa đơn và mọi dịch vụ trong tài khoản.'}</p>
+                <p class="server-panel-note">{service.panel_type === 'vps'
+                  ? (lang === 'en'
+                    ? 'To hand the data to someone else, back up the data inside the VPS yourself and give them the copies; they buy their own service in their account and rebuild there — term, wallet and IP address do not follow. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, signs out existing sessions, and changes who controls the whole account, not just this service.'
+                    : 'Muốn đưa dữ liệu cho người khác, hãy tự sao lưu dữ liệu trong VPS rồi đưa bản sao cho họ; họ tự mua dịch vụ trong tài khoản của họ và dựng lại ở đó — kỳ hạn, ví và địa chỉ IP không đi theo. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.')
+                  : (lang === 'en'
+                    ? 'To hand the data to someone else, back up/download your files and database yourself and give them the copies; they buy their own service in their account and rebuild there — term, wallet, address and subdomain do not follow. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, signs out existing sessions, and changes who controls the whole account, not just this service.'
+                    : 'Muốn đưa dữ liệu cho người khác, hãy tự sao lưu/tải tệp và cơ sở dữ liệu của bạn rồi đưa bản sao cho họ; họ tự mua dịch vụ trong tài khoản của họ và dựng lại ở đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.')}</p>
+                <div class="gp-settings-action-row">
+                  <a class="btn-power btn-neutral" href={transferSupportHref}>{lang === 'en' ? 'Ask about email / ownership' : 'Hỏi về email / chủ sở hữu'}</a>
                 </div>
               </section>
             </div>
