@@ -1,6 +1,6 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
+import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -865,7 +865,7 @@ function subdomainErrorResponse(error: unknown, m: ApiMessages, isEn: boolean) {
 async function handleSubdomainGet(service: ShopService, action: string, url: URL, actorId: number, m: ApiMessages, isEn: boolean) {
   try {
     if (action === 'subdomain') {
-      return json({ subdomain: getGameSubdomain(service.id) });
+      return json({ subdomain: customerGameSubdomainView(getGameSubdomain(service.id)) });
     }
     if (action === 'subdomain-check') {
       if (actorId !== service.account_id && !isFullAdmin(actorId)) {
@@ -911,7 +911,7 @@ async function handleSubdomainPost(service: ShopService, action: string, request
     } else {
       return errJson(m, 'actionNotFound', 404);
     }
-    return json({ subdomain: await syncGameSubdomainForService(service.id) });
+    return json({ subdomain: customerGameSubdomainView(await syncGameSubdomainForService(service.id)) });
   } catch (error) {
     return subdomainErrorResponse(error, m, isEn);
   }

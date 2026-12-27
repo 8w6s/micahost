@@ -1641,8 +1641,11 @@
 .gp-sub-address span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .gp-sub-address strong { font-size: 17px; font-weight: 700; color: var(--ink); font-family: var(--font-mono); overflow-wrap: anywhere; }
 .gp-sub-note { margin: 10px 0 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
-.gp-sub-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: 9px; margin-top: 12px; }
-.gp-sub-input-group { display: flex; align-items: center; flex: 1 1 280px; min-width: 0; min-height: 40px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); overflow: hidden; transition: border-color .15s ease; }
+/* Ux11: grid card children must shrink below the form's min-content
+   (input + nowrap suffix), else the whole card overflows on mobile. */
+.gp-sub-card > * { min-width: 0; }
+.gp-sub-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: 9px; margin-top: 12px; min-width: 0; }
+.gp-sub-input-group { display: flex; align-items: center; flex: 1 1 220px; max-width: 100%; min-width: 0; min-height: 40px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); overflow: hidden; transition: border-color .15s ease; }
 .gp-sub-input-group:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .gp-sub-input-group input { flex: 1 1 auto; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; font-family: var(--font-mono); outline: none; }
 .gp-sub-input-group input::placeholder { color: var(--dim); }
@@ -1908,6 +1911,8 @@
   .gp-backup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gp-backup-paths-stat { grid-column: span 2; }
   .gp-backup-row { flex-direction: column; align-items: stretch; }
+  /* Ux11: flex-basis 260px becomes height in column direction. */
+  .gp-backup-main { flex: none; width: 100%; }
   .gp-backup-actions .game-power-button { flex: 1 1 auto; justify-content: center; }
 }
 

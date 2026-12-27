@@ -10,7 +10,7 @@ import ConfirmDialog from './ui/ConfirmDialog.astro';
 import TaskTray from './ui/TaskTray.astro';
 import GameFilePreviewRows from './ui/GameFilePreviewRows.astro';
 import TableSkeletonRows from './ui/TableSkeletonRows.astro';
-import { getGameSubdomain, getInfraNetworkConfig, type GameSubdomainView } from '../../server/shop';
+import { customerGameSubdomainView, getGameSubdomain, getInfraNetworkConfig, type GameSubdomainView } from '../../server/shop';
 import GameSubdomainCard from './GameSubdomainCard.astro';
 import AddonInstaller from './AddonInstaller.astro';
 import { isFullAdmin } from '../../server/accounts';
@@ -122,7 +122,7 @@ const previewAddress = 'survival-smp.play.micahost.demo';
    players should copy; before that keep showing the raw allocation. */
 let subdomainView: GameSubdomainView | null = null;
 if (!preview && service && service.panel_type === 'game') {
-  try { subdomainView = getGameSubdomain(service.id); } catch { subdomainView = null; }
+  try { subdomainView = customerGameSubdomainView(getGameSubdomain(service.id)); } catch { subdomainView = null; }
 }
 const effectiveAddress = preview
   ? previewAddress
@@ -580,7 +580,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <p>{preview ? g.bkPreviewNote : g.bkDesc}</p>
             </div>
           </div>
-          <button type="button" class="game-power-button start" data-backup-create disabled={preview || !operable}>
+          <button type="button" class="game-power-button start" data-backup-create disabled>
             <Icon name="backup" size={14} /> {g.bkCreateNowBtn}
           </button>
         </div>
@@ -625,10 +625,10 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <p class="gp-msnap-desc" data-msnap-provisioning hidden>{g.msnapProvisioningNote}</p>
             </div>
             <div class="gp-msnap-actions">
-              <button type="button" class="game-power-button" data-msnap-export disabled={preview} title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
+              <button type="button" class="game-power-button" data-msnap-export disabled title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
                 <Icon name="download" size={14} /> {g.msnapExportBtn}
               </button>
-              <button type="button" class="game-power-button" data-msnap-import disabled={preview} title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
+              <button type="button" class="game-power-button" data-msnap-import disabled title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
                 <Icon name="upload" size={14} /> {g.msnapImportBtn}
               </button>
               <input type="file" accept=".micasnap" data-msnap-file hidden aria-label={g.msnapPickFile} />
@@ -639,12 +639,13 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <div class="gp-msnap-head">
             <div>
               <h3><Icon name="archive-file" size={16} /> {g.wiTitle}</h3>
+              {/* Ux11: say "not for this server" before the how-to. */}
+              <p class="gp-msnap-desc" data-world-unsupported hidden></p>
               <p class="gp-msnap-desc">{g.wiDesc}</p>
               {preview && <p class="gp-msnap-desc" role="note">{lang === 'en' ? 'Preview only — world import unlocks on a real server.' : 'Bản xem trước — nhập world mở trên server thật.'}</p>}
-              <p class="gp-msnap-desc" data-world-unsupported hidden></p>
             </div>
             <div class="gp-msnap-actions">
-              <button type="button" class="game-power-button" data-world-import-btn disabled={preview} title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
+              <button type="button" class="game-power-button" data-world-import-btn disabled title={preview ? (lang === 'en' ? 'Preview only — available on a real server' : 'Bản xem trước — mở trên server thật') : undefined}>
                 <Icon name="upload" size={14} /> {g.wiImportBtn}
               </button>
               <input type="file" accept=".zip,application/zip" data-world-file hidden aria-label={g.wiPickFile} />
@@ -3666,9 +3667,16 @@ import { slugifySubdomain } from '../lib/addon-ux';
              promised the panel says so when not enabled (H1). */
           card.hidden = false;
           const desc = card.querySelector<HTMLElement>('[data-sub-desc]');
+          const addressReady = claimed && v.syncStatus === 'synced' && v.providerConfigured;
           if (desc && !preview) desc.textContent = !v.enabled ? g.subOffDesc
-            : claimed ? g.subDescClaimed
+            : claimed ? (addressReady ? g.subDescClaimed : g.subDescPending)
             : v.minecraft ? g.subDesc : g.subDescPort;
+          const copyBtn = card.querySelector<HTMLButtonElement>('[data-sub-copy]');
+          if (copyBtn) copyBtn.disabled = preview || !addressReady;
+          const renameToggle = card.querySelector<HTMLButtonElement>('[data-sub-rename-toggle]');
+          if (renameToggle) renameToggle.disabled = preview
+            || Boolean(v.renameAvailableAt && v.renameAvailableAt > Date.now())
+            || renameToggle.dataset.operable === 'false';
           const pill = card.querySelector<HTMLElement>('[data-sub-pill]');
           if (pill) {
             pill.hidden = !claimed;
@@ -3710,8 +3718,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
           });
           const errorNote = card.querySelector<HTMLElement>('[data-sub-error]');
           if (errorNote) {
-            errorNote.hidden = !(v.syncStatus === 'error' && v.syncError);
-            errorNote.textContent = v.syncError || '';
+            /* Ux11: plain copy only — raw provider errors stay server-side. */
+            errorNote.hidden = v.syncStatus !== 'error';
+            errorNote.textContent = g.subSyncErrorNote;
           }
           const cooldown = card.querySelector<HTMLElement>('[data-sub-cooldown]');
           if (cooldown) {
@@ -3849,6 +3858,16 @@ import { slugifySubdomain } from '../lib/addon-ux';
         });
       }
       renderSubdomain();
+      /* Ux11: a prefilled suggestion must be checked before the user
+         clicks claim and only then learns the name is taken. */
+      if (!preview) {
+        for (const card of subCards) {
+          const input = card.querySelector<HTMLInputElement>('[data-sub-unclaimed] [data-sub-input]');
+          if (input && input.value.trim().length >= 3 && !input.disabled) {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }
+      }
       if (!preview) {
         const refreshSubdomain = async () => {
           try {

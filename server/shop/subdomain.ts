@@ -482,6 +482,15 @@ function subdomainViewContext(
   return { minecraft, eligible: true, ineligibleReason: null };
 }
 
+/* Ux11: the raw provider error (zone/record/request id) is operator
+   detail, not customer copy. Customer surfaces get syncStatus only;
+   the DB row keeps last_error for admin/support. */
+export function customerGameSubdomainView(
+  view: GameSubdomainView,
+): GameSubdomainView {
+  return { ...view, syncError: null };
+}
+
 export function getGameSubdomain(
   serviceId: string,
   env: Record<string, string | undefined> = process.env,
