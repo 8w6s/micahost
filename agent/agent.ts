@@ -137,6 +137,8 @@ export class AgentError extends Error {
 }
 
 const NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
+/** Egg install-once marker in the server dir (bughunt54). */
+export const INSTALL_MARKER = '.mica-installed';
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
 const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -411,9 +413,15 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   for (const [tplPath, content] of Object.entries(record(micaFiles.templates)).slice(0, 32)) {
     if (typeof content === 'string' && content.length <= 256 * 1024) templates[tplPath] = content;
   }
-  const fileDenylist = (Array.isArray(egg.fileDenylist) ? egg.fileDenylist : [])
-    .filter((f): f is string => typeof f === 'string' && !!f)
-    .slice(0, 64);
+  // Bughunt54: the install-once marker is always denylisted. If the
+  // file manager could delete it, the next recreate would silently
+  // re-run the egg install script and jump the game version, breaking
+  // the published version-freeze (install once at provisioning).
+  const fileDenylist = [...new Set([
+    INSTALL_MARKER,
+    ...(Array.isArray(egg.fileDenylist) ? egg.fileDenylist : [])
+      .filter((f): f is string => typeof f === 'string' && !!f),
+  ])].slice(0, 64);
   if (variables.length > 64) throw new AgentError(400, 'egg has too many variables (max 64)');
   if (Object.keys(dockerImages).length > 16) throw new AgentError(400, 'egg has too many dockerImages (max 16)');
   for (const imageValue of imageValues) {
@@ -712,6 +720,11 @@ interface ServerMeta {
   fileDenylist: string[];
   stopCommand?: string;
   createdAt: number;
+  /** youki only (bughunt54): last desired power state. Docker gets
+   *  this from RestartPolicy unless-stopped; youki has no daemon, so
+   *  the agent persists it and restores/crash-restarts from meta to
+   *  match the published "crash/node restart starts again" truth. */
+  desiredRunning?: boolean;
   /** Code/tool egress policy snapshot so boot reconcile can re-apply
    *  shaping/accounting without asking the panel. */
   egress?: { mbps: number; quotaGb: number; cycleAnchorDay: number };
@@ -895,6 +908,62 @@ async function stopYoukiServer(server: ManagedServer, graceful: boolean): Promis
   const plan = youkiPlan(server);
   if (plan) await teardownNetwork(plan).catch(() => null);
   return exited;
+}
+
+/** Bughunt54: youki crash/boot restore. Docker game containers use
+ *  RestartPolicy unless-stopped, so a crash or node restart starts the
+ *  server again (published FAQ/terms). youki has no daemon to do that;
+ *  the agent persists desiredRunning in meta and a sweep restarts
+ *  desired-running servers that are not running, capped so a crash
+ *  loop cannot spin forever (manual start resets the cap). */
+export const YOUKI_RESTART_MAX = 5;
+export const YOUKI_RESTART_WINDOW_MS = 10 * 60_000;
+export function youkiRestartDecision(
+  desiredRunning: boolean | undefined,
+  running: boolean,
+  restartTimes: number[],
+  now: number,
+): { restart: boolean; restartTimes: number[] } {
+  const recent = restartTimes.filter((t) => now - t < YOUKI_RESTART_WINDOW_MS);
+  if (!desiredRunning || running) return { restart: false, restartTimes: recent };
+  if (recent.length >= YOUKI_RESTART_MAX) return { restart: false, restartTimes: recent };
+  return { restart: true, restartTimes: [...recent, now] };
+}
+const youkiRestartTimes = new Map<string, number[]>();
+function setDesiredRunning(server: ManagedServer, desired: boolean): void {
+  if (!server.meta) return;
+  server.meta.desiredRunning = desired;
+  try { writeMeta(server.meta); } catch { /* power action already applied */ }
+  if (desired) youkiRestartTimes.delete(server.name);
+}
+let youkiSweepBusy = false;
+async function youkiRestoreSweep(): Promise<void> {
+  if (youkiSweepBusy) return;
+  youkiSweepBusy = true;
+  try {
+    let files: string[] = [];
+    try { files = fs.readdirSync(path.join(config.dataDir, '.meta')); } catch { return; }
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const name = file.slice(0, -5);
+      if (!NAME_RE.test(name)) continue;
+      const meta = readMeta(name);
+      if (!meta || meta.runtime?.backend !== 'youki' || !meta.desiredRunning) continue;
+      const state = await youki().state(youkiId(name)).catch(() => null);
+      const decision = youkiRestartDecision(
+        meta.desiredRunning, state?.status === 'running',
+        youkiRestartTimes.get(name) ?? [], Date.now());
+      youkiRestartTimes.set(name, decision.restartTimes);
+      if (!decision.restart) continue;
+      const server = await resolveYouki(name).catch(() => null);
+      if (!server) continue;
+      console.warn(`mica-agent youki restore: restarting ${name} (crash or node/agent restart)`);
+      await startYoukiServer(server).catch((error) =>
+        console.warn(`mica-agent youki restore failed for ${name}:`, error));
+    }
+  } finally {
+    youkiSweepBusy = false;
+  }
 }
 
 /** Atomic meta write: tmp file in the same directory + fsync + rename, so
@@ -1300,13 +1369,18 @@ async function createServer(raw: unknown): Promise<Response> {
   // Egg install script: run once (marker file) in a throwaway installer
   // container with the server dir at /mnt/server, before the main
   // container exists. A failed install fails provisioning loudly.
-  if (n.install && !fs.existsSync(path.join(dir, '.mica-installed'))) {
+  if (n.install && !fs.existsSync(path.join(dir, INSTALL_MARKER))) {
     await runInstallScript(n, dir, network);
+    // Bughunt54: marker write must not be best-effort. Without it the
+    // next recreate re-runs install and silently changes the game
+    // version; fail provisioning loudly instead.
     try {
-      writeFileWithin(dir, '.mica-installed', new TextEncoder().encode(new Date().toISOString()), {
+      writeFileWithin(dir, INSTALL_MARKER, new TextEncoder().encode(new Date().toISOString()), {
         containWithin: config.dataDir,
       });
-    } catch { /* marker is best-effort; install already succeeded */ }
+    } catch (error) {
+      throw new AgentError(502, `egg install succeeded but the install marker could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   applyConfigFiles(n, dir);
 
@@ -1443,6 +1517,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     name: n.name, eggId: n.eggId, image: n.image, resources: n.resources,
     ports: n.ports, fileDenylist: n.fileDenylist, stopCommand: n.stopCommand,
     createdAt: existingMeta?.createdAt ?? Date.now(),
+    desiredRunning: n.start,
     runtime: {
       backend: 'youki', startup: n.startup, env: n.env,
       networkMode: isolated ? 'isolated' : 'host',
@@ -1451,7 +1526,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     },
   });
   // Egg install script once (marker), installer bundle at /mnt/server.
-  if (n.install && !fs.existsSync(path.join(dir, '.mica-installed'))) {
+  if (n.install && !fs.existsSync(path.join(dir, INSTALL_MARKER))) {
     const installBundle = path.join(config.dataDir, '.youki', n.name, 'install-bundle');
     const installLog = path.join(config.dataDir, '.youki', n.name, 'install.log');
     if (plan) await applyNetwork(plan, config.youkiWanIface);
@@ -1472,10 +1547,12 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
       throw new AgentError(502, `egg install script failed (exit ${code})${tail ? `: ${tail}` : ''}`);
     }
     try {
-      writeFileWithin(dir, '.mica-installed', new TextEncoder().encode(new Date().toISOString()), {
+      writeFileWithin(dir, INSTALL_MARKER, new TextEncoder().encode(new Date().toISOString()), {
         containWithin: config.dataDir,
       });
-    } catch { /* marker best-effort */ }
+    } catch (error) {
+      throw new AgentError(502, `egg install succeeded but the install marker could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   applyConfigFiles(n, dir);
   let running = false;
@@ -1513,7 +1590,11 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
     if (!keepFiles) {
       fs.rmSync(serverDir(name), { recursive: true, force: true });
       fs.rmSync(metaPath(name), { force: true });
+    } else if (server?.meta) {
+      // Kept-files delete must not be resurrected by the restore sweep.
+      setDesiredRunning(server, false);
     }
+    youkiRestartTimes.delete(name);
     return json({ ok: true, name, filesKept: keepFiles });
   }
   let server: ManagedServer | null = null;
@@ -1595,6 +1676,10 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
     throw new AgentError(400, 'action must be start|stop|restart|kill');
   }
   if (youkiMode()) {
+    // Bughunt54: record desired state first so a crash during the
+    // action still restores to what the customer asked for; explicit
+    // stop/kill (panel, auto-sleep, session end) must not resurrect.
+    setDesiredRunning(server, action === 'start' || action === 'restart');
     if (action === 'start') await startYoukiServer(server);
     else if (action === 'stop') await stopYoukiServer(server, true);
     else if (action === 'kill') {
@@ -3333,7 +3418,11 @@ function fileOpts(server: ManagedServer): FileOpOptions {
   if (!server.meta) {
     throw new AgentError(503, 'server metadata is missing or corrupt; file operations are disabled until the server is recreated');
   }
-  return { denylist: server.meta.fileDenylist, containWithin: config.dataDir };
+  // Union the marker in for metas written before bughunt54.
+  return {
+    denylist: [...new Set([INSTALL_MARKER, ...server.meta.fileDenylist])],
+    containWithin: config.dataDir,
+  };
 }
 
 function listFiles(server: ManagedServer, rel: string): Response {
@@ -4460,6 +4549,14 @@ if (import.meta.main) {
   // sample counters every 30s so accounting survives panel outages and
   // a crash-restart's unshaped window (M3) / shed counter delta (L9)
   // stay bounded to half a minute.
+  if (youkiMode()) {
+    // Bughunt54: restore desired-running youki servers after node/agent
+    // restart and keep crash-restarting them (unless-stopped parity).
+    void youkiRestoreSweep().catch((error) => console.warn('mica-agent youki boot restore failed:', error));
+    setInterval(() => {
+      void youkiRestoreSweep().catch((error) => console.warn('mica-agent youki restore sweep failed:', error));
+    }, 30_000);
+  }
   if (!youkiMode()) void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
   if (!youkiMode()) setInterval(() => {
     void egressSweep(false).catch((error) => console.warn('mica-agent egress sweep failed:', error));

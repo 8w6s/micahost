@@ -32,7 +32,7 @@ describe('competitor-refresh21 update/maintenance truth is public and true', () 
   test('logic behind the published update model exists', () => {
     const agent = read('agent/agent.ts');
     // Install script runs once, gated by the marker file.
-    expect(agent).toContain("!fs.existsSync(path.join(dir, '.mica-installed'))");
+    expect(agent).toContain('!fs.existsSync(path.join(dir, INSTALL_MARKER))'); // bughunt54 const
     // Game containers restart by themselves after crash/node restart.
     expect(agent).toContain("{ Name: 'unless-stopped' }");
     // No egg startup command updates the game on (re)start.
@@ -108,9 +108,10 @@ describe('competitor-refresh21 update/maintenance truth is public and true', () 
     expect(en).toContain('Micahost does not automatically update the game version');
     expect(en).toContain('only rely on an update once Micahost has confirmed it');
     expect(en).toContain('no fixed maintenance window and does not promise a specific number of notice hours');
-    // SLA maintenance exclusion wording stays as published.
+    // SLA maintenance exclusion stays; bughunt54 dropped the word
+    // implying a maintenance schedule exists.
     expect(vi).toContain('Không tính vào thời gian downtime đối với bảo trì có thông báo trước');
-    expect(en).toContain('Scheduled maintenance announced in advance');
+    expect(en).toContain('Maintenance announced in advance');
   });
 
   test('buying and panel surfaces carry the short update note', () => {
