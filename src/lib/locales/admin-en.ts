@@ -433,6 +433,12 @@ export const adminEn = {
     suspendBtn: 'Suspend Service',
     resolvePlaceholder: 'Reason for unsuspending / resolving...',
     resolveBtn: 'Resolve',
+    suspendConfirm: 'Suspend this service now? The customer gets an email with the reason and appeal path; data stays intact and game/code can still export .micasnap within the download window.',
+    createSuspendConfirm: 'Save the report and suspend the service now? The customer gets an email with the reason and appeal path.',
+    resolveConfirm: 'Resolve this report? If this report caused the suspension and the service has not expired, it reopens and the customer gets an outcome email. If it expired while held, it moves to overdue suspension — the customer renews to restore it.',
+    svcSuspended: 'suspended',
+    svcActive: 'active',
+    svcTerminated: 'terminated',
   },
   actionQueue: {
     statPendingPay: 'Pending Payments',

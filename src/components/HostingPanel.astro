@@ -95,6 +95,14 @@ const externalPanelUrl = (() => {
 
 const connectHost = service.ip_address?.trim() || service.hostname?.trim() || '';
 const displayName = service.display_name?.trim() || service.product_name;
+// Ux22: suspended/terminated web banner was a dead end (no reason, no
+// appeal CTA). Prefill the appeal ticket like the non-web detail.
+const isOverdueHold = service.status === 'suspended' && service.status_note === 'Tự động tạm ngưng do quá hạn gia hạn';
+const appealHref = (() => {
+  const subject = `${service.status === 'terminated' ? c.support.appealSubjectTerminated : c.support.appealSubjectSuspended}: ${displayName}`;
+  const body = `${c.support.bodyServiceLabel} ${displayName}\n${c.support.bodyLocationLabel} ${service.location}\n${service.status_note ? `${c.services.detailPrefix} ${service.status_note}\n` : ''}\n${c.support.appealBodyPrompt}`;
+  return `/customer/support/new/?service=${service.id}&department=Services&subject=${encodeURIComponent(subject.slice(0, 120))}&body=${encodeURIComponent(body)}`;
+})();
 const runtimeLabel = service.selected_os?.trim() || (en ? 'Web Hosting' : 'Web Hosting');
 const hasDocker = Boolean(service.docker_container_id && service.infra_node_id);
 const panelReady = hasDocker || Boolean(externalPanelUrl);
@@ -252,12 +260,27 @@ const deleteConfirmMsg = en
     </div>
   )}
   {service.is_demo !== 1 && service.status === 'suspended' && (
-    <div class="hp-banner is-warn" role="status">
+    <div class="hp-banner is-warn" role="status" data-suspended-banner>
       <div>
         <strong>{c.services.suspendedTitle}</strong>
-        <p>{unpaidInvoice ? (unpaidInvoice.payment_status === 'pending' ? c.services.suspendedPendingPay : c.services.suspendedUnpaid) : c.services.suspendedOther}</p>
+        <p>{isOverdueHold ? c.services.suspendedOverdue : unpaidInvoice ? (unpaidInvoice.payment_status === 'pending' ? c.services.suspendedPendingPay : c.services.suspendedUnpaid) : c.services.suspendedOther}</p>
+        {!isOverdueHold && <p>{c.services.suspendedDataPlain}</p>}
+        {service.status_note && !isOverdueHold && <p data-service-status-note>{c.services.detailPrefix} {service.status_note}</p>}
       </div>
-      {unpaidInvoice && <a class="hp-btn hp-btn-secondary" href={`/customer/invoices/${unpaidInvoice.id}/`}>{c.common.openInvoice}</a>}
+      {isOverdueHold
+        ? <a class="hp-btn hp-btn-primary" href={tabHref('billing')}>{c.services.renewToRestore}</a>
+        : <>{unpaidInvoice && <a class="hp-btn hp-btn-secondary" href={`/customer/invoices/${unpaidInvoice.id}/`}>{c.common.openInvoice}</a>}<a class="hp-btn hp-btn-primary" href={appealHref} data-appeal-cta>{c.services.appealBtn}</a></>}
+    </div>
+  )}
+  {service.is_demo !== 1 && service.status === 'terminated' && (
+    <div class="hp-banner is-warn" role="status" data-terminated-banner>
+      <div>
+        <strong>{c.services.terminatedTitle}</strong>
+        <p>{c.services.terminatedDesc}</p>
+        {service.status_note && <p data-service-status-note>{c.services.detailPrefix} {service.status_note}</p>}
+      </div>
+      <a class="hp-btn hp-btn-primary" href={appealHref} data-appeal-cta>{c.services.appealBtn}</a>
+      <a class="hp-btn hp-btn-secondary" href="/customer/order/">{c.services.chooseAnotherService}</a>
     </div>
   )}
   {service.is_demo !== 1 && service.status === 'failed' && (
