@@ -1018,6 +1018,42 @@ export function createPasswordReset(email: string) {
 }
 
 /**
+ * Hunt63: display names are shown to other people (split-bill guest
+ * page host name, ticket staff view), so a customer must not pose as
+ * Micahost staff. Strip bidi/zero-width/control characters (visual
+ * spoofing) and reject reserved names after folding diacritics,
+ * separators and common leetspeak ("Mica Host", "micah0st",
+ * "Hỗ Trợ Micahost" all fold to a reserved form). Admin-role
+ * accounts are exempt from the reserved check (they are staff) but
+ * still get the character strip.
+ */
+export function cleanDisplayName(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isReservedDisplayName(value: string): boolean {
+  const folded = cleanDisplayName(value)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e')
+    .replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')
+    .replace(/[^a-z]/g, '');
+  if (!folded) return false;
+  if (folded.includes('micahost')) return true;
+  return /^(admin|administrator|support|staff|system|official|moderator|quantrivien|hotro|chamsockhachhang)/.test(folded);
+}
+
+function assertDisplayNameAllowed(name: string, role: Role | undefined) {
+  if (role !== 'admin' && isReservedDisplayName(name)) {
+    throw new Error('Tên hiển thị này dễ gây nhầm với đội ngũ Micahost, hãy chọn tên khác.');
+  }
+}
+
+/**
  * M9 (bughunt11): promotion / password / email / ban changes must kill
  * every pre-existing auth artifact, not just sessions — a live reset
  * token or OTP challenge issued before the change must not revive
@@ -1035,6 +1071,56 @@ function revokeAuthArtifacts(
   }
   db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
   db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
+  // Hunt63: a wake link keeps starting the server (and charging the
+  // owner wallet) for up to 30 days, so changing the password/email
+  // to secure the account must kill it too — otherwise the shared
+  // link outlives the credential change. The owner mints a fresh
+  // link in the panel. wake_links is created lazily by wake-link.ts.
+  if (tableExists(db, 'wake_links')) {
+    db.query(`UPDATE wake_links SET revoked_at = ?
+      WHERE revoked_at IS NULL
+        AND service_id IN (SELECT id FROM services WHERE account_id = ?)`)
+      .run(Date.now(), accountId);
+  }
+}
+
+function tableExists(db: ReturnType<typeof database>, name: string): boolean {
+  return Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(name));
+}
+
+/**
+ * Hunt63: an admin email change hands the whole account to a new
+ * mailbox owner, so share artifacts minted for the old owner's
+ * friends must not carry over: split-bill guest links are revoked
+ * and live session invite codes rotated (existing members stay).
+ * Tables are created lazily by session-rental.ts.
+ */
+function revokeShareArtifactsOnOwnerChange(
+  db: ReturnType<typeof database>, accountId: number, now: number,
+) {
+  if (tableExists(db, 'rental_guest_links')) {
+    db.query(`UPDATE rental_guest_links SET revoked_at = ?
+      WHERE created_by = ? AND revoked_at IS NULL`).run(now, accountId);
+  }
+  if (tableExists(db, 'rental_sessions')) {
+    const live = db.query<{ id: string }, [number]>(
+      `SELECT id FROM rental_sessions
+       WHERE host_account_id = ? AND status IN ('collecting', 'active')`,
+    ).all(accountId);
+    for (const row of live) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const code = randomBytes(6).toString('hex').toUpperCase().slice(0, 8);
+        const clash = db.query<{ id: string }, [string]>(
+          'SELECT id FROM rental_sessions WHERE invite_code = ?').get(code);
+        if (clash) continue;
+        db.query('UPDATE rental_sessions SET invite_code = ?, updated_at = ? WHERE id = ?')
+          .run(code, now, row.id);
+        break;
+      }
+    }
+  }
 }
 
 export async function resetPassword(token: string, password: string) {
@@ -1072,8 +1158,15 @@ export async function createAccount(email: string, password: string, role: Role,
   const rawUser = username.trim();
   const cleanUsername = rawUser ? normalizeUsername(rawUser) : '';
   if (rawUser && !validUsername(rawUser)) throw new Error('invalid username');
-  const rawDisplay = fullName.replace(/[\r\n\0]/g, ' ').trim();
-  const cleanName = (rawDisplay || rawUser).slice(0, 80);
+  const cleanName = cleanDisplayName(fullName || rawUser).slice(0, 80);
+  // Hunt63: reserved usernames/display names ("micahost", "support",
+  // "admin"...) would let a fresh account pose as staff on the
+  // split-bill guest page and in tickets. Report unavailable, same
+  // as a taken username, so registration does not enumerate policy.
+  if (role !== 'admin' && (isReservedDisplayName(cleanUsername) || isReservedDisplayName(cleanName))) {
+    await hashPassword(password).catch(() => '');
+    return null;
+  }
   if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
   const db = database();
   // Hunt55: hash BEFORE the username-taken check. Returning early on a
@@ -1447,8 +1540,11 @@ export function listAdminAccountOptions(): Pick<AdminAccountRow, 'id' | 'email' 
 
 export function updateAccountSelfProfile(accountId: number, fullName: string) {
   if (!Number.isSafeInteger(accountId) || accountId < 1) throw new Error('Tài khoản không hợp lệ.');
-  const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim();
+  const cleanName = cleanDisplayName(fullName);
   if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
+  const role = database().query<{ role: Role }, [number]>(
+    'SELECT role FROM accounts WHERE id = ?').get(accountId)?.role;
+  assertDisplayNameAllowed(cleanName, role);
   const changes = database().query('UPDATE accounts SET full_name = ? WHERE id = ?').run(cleanName, accountId).changes;
   if (changes < 1) throw new Error('Tài khoản không còn tồn tại.');
   return cleanName;
@@ -1471,15 +1567,23 @@ export async function adminUpdateCustomerAccount(
   const sensitiveChange = Boolean(input.newPassword) || (requestedEmail && requestedEmail !== normalizeEmail(preTarget.email));
   // Email/password changes are account-takeover primitives: staff with the
   // customers bit (3) may edit profiles, but only a full admin may change
-  // another account's email or password.
-  if (sensitiveChange && targetAccountId !== actorAccountId && !isFullAdmin(actorAccountId)) {
-    throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu của tài khoản khác.');
+  // an email or password through this form — including their own.
+  // Hunt63: the self-target exemption let limited staff change their
+  // own sign-in email/password with no current-password check, so a
+  // hijacked staff session became permanent and bypassed the
+  // no-self-serve-email-change rule. Staff use the account page
+  // (current password required) for their own password.
+  if (sensitiveChange && !isFullAdmin(actorAccountId)) {
+    throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
   }
   if (targetAccountId !== actorAccountId && requestedEmail && requestedEmail === normalizeEmail(preActor.email)) {
     throw new Error('Không thể đổi email khách hàng thành email của chính nhân viên thao tác.');
   }
-  const cleanName = (input.fullName ?? '').replace(/[\r\n\0]/g, ' ').trim();
+  const cleanName = cleanDisplayName(input.fullName ?? '');
   if (cleanName.length > 80) throw new Error('Tên hiển thị tối đa 80 ký tự.');
+  const preTargetRole = preDb.query<{ role: Role }, [number]>(
+    'SELECT role FROM accounts WHERE id = ?').get(targetAccountId)?.role;
+  assertDisplayNameAllowed(cleanName, preTargetRole);
 
   const nextEmail = normalizeEmail(input.email ?? '');
   if (!validEmail(nextEmail)) throw new Error('Địa chỉ email không hợp lệ.');
@@ -1495,6 +1599,11 @@ export async function adminUpdateCustomerAccount(
     assertCanManageAccount(actorAccountId, targetAccountId);
     const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
+    // Hunt63: re-check inside the transaction — permissions may have
+    // been downgraded while the new password was hashing.
+    if (sensitiveChange && !isFullAdmin(actorAccountId)) {
+      throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
+    }
 
     const target = db.query<{ id: number; email: string; full_name: string }, [number]>(
       "SELECT id, email, COALESCE(full_name, '') AS full_name FROM accounts WHERE id = ?"
@@ -1523,6 +1632,9 @@ export async function adminUpdateCustomerAccount(
         'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
       revokeAuthArtifacts(db, targetAccountId, keep);
       if (keep) sessionsRevoked = Math.max(0, sessionsRevoked - 1);
+      if (emailChanged) {
+        revokeShareArtifactsOnOwnerChange(db, targetAccountId, Date.now());
+      }
     }
 
     return {

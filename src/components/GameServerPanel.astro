@@ -147,7 +147,7 @@ const transferSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
     ? '/admin/support/'
-    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question' : 'Đổi email tài khoản / hỏi về chủ sở hữu')}`;
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`;
 const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
