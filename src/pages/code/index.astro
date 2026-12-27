@@ -104,7 +104,7 @@ const freeVcpu = lang === 'en'
           {published.length && checkoutAvailable
             ? <a class="button button-primary" href="/order/?type=code">{t.deployNow} <Icon name="arrow-right" /></a>
             : <a class="button button-primary" href="#egg"><Icon name="mica-bell" /> {it.registerBtn}</a>}
-          <a class="plain-link" href="#quy-dinh">{t.rulesLink}</a>
+          <a class="plain-link" href="#token">{t.tokenLink}</a>
         </div>
       </div>
       <aside class="product-summary" aria-label={t.summaryAria}>
@@ -248,6 +248,7 @@ const freeVcpu = lang === 'en'
       <details class="code-details">
         <summary><span><span class="eyebrow">{t.tokenEyebrow}</span><strong>{t.tokenHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
         <p class="code-details-lead">{t.tokenLead}</p>
+        <ol class="code-token-steps" data-token-steps>{t.tokenSteps.map((step) => <li>{step}</li>)}</ol>
       <div class="code-env-card" aria-label={t.envCardAria}>
         <p class="code-env-title"><Icon name="mica-key" size={16} /> {fmt(t.envTitle, { name: discordEgg.name })} <span>{t.envExample}</span></p>
         {discordEgg.variables.map((v) => (
@@ -275,7 +276,7 @@ const freeVcpu = lang === 'en'
       </details>
     </section>
     <div class="code-sticky-cta">
-      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}<small data-sticky-file-tag>{m.surfaces.pricingCompare.fileStickyTag}</small><small data-sticky-disk-tag>{m.surfaces.pricingCompare.diskStickyTag}</small></span>
+      <span>{cheapestPaid !== undefined && checkoutAvailable ? fmt(t.summaryFrom, { price: fmtVnd(cheapestPaid) }) : t.stickyClosedNote}<small data-sticky-file-tag>{m.surfaces.pricingCompare.fileStickyTag}</small><small data-sticky-disk-tag>{m.surfaces.pricingCompare.diskStickyTag}</small><small data-sticky-api-tag>{m.surfaces.pricingCompare.codeApiStickyTag}</small></span>
       {published.length && checkoutAvailable
         ? <a class="button button-primary" href="/order/?type=code">{t.stickyOrder}</a>
         : <a class="button button-primary" href="/register/?next=%2Fcode%2F">{t.stickyRegister}</a>}
@@ -351,6 +352,8 @@ const freeVcpu = lang === 'en'
     .code-details-toggle::after { content: ' +'; font-size: 16px; }
     .code-details[open] .code-details-toggle::after { content: ' −'; }
     .code-details-lead { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0 0 16px; }
+    .code-token-steps { display: grid; gap: 10px; margin: 0 0 16px; padding-left: 22px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .code-token-steps li::marker { color: var(--ink); font-weight: 800; }
     .code-details[open] { padding-bottom: 18px; }
     .code-sticky-cta { display: none; }
     @media (max-width: 800px) {

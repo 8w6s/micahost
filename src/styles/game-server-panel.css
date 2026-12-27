@@ -2283,3 +2283,16 @@ body:has(.mica-tray:not([hidden])) .mp-editor-reopen { bottom: 86px; }
      taller mobile header, not under it. */
   .gp-settings-card { scroll-margin-top: 136px; }
 }
+
+/* Ux27: code first-run + API actions are the primary next step on
+   mobile — full 44px targets, sequential steps, no wall of text. */
+.gp-code-firstrun { padding: 18px; margin-bottom: 16px; }
+.gp-code-firstrun h2 { margin: 0 0 10px; font-size: 17px; }
+.gp-code-steps { display: grid; gap: 8px; margin: 0 0 14px; padding-left: 22px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+.gp-code-steps li::marker { color: var(--ink); font-weight: 800; }
+.gp-settings-action-row .game-power-button,
+.gp-code-firstrun .game-power-button { min-height: 44px; height: auto; padding-block: 10px; white-space: normal; text-align: center; }
+@media (max-width: 480px) {
+  .gp-settings-action-row .game-power-button,
+  .gp-code-firstrun .game-power-button { flex: 1 1 100%; }
+}
