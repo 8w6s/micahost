@@ -129,7 +129,7 @@ export const vi = {
       a2Open: 'Các gói đang hiển thị giá đã được mở bán. Bạn có thể đăng nhập để chọn vị trí máy chủ và tạo hóa đơn.',
       a2Paused: 'Thông số và giá đang được hiển thị để tham khảo. Micahost tạm dừng nhận đơn cho đến khi hoàn tất cấu hình thanh toán.',
       q3: 'Có thể nâng cấp hoặc sao lưu không?',
-      a3: 'Bạn có thể nâng cấp cấu hình và quản lý bản sao lưu trong khu vực khách hàng. Cần mở thêm cổng NAT thì gửi yêu cầu hỗ trợ.',
+      a3: 'Gói tháng đang còn hạn nâng cấp lên gói cao hơn ngay trong khu vực khách hàng: chỉ bù chênh lệch cho số ngày còn lại (làm tròn nghìn, tối thiểu 1.000đ), world, địa chỉ server và ngày hết hạn giữ nguyên, kỳ gia hạn sau tính giá gói mới. Hạ cấp giữa kỳ chưa hỗ trợ. Sao lưu quản lý trong panel; cần mở thêm cổng NAT thì gửi yêu cầu hỗ trợ.',
     },
   },
   status: {

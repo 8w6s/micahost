@@ -129,7 +129,7 @@ export const en = {
       a2Open: 'Plans showing pricing are open for orders. Sign in to pick a server location and create an invoice.',
       a2Paused: 'Specs and pricing are shown for reference. Ordering is paused until payment configuration is complete.',
       q3: 'Can I upgrade or manage backups?',
-      a3: 'You can upgrade resources and manage backups in your client area. To open extra NAT ports, send a support request.',
+      a3: 'An active monthly plan can move up to a bigger plan in your client area: you only pay the difference for the days left (rounded to the nearest 1,000 VND, minimum 1,000 VND), your world, server address and expiry date stay the same, and the new price starts at the next renewal. Mid-term downgrades are not supported yet. Backups are managed in the panel; to open extra NAT ports, send a support request.',
     },
   },
   status: {

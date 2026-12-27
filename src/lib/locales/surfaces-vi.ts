@@ -172,7 +172,7 @@ export const surfacesVi = {
     noteLabel: 'Lưu ý:',
     backupFact: 'Sao lưu tự động mỗi 24 giờ theo thư mục save của game trên node hỗ trợ sao lưu tệp (panel báo rõ nếu server chưa hỗ trợ), giữ 3 bản gần nhất; tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục ngay trong panel (khôi phục dừng server và tạo bản an toàn trước). Xuất file .micasnap mang world đi được — kể cả trong 7 ngày sau khi hết hạn thuê. Server Minecraft Java nhập được world .zip từ host cũ (chỉ dữ liệu world, có bản sao lưu an toàn trước khi thay). Khi hệ thống bật tên miền game, mỗi server game dài hạn nhận một địa chỉ subdomain miễn phí dễ nhớ — Minecraft Java vào game không cần nhập cổng, và đánh thức server đang ngủ khi vào game chỉ khi hệ thống bật đánh thức tự động; panel hiện rõ nếu chưa bật.',
     unsureTitle: 'Chưa chắc chọn gói nào?',
-    unsureBody: 'Nhóm 2–4 người hoặc map mới: gói nhỏ. Nhóm chơi đều mỗi tuần: gói giữa. Nâng cấp RAM giữ nguyên world và địa chỉ server.',
+    unsureBody: 'Nhóm 2–4 người hoặc map mới: gói nhỏ. Nhóm chơi đều mỗi tuần: gói giữa. Bắt đầu gói nhỏ cũng được: gói tháng nâng cấp giữa kỳ chỉ bù chênh lệch cho số ngày còn lại, giữ nguyên world, địa chỉ server và ngày hết hạn; kỳ gia hạn sau mới tính giá gói mới.',
     otherGames: 'Xem game khác',
     notForSaleTitle: 'Chưa mở bán',
     demandOnlyFact: 'Đăng ký quan tâm chỉ để Micahost đo nhu cầu: chưa thu tiền, không giữ chỗ, không phải cam kết mua. Chỉ báo khi game thật sự mở bán được.',

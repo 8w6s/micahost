@@ -207,7 +207,7 @@ export const surfacesEn = {
     noteLabel: 'Note:',
     backupFact: 'Automatic backups every 24 hours of the game save folder on nodes that support file backups (the panel says so if a server is not supported yet), keeping the 3 most recent; create manual backups within your plan slots, download or restore right in the panel (restore stops the server and takes a safety backup first). Export a .micasnap file to take your world with you — including within 7 days after a rental expires. Minecraft Java servers can import a world .zip from a previous host (world data only, with a safety backup before replacing). When the game domain is enabled, each long-term game server gets one free memorable subdomain address — Minecraft Java joins without a port, and waking a sleeping server on join happens only when wake-on-join is enabled; the panel says so if it is not enabled yet.',
     unsureTitle: 'Not sure which plan?',
-    unsureBody: '2-4 players or a fresh map: the small plan. A group playing weekly: the middle plan. RAM upgrades keep your world and server address.',
+    unsureBody: '2-4 players or a fresh map: the small plan. A group playing weekly: the middle plan. Starting small is fine: a monthly plan upgraded mid-term only pays the difference for the days left, keeping your world, server address and expiry date; the new price starts at the next renewal.',
     otherGames: 'See other games',
     notForSaleTitle: 'Not on sale',
     demandOnlyFact: 'Registering interest only lets Micahost measure demand: nothing is charged, no place is held, and it is not a commitment to buy. We only notify you if the game can really go on sale.',
