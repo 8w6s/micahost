@@ -605,8 +605,10 @@ if (detailId && Astro.request.method === 'POST') {
     if (form.get('intent') === 'status') {
       const status = form.get('status');
       if (status !== 'open' && status !== 'closed') throw new Error('invalid status');
-      if (!setSupportTicketStatus(detailId, status)) throw new Error('ticket not found');
-      if (ticket && ticket.status !== status) void sendShopEmailBilingual(
+      // Hunt65: email only when this call claimed the transition —
+      // a double-submit must not send duplicate status mail.
+      const statusChanged = setSupportTicketStatus(detailId, status);
+      if (ticket && statusChanged) void sendShopEmailBilingual(
         ticket.email,
         `Trạng thái ticket #${detailId} đã thay đổi`,
         `Ticket #${detailId} status changed`,
