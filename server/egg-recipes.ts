@@ -3,7 +3,10 @@ import { lookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { database } from './accounts';
-import { provisionedVersionLabelFromJson } from './version-profile';
+import {
+  provisionedVersionLabelFromJson, recipeProvisionedVersionLabel,
+  type RecipeVersionPayload,
+} from './version-profile';
 import { isBlockedCodeEnvKey } from './code-hosting';
 import { isNonPublicIpAddress } from './ip-ranges';
 import {
@@ -619,7 +622,9 @@ export interface RecipeProductOption {
   locations: string[];
   location_remaining: Record<string, number | null>;
   egg_id: string | null;
-  /** Ux16: provisioned version/type of this plan. */
+  /** Bughunt49: identity this purchase provisions — plan config with
+   *  the recipe's identity variables as overrides when a payload is
+   *  given, else the plan's own version/type. */
   version_label: string | null;
 }
 
@@ -632,10 +637,27 @@ function productEggId(provisionConfig: string | null): string | null {
   } catch { return null; }
 }
 
+function parseProvisionCfg(raw: string | null) {
+  if (!raw) return null;
+  try {
+    const cfg = JSON.parse(raw) as Record<string, unknown>;
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return null;
+    return {
+      eggId: typeof cfg.eggId === 'string' ? cfg.eggId : null,
+      env: typeof cfg.env === 'string' ? cfg.env : undefined,
+      environmentJson: typeof cfg.environmentJson === 'string'
+        ? cfg.environmentJson : undefined,
+    };
+  } catch { return null; }
+}
+
 /** Products that can actually run a recipe: game products whose provision
  *  config is bound to the recipe's base egg (H7 — no more charging for a
  *  Minecraft server from a Discord-bot recipe). */
-export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
+export function listRecipeProducts(
+  baseEggId?: string,
+  payload?: RecipeVersionPayload,
+): RecipeProductOption[] {
   ensureEggRecipeTables();
   const rows = database().query<{
     id: string; name: string; cpu: string; ram: string; disk: string;
@@ -658,7 +680,9 @@ export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
         ...rest, locations,
         location_remaining: locationRemaining(database(), row.id, locations, location_stock),
         egg_id: productEggId(provision_config),
-        version_label: provisionedVersionLabelFromJson(provision_config),
+        version_label: payload
+          ? recipeProvisionedVersionLabel(payload, parseProvisionCfg(provision_config))
+          : provisionedVersionLabelFromJson(provision_config),
       };
     })
     .filter((row) => !baseEggId || row.egg_id === baseEggId);

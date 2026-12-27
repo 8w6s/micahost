@@ -92,7 +92,7 @@ import {
 } from './pricing';
 export * from './pricing';
 import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
-import { versionIdentity } from './version-profile';
+import { provisionedVersionLabel, versionIdentity } from './version-profile';
 import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
 import {
   buildCodeContainerLimits,
@@ -6246,6 +6246,11 @@ export interface UpgradePlanOption {
   pteroBackups: number;
   /** Term of the paid segment the proration is based on. */
   termMonths: number;
+  /** Bughunt49: version/type identity the upgrade preserves — the
+   *  service's running identity including recipe/snap env
+   *  overrides, which can differ from the target plan's label.
+   *  Null for non-game services / unreadable identity. */
+  versionLabel: string | null;
 }
 
 export function listEligibleUpgradePlans(serviceId: string, accountId: number): UpgradePlanOption[] {
@@ -6287,8 +6292,26 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
   const currentCfgRow = db.query<{ provision_config: string | null }, [string]>(
     'SELECT provision_config FROM catalog_products WHERE id = ?',
   ).get(service.product_id);
-  const currentIdentity = upgradeIdentity(
-    service.panel_type, parseProvisionConfig(currentCfgRow?.provision_config));
+  const currentCfg = parseProvisionConfig(currentCfgRow?.provision_config);
+  const currentIdentity = upgradeIdentity(service.panel_type, currentCfg);
+  let versionLabel: string | null = null;
+  if (service.panel_type === 'game') {
+    let overrideRows: Array<{ key: string; value: string }> = [];
+    try {
+      const hasOverrides = db.query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'service_env_overrides'",
+      ).get();
+      if (hasOverrides) {
+        overrideRows = db.query<{ key: string; value: string }, [string]>(
+          'SELECT key, value FROM service_env_overrides WHERE service_id = ?',
+        ).all(serviceId);
+      }
+    } catch { /* overrides are best-effort */ }
+    versionLabel = provisionedVersionLabel(
+      currentCfg,
+      overrideRows.map((row) => [row.key, row.value] as const),
+    );
+  }
 
   return listCatalogProducts(true)
     .filter((plan) =>
@@ -6336,6 +6359,7 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
         pteroAllocations: plan.ptero_allocations,
         pteroBackups: plan.ptero_backups,
         termMonths: segmentTermMonths,
+        versionLabel,
       };
     })
     .sort((a, b) => a.monthlyPrice - b.monthlyPrice);

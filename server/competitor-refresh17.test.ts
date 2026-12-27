@@ -50,7 +50,9 @@ describe('competitor-refresh17 version/type/game-switch truth is public and true
     // Addons are filtered by the provisioned version + loader.
     const installer = read('server/modpack-installer.ts');
     expect(installer).toContain('egg defaults <');
-    expect(installer).toContain("const mcVersion = (env.MINECRAFT_VERSION ?? '').trim();");
+    // Bughunt49: exact identity values only (no trim/lowercase
+    // fallback to a type the installer would reject).
+    expect(installer).toContain("const mcVersion = env.MINECRAFT_VERSION ?? '';");
     // .micasnap import blocks a version/loader mismatch.
     expect(read('server/micasnap.ts')).toContain('Phiên bản Minecraft/loader của server không khớp bản chụp');
     // No public surface claims a one-click version/game switcher.

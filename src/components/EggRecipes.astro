@@ -37,7 +37,7 @@ const galleryTags = mode === 'gallery' ? listGalleryTags() : [];
 const detail = mode === 'detail' ? getRecipe(recipeId, viewer, version) : null;
 const mine = mode === 'mine' && account ? listMyRecipes(account.id) : [];
 const installs = mode === 'mine' && account ? listMyInstalls(account.id) : [];
-const products = mode === 'detail' && detail ? listRecipeProducts(detail.payload.baseEggId) : [];
+const products = mode === 'detail' && detail ? listRecipeProducts(detail.payload.baseEggId, detail.payload) : [];
 const vnd = (amount: number) => formatVndLang(amount, lang);
 const fmtDate = (ts: number) => new Date(ts).toLocaleDateString(intlLocale(lang), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 const kindLabel: Record<string, string> = { plugin: 'Plugin', mod: 'Mod', datapack: 'Datapack', resourcepack: 'Resource pack' };
@@ -233,7 +233,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 
     <section class="er-panel er-use">
       <h3><Icon name="rocket" /> {t.useTitle}</h3>
-      {recipeVersionLabel(detail.payload) && <p class="er-muted" data-er-recipe-version>{lang === 'en' ? 'This recipe provisions' : 'Công thức này cấp'}: <strong>{recipeVersionLabel(detail.payload)}</strong></p>}
+      {recipeVersionLabel(detail.payload) && <p class="er-muted" data-er-recipe-version>{lang === 'en' ? 'This recipe pins' : 'Công thức này ghim'}: <strong>{recipeVersionLabel(detail.payload)}</strong>{lang === 'en' ? ' — anything it does not pin follows the plan below; each plan names the exact version/type it provisions with this recipe.' : ' — phần không ghim theo gói bên dưới; mỗi gói ghi rõ phiên bản/loại cấp phát khi dùng công thức này.'}</p>}
       <p class="er-muted" data-er-version-note>{messages.pricingCompare.versionShort}</p>
       {!account ? (
         <>
@@ -250,11 +250,11 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           <label hidden={products.length === 1}>{t.usePlanLabel}
             <select name="product_id" required disabled={products.length === 1}>
               {products.map((product) => (
-                <option value={product.id} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}{product.version_label ? ` · ${product.version_label}` : ''} · {product.locations.join(', ')}</option>
+                <option value={product.id} data-version-label={product.version_label ?? ''} data-plan-name={product.name} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}{product.version_label ? ` · ${product.version_label}` : ''} · {product.locations.join(', ')}</option>
               ))}
             </select>
           </label>
-          {products.length === 1 && products[0].version_label && <p class="er-muted" data-er-use-version>{products[0].name} · {products[0].version_label}</p>}
+          {products[0]?.version_label && <p class="er-muted" data-er-use-version>{products[0].name} · {products[0].version_label}</p>}
           <label>{messages.sessions.locationLabel}
             <select name="location" data-er-location>
               {(products[0]?.locations ?? []).map((loc) => {
@@ -741,6 +741,10 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       if (!useLocationSelect.value || useLocationSelect.selectedOptions[0]?.disabled) {
         const firstOpen = [...useLocationSelect.options].find((o) => !o.disabled);
         if (firstOpen) useLocationSelect.value = firstOpen.value;
+      }
+      const useVersion = useForm.querySelector<HTMLElement>('[data-er-use-version]');
+      if (useVersion && opt?.dataset.versionLabel) {
+        useVersion.textContent = `${opt.dataset.planName || ''} · ${opt.dataset.versionLabel}`;
       }
       const soldOut = locs.length > 0 && locs.every((loc) => rem[loc] === 0);
       const note = useForm.querySelector<HTMLElement>('[data-er-sold-out]');

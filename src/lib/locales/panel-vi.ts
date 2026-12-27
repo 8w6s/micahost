@@ -1351,7 +1351,7 @@ export const panelVi = {
     adSuspended: 'Dịch vụ đang tạm ngưng/hết hạn nên chưa cài/gỡ được; danh sách đã cài vẫn xem được.',
     adUnsupportedBedrock: 'Server Bedrock không dùng plugin/mod Java nên chưa cài tự động được. Bạn vẫn tải datapack/resource pack tay trong mục Tệp.',
     adUnsupportedNoEgg: 'Server này chưa gắn cấu hình Minecraft Java nên chưa biết lọc plugin/mod theo phiên bản nào. Panel chưa có nút tự đổi phiên bản/loại server — gửi yêu cầu hỗ trợ kèm mã dịch vụ để Micahost kiểm tra cấu hình gói.',
-    adUnsupportedBadVersion: 'Chưa đọc được phiên bản Minecraft đang cấp cho server nên chưa lọc được nội dung tương thích. Panel chưa có nút tự đổi phiên bản — gửi yêu cầu hỗ trợ kèm mã dịch vụ để Micahost kiểm tra cấu hình gói.',
+    adUnsupportedBadVersion: 'Chưa đọc được phiên bản/loại Minecraft đang cấp cho server nên chưa lọc được nội dung tương thích. Panel chưa có nút tự đổi phiên bản/loại — gửi yêu cầu hỗ trợ kèm mã dịch vụ để Micahost kiểm tra cấu hình gói.',
     adUnsupportedNotMinecraft: 'Cài tự động chỉ dành cho Minecraft Java (Paper/Purpur/Folia và Modded). Game này dùng mục Tệp để tải nội dung.',
     adTabGeneric: 'Nội dung bổ sung',
     adNoModpackHint: 'Server Paper/Purpur/Folia chạy plugin nên không có modpack — modpack chỉ dành cho server Modded.',

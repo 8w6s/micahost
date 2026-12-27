@@ -168,6 +168,14 @@ const sessionFrom = cheapestSession
 // 20k) while the real entry is 8GB (680/h, cap 169k, session 14k), and
 // the first-session promo was keyed on the smallest preset while the
 // session price beside it was the middle preset's.
+// Bughunt49: name the version/type of the plan the hero CTA leads
+// to, beside the CTA — the qualified egg-default fact sits below
+// the preset table, after the buying decision.
+const heroCtaProduct = ctaState === 'open' || ctaState === 'quota'
+  ? (ctaState === 'quota' && cheapestSession ? cheapestSession : cheapestOpen)
+  : ctaState === 'session' ? cheapestSession : null;
+const heroVersionLabel = heroCtaProduct
+  ? provisionedVersionLabel(heroCtaProduct.provision_config) : null;
 const heroPrice = ctaState === 'license'
   ? g.gspPriceHeld
   : (ctaState === 'open' || ctaState === 'quota') && cheapestOpen
@@ -219,6 +227,7 @@ const heroPrice = ctaState === 'license'
           </>}
         </div>
         <p class="game-cta-note" role="status">{ctaState === 'license' ? gspNotice : ctaState === 'open' ? t.openNotice : ctaState === 'quota' ? t.quotaNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
+        {heroVersionLabel && <p class="game-cta-note" data-game-hero-version>{lang === 'en' ? 'Version / type of the plan above' : 'Phiên bản / loại của gói trên'}: <strong>{heroVersionLabel}</strong></p>}
         <div class="game-meta" style="margin-top:14px">
           {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
           {licenseLabel && <span>{licenseLabel}</span>}

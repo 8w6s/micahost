@@ -21,6 +21,7 @@ export const GET: APIRoute = async (context) => {
     id: session.id,
     title: session.title,
     product_name: session.product_name,
+    version_label: preview.version_label,
     duration_hours: session.duration_hours,
     split_count: session.split_count,
     total_amount: session.total_amount,

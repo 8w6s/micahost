@@ -153,6 +153,10 @@ export interface SessionBundle {
   expires_at: number;
   created_at: number;
   updated_at: number;
+  /** Bughunt49: provisioned version/type of the bundle plan, shown
+   *  at the redeem choice point (ux16 labelled buy/create/join/
+   *  guest but the owned-bundle row and APIs dropped it). */
+  version_label: string | null;
 }
 
 export type SessionPaymentKind = 'guest_share' | 'extend';
@@ -2076,7 +2080,9 @@ export async function sweepRentalSessionsAsync(now = Date.now()) {
 /* ------------------------------------------------------------------ */
 
 function getBundleRow(db: ReturnType<typeof database>, bundleId: string): SessionBundle | null {
-  return db.query<SessionBundle, [string]>('SELECT * FROM session_bundles WHERE id = ?').get(bundleId) ?? null;
+  const row = db.query<Omit<SessionBundle, 'version_label'>, [string]>(
+    'SELECT * FROM session_bundles WHERE id = ?').get(bundleId);
+  return row ? { ...row, version_label: sessionVersionLabel(db, row.product_id) } : null;
 }
 
 /**
@@ -2145,9 +2151,12 @@ export function buySessionBundle(input: {
 export function listMyBundles(accountId: number, now = Date.now()): SessionBundle[] {
   ensureSessionRentalTables();
   sweepRentalSessions(now);
-  return database().query<SessionBundle, [number]>(
+  const db = database();
+  return db.query<Omit<SessionBundle, 'version_label'>, [number]>(
     'SELECT * FROM session_bundles WHERE account_id = ? ORDER BY created_at DESC LIMIT 50',
-  ).all(accountId);
+  ).all(accountId).map((row) => ({
+    ...row, version_label: sessionVersionLabel(db, row.product_id),
+  }));
 }
 
 /**

@@ -198,7 +198,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <li class="sr-bundle-row">
               <span class="sr-session-main">
                 <strong>{fmt(t.bundleRowTitle, { name: bundle.product_name, hours: bundle.session_hours })}</strong>
-                <small>{fmt(t.bundleRowDetail, { left: Math.max(0, bundle.sessions_total - bundle.sessions_used), total: bundle.sessions_total, per: vnd(bundle.price_per_session), expiry: fmtTime(bundle.expires_at) })}</small>
+                <small>{fmt(t.bundleRowDetail, { left: Math.max(0, bundle.sessions_total - bundle.sessions_used), total: bundle.sessions_total, per: vnd(bundle.price_per_session), expiry: fmtTime(bundle.expires_at) })}{bundle.version_label ? ` · ${bundle.version_label}` : ''}</small>
                 <span class="sr-bundle-bar" aria-hidden="true">
                   <span style={`width:${bundle.sessions_total ? Math.round(((bundle.sessions_total - bundle.sessions_used) / bundle.sessions_total) * 100) : 0}%`}></span>
                 </span>
@@ -310,7 +310,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               <a class="sr-session-row" href={`/customer/sessions/${item.session.id}/`}>
                 <span class="sr-session-main">
                   <strong>{item.session.title || item.session.product_name}</strong>
-                  <small>{fmt(t.myRowDetail, { name: item.session.product_name, hours: item.session.duration_hours, members: item.members.length, split: item.session.split_count, role: item.is_host ? t.roleHost : t.roleInvited })}</small>
+                  <small>{fmt(t.myRowDetail, { name: item.session.product_name, hours: item.session.duration_hours, members: item.members.length, split: item.session.split_count, role: item.is_host ? t.roleHost : t.roleInvited })}{item.version_label ? ` · ${item.version_label}` : ''}</small>
                 </span>
                 <span class="sr-session-side">
                   <span class:list={['ws-status', statusTone[item.session.status]]}>{statusLabel[item.session.status]}</span>

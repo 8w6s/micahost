@@ -169,15 +169,22 @@ export function resolveInstallerProfile(
   if (eggId !== 'minecraft-paper' && eggId !== 'minecraft-modded') {
     return { profile: null, reason: 'not-minecraft' };
   }
-  const mcVersion = (env.MINECRAFT_VERSION ?? '').trim();
+  // Bughunt49: exact values only — provisioning/install reject
+  // space-padded, mixed-case and unknown identity values, so the
+  // profile must not trim/lowercase/fall back to a type that was
+  // never provisioned.
+  const mcVersion = env.MINECRAFT_VERSION ?? '';
   if (!MC_VERSION_RE.test(mcVersion)) return { profile: null, reason: 'bad-version' };
   const shared: Partial<Record<AddonKind, string[]>> = {
     datapack: ['datapack'],
     resourcepack: ['minecraft'],
   };
   if (eggId === 'minecraft-paper') {
-    const software = (env.SERVER_SOFTWARE ?? 'paper').trim().toLowerCase();
-    const loader = ['paper', 'folia', 'purpur'].includes(software) ? software : 'paper';
+    const software = env.SERVER_SOFTWARE || 'paper';
+    if (!['paper', 'folia', 'purpur'].includes(software)) {
+      return { profile: null, reason: 'bad-version' };
+    }
+    const loader = software;
     const pluginLoaders = loader === 'folia'
       ? ['folia']
       : loader === 'purpur'
@@ -193,8 +200,11 @@ export function resolveInstallerProfile(
       },
     };
   }
-  const rawLoader = (env.LOADER ?? 'fabric').trim().toLowerCase();
-  const loader = ['fabric', 'forge', 'neoforge'].includes(rawLoader) ? rawLoader : 'fabric';
+  const rawLoader = env.LOADER || 'fabric';
+  if (!['fabric', 'forge', 'neoforge'].includes(rawLoader)) {
+    return { profile: null, reason: 'bad-version' };
+  }
+  const loader = rawLoader;
   return {
     reason: 'ok',
     profile: {

@@ -120,6 +120,21 @@ const suggestedFor = (eggId: string, ramMb: number) =>
         return rank[stateFor(a).state] - rank[stateFor(b).state];
       }).map((game) => {
         const { state, cheapestOpen, cheapestQuota, cheapestSession, price } = stateFor(game);
+        // Bughunt49: the card label must name the plan the price/CTA
+        // actually lead to, not the egg default — a Folia-only lineup
+        // read "Minecraft Paper 26.3" next to its order button. Only
+        // draft/license cards (nothing buyable) show the default,
+        // qualified as such.
+        const ctaProduct = state === 'open' ? cheapestOpen
+          : (state === 'quota' || state === 'session')
+            ? (cheapestSession ?? cheapestQuota) : null;
+        const ctaVersionLabel = ctaProduct
+          ? provisionedVersionLabel(ctaProduct.provision_config)
+          : null;
+        const versionLabelFor = ctaVersionLabel
+          ?? (provisionedVersionLabel({ eggId: game.egg.id })
+            ? `${lang === 'en' ? 'Default: ' : 'Mặc định: '}${provisionedVersionLabel({ eggId: game.egg.id })}`
+            : null);
         const gspLabel = game.gspLabel ? (t.gspLabels[game.gspStatus] || game.gspLabel) : null;
         const byRam = [...game.egg.mica.resourcePresets].sort((a, b) => a.ramMb - b.ramMb);
         const small = byRam[0];
@@ -127,7 +142,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
         return (
           <article class="game-card" style={`--game-color:${game.egg.mica.color}`}
             data-genre={game.genre} data-max-players={game.maxPlayers}
-            data-search={`${game.title} ${game.egg.name} ${game.genreLabel}`.toLowerCase()}>
+            data-search={`${game.title} ${game.egg.name} ${game.genreLabel} ${versionLabelFor ?? ''}`.toLowerCase()}>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
               <span class:list={['game-badge', state === 'open' && 'open', state === 'session' && 'session']}>
@@ -141,7 +156,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
               {game.playersLabel && <span>{game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
               {state !== 'license' && <span>{t.sessionLabels[game.session as keyof typeof t.sessionLabels] || game.sessionLabel}</span>}
               {game.licenseLabel && <span>{t.licenseLabels[game.license as keyof typeof t.licenseLabels] || game.licenseLabel}</span>}
-              {provisionedVersionLabel({ eggId: game.egg.id }) && <span data-game-version-label>{provisionedVersionLabel({ eggId: game.egg.id })}</span>}
+              {versionLabelFor && <span data-game-version-label>{versionLabelFor}</span>}
             </div>
             <dl class="game-specs">
               <div><dt>{t.ramFrom}</dt><dd>{fmtGb(small.ramMb)}</dd></div>

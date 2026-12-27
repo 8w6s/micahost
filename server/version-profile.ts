@@ -1,4 +1,5 @@
 import { gameEggById } from './games-catalog';
+import { hasShellMetacharacters } from './startup-quote';
 
 /**
  * Bughunt48: one resolver for the provisioned version / server type.
@@ -35,48 +36,63 @@ export interface ProvisionEnvConfig {
 
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/;
 
-function parseEnvLines(raw: string | null | undefined, into: Record<string, string>) {
-  if (!raw) return;
-  for (const entry of raw.split(/[\r\n,;]+/)) {
-    const eq = entry.indexOf('=');
-    if (eq <= 0) continue;
-    const key = entry.slice(0, eq).trim();
-    if (ENV_KEY_RE.test(key)) into[key] = entry.slice(eq + 1).trim();
-  }
-}
-
-/** Resolved provision env, mirroring provisioning precedence:
- *  egg defaults < environmentJson (legacy) < cfg.env < overrides. */
+/** Resolved provision env, mirroring provisioning (shop.ts) exactly:
+ *  cfg.env entries first (trimmed whole, key/value spacing kept — a
+ *  space around '=' makes the key unusable there), legacy
+ *  environmentJson only for keys cfg.env does not name, per-service
+ *  overrides replacing the first matching entry (shell-metachar
+ *  values never reach the container), egg defaults filling the rest.
+ *  Bughunt49: the label resolver used to trim keys/values and accept
+ *  overrides provisioning drops, so it could name a version/type
+ *  that was never provisioned. */
 export function resolvedProvisionEnv(
   cfg: ProvisionEnvConfig | null | undefined,
   overrides?: Iterable<readonly [string, string]>,
 ): Record<string, string> {
-  const env: Record<string, string> = {};
-  const egg = cfg?.eggId ? gameEggById(cfg.eggId) : null;
-  for (const variable of egg?.variables ?? []) {
-    if (ENV_KEY_RE.test(variable.envVariable)) {
-      env[variable.envVariable] = variable.defaultValue;
-    }
-  }
-  if (typeof cfg?.environmentJson === 'string') {
+  const envList: string[] = cfg?.env
+    ? cfg.env.split(/[\r\n,;]+/).map((entry) => entry.trim()).filter(Boolean)
+    : [];
+  if (typeof cfg?.environmentJson === 'string' && cfg.environmentJson) {
     try {
       const parsed = JSON.parse(cfg.environmentJson) as Record<string, unknown>;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
         for (const [key, value] of Object.entries(parsed)) {
-          if (ENV_KEY_RE.test(key)
+          if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !existingKeys.has(key)
             && (typeof value === 'string' || typeof value === 'number'
               || typeof value === 'boolean')) {
-            env[key] = String(value);
+            envList.push(`${key}=${String(value)}`);
           }
         }
       }
     } catch { /* sanitized at save time; ignore if broken */ }
   }
-  parseEnvLines(cfg?.env, env);
   if (overrides) {
     for (const [key, value] of overrides) {
-      if (ENV_KEY_RE.test(key)) env[key] = value;
+      if (!ENV_KEY_RE.test(key) || key === 'STARTUP'
+        || hasShellMetacharacters(value)) continue;
+      const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+      if (idx >= 0) envList[idx] = `${key}=${value}`;
+      else envList.push(`${key}=${value}`);
     }
+  }
+  const egg = cfg?.eggId ? gameEggById(cfg.eggId) : null;
+  if (egg) {
+    const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
+    for (const variable of egg.variables) {
+      if (ENV_KEY_RE.test(variable.envVariable)
+        && !existingKeys.has(variable.envVariable)) {
+        envList.push(`${variable.envVariable}=${variable.defaultValue}`);
+      }
+    }
+  }
+  const env: Record<string, string> = {};
+  for (const entry of envList) {
+    const eq = entry.indexOf('=');
+    if (eq <= 0) continue;
+    const key = entry.slice(0, eq);
+    if (key === 'STARTUP' || !ENV_KEY_RE.test(key)) continue;
+    env[key] = entry.slice(eq + 1);
   }
   return env;
 }
@@ -100,9 +116,22 @@ const SOFTWARE_LABELS: Record<string, string> = {
   vanilla: 'Vanilla', tmodloader: 'tModLoader',
 };
 
+/** Exact Minecraft version a buyer can join with (same rule as the
+ *  addon installer profile). 'latest', empty and quoted values are
+ *  not a version: Paper/Folia installs reject them and Purpur
+ *  resolves 'latest' to a version the label cannot name. */
+const MC_VERSION_RE = /^[0-9][0-9A-Za-z._-]{0,19}$/;
+
 /** Human label of what a game plan actually provisions, e.g.
- *  "Paper 26.3", "Fabric 26.3", "Terraria tModLoader". Null when the
- *  plan has no egg (caller falls back to its generic label). */
+ *  "Minecraft Paper 26.3", "Minecraft Fabric 26.3",
+ *  "Terraria tModLoader". Null when the plan has no egg or its
+ *  identity values are not ones the installer accepts — bughunt49:
+ *  unknown/mixed-case software/loader used to fall back to
+ *  Paper/Fabric here while the install script rejects it (its
+ *  case-match is lowercase-only), so the buying surfaces promised
+ *  a server type that would never provision. Terraria is the
+ *  exception: its install script installs vanilla for every MODE
+ *  except exact 'tmodloader', so the label says Vanilla. */
 export function provisionedVersionLabel(
   cfg: ProvisionEnvConfig | null | undefined,
   overrides?: Iterable<readonly [string, string]>,
@@ -112,16 +141,19 @@ export function provisionedVersionLabel(
   if (!egg) return null;
   const env = resolvedProvisionEnv(cfg, overrides);
   if (cfg.eggId === 'minecraft-paper') {
-    const software = SOFTWARE_LABELS[(env.SERVER_SOFTWARE ?? 'paper').trim().toLowerCase()] ?? 'Paper';
-    return `Minecraft ${software} ${env.MINECRAFT_VERSION ?? ''}`.trim();
+    const software = env.SERVER_SOFTWARE || 'paper';
+    if (!['paper', 'folia', 'purpur'].includes(software)) return null;
+    if (!MC_VERSION_RE.test(env.MINECRAFT_VERSION ?? '')) return null;
+    return `Minecraft ${SOFTWARE_LABELS[software]} ${env.MINECRAFT_VERSION}`;
   }
   if (cfg.eggId === 'minecraft-modded') {
-    const loader = SOFTWARE_LABELS[(env.LOADER ?? 'fabric').trim().toLowerCase()] ?? 'Fabric';
-    return `Minecraft ${loader} ${env.MINECRAFT_VERSION ?? ''}`.trim();
+    const loader = env.LOADER || 'fabric';
+    if (!['fabric', 'forge', 'neoforge'].includes(loader)) return null;
+    if (!MC_VERSION_RE.test(env.MINECRAFT_VERSION ?? '')) return null;
+    return `Minecraft ${SOFTWARE_LABELS[loader]} ${env.MINECRAFT_VERSION}`;
   }
   if (cfg.eggId === 'terraria') {
-    const mode = SOFTWARE_LABELS[(env.MODE ?? 'vanilla').trim().toLowerCase()] ?? 'Vanilla';
-    return `Terraria ${mode}`;
+    return env.MODE === 'tmodloader' ? 'Terraria tModLoader' : 'Terraria Vanilla';
   }
   return egg.name;
 }
@@ -145,27 +177,74 @@ export function provisionedVersionLabelFromJson(
   }
 }
 
-/** Ux16: what a community recipe provisions, e.g. "Minecraft Folia
- *  1.21.4" — runtimeVersion is pinned into MINECRAFT_VERSION at parse
- *  time (bughunt48), variables may override software/loader/mode. The
- *  recipe card/detail/use surfaces print this so the buyer sees the
- *  version/type before paying, not just raw variable rows. */
-export function recipeVersionLabel(payload: {
+export interface RecipeVersionPayload {
   baseEggId: string;
   runtimeVersion?: string;
   variables?: Record<string, string>;
-}): string | null {
+}
+
+function recipeIdentityVars(payload: RecipeVersionPayload): Record<string, string> {
   const vars = { ...(payload.variables ?? {}) };
-  if (!vars.MINECRAFT_VERSION && payload.runtimeVersion?.trim()) {
+  if (!vars.MINECRAFT_VERSION && payload.runtimeVersion?.trim()
+    && (payload.baseEggId === 'minecraft-paper'
+      || payload.baseEggId === 'minecraft-modded')) {
     vars.MINECRAFT_VERSION = payload.runtimeVersion.trim();
   }
-  const env = Object.entries(vars)
-    .filter(([key]) => isVersionIdentityKey(key))
-    .map(([key, value]) => `${key}=${value}`)
-    .join('\n');
-  const label = provisionedVersionLabel({ eggId: payload.baseEggId, env });
-  if (!label) return null;
-  // A recipe with no runtimeVersion and no version variable provisions
-  // the egg default; the label already says that default.
-  return label;
+  return vars;
+}
+
+/** Bughunt49: what a community recipe itself pins, e.g.
+ *  "Minecraft Folia 1.21.4" when it pins both, "Minecraft 1.21.4"
+ *  when it pins only the version. Ux16 filled the unpinned half
+ *  from the egg default, but provisioning fills it from the chosen
+ *  plan — a version-only recipe on a Folia plan provisions Folia,
+ *  not the Paper the card claimed. Null when the recipe pins no
+ *  version/type identity (the plan decides it all). */
+export function recipeVersionLabel(
+  payload: RecipeVersionPayload,
+): string | null {
+  const vars = recipeIdentityVars(payload);
+  const version = vars.MINECRAFT_VERSION
+    && MC_VERSION_RE.test(vars.MINECRAFT_VERSION)
+    ? vars.MINECRAFT_VERSION : null;
+  if (payload.baseEggId === 'minecraft-paper') {
+    const software = vars.SERVER_SOFTWARE
+      && ['paper', 'folia', 'purpur'].includes(vars.SERVER_SOFTWARE)
+      ? SOFTWARE_LABELS[vars.SERVER_SOFTWARE] : null;
+    if (software && version) return `Minecraft ${software} ${version}`;
+    if (version) return `Minecraft ${version}`;
+    if (software) return `Minecraft ${software}`;
+    return null;
+  }
+  if (payload.baseEggId === 'minecraft-modded') {
+    const loader = vars.LOADER
+      && ['fabric', 'forge', 'neoforge'].includes(vars.LOADER)
+      ? SOFTWARE_LABELS[vars.LOADER] : null;
+    if (loader && version) return `Minecraft ${loader} ${version}`;
+    if (version) return `Minecraft ${version}`;
+    if (loader) return `Minecraft ${loader}`;
+    return null;
+  }
+  if (payload.baseEggId === 'terraria') {
+    if (vars.MODE === 'tmodloader') return 'Terraria tModLoader';
+    if (vars.MODE === 'vanilla') return 'Terraria Vanilla';
+    return null;
+  }
+  return null;
+}
+
+/** Bughunt49: the identity a recipe-use purchase actually
+ *  provisions — plan config with the recipe's identity variables
+ *  as overrides, exactly as provisioning resolves them. This is
+ *  the label the plan option in recipe-use must carry; neither
+ *  the plan label nor the recipe label alone is that identity. */
+export function recipeProvisionedVersionLabel(
+  payload: RecipeVersionPayload,
+  cfg: ProvisionEnvConfig | null | undefined,
+): string | null {
+  if (!cfg?.eggId || cfg.eggId !== payload.baseEggId) return null;
+  const vars = recipeIdentityVars(payload);
+  const overrides = Object.entries(vars)
+    .filter(([key]) => isVersionIdentityKey(key)) as Array<readonly [string, string]>;
+  return provisionedVersionLabel(cfg, overrides);
 }
