@@ -95,7 +95,7 @@ export const legalVi = {
       {
         "title": "7. Gói code/bot",
         "paragraphs": [
-          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Token và biến môi trường bí mật khai trong panel được che khi hiển thị, không ghi vào log hay bản sao lưu. Chỉ thư mục data/ trong workspace được sao lưu; tệp bạn tự ghi ngoài data/ — kể cả tệp chứa token — không nằm trong bản sao lưu, hãy tự giữ bản riêng. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3.",
+          "Gói code/bot chạy trong container có trần CPU, RAM, đĩa, băng thông ra (egress) và số tiến trình theo gói; không có quyền root. Panel chưa có form để khách tự khai token/biến môi trường bí mật; giá trị bí mật đã lưu phía hệ thống được che khi hiển thị, không ghi vào log hay bản sao lưu, và khách hàng không gửi token qua chat, email hay ticket. Chỉ thư mục data/ trong workspace được sao lưu; tệp bạn tự ghi ngoài data/ — kể cả tệp chứa token — không nằm trong bản sao lưu, hãy tự giữ bản riêng. Vượt trần thì tiến trình bị giới hạn; hành vi lạm dụng (đào coin, spam, tấn công) bị xử lý theo mục 3.",
           "Tệp code/bot chỉ quản lý trong trình quản lý tệp của panel (chưa có đăng nhập FTP/SFTP, mỗi tệp tải lên tối đa 64 MB, tối đa 30 tệp và 256 MB/10 phút; trình sửa tệp mở được tệp tối đa 1 MB); trên một số node, quản lý tệp cần server đang chạy. Gói code không kèm MySQL. Bot/cron không mở cổng vào, app/worker mở đúng 1 cổng HTTP; cổng thêm không tự mở được trong panel — khách hàng gửi yêu cầu hỗ trợ và chỉ dựa vào cổng thêm khi Micahost đã xác nhận."
         ]
       },
@@ -124,7 +124,7 @@ export const legalVi = {
       {
         "title": "2. Bảo mật thông tin",
         "paragraphs": [
-          "Mật khẩu được băm một chiều bằng Argon2id (Micahost không lưu mật khẩu gốc); phiên đăng nhập dùng cookie HTTP-only, kéo dài tối đa 7 ngày, và lịch sử đăng nhập (IP, trình duyệt/thiết bị, thời gian) được lưu để khách hàng xem trong trang tài khoản — Micahost chưa gửi email cảnh báo đăng nhập mới và chưa có xác thực hai lớp bằng ứng dụng xác thực (TOTP) cho từng tài khoản. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; chỉ thư mục data/ trong workspace được sao lưu, tệp ngoài data/ thì không. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
+          "Mật khẩu được băm một chiều bằng Argon2id (Micahost không lưu mật khẩu gốc); phiên đăng nhập dùng cookie HTTP-only, kéo dài tối đa 7 ngày, và lịch sử đăng nhập (IP, trình duyệt/thiết bị, thời gian) được lưu để khách hàng xem trong trang tài khoản — Micahost chưa gửi email cảnh báo đăng nhập mới và chưa có xác thực hai lớp bằng ứng dụng xác thực (TOTP) cho từng tài khoản. Panel chưa có form tự khai token/biến bí mật; giá trị bí mật đã lưu phía hệ thống được che khi hiển thị và không ghi vào log hay bản sao lưu; chỉ thư mục data/ trong workspace được sao lưu, tệp ngoài data/ thì không. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
         ]
       },
       {

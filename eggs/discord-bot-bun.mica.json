@@ -16,7 +16,7 @@
   "variables": [
     {
       "name": "Discord Bot Token",
-      "description": "Token bot từ Discord Developer Portal (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "description": "Token bot từ Discord Developer Portal (bí mật — panel chưa có form nhập token; giá trị đã lưu phía hệ thống hiển thị dạng ••••, không đưa vào backup/log, đừng dán token vào ticket/chat/email)",
       "envVariable": "DISCORD_TOKEN",
       "defaultValue": "",
       "userViewable": true,

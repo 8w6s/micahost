@@ -17,7 +17,7 @@
   "variables": [
     {
       "name": "Telegram Bot Token",
-      "description": "Token từ @BotFather (bí mật — chỉ nhập trong panel, hiển thị dạng ••••, không đưa vào backup/log)",
+      "description": "Token từ @BotFather (bí mật — panel chưa có form nhập token; giá trị đã lưu phía hệ thống hiển thị dạng ••••, không đưa vào backup/log, đừng dán token vào ticket/chat/email)",
       "envVariable": "TELEGRAM_TOKEN",
       "defaultValue": "",
       "userViewable": true,

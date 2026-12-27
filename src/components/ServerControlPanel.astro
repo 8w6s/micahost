@@ -156,7 +156,13 @@ const tabGroups: {
   },
 ];
 const tabs = tabGroups.flatMap((group) => group.items);
-const selectedTab = (['backups', 'snapshots', 'schedules', 'startup'].includes(tab) || tabs.some((item) => item.id === tab)) ? (tab as PanelTab) : 'overview';
+/* Hunt61: competitor API tab names land on Settings for web/VPS too
+   (game/code already did), whose API card states what exists instead
+   of silently dropping to overview. */
+const legacyApiTabAliases = ['api', 'api-keys', 'apikeys', 'cli', 'webhooks', 'webhook', 'deploy', 'git', 'tokens', 'automation'];
+const legacyApiTab = legacyApiTabAliases.includes(tab.toLowerCase());
+const selectedTab = legacyApiTab ? 'settings'
+  : (['backups', 'snapshots', 'schedules', 'startup'].includes(tab) || tabs.some((item) => item.id === tab)) ? (tab as PanelTab) : 'overview';
 
 
 
@@ -1667,6 +1673,23 @@ const activityItems = [
                   </section>
                 </>
               )}
+
+              <section class="server-panel-card" id="api-automation" data-panel-api data-legacy-tab={legacyApiTab ? 'true' : undefined}>
+                <div class="server-panel-card-title">
+                  <span class="server-panel-card-icon"><Icon name="settings" /></span>
+                  <div>
+                    <span class="server-panel-eyebrow">{lang === 'en' ? 'API & AUTOMATION' : 'API & TỰ ĐỘNG HÓA'}</span>
+                    <h3>{lang === 'en' ? 'API and automation' : 'API và tự động hóa'}</h3>
+                  </div>
+                </div>
+                <p class="server-panel-note">{service.panel_type === 'vps'
+                  ? (lang === 'en'
+                    ? 'There is no customer API key, REST API or CLI yet for controlling this VPS from a script, no outbound webhooks, and no deploy from Git/GitHub. Automation that exists: the panel schedules in this panel (power, snapshot and backup on a Vietnam-time schedule), plus whatever you run yourself inside the VPS over SSH. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
+                    : 'Chưa có API key, REST API hay CLI cho khách để điều khiển VPS này bằng script, chưa có webhook gửi ra và chưa deploy từ Git/GitHub. Tự động hóa hiện có: lịch tác vụ trong panel này (bật/tắt, snapshot, sao lưu theo giờ Việt Nam), và phần bạn tự chạy trong VPS qua SSH. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')
+                  : (lang === 'en'
+                    ? 'There is no customer API key, REST API or CLI yet for controlling this service from a script, no outbound webhooks, and no deploy from Git/GitHub (pushing code does not update this service). Bring files in through the file manager in this panel. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
+                    : 'Chưa có API key, REST API hay CLI cho khách để điều khiển dịch vụ này bằng script, chưa có webhook gửi ra và chưa deploy từ Git/GitHub (push code không tự cập nhật dịch vụ này). Đưa tệp vào bằng trình quản lý tệp trong panel này. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')}</p>
+              </section>
             </div>
           )}
 
@@ -1712,6 +1735,8 @@ const activityItems = [
   import { copyText } from '../lib/ui-client';
   import { smoothPath } from '../lib/chart';
 
+  const legacyApiCard = document.querySelector<HTMLElement>('[data-legacy-tab="true"]');
+  if (legacyApiCard) window.setTimeout(() => legacyApiCard.scrollIntoView({ block: 'start' }), 350);
   const panelMainEl = document.querySelector<HTMLElement>('.server-panel-main');
   let vi18n: Record<string, string> = {};
   try { vi18n = JSON.parse(panelMainEl?.dataset.vpsI18n ?? '{}'); } catch {}

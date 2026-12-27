@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { paymentWebhookRateLimited } from '../../../../../server/rate-limit';
 import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
 import { processNowPaymentsWebhook, verifyNowPaymentsSignature } from '../../../../../server/payments';
 import { createLogger } from '../../../../../server/logger';
@@ -13,7 +14,10 @@ const done = (outcome: string, response: Response) => {
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  if (paymentWebhookRateLimited('crypto', clientAddress, request)) {
+    return Response.json({ ok: false, reason: 'rate_limited' }, { status: 429 });
+  }
   let rawBody: string;
   try {
     rawBody = await readTextBody(request, 262144);
