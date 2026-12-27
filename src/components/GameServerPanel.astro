@@ -143,7 +143,11 @@ const versionSupportHref = preview
 const versionSupportLabel = isAdmin && !isOwnerService && !preview
   ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
   : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
-const installerCtx = !preview && service?.panel_type === 'game' ? getInstallerContext(serverId) : null;
+const installerCtx = !preview && (service?.panel_type === 'game' || service?.panel_type === 'code') ? getInstallerContext(serverId) : null;
+/* Ux26: cron guidance belongs where the cron owner lands (console),
+   not only in a Settings paragraph; egg id decides, so other code
+   plans never see cron.json instructions they cannot use. */
+const isCronRunner = installerCtx?.eggId === 'cron-runner';
 const installerProfile = installerCtx?.profile ?? null;
 const installerVersionLabel = installerCtx?.versionLabel ?? null;
 const installerSlotInfo = installerCtx?.slotInfo ?? null;
@@ -289,7 +293,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <button class="game-power-button start gp-power-primary" type="button" data-power="start" hidden={liveState !== 'offline'} disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> <span data-power-start-label>{g.startServerBtn}</span></button>
               <button class="game-power-button" type="button" data-power="restart" hidden={liveState !== 'running'} disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {lang === 'en' ? 'Restart' : 'Khởi động lại'}</button>
               <button class="game-power-button stop" type="button" data-power="stop" hidden={liveState !== 'running'} disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="pause" /> {lang === 'en' ? 'Stop' : 'Tắt'}</button>
-              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label="Kill" hidden={liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping'} disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>{lang === 'en' ? 'Kill' : 'Ép dừng'}</button>
+              <button class="game-power-button stop gp-kill-btn" type="button" data-power="kill" title={lang === 'en' ? 'Force kill' : 'Ép dừng (Kill)'} aria-label={lang === 'en' ? 'Force kill' : 'Ép dừng ngay'} hidden={liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping'} disabled={preview || !connected || !operable || (liveState !== 'running' && liveState !== 'starting' && liveState !== 'stopping')}>{lang === 'en' ? 'Kill' : 'Ép dừng'}</button>
             </div>}
           </div>
         </header>
@@ -335,7 +339,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'overview' && <>
         <div class="gp-workspace-grid">
           <section class="game-panel-card gp-terminal-card">
-            <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" aria-label={lang === 'en' ? 'Server console output' : 'Đầu ra console máy chủ'}>
+            <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
               {preview ? (
                 <>
                   <div class="game-demo-log-line"><span class="gp-prompt">container@micahost~</span> Server marked as {liveState === 'running' ? 'running' : 'offline'}...</div>
@@ -355,13 +359,18 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 </div>
               )}
             </div>
+            <button type="button" class="gp-log-latest" data-log-latest hidden>{g.conLogLatestBtn}</button>
+            {isCronRunner && <p class="gp-cron-note" data-cron-note>{lang === 'en'
+              ? 'Cron schedule: edit cron.json in Files (expression / command). Saving applies the new schedule without a restart; minimum 5 minutes between runs, and keep it awake — auto-sleep would miss runs.'
+              : 'Lịch cron: sửa tệp cron.json trong mục Tệp (expression / command). Lưu xong lịch mới tự áp dụng, không cần khởi động lại; tối thiểu 5 phút một lần và giữ thức — tự ngủ sẽ lỡ lịch.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>}
             {quickCommands.length > 0 && <div class="game-quick-commands">
               <span>{g.conQuickLabel}</span>
               {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
             </div>}
+            <p class="gp-console-feedback" role="status" data-console-feedback hidden></p>
             <form class="gp-terminal-cmd" data-console-command>
               <span class="gp-cmd-prefix" aria-hidden="true">&gt;</span>
-              <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={lang === 'en' ? 'Type a command...' : 'Nhập một command...'} disabled={preview || !connected} aria-label={g.conSendBtn} />
+              <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} aria-label={g.conInputLabel} />
               <button class="gp-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
             </form>
           </section>
@@ -629,7 +638,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'console' && <section class="game-panel-card game-tab-card">
         <div class="game-card-heading"><div><span class="game-panel-eyebrow">{preview ? g.conSampleEyebrow : g.conLiveEyebrow}</span><h2>{g.tabConsole}</h2><p>{g.conDesc}</p></div>{!preview && <Badge tone={connected ? 'success' : 'neutral'} dot>{connected ? g.conBadgeConnected : g.conBadgeDisconnected}</Badge>}</div>
         {preview && <Notice tone="info" title={g.conSampleNoticeTitle}>{g.conSampleNoticeDesc}</Notice>}
-        <div class="game-console-screen game-console-full" data-console-output role="log" aria-live="off" aria-label={lang === 'en' ? 'Server console output' : 'Đầu ra console máy chủ'}>
+        <div class="game-console-screen game-console-full" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
           {preview ? (
             <>
               <div class="game-demo-log-tag">{g.demoLogTagFull}</div>
@@ -653,7 +662,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <span>{g.conQuickLabel}</span>
           {quickCommands.map((cmd) => <button type="button" data-quick-command={cmd} disabled={preview || !connected}>{cmd}</button>)}
         </div>}
-        <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
+        <button type="button" class="gp-log-latest" data-log-latest hidden>{g.conLogLatestBtn}</button>
+        <p class="gp-console-feedback" role="status" data-console-feedback hidden></p>
+        <form class="game-command-form" data-console-command><label for="game-command">{g.conLabelPrefix} <code>{g.conLabelExample}</code> {g.conLabelSuffix}</label><div><input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} aria-label={g.conInputLabel} /><button class="game-power-button start" type="submit" disabled={preview || !connected}>{g.conSendBtn} <Icon name="arrow-right" /></button></div></form>
       </section>}
 
       {tab === 'files' && <section class="mp-files-shell" data-files>
@@ -928,6 +939,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <div class="game-card-heading gp-card-head-compact">
             <div>
               <h2>{lang === 'en' ? 'Console, players and scheduled tasks' : 'Console, người chơi và lịch tác vụ'}</h2>
+              <h3 class="gp-settings-subhead">{lang === 'en' ? 'Console and power' : 'Console và nguồn'}</h3>
               <p>{service?.panel_type === 'code'
                 ? (lang === 'en'
                   ? 'The console shows the latest 300 log lines, refreshed every few seconds, and sends commands into the service process — not a Linux shell — up to 500 characters per command. Start, stop, restart and force-kill are the buttons on the overview; restart runs immediately with no warning countdown.'
@@ -935,16 +947,22 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 : (lang === 'en'
                   ? 'The console shows the latest 300 log lines, refreshed every few seconds, and sends commands into the game server process — not a Linux shell — up to 500 characters per command. Start, stop, restart and force-kill are the buttons on the overview; restart runs immediately with no in-game warning countdown, so announce with the game command first if players are on. The panel shows CPU, RAM, disk and uptime; there is no online player list or separate TPS readout yet.'
                   : 'Console hiện 300 dòng log gần nhất, làm mới vài giây một lần, và gửi lệnh vào tiến trình server game — không phải shell Linux — mỗi lệnh tối đa 500 ký tự. Bật, tắt, khởi động lại và ép dừng là các nút ở mục Console; khởi động lại chạy ngay, không có đếm ngược cảnh báo trong game, nên đang có người chơi hãy thông báo bằng lệnh của game trước. Panel hiện CPU, RAM, đĩa và uptime; chưa có danh sách người chơi đang online hay chỉ số TPS riêng.')}</p>
+              {service?.panel_type !== 'code' && <h3 class="gp-settings-subhead">{lang === 'en' ? 'Players and config files' : 'Người chơi và tệp cấu hình'}</h3>}
               {service?.panel_type !== 'code' && <p>{lang === 'en'
                 ? 'There is no button-based player manager for kick/ban/OP/whitelist yet and no per-setting form editor. Use the game console commands while the server runs (for example whitelist add, op, kick, ban — syntax depends on the game; if the game has no whitelist/OP, the panel cannot add one), or edit ops.json, whitelist.json, banned-players.json and banned-ips.json (Minecraft Java) in the file manager and restart; editing those files while the server runs can be overwritten when it stops. Config files such as server.properties are edited as text in the file manager and most changes need a restart.'
                 : 'Panel chưa có trang quản lý người chơi nút bấm kick/ban/OP/whitelist và chưa có form cài đặt từng mục. Hãy dùng lệnh console của game khi server đang chạy (ví dụ whitelist add, op, kick, ban — cú pháp tùy game; game không có whitelist/OP thì panel không tạo thêm được), hoặc sửa ops.json, whitelist.json, banned-players.json, banned-ips.json (Minecraft Java) trong trình quản lý tệp rồi khởi động lại; sửa các tệp đó lúc server đang chạy có thể bị ghi đè khi server tắt. Tệp cấu hình như server.properties sửa dạng văn bản trong trình quản lý tệp, đa số thay đổi cần khởi động lại.'} <a class="gp-inline-link" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a></p>}
+              <h3 class="gp-settings-subhead">{lang === 'en' ? 'Scheduled tasks' : 'Lịch tác vụ'}</h3>
               <p>{service?.panel_type === 'code'
                 ? (lang === 'en'
-                  ? 'There are no panel scheduled tasks for code plans: no schedule to restart or send a command at a time you pick. The cron-runner runs its job on a Vietnam-time cron schedule (every 15 minutes by default; edit cron.json in the file manager to change the schedule or command, minimum 5 minutes between runs; keep it awake — auto-sleep would miss runs); managed backups run on the Micahost cycle when the node supports them (the Backups tab says plainly when it does not), and panel power/snapshot/backup schedules currently exist only on VPS.'
-                  : 'Gói code chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại hay gửi lệnh theo giờ bạn chọn. Cron-runner chạy job theo lịch cron giờ Việt Nam (mặc định mỗi 15 phút; sửa tệp cron.json trong trình quản lý tệp để đổi lịch/lệnh, tối thiểu 5 phút một lần; giữ thức — tự ngủ sẽ lỡ lịch); sao lưu quản lý chạy theo chu kỳ Micahost khi node hỗ trợ (tab Sao lưu báo rõ nếu chưa hỗ trợ), còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')
+                  ? 'There are no panel scheduled tasks for code plans: no schedule to restart or send a command at a time you pick. The cron-runner runs its job on a Vietnam-time cron schedule (every 15 minutes by default; edit cron.json in the file manager to change the schedule or command — saving applies it without a restart — minimum 5 minutes between runs; keep it awake — auto-sleep would miss runs); managed backups run on the Micahost cycle when the node supports them (the Backups tab says plainly when it does not), and panel power/snapshot/backup schedules currently exist only on VPS.'
+                  : 'Gói code chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại hay gửi lệnh theo giờ bạn chọn. Cron-runner chạy job theo lịch cron giờ Việt Nam (mặc định mỗi 15 phút; sửa tệp cron.json trong trình quản lý tệp để đổi lịch/lệnh, lưu xong lịch mới tự áp dụng không cần khởi động lại, tối thiểu 5 phút một lần; giữ thức — tự ngủ sẽ lỡ lịch); sao lưu quản lý chạy theo chu kỳ Micahost khi node hỗ trợ (tab Sao lưu báo rõ nếu chưa hỗ trợ), còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')
                 : (lang === 'en'
                   ? 'There are no panel scheduled tasks for game servers yet: no schedule to restart, send a command or back up at a time you pick, so periodic restarts are manual for now. Managed backups run on the Micahost cycle when the node supports them (every 24 hours by default, keeping 3 automatic copies; the Backups tab says plainly when unsupported), auto-sleep follows idle time if enabled (except no-auto-sleep games such as Rust), and panel power/snapshot/backup schedules currently exist only on VPS.'
                   : 'Server game chưa có lịch tác vụ trong panel: không đặt được lịch tự khởi động lại, gửi lệnh hay sao lưu theo giờ bạn chọn, nên restart định kỳ hiện phải tự bấm. Sao lưu quản lý chạy theo chu kỳ Micahost khi node hỗ trợ (mặc định mỗi 24 giờ, giữ 3 bản tự động; tab Sao lưu báo rõ nếu chưa hỗ trợ), tự ngủ theo thời gian trống nếu bạn bật (trừ game không tự ngủ như Rust), còn lịch tác vụ bật/tắt/snapshot/sao lưu trong panel hiện chỉ có ở VPS.')}</p>
+              <div class="gp-settings-action-row">
+                <a class="game-power-button start" href={tabHref('overview')}>{lang === 'en' ? 'Open console' : 'Mở Console'}</a>
+                <a class="game-power-button" href={tabHref('files')}>{isCronRunner ? (lang === 'en' ? 'Open files to edit cron.json' : 'Mở Tệp để sửa cron.json') : (lang === 'en' ? 'Open files' : 'Mở mục Tệp')}</a>
+              </div>
             </div>
           </div>
         </section>}
@@ -1211,6 +1229,17 @@ import { slugifySubdomain } from '../lib/addon-ux';
           (signal === 'start' && state !== 'offline') ||
           (signal === 'kill' ? !canKill : (signal !== 'start' && state !== 'running'));
       }
+      /* Ux26: a stopped process has no stdin — say so on the input
+         itself instead of letting the send fail with a node error. */
+      const commandOffline = state === 'offline' || state === 'stopping';
+      for (const input of root.querySelectorAll<HTMLInputElement>('[data-console-command] input[name="command"]')) {
+        input.disabled = preview || !connected || !active || commandOffline;
+        input.placeholder = preview ? g.conPlaceholderPreview
+          : commandOffline ? g.conPlaceholderOffline : g.conPlaceholderLive;
+      }
+      for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-console-command] button[type="submit"], [data-quick-command]')) {
+        btn.disabled = preview || !connected || !active || commandOffline;
+      }
     };
     setPowerState(liveState);
     const endpoint = (action: string) => `/api/panel/${encodeURIComponent(serviceId)}/${action}`;
@@ -1322,6 +1351,21 @@ import { slugifySubdomain } from '../lib/addon-ux';
         input.value = chip.dataset.quickCommand ?? '';
         input.focus();
       });
+    });
+    /* Ux26: reading history pauses tail-follow (hunt60); this is the
+       way back — shown only while scrolled away from the bottom. */
+    const logLatestButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-log-latest]')];
+    const syncLogLatest = () => {
+      for (const output of consoleOutputs) {
+        const away = output.scrollHeight - output.scrollTop - output.clientHeight >= 48
+          && output.scrollHeight > output.clientHeight + 48;
+        for (const btn of logLatestButtons) btn.hidden = !away;
+      }
+    };
+    for (const output of consoleOutputs) output.addEventListener('scroll', syncLogLatest, { passive: true });
+    for (const btn of logLatestButtons) btn.addEventListener('click', () => {
+      for (const output of consoleOutputs) output.scrollTop = output.scrollHeight;
+      syncLogLatest();
     });
     const scheduleConsoleRetry = (message: string) => {
       setConsolePlaceholder(message);
@@ -1508,6 +1552,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           }
           output.scrollTop = stickToBottom ? output.scrollHeight : prevScrollTop;
         }
+        syncLogLatest();
       } catch {
         // Keep last rendered log lines during transient poll failures
       }
@@ -1537,18 +1582,37 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
     };
     if (tab === 'console' || tab === 'overview') void connectConsole();
+    let commandPending = false;
     root.querySelector<HTMLFormElement>('[data-console-command]')?.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!connected) return;
+      if (!connected || commandPending) return;
       const form = event.currentTarget as HTMLFormElement;
       const input = form.elements.namedItem('command') as HTMLInputElement;
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
       const command = input.value.trim();
-      if (!command) return;
+      if (!command) { input.focus(); return; }
+      /* Ux26: feedback sits beside the console — the page-top banner
+         is off-screen on a phone when the send fails. */
+      const localFeedback = root.querySelector<HTMLElement>('[data-console-feedback]');
+      const showLocal = (message: string, failed = false) => {
+        if (!localFeedback) { showFeedback(message, failed); return; }
+        localFeedback.textContent = message;
+        localFeedback.hidden = false;
+        localFeedback.classList.toggle('error', failed);
+      };
+      commandPending = true;
+      if (submit) { submit.disabled = true; submit.setAttribute('aria-busy', 'true'); }
       try {
         await postJson(endpoint('command'), { command });
         window.setTimeout(() => void refreshAgentLogs(), 180);
         input.value = '';
-      } catch (error) { showFeedback(error instanceof Error ? error.message : g.jsCmdErr, true); }
+        if (localFeedback) localFeedback.hidden = true;
+        input.focus();
+      } catch (error) { showLocal(error instanceof Error ? error.message : g.jsCmdErr, true); }
+      finally {
+        commandPending = false;
+        if (submit) { submit.removeAttribute('aria-busy'); setPowerState(liveState); }
+      }
     });
 
     const fileRows = root.querySelector<HTMLElement>('[data-file-rows]');
