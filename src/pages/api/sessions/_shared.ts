@@ -56,6 +56,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'invalid guest key': [400, 'invalid guest key'],
   'guest payment limit': [429, 'guest payment limit'],
   'session fully paid': [409, 'session fully paid'],
+  'invalid location': [400, 'invalid location'],
 };
 
 /** IP khách cho rate-limit trang công khai (chỉ tin cf-connecting-ip khi cấu hình). */
@@ -114,6 +115,10 @@ export function sessionErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
   if (mapped) return apiError(mapped[1], mapped[0]);
+  // Bughunt45: stock refusal carries the region in the message.
+  if (message.startsWith('location out of stock')) {
+    return apiError('location out of stock', 409);
+  }
   console.error('rental-session api error', error);
   return apiError('generic', 500);
 }

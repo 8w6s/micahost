@@ -239,17 +239,27 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       ) : products.length === 0 ? (
         <p class="er-muted">{t.useNoProducts}</p>
       ) : (
-        <form data-er-use>
+        <form data-er-use data-out-of-stock={allMessages.customer.order.outOfStock} data-remaining-prefix={allMessages.customer.order.remainingPrefix} data-remaining-suffix={allMessages.customer.order.remainingSuffix}>
           {products.length === 1
             ? <input type="hidden" name="product_id" value={products[0].id} />
             : null}
           <label hidden={products.length === 1}>{t.usePlanLabel}
             <select name="product_id" required disabled={products.length === 1}>
               {products.map((product) => (
-                <option value={product.id}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}</option>
+                <option value={product.id} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })} · {product.locations.join(', ')}</option>
               ))}
             </select>
           </label>
+          <label>{messages.sessions.locationLabel}
+            <select name="location" data-er-location>
+              {(products[0]?.locations ?? []).map((loc) => {
+                const rem = products[0]?.location_remaining?.[loc];
+                const out = rem === 0;
+                return <option value={loc} disabled={out}>{loc}{typeof rem === 'number' ? (out ? ` ${allMessages.customer.order.outOfStock}` : ` ${allMessages.customer.order.remainingPrefix} ${rem} ${allMessages.customer.order.remainingSuffix}`) : ''}</option>;
+              })}
+            </select>
+          </label>
+          <p class="er-error" data-er-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
           <p class="er-error" data-er-error role="alert" hidden></p>
           <p class="er-muted" data-er-use-status hidden></p>
           <span class="visually-hidden" role="status" data-er-use-live></span>
@@ -471,6 +481,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   .er-primary, .er-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 9px 14px; border-radius: var(--radius-sm); font: inherit; font-size: 13px; font-weight: 800; white-space: nowrap; border: 1px solid transparent; cursor: pointer; text-decoration: none; }
   .er-primary { background: var(--brand); color: var(--on-brand); }
   .er-primary:hover { background: var(--brand-hover); }
+  .er-primary:disabled, .er-secondary:disabled { opacity: .48; cursor: not-allowed; }
   .er-secondary { background: var(--surface-raised); color: var(--ink); border-color: var(--border); }
   .er-secondary:hover { border-color: var(--muted); background: var(--surface-hover); }
   .er-ghost-danger { background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--danger); padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
@@ -694,8 +705,48 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         usePlanSelect.value = savedPlan;
       }
     } catch {}
+    /* Bughunt45: recipe-use had no location picker and silently used
+       locations[0]; sync the picker (with stock labels/disabled) to
+       the chosen plan and refuse an all-sold-out plan. */
+    const useLocationSelect = useForm?.querySelector<HTMLSelectElement>('[data-er-location]');
+    const syncUseLocation = () => {
+      if (!useForm || !useLocationSelect) return;
+      const opt = usePlanSelect?.selectedOptions[0];
+      let locs: string[] = [];
+      let rem: Record<string, number | null> = {};
+      try { locs = JSON.parse(opt?.dataset.locations || '[]'); } catch {}
+      try { rem = JSON.parse(opt?.dataset.locationRemaining || '{}'); } catch {}
+      if (!locs.length) {
+        // Single-plan form: the SSR options already carry the truth.
+        locs = [...useLocationSelect.options].map((o) => o.value);
+        rem = Object.fromEntries([...useLocationSelect.options].map((o) => [o.value, o.disabled ? 0 : null]));
+      }
+      const prev = useLocationSelect.value;
+      useLocationSelect.replaceChildren(...locs.map((loc) => {
+        const option = document.createElement('option');
+        const remaining = rem[loc];
+        option.value = loc;
+        option.textContent = typeof remaining === 'number'
+          ? `${loc} ${remaining === 0 ? (useForm.dataset.outOfStock || '(Sold out)') : `${useForm.dataset.remainingPrefix || '(Left'} ${remaining} ${useForm.dataset.remainingSuffix || 'places)'}`}`
+          : loc;
+        option.disabled = remaining === 0;
+        option.selected = loc === prev && remaining !== 0;
+        return option;
+      }));
+      if (!useLocationSelect.value || useLocationSelect.selectedOptions[0]?.disabled) {
+        const firstOpen = [...useLocationSelect.options].find((o) => !o.disabled);
+        if (firstOpen) useLocationSelect.value = firstOpen.value;
+      }
+      const soldOut = locs.length > 0 && locs.every((loc) => rem[loc] === 0);
+      const note = useForm.querySelector<HTMLElement>('[data-er-sold-out]');
+      if (note) note.hidden = !soldOut;
+      const submit = useForm.querySelector<HTMLButtonElement>('[data-er-use-submit]');
+      if (submit) submit.disabled = soldOut;
+    };
+    syncUseLocation();
     usePlanSelect?.addEventListener('change', () => {
       try { localStorage.setItem(recipePlanKey, wrapRemembered(usePlanSelect.value)); } catch {}
+      syncUseLocation();
     });
     let useBusy = false;
     useForm?.addEventListener('submit', async (event) => {
@@ -731,7 +782,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       renderWorking();
       const ticker = window.setInterval(renderWorking, 1000);
       try {
-        const result = await sendMoney(`recipe-use:${recipeId}:${productId}:${version ?? ''}`, `/api/recipes/${recipeId}/use/`, { product_id: productId, version });
+        const result = await sendMoney(`recipe-use:${recipeId}:${productId}:${version ?? ''}`, `/api/recipes/${recipeId}/use/`, { product_id: productId, version, location: useLocationSelect?.value ?? '' });
         location.href = result.service_id ? `/panel/${result.service_id}/` : '/customer/services/';
       } catch (error) {
         window.clearInterval(ticker);

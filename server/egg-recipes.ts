@@ -36,6 +36,7 @@ import {
 import { autoProvisionService, getInfraNode } from './shop';
 import { idempotencyFingerprint, runIdempotent, runIdempotentSync } from './idempotency';
 import { assertMonthlyQuotaForOrder } from './publish';
+import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
 import {
   UpstreamThrottleBusy,
   expireUpstreamCooldown,
@@ -615,6 +616,7 @@ export interface RecipeProductOption {
   disk: string;
   monthly_price: number;
   locations: string[];
+  location_remaining: Record<string, number | null>;
   egg_id: string | null;
 }
 
@@ -635,8 +637,9 @@ export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
   const rows = database().query<{
     id: string; name: string; cpu: string; ram: string; disk: string;
     monthly_price: number; locations: string; provision_config: string | null;
+    location_stock: string | null;
   }, []>(`
-    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config FROM catalog_products
+    SELECT id, name, cpu, ram, disk, monthly_price, locations, provision_config, location_stock FROM catalog_products
     WHERE panel_type = 'game' AND enabled = 1 AND is_template = 0 AND monthly_price > 0
     ORDER BY monthly_price ASC, name ASC
   `).all();
@@ -647,8 +650,12 @@ export function listRecipeProducts(baseEggId?: string): RecipeProductOption[] {
         const parsed = JSON.parse(row.locations) as unknown;
         if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
       } catch { /* locations hỏng -> rỗng */ }
-      const { provision_config, ...rest } = row;
-      return { ...rest, locations, egg_id: productEggId(provision_config) };
+      const { provision_config, location_stock, ...rest } = row;
+      return {
+        ...rest, locations,
+        location_remaining: locationRemaining(database(), row.id, locations, location_stock),
+        egg_id: productEggId(provision_config),
+      };
     })
     .filter((row) => !baseEggId || row.egg_id === baseEggId);
 }
@@ -1423,8 +1430,10 @@ export async function useRecipe(input: {
     const parsed = JSON.parse(product.locations) as unknown;
     if (Array.isArray(parsed)) locations = parsed.filter((v): v is string => typeof v === 'string');
   } catch { /* bỏ qua */ }
-  const location = input.location && locations.includes(input.location)
-    ? input.location : locations[0] ?? '';
+  // Bughunt45: recipe-use is a monthly purchase — sold-out/invalid
+  // location is refused before any download or debit, never a
+  // silent locations[0] substitution.
+  const location = resolveStockedLocation(db, product.id, locations, input.location, now);
   // H2: recipe-use tạo service tháng game nên chịu quota như đơn thường.
   // Kiểm sớm trước khi tải artifact, và kiểm lại trong transaction trừ ví.
   let productProv: { billingType?: string } | null = null;
@@ -1501,6 +1510,7 @@ export async function useRecipe(input: {
       accountId: input.accountId, panelType: 'game', ram: product.ram,
       productId: product.id, provisionConfig: productProv,
     });
+    assertLocationStock(db, product.id, location, Date.now());
     const debited = db.query(
       'UPDATE accounts SET balance = COALESCE(balance, 0) - ? WHERE id = ? AND COALESCE(balance, 0) >= ?',
     ).run(amount, input.accountId, amount);

@@ -23,6 +23,7 @@ import {
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
 import { assertFreeTierForOrder, assertMonthlyQuotaForOrder } from '../publish';
 import { gspPolicyForEggId } from '../gsp-licensing';
+import { assertLocationStock } from '../location-stock';
 
 function findExistingOrderByIdempotencyKey(
   db: ReturnType<typeof database>,
@@ -143,21 +144,9 @@ export function createOrder(
       productId: latest.id,
       provisionConfig: latest.provision_config,
     });
-    const stockLimit = latest.location_stock?.[location];
-    if (typeof stockLimit === 'number') {
-      // L15 (bughunt13): stock counts live reservations only — unpaid
-      // pending orders (until stale sweep) and unexpired services.
-      // Expired/suspended-past-expiry services no longer hold stock.
-      const usedRow = db.query<{ cnt: number }, [string, string, number]>(`
-        SELECT COUNT(*) AS cnt FROM orders o
-        LEFT JOIN services s ON s.order_id = o.id
-        WHERE o.product_id = ? AND o.location = ? AND o.status != 'cancelled'
-          AND (s.id IS NULL OR (s.status != 'terminated' AND s.expires_at > ?))
-      `).get(latest.id, location, now);
-      if ((usedRow?.cnt ?? 0) >= stockLimit) {
-        throw new Error(`location out of stock: ${location}`);
-      }
-    }
+    // L15 (bughunt13) + bughunt45: stock counts live reservations
+    // only, once per order — same truth as the picker labels.
+    assertLocationStock(db, latest.id, location, now);
     if (!isCheckoutAvailable() && !allowWalletCheckout) throw new Error('checkout unavailable');
     if (sshPublicKey && latest.kind !== 'vps') throw new Error('invalid SSH public key');
     const termCalc = calculateTermCharge(latest.monthly_price ?? 0, months);

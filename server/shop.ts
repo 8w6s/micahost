@@ -14,6 +14,7 @@ import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
 import { decryptInfraNodeToken, encryptInfraNodeToken, isEncryptedSecret } from './secret-box';
+import { locationStockFull, parseLocationStock, usedLocationPlacesMap } from './location-stock';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -792,43 +793,6 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   return Object.keys(out).length ? out : null;
 }
 
-function parseLocationStock(raw: unknown): Record<string, number> {
-  if (!raw) return {};
-  let obj: unknown = raw;
-  if (typeof raw === 'string') {
-    try { obj = JSON.parse(raw); } catch { return {}; }
-  }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-    const key = k.trim();
-    const num = typeof v === 'number' ? v : Number(v);
-    if (key && Number.isInteger(num) && num >= 0 && num <= 100_000) {
-      out[key] = num;
-    }
-  }
-  return out;
-}
-
-function getUsedLocationSlotsMap(productIds: string[]): Map<string, number> {
-  // Perf 2026-12-27: only products with a numeric location-stock limit
-  // read this map (see product()); the old version grouped every order
-  // ever placed on every catalog render (homepage/games/order/API).
-  const rows = database().query<{ product_id: string; location: string; cnt: number }, string[]>(`
-    SELECT o.product_id, o.location, COUNT(*) AS cnt
-    FROM orders o
-    LEFT JOIN services s ON s.order_id = o.id
-    WHERE o.status != 'cancelled' AND (s.id IS NULL OR s.status != 'terminated')
-      AND o.product_id IN (${productIds.map(() => '?').join(', ')})
-    GROUP BY o.product_id, o.location
-  `).all(...productIds);
-  const map = new Map<string, number>();
-  for (const r of rows) {
-    map.set(`${r.product_id}::${r.location}`, r.cnt);
-  }
-  return map;
-}
-
 export function product(row: CatalogRow, usedMap?: Map<string, number>): CatalogProduct {
   let choices: unknown;
   try { choices = JSON.parse(row.locations); } catch { choices = []; }
@@ -893,7 +857,7 @@ export function listCatalogProducts(availableOnly = false) {
   const stockedIds = rows
     .filter((row) => Object.keys(parseLocationStock(row.location_stock)).length > 0)
     .map((row) => row.id);
-  const usedMap = stockedIds.length ? getUsedLocationSlotsMap(stockedIds) : undefined;
+  const usedMap = stockedIds.length ? usedLocationPlacesMap(stockedIds) : undefined;
   return rows.map((row) => product(row, usedMap));
 }
 
@@ -2250,6 +2214,27 @@ export function applyInvoicePaidTransition(
       isSessionShare: false, creditedAmount: invoiceMeta.amount, quotaBlocked: true,
     };
   };
+  // Bughunt45: money arriving for a place that is no longer free —
+  // an expired service renewing after its place was resold, or a
+  // first-service order that never reserved stock (admin-issued
+  // unpaid invoice, stock lowered since checkout) — credits the
+  // wallet exactly once instead of overselling the location.
+  const stockBlocked = (releaseCoupon = false) => {
+    if (releaseCoupon && order.coupon_code) {
+      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+        .run(order.coupon_code);
+    }
+    stampWalletCredited(`Đã cộng ví: khu vực ${order.location} đã hết chỗ khi thanh toán`);
+    creditWalletAmount(
+      db, order.account_id, invoiceMeta.amount,
+      `Cộng ví hóa đơn ${invoiceMeta.number} (khu vực ${order.location} đã hết chỗ; chọn khu vực khác hoặc thử lại khi có chỗ trống)`,
+      invoiceId, now,
+    );
+    return {
+      serviceId: existing?.id, isRenewal: false, isUpgrade: false, isTopup: false,
+      isSessionShare: false, creditedAmount: invoiceMeta.amount, quotaBlocked: true,
+    };
+  };
   // M1 (bughunt13): a renewal/upgrade invoice that somehow exists for a
   // pay-by-play or session service (created before the creators were
   // guarded, or raced a conversion) must not extend/upgrade it — credit
@@ -2380,13 +2365,7 @@ export function applyInvoicePaidTransition(
       'SELECT provision_config FROM catalog_products WHERE id = ?',
     ).get(order.product_id);
     const targetCfg = parseProvisionConfig(targetPlan.provision_config);
-    const stockLimit = parseLocationStock(targetPlan.location_stock)[order.location];
-    const stockFull = typeof stockLimit === 'number' && stockLimit <= (db.query<{ cnt: number }, [string, string, string, number]>(`
-      SELECT COUNT(*) AS cnt FROM orders o
-      LEFT JOIN services s ON s.order_id = o.id
-      WHERE o.product_id = ? AND o.location = ? AND o.id <> ? AND o.status != 'cancelled'
-        AND (s.id IS NULL OR (s.status != 'terminated' AND s.expires_at > ?))
-    `).get(targetPlan.id, order.location, order.id, now)?.cnt ?? 0);
+    const stockFull = locationStockFull(db, targetPlan.id, order.location, now, order.id);
     if (targetPlan.enabled !== 1 || !targetLocations.includes(order.location)
       || targetPlan.panel_type !== order.panel_type
       || targetCfg?.billingType === 'pay_by_play'
@@ -2549,6 +2528,16 @@ export function applyInvoicePaidTransition(
     // H1: gia hạn dịch vụ ĐÃ hết hạn là bán lại RAM vào quota (service hết
     // hạn không còn tính sold) nên phải kiểm quota như đơn mới. Gia hạn
     // khi còn hạn không đổi RAM đã bán.
+    if (existing.expires_at <= now
+      && locationStockFull(db, order.product_id, order.location, now, order.id)) {
+      const blocked = stockBlocked();
+      recordServiceEvent(
+        db, existing.id, actorId, 'status', existing.status, existing.status,
+        `Hóa đơn gia hạn ${invoiceMeta.number} đã được cộng vào ví vì khu vực ${order.location} đã hết chỗ sau khi dịch vụ hết hạn`,
+        now,
+      );
+      return blocked;
+    }
     if (existing.expires_at <= now && isMonthlyGameOrder(db, order, existing.id)) {
       const ramGb = parseRamGb(existing.ram);
       if (ramGb === null || !monthlyQuotaFitsDelta({
@@ -2592,6 +2581,13 @@ export function applyInvoicePaidTransition(
     }
     recordServiceEvent(db, existing.id, actorId, 'renewal', existing.status, restored ? 'active' : existing.status, `Đã gia hạn ${renewalMonths} tháng${restored ? ' · khôi phục dịch vụ sau tạm ngưng quá hạn' : ''}`, now);
     return { serviceId: existing.id, isRenewal: true, isUpgrade: false, isTopup: false, isSessionShare: false, creditedAmount: 0, restored };
+  }
+  // Bughunt45: a normal checkout already reserved its place (the
+  // pending order counts), so this only fires for orders that never
+  // reserved one or a stock limit lowered below live reservations.
+  if (locationStockFull(db, order.product_id, order.location, now, order.id)) {
+    db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'").run(order.id);
+    return stockBlocked(true);
   }
   // H1: kiểm quota ngay trước khi tạo service tháng game đầu tiên.
   if (isMonthlyGameOrder(db, order)) {
@@ -6942,6 +6938,15 @@ export function adminCreateDirectService(
   const charge = monthlyPrice * months;
 
   const run = db.transaction(() => {
+    // Bughunt45: admin direct creation is not a stock/location
+    // override either (like licensing/quota) — raise the stock limit
+    // or add the location to the plan first.
+    if (!pkg.locations.includes(location)) {
+      throw new Error(`Gói ${pkg.name} không mở bán tại ${location}. Thêm khu vực vào gói trước khi tạo trực tiếp.`);
+    }
+    if (locationStockFull(db, pkg.id, location, now)) {
+      throw new Error(`Khu vực ${location} của gói ${pkg.name} đã hết chỗ. Nâng giới hạn chỗ của khu vực trước khi tạo trực tiếp.`);
+    }
     // H2: tạo trực tiếp (đã thanh toán/miễn phí) cũng tính quota tháng game;
     // hoá đơn chưa trả sẽ được kiểm lại khi tiền về.
     if (billingMode === 'paid_free'

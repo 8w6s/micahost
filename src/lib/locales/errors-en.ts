@@ -14,6 +14,8 @@ export const errorsEn = {
   'invalid idempotency key': 'Invalid data, please reload the page and try again.',
   'insufficient balance': 'Insufficient wallet balance. Top up your wallet or scan the VietQR code for your share.',
   'product unavailable': 'This plan is not on sale yet.',
+  'location out of stock': 'The selected region just ran out of places. Choose another region or try again when a place frees up — nothing was charged and no credit was used.',
+  'invalid location': 'The selected region is not sold with this plan. Reload the page and choose again.',
   'session not found': 'Play session not found.',
   'invite not found': 'Invite code does not exist.',
   'host only': 'Only the session host can do this.',

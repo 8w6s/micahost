@@ -35,12 +35,16 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'idempotency conflict': [409, 'idempotency conflict'],
   'idempotency in progress': [409, 'idempotency in progress'],
   'invalid idempotency key': [400, 'invalid idempotency key'],
+  'invalid location': [400, 'invalid location'],
 };
 
 export function recipeErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
   const mapped = ERROR_MESSAGES[message];
   if (mapped) return apiError(mapped[1], mapped[0]);
+  if (message.startsWith('location out of stock')) {
+    return apiError('location out of stock', 409);
+  }
   if (error instanceof RecipeArtifactError) {
     // L1 (bughunt6): pre-charge artifact failures (legacy Hangar external-only,
     // hash mismatch, non-Paper egg, source down, deadline) are a 422

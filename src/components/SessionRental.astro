@@ -185,6 +185,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <div><span>{t.bundleSaved}</span><strong data-sr-bundle-saved>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
           <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
           <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
@@ -279,6 +280,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <div><span>{t.priceFriend}</span><strong data-sr-friend>—</strong></div>
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
+          <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
           <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
           <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
@@ -858,6 +860,13 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const firstOpen = [...select.options].find((option) => !option.disabled);
       if (firstOpen) select.value = firstOpen.value;
     }
+    /* Bughunt45: every location sold out -> no submittable form
+       (the disabled select would otherwise send a sold-out region). */
+    const soldOut = locs.length > 0 && locs.every((loc) => remainingByLoc[loc] === 0);
+    const note = form?.querySelector<HTMLElement>('[data-sr-sold-out]');
+    if (note) note.hidden = !soldOut;
+    const submit = form?.querySelector<HTMLButtonElement>('.sr-submit');
+    if (submit) submit.disabled = soldOut;
   };
 
   // Tạo buổi + xem trước giá (cùng công thức với server).

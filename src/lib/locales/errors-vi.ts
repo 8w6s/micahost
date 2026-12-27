@@ -13,6 +13,8 @@ export const errorsVi = {
   'invalid idempotency key': 'Dữ liệu không hợp lệ, tải lại trang rồi thử lại.',
   'insufficient balance': 'Số dư ví không đủ. Nạp thêm vào ví hoặc quét VietQR phần của bạn.',
   'product unavailable': 'Gói này chưa mở bán.',
+  'location out of stock': 'Khu vực đã chọn vừa hết chỗ. Chọn khu vực khác hoặc thử lại khi có chỗ trống — chưa trừ tiền hay dùng credit.',
+  'invalid location': 'Khu vực đã chọn không thuộc gói này. Tải lại trang rồi chọn lại.',
   // Buổi chơi / gói buổi / khách mời
   'session not found': 'Không tìm thấy buổi chơi.',
   'invite not found': 'Mã mời không tồn tại.',

@@ -429,6 +429,7 @@ if (Astro.request.method === 'POST') {
                 <p><Icon name="mica-network" size={15} /> <span>{(planType === 'game' || planType === 'code') ? `${pc.pingShort} ${pc.ddosShort}` : pc.ddosShort}</span></p>
               </div>
 
+              <p class="public-note" data-pub-sold-out role="alert" hidden={!(currentPlan.locations.length > 0 && currentPlan.locations.every((loc) => currentPlan.location_remaining?.[loc] === 0))}>{c.order.errOutOfStock}</p>
               <div class="public-quota-block" data-pub-quota-block hidden={!quotaFullForPlan}>
                 <p role="status">
                   <strong>{lang === 'en' ? 'Monthly places for this plan are full.' : 'Gói tháng của cấu hình này tạm hết chỗ.'}</strong>
@@ -740,14 +741,24 @@ if (Astro.request.method === 'POST') {
       const syncQuotaState = () => {
         const plan = activePlanEl();
         const quotaFull = plan?.dataset.quotaFull === '1';
+        /* Bughunt45: every location sold out is not submittable either
+           (quota-full keeps its waitlist action; stock-full does not). */
+        let soldOut = false;
+        try {
+          const locs = JSON.parse(plan?.dataset.locations || '[]') as string[];
+          const rem = JSON.parse(plan?.dataset.locationRemaining || '{}') as Record<string, number | null>;
+          soldOut = locs.length > 0 && locs.every((loc) => rem[loc] === 0);
+        } catch {}
+        const soldOutNote = root.querySelector<HTMLElement>('[data-pub-sold-out]');
+        if (soldOutNote) soldOutNote.hidden = !soldOut || quotaFull;
         root.classList.toggle('is-quota-full', quotaFull);
         if (quotaBlock) quotaBlock.hidden = !quotaFull;
         if (checkoutBtn) {
-          checkoutBtn.disabled = quotaFull;
+          checkoutBtn.disabled = quotaFull || soldOut;
           // Hết chỗ: ẩn nút thanh toán, khối danh sách chờ là hành động duy nhất.
           checkoutBtn.hidden = quotaFull;
         }
-        if (continueBtn) continueBtn.hidden = quotaFull;
+        if (continueBtn) continueBtn.hidden = quotaFull || soldOut;
         const processing = checkoutBtn?.getAttribute('aria-busy') === 'true';
         if (payLabel) payLabel.hidden = quotaFull || processing;
         if (quotaLabel) quotaLabel.hidden = !quotaFull || processing;
@@ -757,7 +768,7 @@ if (Astro.request.method === 'POST') {
           waitlistLogin.href = `/login/?next=${encodeURIComponent(`/order/?type=game&plan=${plan.dataset.id || ''}`)}`;
         }
         if (stickyBtn) {
-          stickyBtn.disabled = !quotaFull && (stickyBtn.dataset.pubCheckoutPaused === '1' || Boolean(checkoutBtn?.disabled && directForm));
+          stickyBtn.disabled = !quotaFull && (soldOut || stickyBtn.dataset.pubCheckoutPaused === '1' || Boolean(checkoutBtn?.disabled && directForm));
           if (quotaFull) stickyBtn.textContent = quotaLabel?.textContent?.trim() || stickyBtn.textContent;
           else if (!directForm && continueBtn) stickyBtn.textContent = continueBtn.textContent?.trim() || stickyBtn.textContent;
           else syncPayLabel();

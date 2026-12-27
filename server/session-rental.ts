@@ -6,6 +6,7 @@ import { deleteContainerCore } from './mica-agent';
 import { eggIdFromProvisionConfig, gspPolicyForEggId } from './gsp-licensing';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
+import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
 import {
   getPricingConfig,
   parseRamGb,
@@ -690,6 +691,12 @@ function activateSession(db: ReturnType<typeof database>, session: RentalSession
     "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
   ).get(session.host_account_id, session.id)?.n ?? 0;
   if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
+  // Bughunt45: a collecting session holds no place (free sessions must
+  // not block monthly sales), so activation is the stock gate. The
+  // throw rolls back the triggering payment: wallet shares are not
+  // debited, QR topups stay in the member wallet / guest payment
+  // stays pending for the next sync, bundle credit is not consumed.
+  assertLocationStock(db, session.product_id, session.location, now);
   const startsAt = now;
   /* Giờ chơi tỉ lệ tiền đã gom: host trả trước thì chơi trước phần giờ đó,
      bạn bè trả thêm sẽ cộng giờ (xem afterSharePayment). Khách mời trả hơn
@@ -954,25 +961,9 @@ export function listSessionProducts(): SessionProductOption[] {
     const locations = sessionProductLocations(row.locations);
     const overrides = sessionPriceOverrides(row.provision_config);
     const { provision_config: _ignored, location_stock: _stock, ...rest } = row;
-    // Ux14: mirror shop.product() remaining places per location so the
-    // session picker cannot offer a location the order page calls sold out.
-    let stock: Record<string, unknown> = {};
-    try { stock = JSON.parse(row.location_stock ?? '{}') as Record<string, unknown>; } catch {}
-    const location_remaining: Record<string, number | null> = {};
-    for (const loc of locations) {
-      const limit = stock[loc];
-      if (typeof limit === 'number' && Number.isInteger(limit) && limit >= 0) {
-        const used = database().query<{ cnt: number }, [string, string]>(`
-          SELECT COUNT(*) AS cnt FROM orders o
-          LEFT JOIN services s ON s.order_id = o.id
-          WHERE o.product_id = ? AND o.location = ? AND o.status != 'cancelled'
-            AND (s.id IS NULL OR s.status != 'terminated')
-        `).get(row.id, loc)?.cnt ?? 0;
-        location_remaining[loc] = Math.max(0, limit - used);
-      } else {
-        location_remaining[loc] = null;
-      }
-    }
+    // Ux14 + bughunt45: same live-reservation remaining truth as the
+    // order pages (expired/retained services hold no place).
+    const location_remaining = locationRemaining(database(), row.id, locations, row.location_stock);
     return {
       ...rest,
       locations,
@@ -1055,9 +1046,9 @@ export function createRentalSession(input: {
     }
     if (!sessionProductOrderable(product)) throw new Error('product unavailable');
     const locations = sessionProductLocations(product.locations);
-    const location = input.location && locations.includes(input.location)
-      ? input.location
-      : locations[0];
+    // Bughunt45: sold-out/invalid location is refused, never silently
+    // substituted with locations[0].
+    const location = resolveStockedLocation(db, product.id, locations, input.location, now);
     const overrides = sessionPriceOverrides(product.provision_config);
     let totalAmount = sessionPriceVnd(product.ram, input.durationHours, overrides.session3hPriceVnd);
     /* Promo buổi đầu 9.000 ₫ (≤4GB, 3h, một lần/tài khoản): chỉ khi host
@@ -1631,6 +1622,9 @@ function applyExtension(
       "SELECT COUNT(*) AS n FROM rental_sessions WHERE host_account_id = ? AND status = 'active' AND id <> ?",
     ).get(session.host_account_id, session.id)?.n ?? 0;
     if (activeCount >= SESSION_MAX_ACTIVE_PER_HOST) throw new Error('too many active sessions');
+    // Bughunt45: the ended session freed its place at expiry; waking
+    // must not retake a place that was resold meanwhile.
+    assertLocationStock(db, session.product_id, session.location, now, session.order_id);
   }
   if (!woke && session.status !== 'active') throw new Error('session not active');
   // L6 (bughunt13): extension must not resurrect a terminated service or
@@ -2109,9 +2103,7 @@ export function buySessionBundle(input: {
       sessionPriceOverrides(product.provision_config).session3hPriceVnd,
     );
     const locations = sessionProductLocations(product.locations);
-    const location = input.location && locations.includes(input.location)
-      ? input.location
-      : locations[0];
+    const location = resolveStockedLocation(db, product.id, locations, input.location, now);
     const balanceAfter = debitWallet(db, input.accountId, price.total);
     const bundleId = randomUUID();
     db.query(`INSERT INTO session_bundles
@@ -2171,6 +2163,9 @@ export function redeemSessionBundle(input: {
     if (bundle.status !== 'active' || bundle.expires_at <= now) throw new Error('bundle not active');
     assertSessionSellable(db, bundle.product_id);
     if (bundle.sessions_used >= bundle.sessions_total) throw new Error('bundle exhausted');
+    // Bughunt45: unused credits hold no place; redeem is the gate and
+    // a refused redeem consumes no credit (refund stays available).
+    assertLocationStock(db, bundle.product_id, bundle.location, now);
     const debited = db.query(
       `UPDATE session_bundles
        SET sessions_used = sessions_used + 1, updated_at = ?,
@@ -2633,6 +2628,9 @@ export function createExtendQrInvoice(
       throw new Error('session not active');
     }
     if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
+    if (session.status === 'ended') {
+      assertLocationStock(db, session.product_id, session.location, now, session.order_id ?? '');
+    }
     const price = sessionExtendVnd(session.ram, extraHours, extendOverrideFor(db, session.product_id));
     const existing = db.query<RentalSessionPayment, [string, number]>(
       `SELECT * FROM rental_session_payments
@@ -2757,7 +2755,11 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
     try {
       outcome = run.immediate();
     } catch (error) {
-      if (error instanceof Error && ['too many active sessions', 'service suspended', 'session not active'].includes(error.message)) {
+      const paymentKind = db.query<{ kind: string }, [string]>(
+        'SELECT kind FROM rental_session_payments WHERE id = ?',
+      ).get(row.id)?.kind;
+      if (error instanceof Error && (['too many active sessions', 'service suspended', 'session not active'].includes(error.message)
+        || (paymentKind === 'extend' && error.message.startsWith('location out of stock')))) {
         try {
           const fallback = db.transaction(() => {
             const payment = db.query<RentalSessionPayment, [string]>(

@@ -105,6 +105,7 @@ html { scrollbar-gutter: stable; }
 .ws-primary, .ws-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; padding: 9px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 800; white-space: nowrap; }
 .ws-primary { background: var(--brand); color: var(--on-brand); }
 .ws-primary:hover { background: var(--brand-hover); color: var(--on-brand); }
+.ws-primary:disabled, .ws-secondary:disabled { opacity: .48; cursor: not-allowed; }
 .ws-secondary { border: 1px solid var(--border-strong); background: var(--surface-hover); color: var(--ink); }
 .ws-secondary:hover { background: var(--border); }
 .ws-demo { display: flex; align-items: start; gap: 10px; margin-bottom: 20px; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink-soft); }
