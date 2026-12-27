@@ -1079,7 +1079,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
               <span>{isEn ? 'Cloud & NAT Infrastructure Billing' : 'Hệ thống thanh toán hạ tầng Cloud & NAT'}</span>
             </div>
             <div class="invoice-print-meta">
-              <h2>{isEn ? 'Payment Receipt / Invoice' : 'Hóa đơn thanh toán'}</h2>
+              <h2>{isEn ? 'Payment Receipt' : 'Biên nhận thanh toán'}</h2>
               <p><strong>{detailInvoice.number}</strong></p>
               <p>{isEn ? 'Status:' : 'Trạng thái:'} <strong>{isEn ? 'PAID' : 'ĐÃ THANH TOÁN'}</strong></p>
             </div>
@@ -1135,8 +1135,8 @@ const rowCapNote = (shown: number, total: number) => total > shown
           </div>
           <p class="invoice-print-foot">
             {isEn
-              ? `Electronic invoice generated automatically by MicaHost · Invoice ID: ${detailInvoice.id}`
-              : `Hóa đơn điện tử được xuất tự động từ hệ thống MicaHost · Mã đối chiếu: ${detailInvoice.id}`}
+              ? `Internal Micahost payment receipt, not a VAT invoice · Invoice ID: ${detailInvoice.id}`
+              : `Biên nhận thanh toán nội bộ của Micahost, không phải hóa đơn GTGT · Mã đối chiếu: ${detailInvoice.id}`}
           </p>
         </div>
       )}
