@@ -147,6 +147,13 @@ const versionSupportHref = preview
 const versionSupportLabel = isAdmin && !isOwnerService && !preview
   ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
   : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');
+/* Ux27: token guidance ticket must never invite pasting the token;
+   subject says so up front, staff see service attached. */
+const tokenSupportHref = preview
+  ? '/contact/'
+  : isAdmin && !isOwnerService
+    ? '/admin/support/'
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Bot token setup guidance (do not paste the token)' : 'Hướng dẫn đặt token bot (không dán token)')}`;
 const installerCtx = !preview && (service?.panel_type === 'game' || service?.panel_type === 'code') ? getInstallerContext(serverId) : null;
 /* Ux26: cron guidance belongs where the cron owner lands (console),
    not only in a Settings paragraph; egg id decides, so other code
@@ -341,6 +348,18 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       </div>
 
       {tab === 'overview' && <>
+        {service?.panel_type === 'code' && <section class="game-panel-card gp-code-firstrun" data-code-firstrun aria-label={lang === 'en' ? 'Put code and token in place' : 'Đưa code và token vào đúng chỗ'}>
+          <h2>{lang === 'en' ? 'Put code and token in place' : 'Đưa code và token vào đúng chỗ'}</h2>
+          <ol class="gp-code-steps">
+            <li>{lang === 'en' ? 'Upload or edit code in Files (up to 64 MB per file), then restart to run the new code. There is no git deploy yet — pushing to GitHub does not update this service.' : 'Tải lên hoặc sửa code trong mục Tệp (mỗi tệp tối đa 64 MB), rồi khởi động lại để chạy code mới. Chưa có deploy từ Git — push lên GitHub không tự cập nhật dịch vụ này.'}</li>
+            <li>{lang === 'en' ? 'Token: this panel has no form to edit environment variables/token yet. Keep the token in your own config file in the service root, outside data/ (for example config.json), and make your code read that file. Never paste the token into chat, email or a ticket.' : 'Token: panel chưa có form sửa biến môi trường/token. Để token trong tệp cấu hình riêng ở thư mục gốc dịch vụ, ngoài thư mục data/ (ví dụ config.json), và cho code đọc tệp đó. Đừng dán token vào chat, email hay ticket.'}</li>
+            <li>{lang === 'en' ? 'Backups cover only data/: the config/token file outside data/ and .env files are not backed up — keep your own copy. Stored environment variables only apply on recreate/reprovision, not on a normal restart.' : 'Sao lưu chỉ gồm thư mục data/: tệp cấu hình/token ngoài data/ và tệp .env không vào bản sao lưu — tự giữ một bản riêng. Biến môi trường đã lưu chỉ áp dụng khi tạo lại/cấp phát lại, khởi động lại thường không áp dụng.'}</li>
+          </ol>
+          <div class="gp-settings-action-row">
+            <a class="game-power-button start" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
+            <a class="game-power-button" href={tokenSupportHref}>{lang === 'en' ? 'Ask for guidance (no token in the ticket)' : 'Hỏi hướng dẫn (không dán token vào ticket)'}</a>
+          </div>
+        </section>}
         <div class="gp-workspace-grid">
           <section class="game-panel-card gp-terminal-card">
             <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
@@ -684,7 +703,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
             <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={14} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
             <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={14} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
-            <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={14} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>
+            {service?.panel_type !== 'code' && <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={14} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>}
             <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
@@ -693,7 +712,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         <p class="game-file-preview-note" data-files-limit-note>{lang === 'en'
           ? 'Panel file manager only (no FTP/SFTP login for this server). Each file is at most 64 MB, at most 30 files and 256 MB/10 minutes; the editor opens files up to 1 MB.'
           : 'Chỉ quản lý tệp trong panel (server này chưa có đăng nhập FTP/SFTP). Mỗi tệp tối đa 64 MB, tối đa 30 tệp/10 phút và 256 MB/10 phút; trình sửa tệp mở được tệp tối đa 1 MB.'}</p>
-        <p class="game-file-preview-note" data-files-disk-note>{lang === 'en' ? 'Disk' : 'Đĩa'}: <strong data-files-disk-usage>{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong> — {lang === 'en' ? 'fixed plan cap; world, files, plugins/mods and logs count toward it, managed backups do not. Uploads/writes past the cap are refused: delete old logs/worlds/plugins or upgrade.' : 'trần cố định của gói; world, tệp, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/world/plugin cũ hoặc nâng gói.'}</p>
+        {service?.panel_type === 'code' && <p class="game-file-preview-note" data-code-files-guide>{lang === 'en'
+          ? 'Code lives in this service root; data/ is the only folder backups cover. Put your token config file here in the root, outside data/ (for example config.json), make your code read it, and keep your own copy — it is not backed up. After uploading code, restart from the console tab.'
+          : 'Code nằm ở thư mục gốc dịch vụ này; data/ là thư mục duy nhất được sao lưu. Để tệp cấu hình chứa token ở gốc này, ngoài data/ (ví dụ config.json), cho code đọc tệp đó và tự giữ một bản riêng — tệp này không vào bản sao lưu. Tải code xong, khởi động lại ở tab Console.'}</p>}
+        <p class="game-file-preview-note" data-files-disk-note>{lang === 'en' ? 'Disk' : 'Đĩa'}: <strong data-files-disk-usage>{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong> — {service?.panel_type === 'code'
+          ? (lang === 'en' ? 'fixed plan cap; code, data/ and logs count toward it, managed backups (data/ only) do not. Uploads/writes past the cap are refused: delete old logs/files or upgrade.' : 'trần cố định của gói; code, data/ và log cùng tính vào trần, bản sao lưu quản lý (chỉ data/) không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/tệp cũ hoặc nâng gói.')
+          : (lang === 'en' ? 'fixed plan cap; world, files, plugins/mods and logs count toward it, managed backups do not. Uploads/writes past the cap are refused: delete old logs/worlds/plugins or upgrade.' : 'trần cố định của gói; world, tệp, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/world/plugin cũ hoặc nâng gói.')}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
         <form class="game-file-name-form mp-files-inline-form" data-file-name-form hidden><label><span data-file-name-label>{g.folderNameLabel}</span><input name="name" maxlength="255" autocomplete="off" required disabled={preview || !connected} /></label><div><button class="game-power-button start" type="submit" data-file-name-submit disabled={preview || !connected}>{g.newFolderBtn}</button><button class="game-power-button" type="button" data-file-name-cancel disabled={preview || !connected}>{g.cancelBtn}</button></div></form>
         <div class="game-file-icon-templates" hidden aria-hidden="true">
@@ -736,6 +760,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </button>
         </div>
         <p class="gp-sleep-note" data-backup-disk-note>{lang === 'en' ? 'Backup storage below is a separate quota: managed backups do not count toward the server disk cap.' : 'Dung lượng sao lưu bên dưới là hạn mức riêng: bản sao lưu quản lý không tính vào trần đĩa của server.'}</p>
+        {service?.panel_type === 'code' && <p class="gp-sleep-note" data-code-backup-scope>{lang === 'en'
+          ? 'Scope for code plans: backups cover only the data/ folder. Your config/token file outside data/ and .env files are not in any backup, and restoring will not bring them back — keep your own copy outside Micahost.'
+          : 'Phạm vi gói code: sao lưu chỉ gồm thư mục data/. Tệp cấu hình/token ngoài data/ và tệp .env không nằm trong bản sao lưu nào, khôi phục cũng không lấy lại được — tự giữ một bản riêng ngoài Micahost.'}</p>}
         <p class="gp-sleep-note" data-backup-unsupported hidden>{g.bkUnsupported}</p>
         <div class="gp-sleep-grid gp-backup-grid">
           <div class="gp-sleep-stat"><span>{g.bkScheduleLabel}</span><strong data-backup-schedule>—</strong></div>
@@ -787,7 +814,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>
           </div>
         </div>
-        <div class="gp-msnap gp-world-import" data-world-import id="world-import">
+        {service?.panel_type !== 'code' && <div class="gp-msnap gp-world-import" data-world-import id="world-import">
           <div class="gp-msnap-head">
             <div>
               <h3><Icon name="archive-file" size={16} /> {g.wiTitle}</h3>
@@ -803,7 +830,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <input type="file" accept=".zip,application/zip" data-world-file hidden aria-label={g.wiPickFile} />
             </div>
           </div>
-        </div>
+        </div>}
       </section>}
 
       {tab === 'addons' && showAddons && (
@@ -981,8 +1008,12 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                 : (lang === 'en'
                   ? 'There is no customer API key, REST API or CLI yet for starting/stopping this server, sending console commands, editing files or reading metrics from a script, and no outbound webhooks when the server starts, stops, crashes or expires. Control happens in this web panel. Automation that exists: the shareable wake link for a sleeping server (revoke or rotate it in the sleep settings; it only wakes this server and is rate-limited), auto-sleep/wake-on-join where supported, guest split-bill links and recipe share codes. The internal addresses this panel calls are not a public API — do not script against them or share your login cookie with a script.'
                   : 'Chưa có API key, REST API hay CLI cho khách để bật/tắt server này, gửi lệnh console, sửa tệp hay đọc chỉ số bằng script, và chưa có webhook gửi ra khi server bật, tắt, crash hay hết hạn. Điều khiển làm trong panel web này. Tự động hóa hiện có: link đánh thức chia sẻ được cho server đang ngủ (thu hồi hoặc đổi link ở cài đặt tự ngủ; link chỉ đánh thức đúng server này và có giới hạn số lần gọi), tự ngủ/đánh thức khi vào game khi được hỗ trợ, link khách mời chia tiền buổi và mã chia sẻ recipe. Các địa chỉ nội bộ mà panel tự gọi không phải API công khai — đừng viết script dựa vào chúng hay chia sẻ cookie đăng nhập cho script.')}</p>
+              {service?.panel_type === 'code' && <p data-code-api-scope>{lang === 'en'
+                ? 'Two things to plan around: backups cover only data/, so the config/token file outside data/ needs your own copy; and stored environment variables only apply when the service is recreated/reprovisioned — a normal restart runs new code but does not apply new environment values.'
+                : 'Hai điều cần tính trước: sao lưu chỉ gồm data/, nên tệp cấu hình/token ngoài data/ cần bạn tự giữ bản riêng; và biến môi trường đã lưu chỉ áp dụng khi dịch vụ được tạo lại/cấp phát lại — khởi động lại thường chạy code mới nhưng không áp dụng giá trị môi trường mới.'}</p>}
               <div class="gp-settings-action-row">
-                <a class="game-power-button" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
+                <a class="game-power-button start" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
+                {service?.panel_type === 'code' && <a class="game-power-button" href={tokenSupportHref}>{lang === 'en' ? 'Ask for guidance (no token in the ticket)' : 'Hỏi hướng dẫn (không dán token vào ticket)'}</a>}
               </div>
             </div>
           </div>
@@ -1113,7 +1144,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
     /* Bughunt47: legacy tab names (sftp/databases/…) land on Settings;
        scroll to the card that answers them instead of the page top. */
     const legacyCard = root.querySelector<HTMLElement>('[data-legacy-tab="true"]');
-    if (legacyCard) window.setTimeout(() => legacyCard.scrollIntoView({ block: 'start' }), 350);
+    if (legacyCard) window.setTimeout(() => {
+      legacyCard.scrollIntoView({ block: 'start' });
+      /* Ux27: alias landing must move keyboard/screen-reader focus to
+         the answering card, not just scroll past the settings stack. */
+      const heading = legacyCard.querySelector<HTMLElement>('h2, h3');
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+    }, 350);
     const serviceId = root.dataset.serverId || '';
     const preview = root.dataset.preview === 'true';
     let connected = root.dataset.connected === 'true' && !preview;
