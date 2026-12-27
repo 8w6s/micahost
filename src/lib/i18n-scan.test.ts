@@ -79,6 +79,7 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['services/index.astro', 'product-guide', 'VI only inside a locale-key expression'],
   ['HostingPanel.astro', 'Cảnh báo: Nếu hủy', 'VI branch of EN/VI ternary'],
   ['CustomerWorkspace.astro', 'OVERDUE_HOLD_NOTE', 'matches stored VI expiry suspension note to classify the hold (ux22)'],
+  ['CustomerWorkspace.astro', 'EXPIRY_TERMINATED_NOTE', 'matches stored VI window-expiry termination note to classify the banner (ux25)'],
   ['HostingPanel.astro', 'isOverdueHold', 'matches stored VI expiry suspension note to classify the hold (ux22)'],
 ];
 

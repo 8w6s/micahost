@@ -210,6 +210,11 @@
 .gp-header-sub { margin: 2px 0 0; color: var(--dim); font-size: 12px; }
 
 .gp-notice-stack { display: grid; gap: 10px; margin-bottom: 12px; }
+/* Ux25: expired/suspended banner — one primary (export), renew quiet. */
+.gp-state-banner { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); }
+.gp-state-banner strong { font-size: 14px; color: var(--ink); }
+.gp-state-banner p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); max-width: 72ch; }
+.gp-state-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .gp-notice-stack:empty { display: none; margin: 0; }
 .gp-notice-stack:not(:has(> :not([hidden]))) { display: none; margin: 0; }
 .gp-notice-stack > .ui-notice { margin: 0; }
@@ -1908,6 +1913,13 @@
 @media (max-width: 760px) {
   .gp-msnap-actions { width: 100%; }
   .gp-msnap-actions .game-power-button { flex: 1 1 auto; justify-content: center; }
+  /* Ux25: export/backup actions are the deadline actions — 44px. */
+  .gp-msnap-actions .game-power-button,
+  .gp-backup-actions .game-power-button,
+  .gp-msnap-pending-actions .game-power-button,
+  .gp-state-actions .game-power-button,
+  .gp-prov-actions .game-power-button { min-height: 44px; }
+  .gp-state-actions .game-power-button { flex: 1 1 auto; }
 }
 @media (max-width: 760px) {
   .gp-backup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
