@@ -25,14 +25,15 @@ const read = (rel: string) => readFileSync(join(import.meta.dir, '..', rel), 'ut
 // fixed: the delete-service confirm promised automatic deletion at
 // expiry, but the action only opens a support ticket.
 describe('comp26 retention/deletion/export truth anchored to code', () => {
-  test('monthly termination stops and purges backups; no container/file deletion', () => {
+  test('monthly termination stops and purges backups; container/file deletion added by bughunt59', () => {
     const shop = read('server/shop.ts');
     expect(shop).toContain('export function terminateExpiredDownloadWindowServices(now = Date.now(), windowMs = 7 * 86_400_000)');
     expect(shop).toContain("enqueueCorePowerSync(svc.id, 'suspend')");
     expect(shop).toContain('releaseSubdomainForTerminatedService(svc.id)');
-    // Core sync on suspend only stops; deleteContainerCore is used
-    // by session retention only, never by monthly termination.
-    expect(shop).not.toContain('deleteContainerCore');
+    // Core sync on suspend only stops. Bughunt59 closed the gap
+    // this round flagged: a bounded sweep now deletes terminated
+    // monthly game/code containers/files on the node.
+    expect(shop).toContain('export async function deleteTerminatedServiceContainers');
     expect(read('server/session-rental.ts')).toContain('await deleteContainerCore(node, svc.docker_container_id)');
     const backups = read('server/service-backups.ts');
     expect(backups).toContain('export function purgeTerminatedServiceBackups');
@@ -56,11 +57,11 @@ describe('comp26 retention/deletion/export truth anchored to code', () => {
     const vi = read('src/lib/locales/vi.ts');
     const en = read('src/lib/locales/en.ts');
     expect(vi).toContain('q17:');
-    expect(vi).toContain('chưa công bố thời điểm xóa container');
+    expect(vi).toContain('container và tệp trên node cũng bị xóa ở lượt dọn định kỳ sau chấm dứt');
     expect(vi).toContain('chưa có nút tự xóa tài khoản');
     expect(vi).toContain('lịch sử đăng nhập và nhật ký email 180 ngày');
     expect(en).toContain('q17:');
-    expect(en).toContain('has not published when the container');
+    expect(en).toContain('container and files on the node are also deleted on a scheduled cleanup run after termination');
     expect(en).toContain('no self-serve account-deletion button');
     expect(read('src/pages/index.astro')).toContain('m.landing.faq.q17');
     const legalVi = read('src/lib/locales/legal-vi.ts');
@@ -73,12 +74,14 @@ describe('comp26 retention/deletion/export truth anchored to code', () => {
     expect(legalEn).toContain('Data retention and deletion after termination');
   });
 
-  test('delete-service confirm no longer promises automatic deletion', () => {
+  test('delete-service confirm is a request; deletion follows confirmed termination (bughunt59)', () => {
     const vi = read('src/lib/locales/customer-vi.ts');
     const en = read('src/lib/locales/customer-en.ts');
-    expect(vi).toContain('không tự động xóa dữ liệu khi hết hạn');
+    expect(vi).toContain('không xóa dịch vụ ngay');
+    expect(vi).toContain('container và tệp trên node sẽ bị xóa ở lượt dọn định kỳ sau chấm dứt');
     expect(vi).not.toContain('dịch vụ sẽ tự động bị xóa');
-    expect(en).toContain('data is not automatically deleted at expiry');
+    expect(en).toContain('does not delete the service immediately');
+    expect(en).toContain('container and files on the node are deleted on a scheduled cleanup run after termination');
     expect(en).not.toContain('service is deleted automatically');
   });
 });

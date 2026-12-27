@@ -42,6 +42,7 @@ import {
 import { provisionDockerContainer, updateDockerContainerLimits } from './docker';
 import {
   buildAgentEggProvision,
+  deleteContainerCore,
   inspectContainerCore,
   provisionAgentServer,
   runContainerCorePower,
@@ -3647,6 +3648,11 @@ export function startShopScheduler() {
       // M13: tên miền verified quá 30 ngày được kiểm TXT lại định kỳ.
       await reverifyStaleServiceDomains().catch(() => 0);
       const schedules = await runDueServerSchedules();
+      // Bughunt59: terminated game/code containers/files leave the
+      // node on this tick (bounded, backoff inside the sweep).
+      await deleteTerminatedServiceContainers().catch((error) => {
+        log.error('terminated_container_delete.tick_failed', { err: error });
+      });
       recordSchedulerRun('billing', 'ok', (performance.now() - billingStarted) / 1000);
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) log.info('billing.run', { issued, cancelled, suspended, schedules, authRecords, expiredPending, sweptPartials, waitlistNotified: notifiedWaitlist.length });
     } catch (error) {
@@ -5574,6 +5580,18 @@ export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, ad
 export function deleteInfraNode(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('invalid infra node');
   const db = database();
+  // Bughunt59: nulling infra_node_id under a live (or terminated but
+  // not yet container-deleted) service strands its container/files
+  // on the node with no record left to delete them by — a silent
+  // privacy/capacity leak. Refuse until every attached container is
+  // gone; terminated game/code rows clear via the deletion sweep.
+  const attached = db.query<{ n: number }, [string]>(`
+    SELECT COUNT(*) AS n FROM services
+    WHERE infra_node_id = ? AND docker_container_id IS NOT NULL
+      AND container_deleted_at IS NULL`).get(id)?.n ?? 0;
+  if (attached > 0) {
+    throw new Error(`Node còn ${attached} container dịch vụ chưa xóa; chấm dứt dịch vụ và chờ lượt dọn xóa container trước khi xóa node.`);
+  }
   const run = db.transaction(() => {
     db.query('UPDATE services SET infra_node_id = NULL WHERE infra_node_id = ?').run(id);
     db.query('DELETE FROM infra_nodes WHERE id = ?').run(id);
@@ -7871,8 +7889,8 @@ function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limi
       svc.account_id,
       `Dịch vụ ${svc.product_name} đã chấm dứt sau ${windowDays} ngày hết hạn`,
       `Service ${svc.product_name} terminated ${windowDays} days after expiry`,
-      `Dịch vụ ${svc.product_name} đã hết hạn hơn ${windowDays} ngày và vừa được chấm dứt. Thời gian tải bản chụp .micasnap đã kết thúc.`,
-      `Service ${svc.product_name} expired more than ${windowDays} days ago and has now been terminated. The .micasnap download window has ended.`,
+      `Dịch vụ ${svc.product_name} đã hết hạn hơn ${windowDays} ngày và vừa được chấm dứt. Thời gian tải bản chụp .micasnap đã kết thúc; container và tệp trên node sẽ bị xóa ở lượt dọn định kỳ.`,
+      `Service ${svc.product_name} expired more than ${windowDays} days ago and has now been terminated. The .micasnap download window has ended; the container and files on the node will be deleted on a scheduled cleanup run.`,
       `/customer/services/${svc.id}/`,
     );
   }
@@ -7892,6 +7910,124 @@ export function terminateExpiredDownloadWindowServices(now = Date.now(), windowM
   }
   if (terminated) void notifyWaitlistIfSlotFree().catch(() => {});
   return terminated;
+}
+
+/**
+ * Bughunt59: delete the node container/files of terminated monthly
+ * game/code services. Until now termination only stopped the
+ * container (core power sync 'suspend'), released IP/subdomain and
+ * purged managed backups — the container and customer files stayed
+ * on the node disk indefinitely (privacy + capacity leak flagged in
+ * comp26). Eligibility is deliberately narrow:
+ *  - status='terminated' only. Active/suspended/expired-in-window
+ *    services are never touched; the .micasnap window runs BEFORE
+ *    termination, so an expiry termination reaching this sweep has
+ *    already had its full export window. Admin/violation
+ *    terminations have no window by policy (terms §3/§4).
+ *  - panel_type game/code only. Web/VPS keep their existing
+ *    lifecycle (no auto-delete milestone published; residual).
+ *  - a container + node must still be recorded and not yet deleted.
+ *    Session services terminated by the session sweep already had
+ *    their container deleted and ids cleared, so they never match;
+ *    a session service an admin terminated directly DOES match —
+ *    previously nothing ever deleted that world.
+ *  - demo records excluded like every other sweep.
+ * Idempotent: success stamps container_deleted_at (row leaves the
+ * eligible set); a crash between node delete and the stamp retries
+ * into the agent/Docker 404, which counts as already-deleted.
+ * Failures back off exponentially (15m doubling, capped 24h) and
+ * keep retrying — a node that comes back gets cleaned without
+ * manual work. Every outcome lands in service_events.
+ * Kill-switch: MICAHOST_TERMINATED_CONTAINER_DELETE=0 pauses the
+ * sweep (e.g. an investigation hold) without stopping termination
+ * itself; default on so terminated data does not pile up silently.
+ */
+type TerminatedContainerDeleteFn = (node: InfraNode, containerId: string) => Promise<void>;
+let terminatedContainerDeleteImpl: TerminatedContainerDeleteFn | null = null;
+export function setTerminatedContainerDeleteForTests(fn: TerminatedContainerDeleteFn | null) {
+  terminatedContainerDeleteImpl = fn;
+}
+
+export function terminatedContainerDeleteEnabled(): boolean {
+  return process.env.MICAHOST_TERMINATED_CONTAINER_DELETE !== '0';
+}
+
+export async function deleteTerminatedServiceContainers(
+  now = Date.now(),
+  limit = 10,
+): Promise<{ attempted: number; deleted: number; failed: number; skipped: boolean }> {
+  if (!terminatedContainerDeleteEnabled()) {
+    return { attempted: 0, deleted: 0, failed: 0, skipped: true };
+  }
+  const db = database();
+  const rows = db.query<{
+    id: string; product_name: string; docker_container_id: string;
+    infra_node_id: string; container_delete_attempts: number;
+  }, [number, string, number]>(`
+    SELECT s.id, s.product_name, s.docker_container_id, s.infra_node_id,
+      s.container_delete_attempts
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    WHERE s.status = 'terminated'
+      AND s.panel_type IN ('game', 'code')
+      AND s.docker_container_id IS NOT NULL
+      AND s.infra_node_id IS NOT NULL
+      AND s.container_deleted_at IS NULL
+      AND (s.container_delete_retry_after IS NULL OR s.container_delete_retry_after <= ?)
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+    ORDER BY COALESCE(s.container_delete_retry_after, 0), s.expires_at, s.id
+    LIMIT ?
+  `).all(now, demoProductId, Math.max(1, Math.min(50, limit)));
+  let deleted = 0;
+  let failed = 0;
+  for (const svc of rows) {
+    // Re-check right before the destructive call: a row that left
+    // 'terminated' (or was re-pointed at another container) since
+    // selection must not be deleted on stale data.
+    const fresh = db.query<{ status: string; docker_container_id: string | null; container_deleted_at: number | null }, [string]>(
+      'SELECT status, docker_container_id, container_deleted_at FROM services WHERE id = ?',
+    ).get(svc.id);
+    if (!fresh || fresh.status !== 'terminated'
+      || fresh.docker_container_id !== svc.docker_container_id
+      || fresh.container_deleted_at !== null) continue;
+    const node = getInfraNode(svc.infra_node_id);
+    try {
+      if (!node) throw new Error('infra node missing');
+      const deleteFn = terminatedContainerDeleteImpl ?? deleteContainerCore;
+      await deleteFn(node, svc.docker_container_id);
+    } catch (error) {
+      // Agent/Docker 404: container already gone (manual rm, or a
+      // previous sweep deleted it and crashed before stamping).
+      const status = (error as { status?: unknown })?.status;
+      if (status !== 404) {
+        failed += 1;
+        const attempts = svc.container_delete_attempts + 1;
+        const backoffMs = Math.min(24 * 3_600_000, 15 * 60_000 * 2 ** Math.min(attempts - 1, 7));
+        const message = error instanceof Error ? error.message : String(error);
+        db.query(`UPDATE services SET container_delete_attempts = ?,
+            container_delete_retry_after = ?, container_delete_error = ?
+          WHERE id = ? AND status = 'terminated' AND container_deleted_at IS NULL`)
+          .run(attempts, now + backoffMs, message.slice(0, 300), svc.id);
+        recordServiceEvent(db, svc.id, null, 'status', 'terminated', 'terminated',
+          `${svc.product_name}: xóa container/tệp trên node thất bại (lần ${attempts}), sẽ thử lại: ${message.slice(0, 160)}`, now);
+        log.warn('terminated_container_delete.failed', { serviceId: svc.id, attempts, err: error });
+        continue;
+      }
+    }
+    const stamped = db.query(`UPDATE services SET container_deleted_at = ?,
+        container_delete_retry_after = NULL, container_delete_error = NULL
+      WHERE id = ? AND status = 'terminated' AND docker_container_id = ?
+        AND container_deleted_at IS NULL`)
+      .run(now, svc.id, svc.docker_container_id);
+    if (stamped.changes) {
+      deleted += 1;
+      recordServiceEvent(db, svc.id, null, 'status', 'terminated', 'terminated',
+        `${svc.product_name}: đã xóa container và tệp trên node sau chấm dứt`, now);
+    }
+  }
+  if (deleted || failed) log.info('terminated_container_delete.sweep', { attempted: rows.length, deleted, failed });
+  return { attempted: rows.length, deleted, failed, skipped: false };
 }
 
 export function runAdminMaintenanceTasks(adminId: number) {

@@ -160,9 +160,12 @@ không bao giờ vào manifest.
   `MICAHOST_SNAP_WINDOW_DELETE=0` tắt việc chấm dứt tự động (cửa sổ/đếm
   ngược vẫn hiện) cho vận hành khi cần.
 - Gia hạn trong cửa sổ khôi phục dịch vụ như hiện nay, cửa sổ biến mất.
-- Lưu ý trung thực: chấm dứt hiện tại dừng container + giải phóng định
-  danh; việc xóa hẳn file trên node vẫn là khoảng trống vận hành sẵn có
-  của vòng đời terminate, MVP này không tự chế đường xóa file node riêng.
+- Sau chấm dứt (bughunt59): lượt dọn định kỳ của billing scheduler
+  (15 phút) xóa container + tệp trên node của dịch vụ game/code đã
+  chấm dứt qua `deleteContainerCore`, thử lại với backoff khi node
+  không liên lạc được. `MICAHOST_TERMINATED_CONTAINER_DELETE=0` tạm
+  dừng lượt xóa này (ví dụ giữ chứng cứ điều tra) mà không dừng việc
+  chấm dứt; mặc định bật.
 
 ## Nhập (import)
 
