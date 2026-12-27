@@ -44,6 +44,7 @@ const settings = getSecuritySettings();
     <label class="admin-publish">
       <input type="checkbox" name="require_customer_login_otp" value="1" checked={settings.require_customer_login_otp === 1} />
       {isEn ? 'Require 6-digit Email OTP when any account signs in (customers, admins, new registrations)' : 'Yêu cầu mã OTP 6 chữ số qua email khi mọi tài khoản đăng nhập (khách, admin, đăng ký mới)'}
+      <small class="u-block u-dim">{isEn ? 'Turning OTP on signs out every existing session except your current admin session, so nobody keeps a pre-OTP session. If email delivery later breaks, that kept session is how you turn OTP back off.' : 'Bật OTP sẽ đăng xuất mọi phiên đang có, trừ phiên admin hiện tại của bạn, để không ai giữ phiên từ trước khi có OTP. Nếu email sau này hỏng, phiên được giữ này là đường để bạn tắt OTP lại.'}</small>
     </label>
     <div class="admin-product-specs">
       <label>

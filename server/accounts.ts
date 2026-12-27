@@ -20,7 +20,8 @@ export interface Account {
 }
 
 const sessionSeconds = 7 * 24 * 60 * 60;
-const hashOptions = { algorithm: 'argon2id', memoryCost: 65536, timeCost: 2 } as const;
+export const PASSWORD_HASH_OPTIONS = { algorithm: 'argon2id', memoryCost: 65536, timeCost: 2 } as const;
+const hashOptions = PASSWORD_HASH_OPTIONS;
 
 // Argon2id at memoryCost 65536 allocates ~64MB per hash/verify, and its cost
 // does not depend on password length. Cap how many run at once so a burst of
@@ -1067,11 +1068,14 @@ export async function createAccount(email: string, password: string, role: Role,
   const cleanName = (rawDisplay || rawUser).slice(0, 80);
   if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
   const db = database();
+  // Hunt55: hash BEFORE the username-taken check. Returning early on a
+  // taken username skipped the ~Argon2id cost that an email conflict
+  // pays, so response timing enumerated existing usernames.
+  const hash = await hashPassword(password);
   if (cleanUsername) {
     const taken = db.query<{ id: number }, [string]>('SELECT id FROM accounts WHERE LOWER(username) = ?').get(cleanUsername);
     if (taken) return null;
   }
-  const hash = await hashPassword(password);
   try {
     return db.query<Account, [string, string, string, Role, string, number]>(`
       INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -1146,7 +1150,7 @@ export async function changePassword(accountId: number, sessionToken: string | u
   const hash = await hashPassword(nextPassword);
   const db = database();
   const run = db.transaction(() => {
-    db.query('UPDATE accounts SET password_hash = ? WHERE id = ?').run(hash, accountId);
+    db.query('UPDATE accounts SET password_hash = ?, password_set = 1 WHERE id = ?').run(hash, accountId);
     revokeAuthArtifacts(db, accountId,
       sessionToken && /^[a-f0-9]{64}$/.test(sessionToken) ? tokenHash(sessionToken) : undefined);
   });
@@ -1318,11 +1322,24 @@ export function listLoginHistory(accountId: number, currentToken?: string, limit
 }
 
 export function revokeOtherAccountSessions(accountId: number, currentToken: string | undefined): number {
-  if (!currentToken || !/^[a-f0-9]{64}$/.test(currentToken)) {
-    return database().query('DELETE FROM sessions WHERE account_id = ?').run(accountId).changes;
-  }
-  return database().query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?')
-    .run(accountId, tokenHash(currentToken)).changes;
+  // Hunt55: "sign out other devices" is the compromise-response button;
+  // a pending OTP challenge or reset link issued before it must not
+  // mint a fresh session afterwards (same rule as revokeAuthArtifacts).
+  const db = database();
+  const run = db.transaction(() => {
+    const keep = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : undefined;
+    const before = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(accountId)?.n ?? 0;
+    revokeAuthArtifacts(db, accountId, keep);
+    return keep ? Math.max(0, before - 1) : before;
+  });
+  return run.immediate();
+}
+
+/** Kill every session + pending reset/OTP artifact for an account
+ *  (OAuth pre-hijacking guard in server/oauth.ts). */
+export function revokeAllAuthArtifacts(accountId: number) {
+  revokeAuthArtifacts(database(), accountId);
 }
 
 export function revokeSingleAccountSession(accountId: number, tokenPrefix: string, currentToken?: string): boolean {
@@ -1449,7 +1466,7 @@ export async function adminUpdateCustomerAccount(
 
   const nextPassword = input.newPassword ?? '';
   if (nextPassword && !validNewPassword(nextPassword)) {
-    throw new Error('Mật khẩu mới phải dài từ 5 đến 128 ký tự.');
+    throw new Error(`Mật khẩu mới phải dài từ ${MIN_PASSWORD_LENGTH} đến 128 ký tự.`);
   }
   const nextHash = nextPassword ? await hashPassword(nextPassword) : null;
 
@@ -1545,7 +1562,13 @@ export function revokeAccountSessions(targetAccountId: number, actorAccountId: n
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
     const target = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(targetAccountId);
     if (!target) throw new Error('Tài khoản không còn tồn tại.');
-    return db.query('DELETE FROM sessions WHERE account_id = ?').run(targetAccountId).changes;
+    // Hunt55: admin session-revoke is a compromise response — pending
+    // reset links / OTP challenges must die with the sessions, or the
+    // revoked party walks straight back in with one.
+    const count = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+    revokeAuthArtifacts(db, targetAccountId);
+    return count;
   });
   return run.immediate();
 }
@@ -1869,17 +1892,37 @@ export function updateSecuritySettings(input: {
   otpTtlMinutes: number;
   loginBannerEnabled: boolean;
   loginBannerText: string;
+  /** Raw session token of the admin flipping the switch. Kept alive on
+   *  OTP enable so a broken mailbox cannot lock the only admin out of
+   *  the settings page that turns OTP back off. */
+  keepSessionToken?: string;
 }) {
   const ttl = Math.max(3, Math.min(60, Math.round(Number(input.otpTtlMinutes) || 10)));
   const banner = input.loginBannerText.replace(/[\r\n\0]/g, ' ').trim().slice(0, 280);
   const now = Date.now();
-  database()
-    .query(
+  const db = database();
+  const run = db.transaction(() => {
+    const before = getSecuritySettings().require_customer_login_otp === 1;
+    db.query(
       `UPDATE security_settings
        SET require_customer_login_otp = ?, otp_ttl_minutes = ?, login_banner_enabled = ?, login_banner_text = ?, updated_at = ?
        WHERE id = 1`
-    )
-    .run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
+    ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
+    if (!before && input.requireCustomerLoginOtp) {
+      // Hunt55: sessions minted before OTP existed would otherwise keep
+      // bypassing it for up to 7 days. Enabling OTP signs out every
+      // session except the acting admin's (escape hatch above) and
+      // drops pending challenges so the next sign-in starts clean.
+      const keep = input.keepSessionToken && /^[a-f0-9]{64}$/.test(input.keepSessionToken)
+        ? tokenHash(input.keepSessionToken) : '';
+      db.query('DELETE FROM sessions WHERE token_hash <> ?').run(keep);
+      db.query('DELETE FROM login_otp_challenges').run();
+    } else if (before && !input.requireCustomerLoginOtp) {
+      // A code issued under OTP must not mint a session after OTP is off.
+      db.query('DELETE FROM login_otp_challenges').run();
+    }
+  });
+  run.immediate();
 }
 
 export function createLoginOtpChallenge(accountId: number, nextPath = '') {
