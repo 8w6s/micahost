@@ -187,7 +187,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
-          <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort}</small>
+          <small class="sr-note" data-sr-bundle-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort} {allMessages.surfaces.pricingCompare.updateShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="wallet" /> {fmt(t.bundleBuy, { balance: vnd(account.balance ?? 0) })}</button>
           <small class="sr-note">{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[0]}<a href="/customer/wallet/">{t.bundleTopupLink}</a>{fmt(t.bundleTopupNote, { push: vnd(pricingCfg.splitBillTopupPushVnd), bonusMin: vnd(pricingCfg.topupBonusMinVnd), bonus: pricingCfg.topupBonusBps / 100 }).split(t.bundleTopupLink)[1]}</small>
         </form>
@@ -282,7 +282,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           </div>
           <p class="sr-error" data-sr-error role="alert" hidden></p>
           <p class="sr-error" data-sr-sold-out role="alert" hidden>{allMessages.customer.order.errOutOfStock}</p>
-          <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort}</small>
+          <small class="sr-note" data-sr-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.fileShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort} {allMessages.surfaces.pricingCompare.updateShort}</small>
           <button class="ws-primary sr-submit" type="submit"><Icon name="plus" /> {t.createSubmit}</button>
           <small class="sr-note" data-sr-small-share hidden>{t.smallShareNote}</small>
           <small class="sr-note">{fmt(t.createNote, { maxHours: SESSION_MAX_HOURS })}</small>
@@ -359,7 +359,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.version_label && <p data-sr-version-label><small>{view.version_label} · {allMessages.surfaces.pricingCompare.versionStickyTag}</small></p>}
           {view.slot_default && <p data-sr-detail-slot><small>{slotDefaultText({ defaultMax: view.slot_default.max, mode: view.slot_default.mode }, lang)}</small></p>}
           <p><small>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small></p>
-          <p data-sr-detail-resource-note><small>{allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort}</small></p>
+          <p data-sr-detail-resource-note><small>{allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort} {allMessages.surfaces.pricingCompare.updateShort}</small></p>
         </div>
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>
@@ -632,7 +632,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
         <div><dt>{t.joinStatus}</dt><dd>{statusLabel[preview.session.status]}</dd></div>
       )}
     </dl>
-    <small class="sr-note" data-sr-join-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort}</small>
+    <small class="sr-note" data-sr-join-network-note>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort} {allMessages.surfaces.pricingCompare.versionShort} {allMessages.surfaces.pricingCompare.resourceShort} {allMessages.surfaces.pricingCompare.diskShort} {allMessages.surfaces.pricingCompare.bandwidthShort} {allMessages.surfaces.pricingCompare.updateShort}</small>
     <p class="sr-error" data-sr-error role="alert" hidden></p>
     {preview.already_member ? (
       <a class="ws-primary" href={`/customer/sessions/${preview.session.id}/`}>{t.joinAlready}</a>

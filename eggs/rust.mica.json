@@ -3,7 +3,7 @@
   "id": "rust",
   "name": "Rust",
   "author": "Micahost",
-  "description": "Rust dedicated server. Force wipe + update bắt buộc thứ Năm đầu tháng; RAM ăn theo kích thước map và đồ xây trong wipe. RCON phải mật khẩu mạnh, không mở public tuỳ tiện.",
+  "description": "Rust dedicated server. Nhà phát hành force wipe + ra bản mới thứ Năm đầu tháng; server không tự cập nhật, cần Micahost cập nhật theo yêu cầu đã xác nhận mới vào lại được sau wipe; RAM ăn theo kích thước map và đồ xây trong wipe. RCON phải mật khẩu mạnh, không mở public tuỳ tiện.",
   "dockerImages": {
     "Debian (SteamCMD)": "ghcr.io/parkervcp/yolks:debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726"
   },
