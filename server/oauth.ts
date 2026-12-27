@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { database, dashboard, normalizeEmail, validEmail, type Role } from './accounts';
+import { database, dashboard, normalizeEmail, PASSWORD_HASH_OPTIONS, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
 
 export type OAuthProvider = 'google' | 'discord';
 
@@ -122,8 +122,10 @@ export function findOrCreateOAuthAccount(email: string, fullName: string): { id:
       // existing sessions instead of silently linking into the account.
       const randomSecret = randomBytes(24).toString('hex');
       db.query('UPDATE accounts SET password_hash = ?, password_set = 0, email_verified_at = ? WHERE id = ?')
-        .run(Bun.password.hashSync(randomSecret), Date.now(), existing.id);
-      db.query('DELETE FROM sessions WHERE account_id = ?').run(existing.id);
+        .run(Bun.password.hashSync(randomSecret, PASSWORD_HASH_OPTIONS), Date.now(), existing.id);
+      // Hunt55: sessions alone are not enough — a pending reset link or
+      // OTP challenge from the pre-registered password era must die too.
+      revokeAllAuthArtifacts(existing.id);
       passwordInvalidated = true;
     } else if (!existing.email_verified_at) {
       db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?').run(Date.now(), existing.id);
@@ -132,7 +134,7 @@ export function findOrCreateOAuthAccount(email: string, fullName: string): { id:
   }
 
   const randomSecret = randomBytes(24).toString('hex');
-  const hash = Bun.password.hashSync(randomSecret);
+  const hash = Bun.password.hashSync(randomSecret, PASSWORD_HASH_OPTIONS);
   const now = Date.now();
   const cleanName = fullName.replace(/[\r\n\0]/g, ' ').trim().slice(0, 80);
   const res = db.query(

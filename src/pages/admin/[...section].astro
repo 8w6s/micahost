@@ -1087,6 +1087,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
         otpTtlMinutes: ttl,
         loginBannerEnabled: bannerEnabled,
         loginBannerText: bannerText,
+        keepSessionToken: currentSessionToken(Astro),
       });
       recordAdminAudit(account.id, 'Cập nhật bảo mật & OTP', 'settings', 'security', `OTP=${requireOtp}`, account.email);
       return Astro.redirect('/admin/settings/?tab=security&saved=security', 303);
