@@ -1194,7 +1194,7 @@ export const adminEn = {
     storageSpecLabel: 'Storage Details',
     storageSpecPlaceholder: 'Drive type/RAID verified on the node only',
     networkSpecLabel: 'Network Bandwidth',
-    networkSpecPlaceholder: 'e.g. 500 Mbps Dedicated',
+    networkSpecPlaceholder: 'Only state once verified on the real node',
     pteroQuotaLegend: 'Game Server Limits',
     pteroDbLabel: 'Databases',
     pteroAllocLabel: 'Extra Ports',
