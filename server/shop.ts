@@ -88,6 +88,9 @@ import {
   PROMO_COUPON_FIRST_MONTH,
   getPricingConfig,
   parseRamGb,
+  parseSpecCores,
+  parseSpecMb,
+  assertPlanSpecTruth,
   topupBonusVnd,
 } from './pricing';
 export * from './pricing';
@@ -957,6 +960,16 @@ export function saveCatalogProduct(input: {
   const isPreorder = input.isPreorder === undefined ? (current?.is_preorder ?? 0) : (input.isPreorder ? 1 : 0);
   const preorderDays = input.preorderDays === undefined ? (current?.preorder_days ?? 7) : Math.max(1, Math.min(90, Math.trunc(Number(input.preorderDays) || 7)));
   const cpuGroup = input.cpuGroup === undefined ? (current?.cpu_group ?? '') : input.cpuGroup.trim().slice(0, 80);
+  // Bughunt50: advertised cpu/ram/disk + cpu-model claim must match
+  // what provisioning applies before the plan opens for sale.
+  if (visible && !input.systemGenerated) {
+    let infraNodeId: string | null = null;
+    try {
+      const cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null;
+      infraNodeId = cfg?.infraNodeId ?? null;
+    } catch { infraNodeId = null; }
+    assertPlanSpecTruth({ name, cpu, ram, disk, cpuGroup, infraNodeId });
+  }
   const networkSpec = input.networkSpec === undefined ? (current?.network_spec ?? '') : input.networkSpec.trim().slice(0, 80);
   const ramType = input.ramType === undefined ? (current?.ram_type ?? '') : input.ramType.trim().slice(0, 60);
   const storageSpec = input.storageSpec === undefined ? (current?.storage_spec ?? '') : input.storageSpec.trim().slice(0, 80);
@@ -5537,18 +5550,6 @@ export function attachDockerProvisionedContainer(
   run.immediate();
 }
 
-/** Parse a CPU spec to cores. Percent-style specs ("50%") mean a fraction
- *  of one core (Pterodactyl convention), not 50 cores. */
-export function parseSpecCores(cpu: string): number {
-  const percent = /(\d+(?:\.\d+)?)\s*%/.exec(cpu);
-  if (percent) {
-    return Math.max(0.1, Math.min(64, Number(percent[1]) / 100 || 0.1));
-  }
-  const m = /(\d+(?:\.\d+)?)/.exec(cpu);
-  const val = m ? Number(m[1]) : 1;
-  return Math.max(0.1, Math.min(64, val || 1));
-}
-
 export interface NodeAllocation {
   cores: number;
   memoryMb: number;
@@ -5650,15 +5651,6 @@ export function reserveContainerNodeForProvision(
     return updated.changes === 1;
   });
   return run.immediate();
-}
-
-function parseSpecMb(value: string, fallbackMb: number): number {
-  const m = /(\d+(?:\.\d+)?)\s*(tb|gb|mb)?/i.exec(value);
-  if (!m) return fallbackMb;
-  const num = Number(m[1]);
-  const unit = (m[2] ?? 'gb').toLowerCase();
-  const mb = unit === 'tb' ? num * 1024 * 1024 : unit === 'mb' ? num : num * 1024;
-  return Math.max(256, Math.round(mb));
 }
 
 export function markServiceProvisionFailed(serviceId: string, actorId: number | null, reason: string) {
@@ -5941,7 +5933,7 @@ export async function autoProvisionService(
         }
       }
     }
-    let created: { containerId: string; ipAddress: string; hostPort?: number };
+    let created: { containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced?: boolean; limitsEnforced?: boolean };
     /* Bughunt46: build the egg provision (ports included) once for both
        drivers — Docker-direct used to publish only cfg.port/tcp, so UDP
        primaries and egg extra ports were unreachable on docker nodes. */
@@ -5990,7 +5982,7 @@ export async function autoProvisionService(
         // agent rejects invalid limits and provisioning fails closed.
         ...(row.panel_type === 'code' ? { limits: codeAgentLimits } : {}),
       });
-      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort };
+      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort, limitsEnforced: agentCreated.limitsEnforced };
     } else {
       /* H1 Docker-direct: pre-substitute STARTUP with shell-quoted values
          so the image entrypoint's eval can never turn a recipe/env value
@@ -6019,6 +6011,18 @@ export async function autoProvisionService(
         hardening: codeHardening,
         stopCommand: fullEgg?.stopCommand,
       });
+    }
+    if ('limitsEnforced' in created && created.limitsEnforced === false) {
+      /* Bughunt50: youki degraded node — CPU/RAM quota promised on the
+         plan page is not actually enforced. Admin must see it on the
+         service, like unenforced disk quota below. */
+      try {
+        recordServiceEvent(
+          db, row.id, actorId, 'status', 'provisioning', 'provisioning',
+          `Cảnh báo: giới hạn CPU/RAM chưa được áp dụng trên node ${targetNode.name} (backend không enforce được cgroup); server đang chạy không trần quota/RAM như gói đã bán — cần chuyển node hoặc bật cgroup required`,
+          Date.now(),
+        );
+      } catch { /* event log is best-effort */ }
     }
     if ('diskQuotaEnforced' in created && created.diskQuotaEnforced === false && diskMb > 0) {
       /* Surface unenforced disk quota to admin via the service event log

@@ -137,7 +137,7 @@
     },
     "files": {
       "templates": {
-        "server.cfg": "endpoint_add_tcp \"0.0.0.0:30120\"\nendpoint_add_udp \"0.0.0.0:30120\"\nsv_hostname \"Micahost Roleplay\"\nsv_maxclients 32\n# sv_licenseKey \"dien-key-cfx-re\"\n"
+        "server.cfg": "endpoint_add_tcp \"0.0.0.0:30120\"\nendpoint_add_udp \"0.0.0.0:30120\"\nsv_hostname \"Micahost Roleplay\"\nsv_maxclients {{MAX_PLAYERS}}\n# sv_licenseKey \"dien-key-cfx-re\"\n"
       },
       "backupPaths": [
         "resources",

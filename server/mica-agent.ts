@@ -358,13 +358,14 @@ export async function provisionAgentServer(
     /** Code/tool hard limits; required by shop for panel_type='code'. */
     limits?: AgentContainerLimits;
   },
-): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports']; diskQuotaEnforced: boolean }> {
+): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports']; diskQuotaEnforced: boolean; limitsEnforced: boolean }> {
   // Image pull on a fresh node can take minutes; match the agent's own
   // pull timeout instead of failing provisioning early.
   const created = await agentJson<{
     id: string;
     ports?: AgentServerStatus['ports'];
     diskQuotaEnforced?: boolean;
+    limitsEnforced?: boolean;
   }>(node, '/v1/servers', {
     method: 'POST',
     body: JSON.stringify({
@@ -381,7 +382,11 @@ export async function provisionAgentServer(
   if (!created?.id) throw new DockerEngineError('Mica Agent không trả về container ID.', 502);
   const ports = created.ports ?? [];
   const hostPort = ports.find((p) => p.hostPort)?.hostPort;
-  return { containerId: created.id, hostPort, ports, diskQuotaEnforced: created.diskQuotaEnforced === true };
+  // Bughunt50: a youki node that cannot enforce cgroup limits
+  // reports limitsEnforced=false; surface it instead of silently
+  // selling an unlimited container under a quota/RAM-limit promise.
+  // Absent field = Docker backend / older agent (limits applied).
+  return { containerId: created.id, hostPort, ports, diskQuotaEnforced: created.diskQuotaEnforced === true, limitsEnforced: created.limitsEnforced !== false };
 }
 
 export async function getAgentServerStatus(

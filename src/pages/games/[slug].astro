@@ -4,7 +4,7 @@ import InterestBox from '../../components/InterestBox.astro';
 import { PublishError, hasEnabledInfraNode, monthlySlotFits, myInterests, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
-import { gameBySlug } from '../../../server/games-catalog';
+import { defaultSlotInfo, gameBySlug } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
@@ -287,6 +287,10 @@ const heroPrice = ctaState === 'license'
             })}
           </tbody>
         </table>
+        {game && defaultSlotInfo(game.egg) && <p data-game-slot-default>{lang === 'en'
+          ? `Player slots: no per-plan slot cap is sold; this game ships with a default maximum of ${defaultSlotInfo(game.egg)!.defaultMax} players${defaultSlotInfo(game.egg)!.mode === 'startup' ? ', set at provisioning (a plan/recipe can set a different value; the panel has no startup-variable editor, so ask Micahost before buying if you need more)' : ', editable in the server config file in the panel file manager'}. A higher maximum does not make that many players run smoothly.`
+          : `Slot người chơi: không bán trần slot theo gói; game này cấp phát mặc định tối đa ${defaultSlotInfo(game.egg)!.defaultMax} người${defaultSlotInfo(game.egg)!.mode === 'startup' ? ', đặt lúc cấp phát (gói/công thức có thể đặt số khác; panel chưa có chỗ sửa biến khởi động, cần nhiều hơn hãy hỏi Micahost trước khi mua)' : ', sửa được trong tệp cấu hình server ở trình quản lý tệp của panel'}. Đặt tối đa cao hơn không có nghĩa chừng đó người vào sẽ mượt.`}</p>}
+        <p data-game-resource-note>{messages.pricingCompare.resourceShort}</p>
         <p>{eggDescription}</p>
       </div>
 

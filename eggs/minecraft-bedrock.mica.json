@@ -134,7 +134,7 @@
     },
     "files": {
       "templates": {
-        "server.properties": "server-name=Micahost Bedrock\ngamemode=survival\ndifficulty=normal\nallow-cheats=false\nmax-players=10\nonline-mode=true\nallow-list=true\nserver-port=19132\nserver-portv6=19133\ntransport=nethernet\nlevel-name=Bedrock level\n"
+        "server.properties": "server-name=Micahost Bedrock\ngamemode=survival\ndifficulty=normal\nallow-cheats=false\nmax-players={{MAX_PLAYERS}}\nonline-mode=true\nallow-list=true\nserver-port=19132\nserver-portv6=19133\ntransport=nethernet\nlevel-name=Bedrock level\n"
       },
       "backupPaths": [
         "worlds",

@@ -90,7 +90,7 @@
         "diskMb": 40960
       },
       {
-        "name": "Public 40 slot",
+        "name": "Public PvE/PvP",
         "cpu": 400,
         "ramMb": 12288,
         "diskMb": 61440

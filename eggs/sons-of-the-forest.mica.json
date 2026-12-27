@@ -132,7 +132,7 @@
     },
     "files": {
       "templates": {
-        "dedicatedserver.cfg": "{\n  \"ServerName\": \"Micahost Forest\",\n  \"MaxPlayers\": 8,\n  \"Password\": \"\",\n  \"GamePort\": 8766,\n  \"QueryPort\": 27016,\n  \"BlobSyncPort\": 9700,\n  \"LanOnly\": false\n}\n"
+        "dedicatedserver.cfg": "{\n  \"ServerName\": \"Micahost Forest\",\n  \"MaxPlayers\": {{MAX_PLAYERS}},\n  \"Password\": \"\",\n  \"GamePort\": 8766,\n  \"QueryPort\": 27016,\n  \"BlobSyncPort\": 9700,\n  \"LanOnly\": false\n}\n"
       },
       "backupPaths": [
         "userdata",

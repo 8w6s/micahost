@@ -131,7 +131,7 @@
     },
     "files": {
       "templates": {
-        "serverconfig.txt": "world=Worlds/MicahostWorld.wld\nautocreate=2\nworldname=MicahostWorld\nmaxplayers=8\nport=7777\npassword=\nmotd=Micahost\nsecure=1\nupnp=0\n"
+        "serverconfig.txt": "world=Worlds/MicahostWorld.wld\nautocreate=2\nworldname=MicahostWorld\nmaxplayers={{MAX_PLAYERS}}\nport=7777\npassword=\nmotd=Micahost\nsecure=1\nupnp=0\n"
       },
       "backupPaths": [
         "Worlds",

@@ -196,6 +196,34 @@ export function gameCatalog(): GameCatalogEntry[] {
   });
 }
 
+/**
+ * Bughunt50: the shipped player-slot default for a game, derived from
+ * the egg itself. Comp18 said "no per-plan slot cap" without naming
+ * the default a buyer actually receives: startup-arg games (CS2 10,
+ * Palworld 16, Rust 50…) keep that number until a recipe/plan config
+ * sets MAX_PLAYERS at provisioning — the panel has no startup-variable
+ * editor — while template/config games start at the template value
+ * and can be edited in the panel file manager. Minecraft Java has no
+ * MAX_PLAYERS variable; the game default is 20 in server.properties.
+ */
+export function defaultSlotInfo(egg: MicaEgg): { defaultMax: number; mode: 'startup' | 'config' } | null {
+  const variable = egg.variables.find((v) => v.envVariable === 'MAX_PLAYERS');
+  if (variable) {
+    const defaultMax = Number(variable.defaultValue);
+    if (!Number.isInteger(defaultMax) || defaultMax < 1) return null;
+    const templates = JSON.stringify(egg.mica.files?.templates ?? {});
+    const mode = egg.startup.includes('{{MAX_PLAYERS}}') ? 'startup'
+      : templates.includes('{{MAX_PLAYERS}}') ? 'config'
+      : 'config';
+    return { defaultMax, mode };
+  }
+  if (egg.id === 'minecraft-paper' || egg.id === 'minecraft-modded') {
+    return { defaultMax: 20, mode: 'config' };
+  }
+  if (egg.id === 'valheim') return { defaultMax: 10, mode: 'config' };
+  return null;
+}
+
 /** Short storefront name: "Minecraft Java — Paper/Folia/Purpur" -> "Minecraft Java". */
 export const gameShortTitle = (title: string) => title.split(' — ')[0];
 

@@ -16,6 +16,7 @@ import {
   isPayByPlayService,
   listServerSchedules,
   panelPowerGuard,
+  parseSpecCores,
   recordPanelOperation,
   toggleServerSchedule,
   updateServiceDisplayName,
@@ -374,7 +375,7 @@ if (isGame) {
             identifier: service.docker_container_id.slice(0, 8),
             name: service.display_name || service.product_name,
             node: node.name,
-            limits: { cpu: 100, memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0 },
+            limits: { cpu: Math.round(parseSpecCores(service.cpu) * 100), memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0 },
             relationships: {
               allocations: {
                 // Bughunt46: list every published mapping (egg extra

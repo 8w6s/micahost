@@ -92,7 +92,7 @@
         "diskMb": 40960
       },
       {
-        "name": "Public 40–60 slot",
+        "name": "Public vanilla/mod nhẹ",
         "cpu": 400,
         "ramMb": 12288,
         "diskMb": 61440
@@ -153,7 +153,7 @@
     },
     "files": {
       "templates": {
-        "serverDZ.cfg": "hostname = \"Micahost DayZ\";\nmaxPlayers = 40;\nsteamQueryPort = 27016;\npasswordAdmin = \"doi-mat-khau-admin\";\nclass Missions { class DayZ { template = \"dayzOffline.chernarusplus\"; }; };\n"
+        "serverDZ.cfg": "hostname = \"Micahost DayZ\";\nmaxPlayers = {{MAX_PLAYERS}};\nsteamQueryPort = 27016;\npasswordAdmin = \"doi-mat-khau-admin\";\nclass Missions { class DayZ { template = \"dayzOffline.chernarusplus\"; }; };\n"
       },
       "backupPaths": [
         "profiles",

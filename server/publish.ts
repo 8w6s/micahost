@@ -4,6 +4,7 @@ import {
   getPricingConfig,
   monthlyPublishWarning,
   parseRamGb,
+  assertPlanSpecTruth,
   payByPlayHourlyVnd,
   session3hPriceVnd,
   suggestedMonthlyPriceVnd,
@@ -712,6 +713,7 @@ interface CandidateRow {
   id: string; panel_type: string; name: string; cpu: string; ram: string;
   disk: string; monthly_price: number | null; locations: string;
   enabled: number; is_template: number; provision_config: string | null;
+  cpu_group?: string | null;
 }
 
 export function publishBlockReason(ramGb: number | null, config = getPublishConfig()): string | null {
@@ -1035,6 +1037,18 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
       }
       if (parseRamGb(row.ram) === null) {
         productErrors.push(`${row.name}: không đọc được RAM của gói — kiểm tra lại thông số trước khi xuất bản.`);
+      }
+      // Bughunt50: same spec-truth gate as the catalog editor —
+      // advertised cpu/ram/disk and any cpu_group model claim must
+      // match provisioning (pinned node) before bulk publish.
+      try {
+        assertPlanSpecTruth({
+          name: row.name, cpu: row.cpu, ram: row.ram, disk: row.disk,
+          cpuGroup: row.cpu_group ?? '',
+          infraNodeId: typeof provCfg.infraNodeId === 'string' ? provCfg.infraNodeId : null,
+        });
+      } catch (error) {
+        productErrors.push(error instanceof Error ? error.message : `${row.name}: thông số gói chưa rõ.`);
       }
       if (image && !isPinnedDockerImage(image)) {
         productErrors.push(`${row.name}: Docker image "${image}" chưa pin digest/phiên bản cụ thể — chạy bun run images:pin -- --write rồi seed lại nháp, hoặc sửa image của gói trước khi xuất bản.`);

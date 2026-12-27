@@ -298,7 +298,10 @@ export async function provisionDockerContainer(
   const portBindings = portSpecs.length
     ? Object.fromEntries(portSpecs.map((spec) => [`${spec.containerPort}/${spec.protocol}`, [{ HostPort: '' }]]))
     : undefined;
-  const memoryBytes = Math.max(128, input.memoryMb) * 1024 * 1024;
+  // Bughunt50: exact advertised limit — a hidden 128 MB / 0.25-core
+  // floor sold a different cap than the plan page (code Free is
+  // 0.1 vCPU). Only guard against a non-positive value.
+  const memoryBytes = Math.max(1, Math.round(input.memoryMb)) * 1024 * 1024;
   const quota = resolveDiskQuotaMb(input.diskMb);
   let diskMb = quota.diskMb;
   if (diskMb > 0 && !quota.force) {
@@ -363,7 +366,7 @@ export async function provisionDockerContainer(
           Memory: memoryBytes,
           /* No extra swap beyond the RAM limit. */
           MemorySwap: memoryBytes,
-          NanoCpus: Math.max(250_000_000, input.nanoCpus),
+          NanoCpus: Math.max(1, Math.round(input.nanoCpus)),
           /* Fork-bomb guard, log rotation, capability drop (H2). Minimal
              CapAdd keeps common entrypoints working (chown + drop to the
              app user, bind low ports for web images). */
@@ -561,7 +564,7 @@ export async function updateDockerContainerLimits(
   containerId: string,
   limits: { memoryMb: number; nanoCpus: number; diskMb?: number },
 ): Promise<{ diskPending: boolean; currentDiskMb: number | null }> {
-  const memoryBytes = Math.max(128, Math.round(limits.memoryMb)) * 1024 * 1024;
+  const memoryBytes = Math.max(1, Math.round(limits.memoryMb)) * 1024 * 1024;
   let currentDiskMb: number | null = null;
   if (limits.diskMb !== undefined) {
     const info = await dockerJson<Record<string, any>>(
@@ -578,7 +581,7 @@ export async function updateDockerContainerLimits(
       Memory: memoryBytes,
       /* No extra swap beyond the RAM limit (matches create). */
       MemorySwap: memoryBytes,
-      NanoCpus: Math.max(250_000_000, Math.round(limits.nanoCpus)),
+      NanoCpus: Math.max(1, Math.round(limits.nanoCpus)),
     }),
   });
   const diskPending = limits.diskMb !== undefined

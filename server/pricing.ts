@@ -390,6 +390,73 @@ export function parseRamGb(ram: string | number | null | undefined): number | nu
   return /^m/i.test(match[2]) ? value / 1024 : value;
 }
 
+/** Parse a CPU spec to cores. Percent-style specs ("50%") mean a fraction
+ *  of one core (Pterodactyl convention), not 50 cores. */
+export function parseSpecCores(cpu: string): number {
+  // Bughunt50: the number attached to the unit wins. Decimal commas
+  // ("0,5 vCPU") used to collapse to 1 core, and model-first text
+  // ("Xeon E5-2680 v4 · 2 vCPU", "4 threads · 2 vCPU") provisioned
+  // the model/thread number instead of the advertised vCPU count.
+  const num = (raw: string) => Number(raw.replace(',', '.'));
+  const percent = /(\d+(?:[.,]\d+)?)\s*%/.exec(cpu);
+  if (percent) {
+    return Math.max(0.1, Math.min(64, num(percent[1]) / 100 || 0.1));
+  }
+  const attached = /(\d+(?:[.,]\d+)?)\s*(?:vcpu|vcore|cores?|cpu)\b/i.exec(cpu);
+  const m = attached ?? /(\d+(?:[.,]\d+)?)/.exec(cpu);
+  const val = m ? num(m[1]) : 1;
+  return Math.max(0.1, Math.min(64, val || 1));
+}
+
+export function parseSpecMb(value: string, fallbackMb: number): number {
+  // Bughunt50: provisioning must parse the same number pricing does.
+  // parseRamGb already handles decimal commas and "2x4 GB"; the old
+  // first-number parse provisioned 1 GB for "1,5 GB" and 2 GB for
+  // "2x4 GB" while the buyer paid for 1.5/8 GB. TB stays supported
+  // for disk specs; no hidden 256 MB floor above a small plan.
+  const tb = /(\d+(?:[.,]\d+)?)\s*tb\b/i.exec(value);
+  if (tb) return Math.max(1, Math.round(Number(tb[1].replace(',', '.')) * 1024 * 1024));
+  const gb = parseRamGb(value);
+  if (gb !== null) return Math.max(1, Math.round(gb * 1024));
+  const unitless = /^(\d+(?:[.,]\d+)?)$/.exec(value.trim());
+  if (unitless) return Math.max(1, Math.round(Number(unitless[1].replace(',', '.')) * 1024));
+  return fallbackMb;
+}
+
+/** Bughunt50: a plan may only open for sale when the advertised
+ * cpu/ram/disk strings parse to exactly the limits provisioning will
+ * apply (agent bounds: cpu 10..6400%, ram 64..1048576 MB), and a
+ * cpu_group CPU-model claim is backed by a pinned node — placement
+ * otherwise matches only location + capacity, so the model printed
+ * on the order page would be a CPU the buyer may not get. */
+export function assertPlanSpecTruth(input: {
+  name: string; cpu: string; ram: string; disk: string;
+  cpuGroup?: string; infraNodeId?: string | null;
+}): void {
+  const cores = parseSpecCores(input.cpu);
+  if (!/(\d+(?:[.,]\d+)?)\s*(%|vcpu|vcore|cores?|cpu)\b/i.test(input.cpu)
+    || cores < 0.1 || cores > 64) {
+    throw new Error(`${input.name}: CPU "${input.cpu}" chưa rõ số vCPU cấp phát (ghi dạng "2 vCPU" hoặc "200%", 0,1–64 vCPU) — chưa mở bán được.`);
+  }
+  const ramMb = parseSpecMb(input.ram, 0);
+  if (parseRamGb(input.ram) === null || ramMb < 64 || ramMb > 1024 * 1024) {
+    throw new Error(`${input.name}: RAM "${input.ram}" chưa rõ dung lượng cấp phát (ghi dạng "4 GB"/"512 MB", 64 MB–1 TB) — chưa mở bán được.`);
+  }
+  const diskMb = parseSpecMb(input.disk, 0);
+  if (diskMb <= 0) {
+    throw new Error(`${input.name}: đĩa "${input.disk}" chưa rõ dung lượng cấp phát (ghi dạng "50 GB NVMe") — chưa mở bán được.`);
+  }
+  // Bughunt50: a plan name promising "N slot" sells a slot count no
+  // mechanism guarantees per plan (shipped MAX_PLAYERS default is
+  // per-game, panel has no startup-variable editor).
+  if (/\d+\s*slot/i.test(input.name)) {
+    throw new Error(`${input.name}: tên gói hứa số slot cụ thể nhưng slot không bán theo gói (mặc định theo game, panel chưa sửa được biến khởi động) — đổi tên gói trước khi mở bán.`);
+  }
+  if ((input.cpuGroup ?? '').trim() && !(input.infraNodeId ?? '').trim()) {
+    throw new Error(`${input.name}: nhóm CPU "${(input.cpuGroup ?? '').trim()}" công bố model CPU nhưng gói chưa ghim node (infraNodeId) — placement không khớp model, chưa mở bán được. Ghim node đúng model hoặc bỏ nhóm CPU.`);
+  }
+}
+
 function tierPrice(tiers: PricingConfig['session3hVnd'], ramGb: number): number {
   if (ramGb <= 4) return tiers.le4Gb;
   if (ramGb <= 8) return tiers.gb6To8;

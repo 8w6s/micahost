@@ -1089,6 +1089,21 @@ export function demuxDockerLogs(buf: Uint8Array): Uint8Array {
 
 /** Substitute {{env.X}} / {{server.build.default.port}} in egg config
  *  values; unknown placeholders are left untouched. */
+/** Bughunt50: egg file templates may carry {{VAR}} placeholders
+ * (e.g. max-players={{MAX_PLAYERS}}). Substitute from the provisioned
+ * env at first creation only — templates are create-only-if-missing,
+ * so a recipe/plan slot value lands in the initial config while later
+ * customer file edits are never clobbered. Values with newlines are
+ * refused (config-line injection); unknown placeholders stay literal. */
+export function substituteTemplate(content: string, env: Record<string, string>, primaryPort?: number): string {
+  return content.replace(/\{\{\s*([A-Z][A-Z0-9_]*)\s*\}\}/g, (whole, key: string) => {
+    const value = env[key];
+    if (value === undefined || /[\r\n\0]/.test(value)) return whole;
+    return value;
+  }).replace(/\{\{\s*server\.build\.default\.port\s*\}\}/g,
+    primaryPort ? String(primaryPort) : '{{server.build.default.port}}');
+}
+
 export function substituteConfigValue(value: string, env: Record<string, string>, primaryPort?: number): string {
   return value.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (whole, rawKey: string) => {
     const key = rawKey.trim();
@@ -1241,7 +1256,7 @@ async function createServer(raw: unknown): Promise<Response> {
   // the fd-anchored file API so a planted symlink cannot redirect them.
   for (const [tplPath, content] of Object.entries(n.templates)) {
     try {
-      writeFileWithin(dir, tplPath, new TextEncoder().encode(content), {
+      writeFileWithin(dir, tplPath, new TextEncoder().encode(substituteTemplate(content, n.env, n.ports[0]?.containerPort)), {
         exclusive: true,
         containWithin: config.dataDir,
       });
@@ -1418,7 +1433,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
   }
   for (const [tplPath, content] of Object.entries(n.templates)) {
     try {
-      writeFileWithin(dir, tplPath, new TextEncoder().encode(content), {
+      writeFileWithin(dir, tplPath, new TextEncoder().encode(substituteTemplate(content, n.env, n.ports[0]?.containerPort)), {
         exclusive: true, containWithin: config.dataDir,
       });
     } catch { /* template must not fail provisioning */ }
