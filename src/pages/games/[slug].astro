@@ -215,10 +215,7 @@ const heroPrice = ctaState === 'license'
         <div class="game-meta" style="margin-top:14px">
           {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
           {licenseLabel && <span>{licenseLabel}</span>}
-          {ctaState !== 'license' && gspLabel && <span>{gspLabel}</span>}
           {game.tier !== 'top' && <span>{t.tierSecond}</span>}
-          {game.steamApp && <span>{fmt(t.steamApp, { id: game.steamApp })}</span>}
-          <span>{fmt(t.updateSource, { source: game.egg.mica.update.source })}</span>
         </div>
       </div>
     </div>

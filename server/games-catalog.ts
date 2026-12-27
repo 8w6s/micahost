@@ -93,14 +93,14 @@ const LICENSE_LABELS: Record<string, string> = {
 
 /** Thứ tự + giới thiệu storefront. Egg không có trong danh sách vẫn hiện ở cuối. */
 const DISPLAY: Array<{ id: string; title: string; blurb: string }> = [
-  { id: 'minecraft-paper', title: 'Minecraft Java — Paper/Folia/Purpur', blurb: 'SMP plugin cho hội bạn, thêm Geyser để điện thoại Bedrock vào cùng world.' },
+  { id: 'minecraft-paper', title: 'Minecraft Java — Paper/Folia/Purpur', blurb: 'SMP plugin, thêm Geyser để điện thoại Bedrock vào cùng world.' },
   { id: 'minecraft-modded', title: 'Minecraft Modded', blurb: 'Fabric, Forge hoặc NeoForge cho modpack — cả nhóm cài đúng mod như server.' },
   { id: 'minecraft-bedrock', title: 'Minecraft Bedrock', blurb: 'Server chính thức cho điện thoại, Windows và console, nhẹ hơn bản Java.' },
   { id: 'terraria', title: 'Terraria / tModLoader', blurb: 'Terraria vanilla hoặc tModLoader (Calamity).' },
   { id: 'palworld', title: 'Palworld', blurb: 'Bắt Pal, xây base co-op; cần nhiều RAM và SSD.' },
   { id: 'rust', title: 'Rust', blurb: 'Survival PvP theo chu kỳ wipe hàng tháng, plugin Oxide/Carbon.' },
   { id: 'ark-evolved', title: 'ARK: Survival Evolved', blurb: 'Thuần hóa khủng long, cluster nhiều map; RAM tính theo map.' },
-  { id: 'valheim', title: 'Valheim', blurb: 'Co-op Viking tối đa 10 người, world riêng cho hội bạn.' },
+  { id: 'valheim', title: 'Valheim', blurb: 'Co-op Viking tối đa 10 người trong world riêng.' },
   { id: 'project-zomboid', title: 'Project Zomboid', blurb: 'Sinh tồn zombie Build 42, mod qua Workshop, Knox County.' },
   { id: 'cs2', title: 'Counter-Strike 2', blurb: 'Server 5v5/retake/community, tick 64 + subtick, cần GSLT token.' },
   { id: 'fivem', title: 'FiveM Roleplay', blurb: 'GTA V roleplay với txAdmin, ESX/Qbox và MariaDB.' },

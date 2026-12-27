@@ -81,15 +81,14 @@ const suggestedFor = (eggId: string, ramMb: number) =>
   <section class="games-hero"><div class="container">
     <p class="eyebrow">{t.eyebrow}</p>
     <h1>{t.headingPre}<span>{t.headingAccent}</span></h1>
-    <p class="lead">{t.lead} {fmt(t.leadSellable, { games: lineupEntry.sellableTitles.join(', ') })}</p>
+    <p class="lead">{t.lead}</p>
+    {/* Concise price line only; licensing + ping detail sits below
+        the catalog, not as a wall before it (user 2026-12-27). */}
     <div class="games-stats">
-      <span><strong>{sellableCount}</strong> {t.statSellable}</span>
-      {notSellableCount > 0 && <span><strong>{notSellableCount}</strong> {t.statNotSellable}</span>}
       <span>{openCount > 0 ? <><strong>{openCount}</strong> {t.statOpen}</> : t.statDraft}</span>
       <span>{liveEntry.minSession3hVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(heroSessionVnd) })}</span>
       <span>{liveEntry.minHourlyVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(heroHourlyVnd), games: heroEntryTitles.join(', ') })}</span>
     </div>
-    <p class="games-location-note">{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
   </div></section>
 
   <section class="container">
@@ -137,7 +136,6 @@ const suggestedFor = (eggId: string, ramMb: number) =>
               {game.playersLabel && <span>{game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
               {state !== 'license' && <span>{t.sessionLabels[game.session as keyof typeof t.sessionLabels] || game.sessionLabel}</span>}
               {game.licenseLabel && <span>{t.licenseLabels[game.license as keyof typeof t.licenseLabels] || game.licenseLabel}</span>}
-              {state !== 'license' && gspLabel && <span>{gspLabel}</span>}
             </div>
             <dl class="game-specs">
               <div><dt>{t.ramFrom}</dt><dd>{fmtGb(small.ramMb)}</dd></div>
@@ -168,6 +166,10 @@ const suggestedFor = (eggId: string, ramMb: number) =>
         );
       })}
       <div class="games-empty" data-empty hidden><p>{t.emptyFilter}</p><button type="button" class="games-clear" data-clear-filters>{t.clearFilters}</button></div>
+    </div>
+    <div class="games-legal-note">
+      <p><strong>{sellableCount}</strong> {t.statSellable}: {lineupEntry.sellableTitles.join(', ')}.{notSellableCount > 0 && <> <strong>{notSellableCount}</strong> {t.statNotSellable}.</>}</p>
+      <p>{getMessages(lang).surfaces.pricingCompare.pingShort}</p>
     </div>
   </section>
 
