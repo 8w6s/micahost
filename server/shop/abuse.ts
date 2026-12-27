@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { EXPIRY_SUSPENSION_NOTE, isExpirySuspensionNote, setServiceStatus } from '../shop';
 import { recordAdminAudit } from './coupons-audit';
+import { enqueueCustomerEmailBilingual } from '../notifications';
 
 export const ABUSE_CATEGORIES = [
   'ddos',
@@ -37,6 +38,20 @@ function ensureAbuseColumns() {
   }
   abuseColumnsReadyFor = db;
   return db;
+}
+
+/* Comp23: a violation suspension used to be silent — no email, and the
+ * customer banner did not show the reason. Notify the account email
+ * with the recorded reason and the ticket appeal path (Terms §3). */
+function notifyAbuseSuspension(accountId: number, serviceId: string, category: string, reason: string) {
+  enqueueCustomerEmailBilingual(
+    accountId,
+    'Dịch vụ của bạn đã bị tạm ngưng vì vi phạm quy định sử dụng',
+    'Your service has been suspended for an acceptable-use violation',
+    `Micahost đã tạm ngưng một dịch vụ của bạn vì vi phạm quy định sử dụng (${category}). Lý do ghi nhận: ${reason} Dữ liệu giữ nguyên trong lúc tạm ngưng. Nếu bạn cho rằng việc tạm ngưng chưa đúng hoặc đã khắc phục nguyên nhân, hãy mở ticket hỗ trợ, chọn dịch vụ này và ghi giải trình để Micahost xem xét mở lại.`,
+    `Micahost has suspended one of your services for an acceptable-use violation (${category}). Recorded reason: ${reason} Your data stays intact while suspended. If you believe the suspension is wrong or you have fixed the cause, open a support ticket, pick this service, and explain so Micahost can review restoring it.`,
+    `/customer/services/${serviceId}/`,
+  );
 }
 
 const statusNote = (text: string) => text.trim().replace(/[<>\r\n]/g, ' ').slice(0, 200);
@@ -149,6 +164,7 @@ export function createAbuseReport(input: {
     );
   });
   run.immediate();
+  if (willSuspend) notifyAbuseSuspension(svc.account_id, svc.id, category, summary);
 
   return listAbuseReports().find((r) => r.id === id)!;
 }
@@ -163,13 +179,16 @@ export function actOnAbuseReport(input: {
   const db = ensureAbuseColumns();
   const note = input.note.trim();
   const now = Date.now();
+  // Assigned inside the transaction closure; the holder object keeps
+  // TS from narrowing it to never at the notify site below.
+  const noticeHolder: { value: { accountId: number; serviceId: string; category: string; reason: string } | null } = { value: null };
   // M3 (bughunt11): CAS on report status inside one transaction with the
   // service status change + audit. A resolved report can never suspend or
   // reactivate again (stale re-resolve reactivating a later, unrelated
   // suspension was the repro), and suspended_service is cleared on resolve.
   const run = db.transaction(() => {
-    const report = db.query<{ id: string; service_id: string; category: string; status: string; suspended_service: number; prev_service_status: string | null }, [string]>(
-      'SELECT id, service_id, category, status, suspended_service, prev_service_status FROM abuse_reports WHERE id = ?'
+    const report = db.query<{ id: string; service_id: string; account_id: number; category: string; status: string; suspended_service: number; prev_service_status: string | null }, [string]>(
+      'SELECT id, service_id, account_id, category, status, suspended_service, prev_service_status FROM abuse_reports WHERE id = ?'
     ).get(input.id.trim());
     if (!report) throw new Error('Không tìm thấy báo cáo vi phạm.');
     if (report.status === 'resolved') {
@@ -194,6 +213,11 @@ export function actOnAbuseReport(input: {
       if (claimed.changes !== 1) throw new Error('Báo cáo vi phạm này đã được giải quyết trước đó.');
       if (willSuspend) {
         setServiceStatus(report.service_id, 'suspended', input.adminId, statusNote(note || 'Tạm ngưng dịch vụ do vi phạm chính sách.'));
+        noticeHolder.value = {
+          accountId: report.account_id, serviceId: report.service_id,
+          category: report.category,
+          reason: note || 'Tạm ngưng dịch vụ do vi phạm chính sách.',
+        };
       }
       recordAdminAudit(input.adminId, 'Xử phạt vi phạm (Tạm ngưng)', 'service', report.service_id, note || `Report ${report.id}`, input.adminEmail);
       return;
@@ -230,4 +254,8 @@ export function actOnAbuseReport(input: {
     recordAdminAudit(input.adminId, 'Giải quyết báo cáo vi phạm', 'service', report.service_id, note, input.adminEmail);
   });
   run.immediate();
+  if (noticeHolder.value) {
+    const n = noticeHolder.value;
+    notifyAbuseSuspension(n.accountId, n.serviceId, n.category, n.reason);
+  }
 }
