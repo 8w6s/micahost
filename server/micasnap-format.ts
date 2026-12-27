@@ -192,10 +192,26 @@ const EXECUTABLE_RE = /\.(sh|bash|zsh|exe|dll|so|dylib|bat|cmd|ps1|com|msi|appim
  *  session.lock is a live-process lock, not world data: a real
  *  Paper 26.3 export carried world/session.lock into the snapshot
  *  (world-import already drops it); never let it ride or return. */
+export function isSessionLockPath(path: string): boolean {
+  return path.split('/').some((segment) => segment.toLowerCase() === 'session.lock');
+}
+
 export function isForbiddenPayloadPath(path: string): boolean {
   const base = path.split('/').pop() ?? '';
+  /* Segment, not just basename: a crafted session.lock/ directory
+     (world-import drops the whole subtree, bughunt20) would otherwise
+     restore as a directory where Paper expects its lock file. */
   return /\.jar$/i.test(base) || EXECUTABLE_RE.test(base)
-    || base.toLowerCase() === 'session.lock';
+    || isSessionLockPath(path);
+}
+
+/** Allocation ports belong to the target service, not the snapshot:
+ *  SERVER_PORT/QUERY_PORT/PORT from the old allocation would move the
+ *  listen port away from the new service's published container port
+ *  on reprovision. Export never emits them; import drops them from
+ *  older snaps instead of refusing the whole file. */
+export function isSnapAllocationVariable(key: string): boolean {
+  return key === 'PORT' || key.endsWith('_PORT');
 }
 
 export function isAddonJarPath(path: string): boolean {
@@ -322,7 +338,7 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
         || /[;&|`$<>\n\r\\'"]/.test(value) || /^\s*--?[A-Za-z]/.test(value)) {
         throw invalid('Manifest có biến cấu hình không hợp lệ.');
       }
-      variables[key] = value;
+      if (!isSnapAllocationVariable(key)) variables[key] = value;
     }
   }
   const pathList = (value: unknown, label: string): string[] => {
@@ -385,7 +401,8 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
     if (isSecretSnapPath(path)) {
       throw invalid('File .micasnap chứa tệp bí mật, đã từ chối để bảo vệ server.');
     }
-    if (type === 'file' && isForbiddenPayloadPath(path)) {
+    if ((type === 'file' || isSessionLockPath(path))
+      && isForbiddenPayloadPath(path)) {
       throw invalid('File .micasnap chứa jar/chương trình chạy được; plugin/mod chỉ được cài lại từ Modrinth.');
     }
     totalBytes += size;
@@ -1126,7 +1143,8 @@ export async function parseSnapFile(
       throw new SnapError('checksum',
         `Tệp ${entry.path.slice(0, 80)} không khớp checksum trong manifest.`, 400);
     }
-    if (entry.type === 'file' && isForbiddenPayloadPath(entry.path)) {
+    if ((entry.type === 'file' || isSessionLockPath(entry.path))
+      && isForbiddenPayloadPath(entry.path)) {
       throw invalid('File .micasnap chứa jar/chương trình chạy được; plugin/mod chỉ được cài lại từ Modrinth.');
     }
     if (isSecretSnapPath(entry.path)) {

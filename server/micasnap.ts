@@ -37,6 +37,7 @@ import { createLogger } from './logger';
 import {
   DEFAULT_SNAP_CAPS, SnapError, buildSnapFile, extractSnapPayload,
   filterTarGz, isAddonJarPath, isForbiddenPayloadPath, isSecretSnapPath,
+  isSessionLockPath, isSnapAllocationVariable,
   parseSnapFile, type SnapArtifact, type SnapCaps, type SnapManifest,
 } from './micasnap-format';
 
@@ -406,7 +407,8 @@ export function snapshotVariables(
   const out: Record<string, string> = {};
   for (const variable of egg.variables) {
     const key = variable.envVariable;
-    if (!variable.userViewable || SECRET_KEY_RE.test(key)) continue;
+    if (!variable.userViewable || SECRET_KEY_RE.test(key)
+      || isSnapAllocationVariable(key)) continue;
     const value = env[key];
     if (typeof value !== 'string' || value.length > 512
       || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)
@@ -672,7 +674,8 @@ async function exportSnapshotInner(
         return false;
       }
       if (managedPaths.has(path)) return false;
-      if (type === 'file' && isForbiddenPayloadPath(path)) {
+      if ((type === 'file' || isSessionLockPath(path))
+        && isForbiddenPayloadPath(path)) {
         if (isAddonJarPath(path)) {
           const name = path.split('/').pop()!;
           if (!unmanagedJars.includes(name)) unmanagedJars.push(name);
@@ -1114,7 +1117,7 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
       PRIMARY KEY (service_id, key))`);
     for (const [key, value] of Object.entries(manifest.variables)) {
       const variable = editable.get(key);
-      if (!variable || SECRET_KEY_RE.test(key)
+      if (!variable || SECRET_KEY_RE.test(key) || isSnapAllocationVariable(key)
         || SHELL_META_RE.test(value) || /^\s*--?[A-Za-z]/.test(value)
         || !variableValueAllowed(variable.rules, value)) continue;
       db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')

@@ -93,6 +93,10 @@ const showAddons = preview || service?.panel_type === 'game';
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
+/* Bughunt37: backup/snap/world-import/subdomain mutations are
+   owner-or-full-admin on the API; limited staff must see disabled
+   buttons, not live ones that only answer 403. */
+const canManageService = canManageAddons;
 const groups = [
   { label: g.grpManage, items: [
     { id: 'overview', label: g.tabConsole, icon: 'console' as const },
@@ -124,12 +128,18 @@ let subdomainView: GameSubdomainView | null = null;
 if (!preview && service && service.panel_type === 'game') {
   try { subdomainView = customerGameSubdomainView(getGameSubdomain(service.id)); } catch { subdomainView = null; }
 }
+/* Same ready rule as the subdomain card (ux11 M2): synced AND a DNS
+   provider configured AND the feature enabled — a synced row left
+   behind by a removed provider must not stay THE header address. */
+const subdomainAddressReady = Boolean(subdomainView?.enabled
+  && subdomainView?.providerConfigured
+  && subdomainView?.syncStatus === 'synced' && subdomainView.address);
 const effectiveAddress = preview
   ? previewAddress
-  : (subdomainView?.syncStatus === 'synced' && subdomainView.address
-    ? subdomainView.address
+  : (subdomainAddressReady
+    ? subdomainView!.address!
     : (gameAddress || g.infoUnassigned));
-const hasRevealableAddress = preview || Boolean(gameAddress) || Boolean(subdomainView?.syncStatus === 'synced' && subdomainView.address);
+const hasRevealableAddress = preview || Boolean(gameAddress) || subdomainAddressReady;
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
 const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
@@ -174,7 +184,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
     tone: connected && liveState === 'running' ? 'ok' : 'warn',
   }}
 >
-<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
+<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-can-manage={String(canManageService)} data-provisioning={String(isProvisioning)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
       {(tab === 'overview' || tab === 'console') && (
@@ -273,7 +283,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{g.infoAddress}</span>
-                <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress}>{hasRevealableAddress && !isProvisioning ? effectiveAddress : g.infoUnassigned}</strong>
+                <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress} data-raw-address={preview ? '' : gameAddress}>{hasRevealableAddress && !isProvisioning ? effectiveAddress : g.infoUnassigned}</strong>
                 {hasRevealableAddress && !isProvisioning && (
                   <>
                     <span class="gp-address-hint">{g.addrHint}</span>
@@ -491,7 +501,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -796,7 +806,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
 
       </div>}
     </div>
@@ -3673,10 +3683,20 @@ import { slugifySubdomain } from '../lib/addon-ux';
             : v.minecraft ? g.subDesc : g.subDescPort;
           const copyBtn = card.querySelector<HTMLButtonElement>('[data-sub-copy]');
           if (copyBtn) copyBtn.disabled = preview || !addressReady;
+          const canManage = root.dataset.canManage === 'true';
           const renameToggle = card.querySelector<HTMLButtonElement>('[data-sub-rename-toggle]');
-          if (renameToggle) renameToggle.disabled = preview
+          if (renameToggle) renameToggle.disabled = preview || !canManage || !v.eligible
             || Boolean(v.renameAvailableAt && v.renameAvailableAt > Date.now())
             || renameToggle.dataset.operable === 'false';
+          const releaseBtn = card.querySelector<HTMLButtonElement>('[data-sub-release]');
+          if (releaseBtn) releaseBtn.disabled = preview || !canManage
+            || releaseBtn.dataset.operable === 'false';
+          const renameInput = card.querySelector<HTMLInputElement>('[data-sub-claimed] [data-sub-input]');
+          if (renameInput) renameInput.disabled = preview || !canManage
+            || renameToggle?.dataset.operable === 'false';
+          const renameBtn = card.querySelector<HTMLButtonElement>('[data-sub-rename]');
+          if (renameBtn) renameBtn.disabled = preview || !canManage
+            || renameToggle?.dataset.operable === 'false';
           const pill = card.querySelector<HTMLElement>('[data-sub-pill]');
           if (pill) {
             pill.hidden = !claimed;
@@ -3691,17 +3711,24 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const unclaimedBlock = card.querySelector<HTMLElement>('[data-sub-unclaimed]');
           if (claimedBlock) claimedBlock.hidden = !claimed || !v.enabled;
           if (unclaimedBlock) unclaimedBlock.hidden = claimed || !v.enabled;
-          const ineligible = card.querySelector<HTMLElement>('[data-sub-ineligible]');
-          if (ineligible) {
-            const reason = v.eligible ? ''
-              : v.ineligibleReason === 'session' ? g.subIneligibleSession
-              : v.ineligibleReason === 'term' ? g.subIneligibleTerm
-              : g.subIneligibleInactive;
-            ineligible.hidden = !reason;
-            ineligible.textContent = reason;
+          const ineligibleReason = v.eligible ? ''
+            : v.ineligibleReason === 'session' ? g.subIneligibleSession
+            : v.ineligibleReason === 'term' ? g.subIneligibleTerm
+            : g.subIneligibleInactive;
+          for (const ineligible of card.querySelectorAll<HTMLElement>(
+            '[data-sub-ineligible], [data-sub-ineligible-claimed]')) {
+            ineligible.hidden = !ineligibleReason;
+            ineligible.textContent = ineligibleReason;
           }
           const claimBtn = card.querySelector<HTMLButtonElement>('[data-sub-claim]');
-          if (claimBtn) claimBtn.disabled = preview || !v.enabled || !v.eligible;
+          if (claimBtn) claimBtn.disabled = preview || !canManage || !v.enabled || !v.eligible
+            || claimBtn.dataset.operable === 'false';
+          /* Poll can flip eligibility (renewal in another tab, term
+             crossing 7d): the input must follow the button, or the
+             form is live-but-untypable / typable-but-dead. */
+          const claimInput = card.querySelector<HTMLInputElement>('[data-sub-unclaimed] [data-sub-input]');
+          if (claimInput) claimInput.disabled = preview || !canManage || !v.enabled || !v.eligible
+            || claimBtn?.dataset.operable === 'false';
           const address = card.querySelector<HTMLElement>('[data-sub-address]');
           if (address) address.textContent = v.address || '';
           card.querySelectorAll<HTMLElement>('[data-sub-suffix]').forEach((el) => {
@@ -3730,12 +3757,24 @@ import { slugifySubdomain } from '../lib/addon-ux';
             }
           }
         }
-        /* Keep the header address stat in step once DNS is synced. */
-        if (claimed && v.syncStatus === 'synced' && v.address) {
+        /* Header address follows the card's ready rule both ways:
+           rename/release/error/provider-off must revert it to the raw
+           allocation instead of leaving a dead fqdn copyable. */
+        if (!preview && root.dataset.provisioning !== 'true') {
           const ipEl = root.querySelector<HTMLElement>('[data-ip-display]');
-          if (ipEl) { ipEl.textContent = v.address; ipEl.dataset.ipValue = v.address; }
+          const headerAddress = claimed && v.enabled && v.providerConfigured
+            && v.syncStatus === 'synced' && v.address
+            ? v.address : (ipEl?.dataset.rawAddress || '');
+          if (ipEl) {
+            ipEl.textContent = headerAddress || g.infoUnassigned;
+            ipEl.dataset.ipValue = headerAddress;
+          }
           const copyBtn = root.querySelector<HTMLButtonElement>('[data-copy-address]');
-          if (copyBtn) copyBtn.dataset.copyAddress = v.address;
+          if (copyBtn) {
+            copyBtn.dataset.copyAddress = headerAddress;
+            copyBtn.disabled = !headerAddress;
+            copyBtn.hidden = !headerAddress;
+          }
         }
       };
       /* Minor 10: feedback lives inside the card the user just used,
@@ -4124,6 +4163,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const bkRender = () => {
         const st = bkState;
         if (!st) return;
+        /* Owner-or-full-admin mutations (API rule): limited staff
+           view status with every manage button disabled. */
+        const bkCanManage = root.dataset.canManage === 'true';
         const setText = (sel: string, text: string) => {
           const el = backupCard.querySelector(sel);
           if (el) el.textContent = text;
@@ -4162,7 +4204,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
         const createBtn = backupCard.querySelector<HTMLButtonElement>('[data-backup-create]');
         if (createBtn) createBtn.hidden = !st.supported;
-        if (createBtn) createBtn.disabled = preview || bkBusy || !st.supported || bkInactive || Boolean(st.cooldownUntil)
+        if (createBtn) createBtn.disabled = preview || !bkCanManage || bkBusy || !st.supported || bkInactive || Boolean(st.cooldownUntil)
           || bkSlotsFull || bkQuotaFull
           || (st.backups ?? []).some((b: any) => b.status === 'running');
         /* .micasnap section: window countdown + export/import state. */
@@ -4226,13 +4268,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
               : String(pending.error ?? g.msnapPendingFailedTitle);
             if (cancelBtn) {
               cancelBtn.hidden = pending.status !== 'queued';
-              cancelBtn.disabled = preview || msnapBusy;
+              cancelBtn.disabled = preview || !bkCanManage || msnapBusy;
             }
             if (supportLink) supportLink.hidden = pending.status !== 'failed';
           }
         }
         if (msnapExportBtn) {
-          msnapExportBtn.disabled = preview || msnapBusy || bkBusy
+          msnapExportBtn.disabled = preview || !bkCanManage || msnapBusy || bkBusy
             || !msnapState?.canExport;
           /* One primary action while suspended/expired: the download. */
           msnapExportBtn.classList.toggle('start', win?.state === 'download');
@@ -4251,11 +4293,11 @@ import { slugifySubdomain } from '../lib/addon-ux';
           wiUnsupported.textContent = note;
         }
         if (wiBtn) {
-          wiBtn.disabled = preview || wiBusy || bkBusy || msnapBusy
+          wiBtn.disabled = preview || !bkCanManage || wiBusy || bkBusy || msnapBusy
             || !wiState?.canImport;
         }
         if (msnapImportBtn) {
-          msnapImportBtn.disabled = preview || msnapBusy || bkBusy || wiBusy
+          msnapImportBtn.disabled = preview || !bkCanManage || msnapBusy || bkBusy || wiBusy
             || !(msnapState?.canImport || msnapState?.canQueueImport)
             || ['queued', 'running'].includes(pending?.status);
         }
@@ -4308,7 +4350,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             btn.className = `game-power-button${danger ? ' stop' : ''}`;
             btn.textContent = label;
             btn.setAttribute('aria-label', `${label} — ${bkRowLabel(row)}`);
-            btn.disabled = preview || bkBusy || row.status === 'running'
+            btn.disabled = preview || !bkCanManage || bkBusy || row.status === 'running'
               || (action !== 'delete' && row.status !== 'ready')
               || (action === 'restore' && (!st.supported || root.dataset.active !== 'true'));
             btn.addEventListener('click', () => { void bkAction(action, row); });

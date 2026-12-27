@@ -28,7 +28,8 @@ if (verified) {
     let syncedAddress: string | null = null;
     try {
       const subdomain = getGameSubdomain(verified.serviceId);
-      if (subdomain.syncStatus === 'synced') syncedAddress = subdomain.address;
+      if (subdomain.enabled && subdomain.providerConfigured
+        && subdomain.syncStatus === 'synced') syncedAddress = subdomain.address;
     } catch { /* subdomain table unavailable: fall back to host/IP */ }
     serverAddress = selectPublicWakeAddress({
       syncedAddress,

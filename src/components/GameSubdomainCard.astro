@@ -7,12 +7,14 @@ interface Props {
   g: Record<string, string>;
   preview: boolean;
   operable: boolean;
+  /** Owner-or-full-admin (API rule); limited staff view only. */
+  canManage?: boolean;
   view: GameSubdomainView | null;
   /** Slug suggested from the server display name (minor 10 prefill). */
   suggestedName?: string;
 }
 
-const { lang, g, preview, operable, view, suggestedName = '' } = Astro.props;
+const { lang, g, preview, operable, canManage = true, view, suggestedName = '' } = Astro.props;
 const sample: GameSubdomainView = {
   enabled: true,
   baseDomain: 'play.micahost.demo',
@@ -44,7 +46,7 @@ const ineligibleText = !v || v.eligible ? ''
   : v.ineligibleReason === 'session' ? g.subIneligibleSession
   : v.ineligibleReason === 'term' ? g.subIneligibleTerm
   : g.subIneligibleInactive;
-const claimDisabled = preview || !operable || !v?.enabled || !v?.eligible;
+const claimDisabled = preview || !operable || !canManage || !v?.enabled || !v?.eligible;
 /* Ux11: an address that has not synced (or has no DNS provider) does
    not resolve yet — do not offer it as copy-and-share. */
 const addressReady = claimed && v?.syncStatus === 'synced' && v?.providerConfigured;
@@ -89,10 +91,10 @@ const cooldownText = v?.renameAvailableAt
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
       <p class="gp-sleep-note" data-sub-error hidden={v.syncStatus !== 'error'}>{g.subSyncErrorNote}</p>
       <div class="gp-sub-actions">
-        <button type="button" class="game-power-button" data-sub-rename-toggle data-operable={String(operable)} aria-expanded="false" disabled={preview || !operable || renameCooling}>
+        <button type="button" class="game-power-button" data-sub-rename-toggle data-operable={String(operable)} aria-expanded="false" disabled={preview || !operable || !canManage || renameCooling || !v.eligible}>
           {g.subRenameToggle}
         </button>
-        <button type="button" class="game-power-button stop" data-sub-release disabled={preview || !operable}>
+        <button type="button" class="game-power-button stop" data-sub-release data-operable={String(operable)} disabled={preview || !operable || !canManage}>
           {g.subReleaseBtn}
         </button>
       </div>
@@ -109,12 +111,12 @@ const cooldownText = v?.renameAvailableAt
               autocapitalize="none"
               spellcheck="false"
               placeholder={g.subPlaceholder}
-              disabled={preview || !operable}
+              disabled={preview || !operable || !canManage}
               aria-label={g.subNameLabel}
             />
             <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
           </label>
-          <button type="submit" class="game-power-button start" data-sub-rename disabled={preview || !operable}>
+          <button type="submit" class="game-power-button start" data-sub-rename disabled={preview || !operable || !canManage}>
             {g.subRenameBtn}
           </button>
           <button type="button" class="game-power-button" data-sub-rename-cancel>
@@ -124,6 +126,7 @@ const cooldownText = v?.renameAvailableAt
       </div>
       <p class="gp-sub-hint" data-sub-availability aria-live="polite"></p>
       <p class="gp-sub-hint" data-sub-cooldown hidden={!cooldownText}>{cooldownText}</p>
+      <p class="gp-sleep-note" data-sub-ineligible-claimed hidden={!ineligibleText}>{ineligibleText}</p>
     </div>
     <p class="game-panel-feedback" role="status" data-sub-feedback hidden></p>
 
@@ -146,7 +149,7 @@ const cooldownText = v?.renameAvailableAt
           />
           <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
         </label>
-        <button type="submit" class="game-power-button start" data-sub-claim disabled={claimDisabled}>
+        <button type="submit" class="game-power-button start" data-sub-claim data-operable={String(operable)} disabled={claimDisabled}>
           {g.subClaimBtn}
         </button>
       </form>
