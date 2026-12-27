@@ -103,8 +103,10 @@ export function nftRules(plan: NetworkPlan, wanIface: string): string[] {
     // Customer isolation: bridge-to-bridge is dropped, always.
     `add rule inet mica forward iifname "${plan.bridge}" oifname "${plan.bridge}" ip saddr ${plan.containerIp} drop comment "${tag}-isolation"`,
     // Egress to the internet (optionally rate-limited per server).
+    // Bughunt53: egressMbps is megabits/s; nft mbytes/second would
+    // silently allow 8x the sold rate.
     plan.egressMbps > 0
-      ? `add rule inet mica forward iifname "${plan.bridge}" oifname "${wanIface}" ip saddr ${plan.containerIp} limit rate over ${plan.egressMbps} mbytes/second drop comment "${tag}-egress-limit"`
+      ? `add rule inet mica forward iifname "${plan.bridge}" oifname "${wanIface}" ip saddr ${plan.containerIp} limit rate over ${Math.round(plan.egressMbps * 1_000_000 / 8)} bytes/second drop comment "${tag}-egress-limit"`
       : '',
     `add rule inet mica forward iifname "${plan.bridge}" oifname "${wanIface}" ip saddr ${plan.containerIp} accept comment "${tag}-egress"`,
     // Published ports: DNAT in, established/DNAT replies back.

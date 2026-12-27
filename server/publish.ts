@@ -714,6 +714,8 @@ interface CandidateRow {
   disk: string; monthly_price: number | null; locations: string;
   enabled: number; is_template: number; provision_config: string | null;
   cpu_group?: string | null;
+  network_spec?: string | null;
+  use_case?: string | null;
 }
 
 export function publishBlockReason(ramGb: number | null, config = getPublishConfig()): string | null {
@@ -1047,6 +1049,8 @@ export function bulkPublish(actorId: number, items: BulkPublishItem[], options: 
           cpuGroup: row.cpu_group ?? '',
           infraNodeId: typeof provCfg.infraNodeId === 'string' ? provCfg.infraNodeId : null,
           panelType: row.panel_type,
+          networkSpec: row.network_spec ?? '',
+          useCase: row.use_case ?? '',
         });
       } catch (error) {
         productErrors.push(error instanceof Error ? error.message : `${row.name}: thông số gói chưa rõ.`);

@@ -295,6 +295,10 @@ export interface ShopService {
   cpu: string;
   ram: string;
   disk: string;
+  /** Bughunt53: plan's published network spec ('' = not published),
+   *  joined from the ordered product so the panel bandwidth row can
+   *  state the same figure the order page showed. */
+  network_spec?: string | null;
   ptero_databases?: number;
   ptero_allocations?: number;
   ptero_backups?: number;
@@ -960,17 +964,18 @@ export function saveCatalogProduct(input: {
   const isPreorder = input.isPreorder === undefined ? (current?.is_preorder ?? 0) : (input.isPreorder ? 1 : 0);
   const preorderDays = input.preorderDays === undefined ? (current?.preorder_days ?? 7) : Math.max(1, Math.min(90, Math.trunc(Number(input.preorderDays) || 7)));
   const cpuGroup = input.cpuGroup === undefined ? (current?.cpu_group ?? '') : input.cpuGroup.trim().slice(0, 80);
+  const networkSpec = input.networkSpec === undefined ? (current?.network_spec ?? '') : input.networkSpec.trim().slice(0, 80);
   // Bughunt50: advertised cpu/ram/disk + cpu-model claim must match
   // what provisioning applies before the plan opens for sale.
+  // Bughunt53: same gate for the network_spec port-speed claim.
   if (visible && !input.systemGenerated) {
     let infraNodeId: string | null = null;
     try {
       const cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null;
       infraNodeId = cfg?.infraNodeId ?? null;
     } catch { infraNodeId = null; }
-    assertPlanSpecTruth({ name, cpu, ram, disk, cpuGroup, infraNodeId, panelType });
+    assertPlanSpecTruth({ name, cpu, ram, disk, cpuGroup, infraNodeId, panelType, networkSpec, useCase });
   }
-  const networkSpec = input.networkSpec === undefined ? (current?.network_spec ?? '') : input.networkSpec.trim().slice(0, 80);
   const ramType = input.ramType === undefined ? (current?.ram_type ?? '') : input.ramType.trim().slice(0, 60);
   const storageSpec = input.storageSpec === undefined ? (current?.storage_spec ?? '') : input.storageSpec.trim().slice(0, 80);
   const auditDetail = [
@@ -3644,10 +3649,11 @@ export function startShopScheduler() {
 
 export function listCustomerServices(accountId: number) {
   const db = database();
-  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew
+  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
   if (!rows.length) return [];
   // Bughunt39: batched eligibility + open-invoice truth. Ux12 ran
@@ -3783,7 +3789,8 @@ export function serviceHostname(prefix: string, serviceId: string, domain = 'mic
 
 export function getCustomerService(serviceId: string, accountId: number, isAdmin = false) {
   if (!isValidServiceId(serviceId)) return null;
-  return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key FROM services s JOIN orders o ON o.id = s.order_id
+  return database().query<ShopService, [string, number, number, string]>(`SELECT s.*, o.ssh_public_key, COALESCE(cp.network_spec, '') AS network_spec FROM services s JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE s.id = ? AND (? = 1 OR s.account_id = ?) AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'`).get(serviceId, isAdmin ? 1 : 0, accountId, demoProductId) ?? null;
 }
 
@@ -4158,12 +4165,13 @@ export function listRecentAdminServiceHistory(limitServices = 20) {
 
 export function listAdminServices(limit = 1000) {
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
     (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
     (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
     (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
     (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
     ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
     .all(safeLimit);
 }

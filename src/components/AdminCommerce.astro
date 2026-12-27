@@ -383,7 +383,6 @@ const rowCapNote = (shown: number, total: number) => total > shown
     cpu: p.cpu,
     ram: p.ram,
     disk: p.disk,
-    bandwidth: p.bandwidth,
     useCase: p.useCase,
     sourcePrice: p.sourcePrice,
     currency: p.currency,
@@ -928,7 +927,10 @@ const rowCapNote = (shown: number, total: number) => total > shown
             if (!plan) return;
             if (cpuInput) cpuInput.value = plan.cpu;
             if (ramInput) ramInput.value = plan.ram;
-            if (diskInput) diskInput.value = plan.disk;
+            /* Bughunt53: capacity only — the OVH reference disk label
+               carries a drive type ("75 GB NVMe") that is not verified
+               for the node this plan will actually run on. */
+            if (diskInput) diskInput.value = String(plan.disk || '').replace(/\s*\b(NVMe|SSD|HDD)\b/gi, '').trim();
             /* Bandwidth is not auto-filled: the OVH reference figure is not a verified per-plan port speed (APAC nodes carry an outbound traffic quota), so network_spec stays admin-entered only. */
             if (netInput) netInput.value = '';
             if (priceInput) priceInput.value = String(calcSuggested(plan.costVnd));
