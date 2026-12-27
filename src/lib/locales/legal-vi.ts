@@ -19,6 +19,9 @@ export const legalVi = {
         "title": "1. Tài khoản và hiệu lực đơn hàng",
         "paragraphs": [
           "Khách hàng chịu trách nhiệm bảo mật thông tin đăng nhập và đảm bảo thông tin liên hệ chính xác. Dịch vụ được cấp sau khi thanh toán được xác nhận; nếu chưa có máy trống, Micahost báo thời gian chờ hoặc hoàn tiền theo chính sách hoàn tiền."
+        ],
+        "bullets": [
+          "Bảo mật tài khoản: Micahost chưa có xác thực hai lớp bằng ứng dụng xác thực (TOTP) hay mã khôi phục để khách hàng tự bật cho từng tài khoản, và chưa gửi email cảnh báo đăng nhập mới. Mật khẩu mới dài 8–128 ký tự, được băm một chiều bằng Argon2id; đăng nhập, đăng ký và quên mật khẩu có giới hạn số lần thử, kèm kiểm tra chống bot khi hệ thống đã bật. Phiên đăng nhập kéo dài tối đa 7 ngày; khách hàng xem phiên đang hoạt động và lịch sử đăng nhập trong trang tài khoản, đăng xuất được từng thiết bị khác hoặc mọi thiết bị khác, và đổi mật khẩu sẽ đăng xuất các phiên khác. Micahost có thể bật mã OTP 6 chữ số qua email cho mọi tài khoản khi đăng nhập (hết hạn theo cấu hình, mặc định 10 phút) — cài đặt toàn hệ thống, không phải tùy chọn riêng từng tài khoản; khi đang bật, đăng ký mới cũng phải nhập mã OTP gửi tới email đó. Đăng ký bằng email/mật khẩu chưa bắt xác minh email trước khi dùng; liên kết đặt lại mật khẩu chỉ gửi tới email tài khoản, hiệu lực 30 phút, dùng một lần và đặt lại xong mọi phiên cũ bị đăng xuất. Mất quyền vào hộp thư tài khoản thì Micahost chưa công bố quy trình khôi phục thay thế, và panel chưa có nút tự xóa tài khoản hay xuất toàn bộ dữ liệu tài khoản. Khách hàng không chia sẻ mật khẩu, mã OTP hay liên kết đặt lại với bất kỳ ai, kể cả người tự xưng là hỗ trợ."
         ]
       },
       {
@@ -117,7 +120,7 @@ export const legalVi = {
       {
         "title": "2. Bảo mật thông tin",
         "paragraphs": [
-          "Mật khẩu được băm một chiều; phiên đăng nhập dùng cookie HTTP-only. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; chỉ thư mục data/ trong workspace được sao lưu, tệp ngoài data/ thì không. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
+          "Mật khẩu được băm một chiều bằng Argon2id (Micahost không lưu mật khẩu gốc); phiên đăng nhập dùng cookie HTTP-only, kéo dài tối đa 7 ngày, và lịch sử đăng nhập (IP, trình duyệt/thiết bị, thời gian) được lưu để khách hàng xem trong trang tài khoản — Micahost chưa gửi email cảnh báo đăng nhập mới và chưa có xác thực hai lớp bằng ứng dụng xác thực (TOTP) cho từng tài khoản. Token/biến bí mật khai trong panel được che khi hiển thị và không ghi vào log hay bản sao lưu; chỉ thư mục data/ trong workspace được sao lưu, tệp ngoài data/ thì không. Khóa kết nối hạ tầng được mã hóa khi lưu trữ, chỉ nằm phía máy chủ và không gửi về trình duyệt."
         ]
       },
       {

@@ -205,9 +205,11 @@ export const POST: APIRoute = async (context) => {
       return fail(register ? 'unavailable' : 'invalid', input.next);
     }
     const next = safeCheckoutDestination(input.next) || dashboard(account.role);
-    if (!register && getSecuritySettings().require_customer_login_otp === 1) {
-      // OTP applies to every role (admin included) and fails closed: if the
-      // code cannot be delivered, login does not proceed without it.
+    if (getSecuritySettings().require_customer_login_otp === 1) {
+      // OTP applies to every role (admin included) and to new
+      // registrations, and fails closed: if the code cannot be
+      // delivered, no session is issued without it (comp22: register
+      // previously bypassed OTP and got a session with no mailbox proof).
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       const challenge = createLoginOtpChallenge(account.id, next);
       const sent = await sendShopEmailBilingual(

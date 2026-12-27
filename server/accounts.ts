@@ -1921,6 +1921,8 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string): { ac
     .get(row.account_id);
   db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
   if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
+  // Entering the emailed code proves mailbox ownership (comp22).
+  db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
   return { accountId: acc.id, role: acc.role, nextPath: row.next_path };
 }
 
