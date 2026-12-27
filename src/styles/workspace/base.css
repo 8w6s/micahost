@@ -570,11 +570,12 @@ html { scrollbar-gutter: stable; }
 .account-name-form { display: grid; gap: 6px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 .account-name-form label { color: var(--muted); font-size: 12px; font-weight: 800; }
 .account-name-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.account-name-row input { flex: 1 1 200px; min-width: 0; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
-.account-name-row button { flex: none; min-height: 38px; padding: 0 14px; }
+.account-name-row input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
+.account-name-row button { flex: none; min-height: 44px; padding: 0 14px; }
+@media (max-width: 800px) { .ws-primary, .ws-secondary { min-height: 44px; } }
 .account-ua-raw { max-width: 280px; overflow-wrap: anywhere; font-family: var(--font-mono); opacity: .82; }
 .account-session-state { display: grid; justify-items: start; gap: 6px; }
-.account-revoke-btn { min-height: 28px !important; padding: 3px 10px !important; font-size: 11px !important; }
+.account-revoke-btn { min-height: 44px !important; padding: 6px 14px !important; font-size: 12px !important; }
 .ssh-vault-card h2 { display: inline-flex; align-items: center; gap: 8px; }
 .ssh-vault-list { display: grid; gap: 8px; margin-bottom: 16px; }
 .ssh-vault-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }

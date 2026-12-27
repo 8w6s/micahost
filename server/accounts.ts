@@ -1345,9 +1345,21 @@ export function revokeAllAuthArtifacts(accountId: number) {
 export function revokeSingleAccountSession(accountId: number, tokenPrefix: string, currentToken?: string): boolean {
   if (!/^[a-f0-9]{12}$/i.test(tokenPrefix)) return false;
   const currentHash = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : '';
-  return database().query(
-    'DELETE FROM sessions WHERE account_id = ? AND substr(token_hash, 1, 12) = ? AND token_hash <> ?'
-  ).run(accountId, tokenPrefix.toLowerCase(), currentHash).changes > 0;
+  const db = database();
+  const run = db.transaction(() => {
+    const revoked = db.query(
+      'DELETE FROM sessions WHERE account_id = ? AND substr(token_hash, 1, 12) = ? AND token_hash <> ?'
+    ).run(accountId, tokenPrefix.toLowerCase(), currentHash).changes > 0;
+    if (revoked) {
+      // UX21: same rule as revoke-others (hunt55) — signing out one
+      // device must not leave a pending OTP/reset artifact able to
+      // mint a fresh session right after. Other sessions stay.
+      db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
+      db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
+    }
+    return revoked;
+  });
+  return run.immediate();
 }
 
 export function sessionAccount(token: string | undefined) {
