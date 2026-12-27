@@ -137,16 +137,19 @@ const app = new Elysia()
   .get('/metrics', ({ set, headers, request, server }) => {
     // Never public: Prometheus token or a signed-in FULL admin session
     // (bughunt5 L4: limited staff must not read route labels).
+    // Hunt64: rate-limit before auth like the web route — auth-first
+    // left unauthenticated token guessing and session DB lookups
+    // unlimited per IP.
+    if (!apiLimiter.allow(`metrics:${clientIp(request, server)}`, 60, 60_000)) {
+      set.status = 429;
+      return 'rate limited\n';
+    }
     const presented = headers.authorization ?? headers['x-metrics-token'];
     const account = sessionAccount(sessionCookieValue(headers.cookie ?? null));
     if (!(account?.role === 'admin' && isFullAdmin(account.id)) && !metricsTokenMatches(presented)) {
       set.status = 401;
       set.headers['www-authenticate'] = 'Bearer';
       return 'unauthorized\n';
-    }
-    if (!apiLimiter.allow(`metrics:${clientIp(request, server)}`, 60, 60_000)) {
-      set.status = 429;
-      return 'rate limited\n';
     }
     set.headers['content-type'] = 'text/plain; version=0.0.4; charset=utf-8';
     set.headers['cache-control'] = 'no-store';

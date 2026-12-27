@@ -2,11 +2,11 @@
 import '../../styles/global.css';
 import PublicHeader from '../../components/PublicHeader.astro';
 import SeoMeta from '../../components/SeoMeta.astro';
-import Icon from '../../components/Icon.astro';
-import LangToggle from '../../components/LangToggle.astro';
 import Notice from '../../components/ui/Notice.astro';
 import { proxmoxConfigured } from '../../../server/proxmox';
-import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listInfraNodes } from '../../../server/shop';
+import { database } from '../../../server/accounts';
+import { summarizeAgentHealth, summarizeAgentHealthByLocation } from '../../../server/agent-health';
+import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listPublicInfraNodes } from '../../../server/shop';
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
 
@@ -17,19 +17,70 @@ const m = getMessages(lang);
 const vpsEnabled = isVpsEnabled();
 const publishedCatalog = listCatalogProducts(true);
 const catalog = publishedCatalog.filter((p) => isCatalogProductOrderable(p) && (vpsEnabled || p.panel_type !== 'vps'));
-const infraNodes = listInfraNodes();
+// Hunt64: published-but-unorderable plans (missing image/location/egg,
+// licensing hold) must read as "published, not orderable", not as
+// "no plan published" and never as ready.
+const publishedUnorderable = publishedCatalog.filter(
+  (p) => !isCatalogProductOrderable(p) && (vpsEnabled || p.panel_type !== 'vps'),
+);
+// Hunt64: driver/location/enabled only — node names, endpoints and agent
+// tokens stay out of this public page entirely.
+const infraNodes = listPublicInfraNodes();
 const catalogLocations = catalog.flatMap((product) => product.locations);
 const nodeLocations = infraNodes.map((node) => node.location).filter((location): location is string => Boolean(location));
-const locations = [...new Set([...catalogLocations, ...nodeLocations])].sort((a, b) => a.localeCompare(b, lang === 'en' ? 'en' : 'vi'));
+const locations = [...new Set([
+  ...catalogLocations,
+  ...nodeLocations,
+  ...(infraNodes.some((node) => !node.location) ? [m.status.otherRegion] : []),
+])].sort((a, b) => a.localeCompare(b, lang === 'en' ? 'en' : 'vi'));
 const checkoutReady = isCheckoutAvailable();
 const pveReady = proxmoxConfigured();
 
 const hasVpsPlans = catalog.some((p) => p.panel_type === 'vps');
 const hasHostingPlans = catalog.some((p) => p.panel_type === 'web');
 const hasGamePlans = catalog.some((p) => p.panel_type === 'game');
-// Bughunt24: licensing-held legacy plans are not published game plans;
-// status must not claim game hosting merely needs a provider.
-const hasPublishedGamePlans = hasGamePlans;
+const hasCodePlans = catalog.some((p) => p.panel_type === 'code');
+const publishedOf = (panelType: string) => publishedUnorderable.some((p) => p.panel_type === panelType);
+
+/* Hunt64 false-green fix: game/web/code plans provision on an enabled
+   Docker or Mica Agent node. "Plan published" alone is not ready —
+   with no enabled container node, or every enabled agent down /
+   degraded / stale / never probed at the last internal probe, the row
+   must not show green. Counts only; no node identity is exposed. */
+const agents = summarizeAgentHealth(database());
+const agentsByLocation = summarizeAgentHealthByLocation(database());
+const enabledDockerNodes = infraNodes.filter((n) => n.driver === 'docker' && n.enabled === 1).length;
+const agentTrouble = agents ? agents.down + agents.degraded + agents.stale + agents.unknown : 0;
+const readyCapacity = enabledDockerNodes + (agents?.up ?? 0);
+const containerState: 'ready' | 'partial' | 'down' | 'none' =
+  enabledDockerNodes + (agents?.total ?? 0) === 0 ? 'none'
+  : readyCapacity === 0 ? 'down'
+  : agentTrouble > 0 ? 'partial'
+  : 'ready';
+
+function containerRow(name: string, hasPlans: boolean, panelType: string, readyDetail: string, notReadyDetail: string) {
+  if (!hasPlans) {
+    const published = publishedOf(panelType);
+    return {
+      name,
+      detail: published ? m.status.publishedNotOrderable : notReadyDetail,
+      ok: false,
+      label: published ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+    };
+  }
+  return {
+    name,
+    detail: containerState === 'ready' ? readyDetail
+      : containerState === 'partial' ? m.status.agentPartialDetail
+      : containerState === 'down' ? m.status.agentDownDetail
+      : m.status.containerNoNodeDetail,
+    ok: containerState === 'ready',
+    label: containerState === 'ready' ? m.status.stateOk
+      : containerState === 'partial' ? m.status.stateDegraded
+      : containerState === 'down' ? m.status.stateAgentDown
+      : m.status.stateNeedsSetup,
+  };
+}
 
 const services = [
   ...(vpsEnabled ? [{
@@ -42,22 +93,9 @@ const services = [
       ? m.status.stateOk
       : hasVpsPlans || pveReady ? m.status.stateNeedsSetup : m.status.stateUnavailable,
   }] : []),
-  {
-    name: 'Server & Web Hosting',
-    detail: hasHostingPlans ? m.status.hostingReady : m.status.hostingNotReady,
-    ok: hasHostingPlans,
-    label: hasHostingPlans ? m.status.stateListed : m.status.stateUnavailable,
-  },
-  {
-    name: 'Game Server',
-    detail: hasGamePlans
-      ? m.status.gameReady
-      : hasPublishedGamePlans ? m.status.gameNeedsProvider : m.status.gameClosed,
-    ok: hasGamePlans,
-    label: hasGamePlans
-      ? m.status.stateOk
-      : hasPublishedGamePlans ? m.status.stateNeedsSetup : m.status.stateUnavailable,
-  },
+  containerRow('Server & Web Hosting', hasHostingPlans, 'web', m.status.hostingReady, m.status.hostingNotReady),
+  containerRow('Game Server', hasGamePlans, 'game', m.status.gameReady, m.status.gameClosed),
+  containerRow('Code / Bot', hasCodePlans, 'code', m.status.codeReady, m.status.codeNotReady),
   {
     name: m.status.portalTitle,
     detail: m.status.portalDesc,
@@ -72,18 +110,31 @@ const services = [
   },
 ];
 
-const nodesByLocation = new Map<string, { enabled: number; paused: number }>();
+const nodesByLocation = new Map<string, { enabled: number; paused: number; enabledDocker: number }>();
 for (const node of infraNodes) {
   const loc = node.location || m.status.otherRegion;
-  const cur = nodesByLocation.get(loc) ?? { enabled: 0, paused: 0 };
-  if (node.enabled === 1) cur.enabled++;
-  else cur.paused++;
+  const cur = nodesByLocation.get(loc) ?? { enabled: 0, paused: 0, enabledDocker: 0 };
+  if (node.enabled === 1) {
+    cur.enabled++;
+    if (node.driver === 'docker') cur.enabledDocker++;
+  } else cur.paused++;
   nodesByLocation.set(loc, cur);
 }
 
-const maintenanceNodes = infraNodes.filter((n) => n.enabled === 0);
+/* Hunt64: paused provisioning is reported per region with a count —
+   internal node names are not public information. */
+const pausedByLocation = new Map<string, number>();
+for (const node of infraNodes) {
+  if (node.enabled !== 0) continue;
+  const loc = node.location || m.status.otherRegion;
+  pausedByLocation.set(loc, (pausedByLocation.get(loc) ?? 0) + 1);
+}
+const pausedRegions = [...pausedByLocation.entries()]
+  .map(([location, count]) => ({ location, count }))
+  .sort((a, b) => a.location.localeCompare(b.location, lang === 'en' ? 'en' : 'vi'));
+
 const missingRegionNodes = locations.some((loc) => !nodesByLocation.get(loc)?.enabled);
-const allCoreOk = services.every((service) => service.ok) && !missingRegionNodes && maintenanceNodes.length === 0;
+const allCoreOk = services.every((service) => service.ok) && !missingRegionNodes && pausedRegions.length === 0;
 const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -157,15 +208,32 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
             const nodeSummary = stat
               ? `${stat.enabled} ${m.status.enabledNodesSuffix}${stat.paused ? ` · ${stat.paused} ${m.status.pausedNodesSuffix}` : ''}`
               : m.status.networkStable;
+            // Hunt64: an enabled node whose agent is down/degraded/
+            // stale/never probed at the last internal probe is not
+            // "node enabled (config)" green for that region.
+            const regionAgents = agentsByLocation.get(loc === m.status.otherRegion ? '' : loc);
+            const regionTrouble = regionAgents
+              ? regionAgents.down + regionAgents.degraded + regionAgents.stale + regionAgents.unknown
+              : 0;
+            const regionReady = (stat?.enabledDocker ?? 0) + (regionAgents?.up ?? 0);
+            const regionState = !hasEnabledNode
+              ? (hasPausedNodes ? 'maint' : 'unavailable')
+              : regionTrouble > 0 && regionReady === 0 ? 'agent-down'
+              : regionTrouble > 0 ? 'degraded'
+              : 'ok';
             return (
               <li class="st-loc-item">
                 <div>
                   <strong>{loc}</strong>
                   <small>{nodeSummary}</small>
                 </div>
-                <span class:list={['st-state', hasEnabledNode ? 'is-ok' : hasPausedNodes ? 'is-warn' : 'is-muted']}>
+                <span class:list={['st-state', regionState === 'ok' ? 'is-ok' : regionState === 'unavailable' ? 'is-muted' : 'is-warn']}>
                   <span class="st-dot" aria-hidden="true"></span>
-                  {hasEnabledNode ? m.status.stateShortOk : hasPausedNodes ? m.status.stateMaint : m.status.stateUnavailable}
+                  {regionState === 'ok' ? m.status.stateShortOk
+                    : regionState === 'agent-down' ? m.status.stateAgentDown
+                    : regionState === 'degraded' ? m.status.stateDegraded
+                    : regionState === 'maint' ? m.status.stateMaint
+                    : m.status.stateUnavailable}
                 </span>
               </li>
             );
@@ -178,13 +246,13 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
           <h2 id="st-incidents-heading">{m.status.incidentsHeading}</h2>
           <span>{m.status.current}</span>
         </div>
-        {maintenanceNodes.length > 0 ? (
+        {pausedRegions.length > 0 ? (
           <ul class="st-list">
-            {maintenanceNodes.map((node) => (
+            {pausedRegions.map((region) => (
               <li class="st-row">
                 <div class="st-row-main">
-                  <strong>{m.status.nodeMaintTitle} {node.name}</strong>
-                  <span>{m.status.nodeMaintDescPrefix} {node.location || 'TBD'} {m.status.nodeMaintDescSuffix}</span>
+                  <strong>{m.status.nodeMaintTitle} {region.location}</strong>
+                  <span>{region.count} {m.status.pausedNodesSuffix} · {m.status.nodeMaintDescPrefix} {region.location} {m.status.nodeMaintDescSuffix}</span>
                 </div>
                 <span class="st-state is-warn"><span class="st-dot" aria-hidden="true"></span>{m.status.stateMaint}</span>
               </li>
