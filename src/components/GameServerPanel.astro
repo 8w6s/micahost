@@ -196,6 +196,21 @@ const effectiveAddress = preview
     ? subdomainView!.address!
     : (gameAddress || g.infoUnassigned));
 const hasRevealableAddress = preview || Boolean(gameAddress) || subdomainAddressReady;
+/* Ux24: one primary address. The port list must not repeat it as a
+   competing address: without a synced subdomain the main row IS the
+   address above, so only extra egg ports are listed; with a synced
+   subdomain the raw main row stays, labeled as the backup. Known
+   container ports get a plain purpose label (Bedrock/Geyser players
+   need the UDP row, not a bare number). */
+const portPurpose = (item: Record<string, any>) => {
+  const cp = Number(item.container_port);
+  const proto = String(item.protocol ?? 'tcp').toLowerCase();
+  if (cp === 19132 && proto === 'udp') return g.portPurposeBedrock;
+  if (cp === 25565 && proto === 'tcp') return g.portPurposeJava;
+  return '';
+};
+const visiblePortRows = allocations.filter((item) =>
+  subdomainAddressReady || preview || !gameAddress || !item.is_default);
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
 const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
@@ -340,29 +355,42 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{g.infoAddress}</span>
                 <strong class="gp-stat-val mono-ip" data-ip-display data-ip-value={effectiveAddress} data-raw-address={preview ? '' : gameAddress}>{hasRevealableAddress && !isProvisioning ? effectiveAddress : g.infoUnassigned}</strong>
-                {hasRevealableAddress && !isProvisioning && (
+                {hasRevealableAddress && !isProvisioning ? (
                   <>
-                    <span class="gp-address-hint">{g.addrHint}</span>
-                    <button type="button" class="game-power-button start gp-copy-address" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy}>
-                      <Icon name="copy" size={14} />
-                      <span data-copy-label>{g.copyAddressBtn}</span>
-                    </button>
+                    <span class="gp-address-hint" data-addr-hint>{g.addrHint}</span>
+                    <span class="gp-address-actions">
+                      <button type="button" class="game-power-button start gp-copy-address" data-copy-address={effectiveAddress} aria-label={g.addrAriaCopy}>
+                        <Icon name="copy" size={14} />
+                        <span data-copy-label>{g.copyAddressBtn}</span>
+                      </button>
+                      <button type="button" class="game-power-button gp-share-address" data-share-address={effectiveAddress} data-share-title={title}>
+                        <Icon name="mica-share" size={14} />
+                        <span>{g.shareAddressBtn}</span>
+                      </button>
+                    </span>
+                  </>
+                ) : (
+                  <span class="gp-address-hint" data-addr-unassigned-next>{g.addrUnassignedNext}</span>
+                )}
+                {visiblePortRows.length >= 1 && (
+                  <>
+                    <span class="gp-port-list-label">{g.extraPortsLabel}</span>
+                    <ul class="gp-port-list" data-port-list aria-label={g.extraPortsLabel}>
+                      {visiblePortRows.map((item) => (
+                        <li>
+                          <code>{portHost ? `${formattedPortHost}:${item.port}` : item.port}</code>
+                          <span>{portPurpose(item) ? `${portPurpose(item)} · ` : ''}{String(item.protocol ?? 'tcp').toUpperCase()}{item.container_port ? ` · ${lang === 'en' ? 'server port' : 'cổng server'} ${item.container_port}` : ''}{item.is_default ? ` · ${g.portBackupLabel}` : ''}</span>
+                          <button type="button" class="gp-mini-btn" data-port-copy data-copy-text={portHost ? `${formattedPortHost}:${item.port}` : String(item.port)} aria-label={lang === 'en' ? `Copy port ${item.port}` : `Sao chép cổng ${item.port}`} title={g.copyBtn}><Icon name="copy" size={13} /></button>
+                        </li>
+                      ))}
+                    </ul>
                   </>
                 )}
-                {allocations.length >= 1 && (
-                  <ul class="gp-port-list" data-port-list aria-label={lang === 'en' ? 'Published ports' : 'Cổng đã mở'}>
-                    {allocations.map((item) => (
-                      <li>
-                        <code>{portHost ? `${formattedPortHost}:${item.port}` : item.port}</code>
-                        <span>{String(item.protocol ?? 'tcp').toUpperCase()}{item.container_port ? ` · ${lang === 'en' ? 'server port' : 'cổng server'} ${item.container_port}` : ''}{item.is_default ? ` · ${lang === 'en' ? 'main' : 'chính'}` : ''}</span>
-                        <button type="button" class="gp-mini-btn" data-port-copy data-copy-text={portHost ? `${formattedPortHost}:${item.port}` : String(item.port)} aria-label={lang === 'en' ? `Copy port ${item.port}` : `Sao chép cổng ${item.port}`} title={g.copyBtn}><Icon name="copy" size={13} /></button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
                 {isGameOrCode && !preview && connected && allocations.length === 0 && service?.panel_type === 'code' && <span class="gp-address-hint" data-no-inbound-port>{lang === 'en' ? 'No inbound port is opened for this service (bots/cron are outbound-only; apps/workers open exactly 1 HTTP port).' : 'Dịch vụ này không mở cổng vào (bot/cron chỉ kết nối ra ngoài; app/worker mở đúng 1 cổng HTTP).'}</span>}
-                {(preview || service?.panel_type === 'game') && <span class="gp-address-hint" data-shared-address-note>{lang === 'en' ? 'Shared node IP/host with an assigned port — not a dedicated IP or the game default port (e.g. 25565). The address stays the same across restarts, sleep/wake and upgrades; recreating the container or moving node can change it.' : 'IP/host node dùng chung kèm cổng được cấp — không phải IP riêng hay cổng mặc định của game (vd 25565). Địa chỉ giữ nguyên khi khởi động lại, ngủ/thức và nâng gói; tạo lại container hoặc chuyển node có thể đổi địa chỉ.'}</span>}
-                {isGameOrCode && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need an inbound or extra port beyond the egg? ' : 'Cần cổng vào hoặc cổng thêm ngoài egg? '}<a class="gp-inline-link" href={extraPortSupportHref}>{extraPortSupportLabel}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
+                {(preview || service?.panel_type === 'game') && hasRevealableAddress && !isProvisioning && (subdomainAddressReady || preview
+                  ? <span class="gp-address-hint" data-shared-address-note>{(preview || subdomainView?.minecraft) ? g.addrSubNoteJava : g.addrSubNotePort}</span>
+                  : <span class="gp-address-hint" data-shared-address-note>{lang === 'en' ? 'Shared node IP/host with an assigned port — not a dedicated IP or the game default port (e.g. 25565). The address stays the same across restarts, sleep/wake and upgrades; recreating the container or moving node can change it.' : 'IP/host node dùng chung kèm cổng được cấp — không phải IP riêng hay cổng mặc định của game (vd 25565). Địa chỉ giữ nguyên khi khởi động lại, ngủ/thức và nâng gói; tạo lại container hoặc chuyển node có thể đổi địa chỉ.'}</span>)}
+                {isGameOrCode && hasRevealableAddress && !isProvisioning && <span class="gp-address-hint" data-extra-port-support>{lang === 'en' ? 'Need an inbound or extra port beyond the egg? ' : 'Cần cổng vào hoặc cổng thêm ngoài egg? '}<a class="gp-inline-link" href={extraPortSupportHref}>{extraPortSupportLabel}</a>{lang === 'en' ? ' — extra ports cannot be opened in the panel.' : ' — cổng thêm không tự mở được trong panel.'}</span>}
               </div>
             </article>
 
@@ -1036,6 +1064,25 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
       } catch {
         showFeedback(g.copyFailed || 'Could not copy.', true);
+      }
+    }));
+    /* Ux24: share-to-friends in one tap (system share sheet on phones);
+       desktop/no-share falls back to copy with the same feedback. */
+    root.querySelectorAll<HTMLButtonElement>('[data-share-address]').forEach((btn) => btn.addEventListener('click', async () => {
+      const value = btn.dataset.shareAddress || '';
+      if (!value) return;
+      const text = `${btn.dataset.shareTitle || ''} — ${value}`.trim();
+      try {
+        if (navigator.share) { await navigator.share({ title: btn.dataset.shareTitle || value, text }); return; }
+        throw new Error('share unavailable');
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        try {
+          await navigator.clipboard.writeText(value);
+          showFeedback(g.copiedBtn || 'Copied');
+        } catch {
+          showFeedback(g.copyFailed || 'Could not copy.', true);
+        }
       }
     }));
     root.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
@@ -3577,6 +3624,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
             ? (isEn ? 'Sleeping' : 'Đang ngủ') : (isEn ? 'Waking…' : 'Đang đánh thức…');
           const nextStep = root.querySelector<HTMLElement>('[data-next-step]');
           if (nextStep) nextStep.textContent = st.state === 'sleeping' ? g.nextSleeping : g.nextStarting;
+          /* Ux24: the address card must not invite friends into a
+             sleeping server — wake first, then the address works. */
+          const addrHint = root.querySelector<HTMLElement>('[data-addr-hint]');
+          if (addrHint) addrHint.textContent = st.state === 'sleeping' ? g.addrHintSleeping : g.addrHint;
         }
   
       for (const card of sleepCards) {
@@ -3960,6 +4011,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
             copyBtn.dataset.copyAddress = headerAddress;
             copyBtn.disabled = !headerAddress;
             copyBtn.hidden = !headerAddress;
+          }
+          const shareBtn = root.querySelector<HTMLButtonElement>('[data-share-address]');
+          if (shareBtn) {
+            shareBtn.dataset.shareAddress = headerAddress;
+            shareBtn.disabled = !headerAddress;
+            shareBtn.hidden = !headerAddress;
           }
         }
       };

@@ -1051,3 +1051,18 @@ html { scrollbar-gutter: stable; }
   .gp-kind-copy strong { font-size: 10px; white-space: nowrap; }
 }
 
+
+/* Ux24: join address + one-tap copy in the customer service list. */
+.ws-service-address { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; overflow-wrap: anywhere; }
+.ws-address-copy {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 44px;
+  padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 12px;
+  font-weight: 700; cursor: pointer; white-space: nowrap; flex: none;
+}
+.ws-address-copy:hover { border-color: var(--dim); }
+.service-table-address { overflow-wrap: anywhere; }
+td .ws-address-copy { margin-left: 8px; }
+@media (max-width: 800px) {
+  td .ws-address-copy { margin: 6px 0 0; }
+}
