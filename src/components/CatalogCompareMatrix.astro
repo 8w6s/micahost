@@ -109,6 +109,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
       {hasGame && <p class="catalog-resource-note" data-matrix-bandwidth-note>{pc.bandwidthShort}</p>}
       {hasGame && <p class="catalog-resource-note" data-matrix-update-note>{pc.updateShort}</p>}
       {hasCode && <p class="catalog-resource-note" data-matrix-code-bandwidth-note>{pc.codeBandwidthShort}</p>}
+      {hasCode && <p class="catalog-resource-note" data-matrix-code-update-note>{pc.codeUpdateShort}</p>}
       {hasWeb && <p class="catalog-resource-note" data-matrix-web-resource-note>{pc.webResourceShort}</p>}
       <p class="catalog-filter-empty" data-catalog-empty hidden>{t.empty}</p>
     </div>

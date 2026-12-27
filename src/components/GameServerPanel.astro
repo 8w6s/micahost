@@ -126,7 +126,7 @@ const versionSupportHref = preview
   ? '/contact/'
   : isAdmin && !isOwnerService
     ? '/admin/support/'
-    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Version / server type request' : 'Yêu cầu phiên bản / loại server')}`;
+    : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent('Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Game update / version / server type request' : 'Yêu cầu cập nhật game / phiên bản / loại server')}`;
 const versionSupportLabel = isAdmin && !isOwnerService && !preview
   ? (lang === 'en' ? 'open the support list' : 'mở danh sách hỗ trợ')
   : (lang === 'en' ? 'send a support request and wait for confirmation' : 'gửi yêu cầu hỗ trợ và chờ xác nhận');

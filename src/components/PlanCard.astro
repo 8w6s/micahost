@@ -65,7 +65,7 @@ const planEgress = plan.panel_type === 'code' ? codeEgressForTierId(plan.provisi
     </>}
     {planEgress && <div data-plan-egress><dt><Icon name="mica-network" /> Egress</dt><dd>{planEgress.mbps} Mbps · {planEgress.quotaGb} GB{lang === 'en' ? '/month' : '/tháng'}</dd></div>}
   </dl>
-  {(plan.panel_type === 'game' || plan.panel_type === 'code' || plan.panel_type === 'web') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? `${pc.resourceStickyTag} · ${pc.diskStickyTag} · ${pc.bandwidthStickyTag}` : plan.panel_type === 'code' ? `${pc.codeResourceShort} ${pc.codeDiskShort}` : pc.webResourceShort}</p>}
+  {(plan.panel_type === 'game' || plan.panel_type === 'code' || plan.panel_type === 'web') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? `${pc.resourceStickyTag} · ${pc.diskStickyTag} · ${pc.bandwidthStickyTag} · ${pc.updateStickyTag}` : plan.panel_type === 'code' ? `${pc.codeResourceShort} ${pc.codeDiskShort} ${pc.codeUpdateShort}` : pc.webResourceShort}</p>}
   <div class="plan-footer">
     {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
       {t.orderNow} <Icon name="arrow-right" />
