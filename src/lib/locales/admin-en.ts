@@ -1077,7 +1077,7 @@ export const adminEn = {
     selectLocOption: '-- Select location --',
     nodeCpuLabel: 'Total Physical vCPU',
     nodeRamLabel: 'Total RAM (GB)',
-    nodeDiskLabel: 'Total NVMe Disk (GB)',
+    nodeDiskLabel: 'Total disk (GB)',
     nodeEnableNewCheck: 'Enable for new provisioning',
     cancelEditBtn: 'Cancel Edit (Create New)',
     saveNodeBtn: 'Save Node Config',

@@ -162,7 +162,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             <dl class="game-specs">
               <div><dt>{t.ramFrom}</dt><dd>{fmtGb(small.ramMb)}</dd></div>
               <div><dt>{t.recommended}</dt><dd>{fmt(t.recommendedRam, { size: fmtGb(recommended.ramMb) })}</dd></div>
-              <div><dt>{t.disk}</dt><dd>{fmtGb(recommended.diskMb)} NVMe</dd></div>
+              <div><dt>{t.disk}</dt><dd>{fmtGb(recommended.diskMb)}</dd></div>
             </dl>
             <div class="game-card-foot">
               <span class:list={['game-price', (state === 'draft' || state === 'license') && 'is-draft']}>{state === 'license'

@@ -115,7 +115,7 @@ export const vi = {
     choiceVpsDesc: 'Cloud VPS cung cấp môi trường máy chủ ảo độc lập để cài đặt Docker, database và ứng dụng theo chính sách từng gói.',
     choiceVpsCta: 'Chọn gói Cloud VPS',
     choiceNoteLabel: 'LƯU Ý',
-    choiceNoteDesc: 'Đối chiếu CPU, RAM, dung lượng NVMe và vị trí máy chủ trước khi đặt.',
+    choiceNoteDesc: 'Đối chiếu CPU, RAM, dung lượng đĩa và vị trí máy chủ trước khi đặt.',
     faqEyebrow: 'HỎI ĐÁP',
     faqHeading: 'Câu hỏi thường gặp',
     faqIntro: 'Thông tin cơ bản về vận hành và thanh toán.',
@@ -150,6 +150,8 @@ export const vi = {
       a8: 'Phiên bản và loại server (ví dụ Minecraft Paper/Folia/Purpur hay Fabric/Forge/NeoForge, Terraria vanilla/tModLoader) được đặt theo cấu hình gói, egg hoặc công thức cộng đồng khi cấp phát. Panel hiện chưa có nút tự đổi phiên bản, đổi loại server/loader, cài lại sạch hay đổi sang game khác cho một dịch vụ đang chạy — đừng mua dựa trên giả định đổi được sau trong panel. Plugin, mod và modpack trong panel được lọc theo đúng phiên bản và loader đang cấp, nên cần một phiên bản cụ thể (ví dụ để chạy plugin/mod cũ) thì kiểm tra gói/công thức trước khi mua, hoặc gửi yêu cầu hỗ trợ và chờ xác nhận trước khi trả tiền. Hạ phiên bản Minecraft cũng không an toàn cho world đã mở ở phiên bản mới hơn: world có thể không mở được hoặc hỏng, nên hãy sao lưu trước và chỉ dựa vào việc đổi phiên bản khi Micahost đã xác nhận.',
       q9: 'Gói có giới hạn số người chơi (slot) không? vCPU và RAM tính thế nào?',
       a9: 'Micahost không bán slot người chơi riêng và không đặt trần slot theo gói: số người tối đa do cấu hình của game/server quyết định (ví dụ max-players trong server.properties của Minecraft Java, sửa được trong trình quản lý tệp của panel; một số game tự giới hạn sẵn như Valheim hay Core Keeper; mặc định từng game ghi ở trang game, và panel chưa có chỗ sửa biến khởi động nên game đặt số người lúc cấp phát thì cần số khác hãy hỏi Micahost trước khi mua). Điều đó không có nghĩa bao nhiêu người vào cũng mượt: hiệu năng thật bị giới hạn bởi CPU, RAM và đĩa của gói, plugin/mod đang chạy, view/simulation distance và hoạt động trong world. vCPU ghi trên gói là trần quota CPU của container (ví dụ 2 vCPU là tối đa khoảng 2 core tại một thời điểm), không phải core vật lý riêng hay core ghim riêng cho server của bạn, và Micahost chưa công bố model hay xung nhịp CPU theo từng gói. RAM ghi trên gói là giới hạn tổng của container, không có swap cộng thêm, và tính cả phần ngoài heap của Java cùng plugin/mod — không phải riêng heap. Vượt giới hạn RAM, server có thể bị hệ thống dừng. Tên preset và gợi ý quy mô người chơi chỉ để chọn gói, không phải cam kết TPS hay số người chơi mượt; nhóm đông hoặc modpack nặng hãy cân nhắc gói lớn hơn hoặc hỏi Micahost trước khi mua.',
+      q10: 'Dung lượng đĩa tính thế nào? Ổ có phải NVMe không?',
+      a10: 'Đĩa ghi trên gói là trần dung lượng cố định theo gói, không phải không giới hạn: world, tệp server, plugin/mod và log trong thư mục server cùng tính vào trần đó, nên world khám phá rộng, modpack nặng hoặc log để lâu sẽ ăn đĩa nhanh hơn. Bản sao lưu quản lý có hạn mức riêng trong panel, không tính vào đĩa của server. Đầy đĩa thì server có thể không lưu được world hay tệp mới, và ghi tệp qua panel bị từ chối khi vượt trần — hãy để dư chỗ hoặc nâng gói trước khi đầy. Micahost chưa công bố loại ổ (NVMe/SSD) hay tốc độ đọc/ghi theo từng gói và không cam kết một mức tốc độ đĩa cụ thể: trang game và trang gói ghi dung lượng đĩa, và chỉ khi trang gói ghi rõ loại ổ thì mới dựa vào loại ổ đó. World lớn hoặc modpack nặng hãy hỏi Micahost trước khi mua.',
     },
   },
   status: {
@@ -335,7 +337,7 @@ export const vi = {
   compareMatrix: {
     defaultTitle: 'Bảng so sánh cấu hình',
     filterAria: 'Tìm và lọc gói dịch vụ',
-    searchPlaceholder: 'Tìm theo tên gói, CPU, RAM, NVMe...',
+    searchPlaceholder: 'Tìm theo tên gói, CPU, RAM, đĩa...',
     searchAria: 'Tìm theo tên gói hoặc thông số',
     locationLabel: 'Vị trí',
     locationAria: 'Lọc theo vị trí máy chủ',

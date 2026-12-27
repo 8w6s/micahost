@@ -1077,7 +1077,7 @@ export const adminVi = {
     selectLocOption: '-- Chọn vị trí --',
     nodeCpuLabel: 'Tổng vCPU vật lý',
     nodeRamLabel: 'Tổng RAM (GB)',
-    nodeDiskLabel: 'Tổng Disk NVMe (GB)',
+    nodeDiskLabel: 'Tổng dung lượng đĩa (GB)',
     nodeEnableNewCheck: 'Kích hoạt nhận cấp phát mới',
     cancelEditBtn: 'Hủy sửa (tạo mới)',
     saveNodeBtn: 'Lưu cấu hình Node',

@@ -115,7 +115,7 @@ export const en = {
     choiceVpsDesc: 'Cloud VPS gives you an isolated virtual machine to run Docker, databases and custom services per plan terms.',
     choiceVpsCta: 'Choose Cloud VPS',
     choiceNoteLabel: 'NOTE',
-    choiceNoteDesc: 'Review CPU, RAM, NVMe storage and server location before placing an order.',
+    choiceNoteDesc: 'Review CPU, RAM, disk capacity and server location before placing an order.',
     faqEyebrow: 'FAQ',
     faqHeading: 'Frequently asked questions',
     faqIntro: 'Core details about infrastructure and billing.',
@@ -150,6 +150,8 @@ export const en = {
       a8: 'The version and server type (for example Minecraft Paper/Folia/Purpur or Fabric/Forge/NeoForge, Terraria vanilla/tModLoader) are set from the plan configuration, egg or community recipe when the service is provisioned. The panel does not yet have a self-serve button to change the version, change the server type/loader, do a clean reinstall or switch a running service to a different game — do not buy assuming you can change it later in the panel. Plugins, mods and modpacks in the panel are filtered to the exact version and loader provisioned, so if you need a specific version (for example to run an older plugin/mod), check the plan/recipe before buying, or send a support request and wait for confirmation before paying. Downgrading Minecraft is also not safe for a world already opened on a newer version: the world may fail to load or be damaged, so back up first and rely on a version change only once Micahost has confirmed it.',
       q9: 'Does a plan limit player slots? How are vCPU and RAM counted?',
       a9: 'Micahost does not sell player slots separately and does not set a per-plan slot cap: the maximum player count is set by the game/server configuration (for example max-players in server.properties for Minecraft Java, editable in the panel file manager; some games have their own built-in limit, such as Valheim or Core Keeper; each game page names its shipped default, and the panel has no startup-variable editor, so for games whose maximum is set at provisioning, ask Micahost before buying if you need a different number). That does not mean any number of players will run smoothly: real performance is limited by the plan CPU, RAM and disk, the plugins/mods running, view/simulation distance and activity in the world. The vCPU figure on a plan is the container CPU quota ceiling (for example 2 vCPU is at most about 2 cores at a time), not a dedicated or pinned physical core for your server, and Micahost does not publish the CPU model or clock speed per plan. The RAM figure on a plan is the total container limit with no extra swap, and it includes memory outside the Java heap plus plugins/mods — it is not heap alone. Exceeding the RAM limit can get the server stopped by the system. Preset names and player-size guidance are only for choosing a plan, not a promise of TPS or of a smooth player count; a large group or a heavy modpack should consider a larger plan or ask Micahost before buying.',
+      q10: 'How is disk capacity counted? Is the drive NVMe?',
+      a10: 'The disk figure on a plan is a fixed per-plan capacity cap, not unlimited: the world, server files, plugins/mods and logs in the server folder all count toward that cap, so a widely explored world, a heavy modpack or old logs fill it faster. Managed backups have their own separate quota in the panel and do not count toward the server disk. When the disk is full the server may be unable to save the world or new files, and file writes through the panel are refused past the cap — leave headroom or upgrade before it fills. Micahost does not publish the drive type (NVMe/SSD) or read/write speed per plan and does not promise a specific disk speed: game and plan pages state disk capacity, and a drive type should only be relied on when the plan page states it explicitly. For a large world or heavy modpack, ask Micahost before buying.',
     },
   },
   status: {
@@ -335,7 +337,7 @@ export const en = {
   compareMatrix: {
     defaultTitle: 'Spec comparison',
     filterAria: 'Search and filter plans',
-    searchPlaceholder: 'Search by plan name, CPU, RAM, NVMe...',
+    searchPlaceholder: 'Search by plan name, CPU, RAM, disk...',
     searchAria: 'Search by plan name or specs',
     locationLabel: 'Location',
     locationAria: 'Filter by server location',
