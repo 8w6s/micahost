@@ -467,7 +467,11 @@ const paymentSettings = invoice ? {
   account_name: invoice.payment_account_name ?? currentPaymentSettings.account_name,
   note: invoice.payment_note ?? currentPaymentSettings.note,
 } : currentPaymentSettings;
-const paymentQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && !sepayMethodReady ? await createPaymentQr(invoice, paymentSettings) : null;
+// Bughunt34: after an underpayment the QR must ask only the remainder
+// (comp10's published top-up path), not the full invoice amount again.
+const partialPaidAmount = invoice && invoice.status === 'unpaid'
+  ? Math.min(invoice.amount, Math.max(0, invoice.partial_paid_amount ?? 0)) : 0;
+const paymentQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && !sepayMethodReady ? await createPaymentQr({ ...invoice, amount: invoice.amount - partialPaidAmount }, paymentSettings) : null;
 const invoicePaymentMemo = invoice ? paymentMemo(invoice.number) : '';
 const cryptoSettings = getCryptoSettings();
 const paypalSettings = getPaypalSettings();
@@ -487,7 +491,7 @@ const requestedCoin = Astro.url.searchParams.get('coin') ?? activeWallets[0]?.co
 const selectedCoin = activeWallets.some((w) => w.coinId === requestedCoin) ? requestedCoin : (activeWallets[0]?.coinId ?? 'usdt-trc20');
 const sepayCode = invoice ? sepayPaymentCode(invoice.number, sepaySettings.memo_prefix) : '';
 const sepayQr = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && sepayMethodReady
-  ? await createSepayBankQr(invoice, sepaySettings)
+  ? await createSepayBankQr({ ...invoice, amount: invoice.amount - partialPaidAmount }, sepaySettings)
   : null;
 const cryptoQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isCryptoDirectPaymentReady({ ...cryptoSettings, fx_rates: fxRates })
   ? await buildCryptoQuote(invoice.amount, selectedCoin, selectedFiat)

@@ -37,6 +37,25 @@ const totalQueue = pendingPayments.length + problemServices.length + pendingAbus
 const holdsAmount = [...guestRefundHolds, ...reconciliationHolds].reduce((sum, h) => sum + h.amount, 0);
 const pendingAmount = pendingPayments.reduce((sum, inv) => sum + inv.amount, 0);
 const moneyAtRisk = holdsAmount + pendingAmount;
+// Bughunt34: the stored gateway payload is what an admin matches a
+// wrong-note support ticket against (content / reference / date);
+// the queue previously showed only amount + reason + external id.
+const holdPayloadDetail = (hold: PaymentReconciliationHold) => {
+  try {
+    const payload = JSON.parse(hold.payload || '{}') as Record<string, unknown>;
+    const pick = (key: string) => typeof payload[key] === 'string' || typeof payload[key] === 'number'
+      ? String(payload[key]).slice(0, 160) : '';
+    return {
+      content: pick('content') || pick('description'),
+      referenceCode: pick('referenceCode'),
+      transactionDate: pick('transactionDate'),
+      accountNumber: pick('accountNumber'),
+      gateway: pick('gateway'),
+    };
+  } catch {
+    return { content: '', referenceCode: '', transactionDate: '', accountNumber: '', gateway: '' };
+  }
+};
 const fmtAge = (ts: number) => {
   const mins = Math.max(1, Math.round((now - ts) / 60000));
   if (mins < 60) return lang === 'en' ? `${mins} min ago` : `${mins} phút trước`;
@@ -94,6 +113,7 @@ const fmtAge = (ts: number) => {
                 <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}><code>{hold.reason}</code>{hold.invoice_id && <small class="admin-subline">invoice {hold.invoice_id.slice(0, 8)}</small>}</td>
                 <td data-label={m.colActions}>
                   <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Mark ${fmtVnd(hold.amount)} as refunded? Only after the guest actually received it outside Micahost.` : `Đánh dấu đã hoàn ${fmtVnd(hold.amount)}? Chỉ làm sau khi khách đã nhận tiền bên ngoài Micahost.`} data-confirm-title={lang === 'en' ? `Refunded ${fmtVnd(hold.amount)}` : `Đã hoàn ${fmtVnd(hold.amount)}`} data-confirm-label={lang === 'en' ? 'Mark refunded' : 'Đã hoàn'}>
+                    <input type="hidden" name="intent" value="resolve-guest-hold" />
                     <input type="hidden" name="hold_id" value={hold.id} />
                     <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Refund note' : 'Ghi chú hoàn tiền'} />
                     <button class="ws-primary" type="submit">{lang === 'en' ? `Refunded ${fmtVnd(hold.amount)}` : `Đã hoàn ${fmtVnd(hold.amount)}`}</button>
@@ -106,9 +126,15 @@ const fmtAge = (ts: number) => {
                 <td data-label={lang === 'en' ? 'Select' : 'Chọn'}><input type="checkbox" name="recon_hold_ids" value={hold.id} form="holds-bulk-form" aria-label={lang === 'en' ? 'Select reconciliation hold' : 'Chọn khoản đối soát'} /></td>
                 <td data-label={m.colAmount}><strong>{fmtVnd(hold.amount)}</strong><small class="admin-subline">{fmtTime(hold.created_at)}</small></td>
                 <td data-label={lang === 'en' ? 'Source' : 'Nguồn'}>{hold.provider}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
-                <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small></td>
+                <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}><code>{hold.reason}</code><small class="admin-subline">{hold.invoice_numbers}</small>{(() => { const detail = holdPayloadDetail(hold); return <>
+                  {detail.content && <small class="admin-subline">{lang === 'en' ? 'Note' : 'Nội dung'}: {detail.content}</small>}
+                  {detail.referenceCode && <small class="admin-subline">{lang === 'en' ? 'Bank reference' : 'Mã giao dịch'}: <code>{detail.referenceCode}</code></small>}
+                  {detail.transactionDate && <small class="admin-subline">{lang === 'en' ? 'Bank time' : 'Thời gian ngân hàng'}: {detail.transactionDate}</small>}
+                  {(detail.gateway || detail.accountNumber) && <small class="admin-subline">{[detail.gateway, detail.accountNumber].filter(Boolean).join(' · ')}</small>}
+                </>; })()}</td>
                 <td data-label={m.colActions}>
                   <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Mark ${fmtVnd(hold.amount)} as reconciled? Only after matching it to a real transfer.` : `Đánh dấu đã đối soát ${fmtVnd(hold.amount)}? Chỉ làm sau khi đã khớp với chuyển khoản thật.`} data-confirm-title={lang === 'en' ? `Reconciled ${fmtVnd(hold.amount)}` : `Đã đối soát ${fmtVnd(hold.amount)}`} data-confirm-label={lang === 'en' ? 'Mark reconciled' : 'Đã đối soát'}>
+                    <input type="hidden" name="intent" value="resolve-reconciliation-hold" />
                     <input type="hidden" name="hold_id" value={hold.id} />
                     <input name="note" maxlength="200" placeholder={lang === 'en' ? 'Reconciliation note' : 'Ghi chú đối soát'} />
                     <button class="ws-primary" type="submit">{lang === 'en' ? `Reconciled ${fmtVnd(hold.amount)}` : `Đã đối soát ${fmtVnd(hold.amount)}`}</button>
@@ -170,6 +196,7 @@ const fmtAge = (ts: number) => {
                     <form method="post" action="/admin/action-required/" data-confirm={(inv.partial_paid_amount ?? 0) > 0
                       ? (lang === 'en' ? `Approve invoice ${inv.number} (${fmtVnd(inv.amount)}) with ${fmtVnd(inv.partial_paid_amount ?? 0)} already received and ${fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))} still short? The service activates now.` : `Duyệt hóa đơn ${inv.number} (${fmtVnd(inv.amount)}) khi đã nhận ${fmtVnd(inv.partial_paid_amount ?? 0)}, còn thiếu ${fmtVnd(Math.max(0, inv.amount - (inv.partial_paid_amount ?? 0)))}? Dịch vụ sẽ kích hoạt ngay.`)
                       : (lang === 'en' ? `Approve invoice ${inv.number} for ${fmtVnd(inv.amount)}? The service activates now.` : `Duyệt hóa đơn ${inv.number} trị giá ${fmtVnd(inv.amount)}? Dịch vụ sẽ kích hoạt ngay.`)} data-confirm-title={m.approveBtn} data-confirm-label={m.approveBtn}>
+                      <input type="hidden" name="intent" value="approve-payment" />
                       <input type="hidden" name="invoice_id" value={inv.id} />
                       {(inv.partial_paid_amount ?? 0) > 0 && (
                         <select name="partial_disposition" required aria-label={m.partialDispositionAria}>
@@ -181,6 +208,7 @@ const fmtAge = (ts: number) => {
                       <button class="ws-primary" type="submit">{m.approveBtn} {fmtVnd(inv.amount)}</button>
                     </form>
                     <form method="post" action="/admin/action-required/" data-confirm={lang === 'en' ? `Reject the payment report for invoice ${inv.number} (${fmtVnd(inv.amount)})? The customer must report payment again.` : `Từ chối báo thanh toán của hóa đơn ${inv.number} (${fmtVnd(inv.amount)})? Khách phải báo thanh toán lại.`} data-confirm-title={m.rejectBtn} data-confirm-label={m.rejectBtn}>
+                      <input type="hidden" name="intent" value="reject-payment" />
                       <input type="hidden" name="invoice_id" value={inv.id} />
                       <button class="ws-secondary queue-reject" type="submit">{m.rejectBtn}</button>
                     </form>

@@ -1295,20 +1295,35 @@ export function canStartInvoicePayment(invoiceId: string, accountId: number) {
 
 export function getCustomerInvoiceStatus(invoiceId: string, accountId: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return null;
-  return database().query<{
+  ensureGatewayLedger(database());
+  const row = database().query<{
     status: string;
     paid_at: number | null;
     payment_status: string | null;
     service_id: string | null;
     service_status: string | null;
     service_panel_type: 'web' | 'game' | 'vps' | 'code' | null;
+    amount: number;
+    partial_paid_amount: number;
   }, [string, number]>(`
-    SELECT i.status, i.paid_at, p.status AS payment_status, s.id AS service_id, s.status AS service_status, s.panel_type AS service_panel_type
+    SELECT i.status, i.paid_at, p.status AS payment_status, s.id AS service_id, s.status AS service_status, s.panel_type AS service_panel_type,
+      i.amount,
+      COALESCE((SELECT SUM(amount_vnd) FROM gateway_payment_ledger
+                WHERE invoice_id = i.id AND disposition = 'partial'), 0) AS partial_paid_amount
     FROM invoices i
     LEFT JOIN services s ON s.order_id = i.order_id
     LEFT JOIN payments p ON p.id = (SELECT id FROM payments WHERE invoice_id = i.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
     WHERE i.id = ? AND i.account_id = ?
-  `).get(invoiceId, accountId) ?? null;
+  `).get(invoiceId, accountId);
+  if (!row) return null;
+  const { amount, ...status } = row;
+  return {
+    ...status,
+    // Bughunt34: comp10 tells underpayers to pay the remainder, so the
+    // live status must carry what was received and what is still due.
+    remaining_amount: row.status === 'unpaid'
+      ? Math.max(0, amount - row.partial_paid_amount) : 0,
+  };
 }
 
 export const PAYMENT_ATTEMPTS_PER_INVOICE_CAP = 50;
@@ -1639,6 +1654,9 @@ export function cancelUnpaidOrder(invoiceId: string, accountId: number) {
     if (ord) restoreWaitlistAfterOrderCancel(ord.account_id, ord.product_id);
   });
   run.immediate();
+  // Bughunt34: a partial already received for this invoice goes to the
+  // wallet now (with the sweep's email), not at the next billing tick.
+  sweepStrandedPartialPayments();
 }
 
 export function adminCancelUnpaidOrder(orderId: string) {
@@ -1658,7 +1676,9 @@ export function adminCancelUnpaidOrder(orderId: string) {
     if (ord) restoreWaitlistAfterOrderCancel(ord.account_id, ord.product_id);
     return { orderId, productName: order.product_name };
   });
-  return run.immediate();
+  const outcome = run.immediate();
+  sweepStrandedPartialPayments();
+  return outcome;
 }
 
 function recordServiceEvent(
@@ -2623,6 +2643,7 @@ function creditWalletAmount(
 function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
   const db = database();
   ensureGatewayLedger(db);
+  const credited: Array<{ accountId: number; total: number; number: string; invoiceId: string }> = [];
   const run = db.transaction(() => {
     const stranded = db.query<{ invoice_id: string; account_id: number; number: string; total: number }, [number]>(`
       SELECT l.invoice_id, l.account_id, i.number, SUM(l.amount_vnd) AS total
@@ -2652,12 +2673,26 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
         `Cộng ví khoản đã chuyển cho hóa đơn ${row.number} (hóa đơn không còn chờ thanh toán)`,
         row.invoice_id, now,
       );
+      credited.push({ accountId: row.account_id, total: row.total, number: row.number, invoiceId: row.invoice_id });
       db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND account_id = ? AND disposition = 'partial'")
         .run(row.invoice_id, row.account_id);
     }
     return stranded.length;
   });
-  return run.immediate();
+  const swept = run.immediate();
+  // Bughunt34: the credit was silent — the customer only saw the
+  // invoice cancelled. Tell them the money landed in the wallet.
+  for (const row of credited) {
+    enqueueCustomerEmailBilingual(
+      row.accountId,
+      `Đã cộng ${new Intl.NumberFormat('vi-VN').format(row.total)} ₫ vào ví (${row.number})`,
+      `Credited ${new Intl.NumberFormat('en-US').format(row.total)} VND to your wallet (${row.number})`,
+      `Khoản đã chuyển cho hóa đơn ${row.number} không còn chờ thanh toán nên Micahost đã cộng ${new Intl.NumberFormat('vi-VN').format(row.total)} ₫ vào ví của bạn để dùng cho lần thanh toán sau.`,
+      `The amount transferred for invoice ${row.number} is no longer awaiting payment, so Micahost credited ${new Intl.NumberFormat('en-US').format(row.total)} VND to your wallet for your next payment.`,
+      '/customer/wallet/',
+    );
+  }
+  return swept;
 }
 
 export function sweepStrandedPartialPayments(now = Date.now()): number {
@@ -2835,6 +2870,7 @@ export function settleInvoiceAutomatically(input: {
         reason: 'underpaid',
         accountId: invoice.account_id,
         invoiceNumber: invoice.number,
+        isSessionShare: Boolean(guestPayment),
         receivedAmount: receivedTotal,
         remainingAmount: invoice.amount - receivedTotal,
       };
@@ -2927,6 +2963,20 @@ export function settleInvoiceAutomatically(input: {
   const outcome = run.immediate();
   if (outcome.settled && outcome.serviceId && !outcome.isRenewal) {
     void autoProvisionService(outcome.serviceId, null, false);
+  }
+  if (outcome.reason === 'underpaid' && !outcome.isSessionShare
+    && outcome.accountId && outcome.invoiceNumber) {
+    // Bughunt34: comp10 publishes "underpayments accumulate, pay the
+    // remainder with the same note" — the payer must be told the
+    // received/remaining amounts, not left staring at an unpaid invoice.
+    void emailCustomerBilingual(
+      outcome.accountId,
+      `Đã nhận một phần cho hóa đơn ${outcome.invoiceNumber} — còn thiếu ${new Intl.NumberFormat('vi-VN').format(outcome.remainingAmount ?? 0)} ₫`,
+      `Partial payment received for invoice ${outcome.invoiceNumber} — ${new Intl.NumberFormat('en-US').format(outcome.remainingAmount ?? 0)} VND still due`,
+      `Micahost đã nhận ${new Intl.NumberFormat('vi-VN').format(outcome.receivedAmount ?? input.amountVnd)} ₫ cho hóa đơn ${outcome.invoiceNumber}. Khoản này được cộng dồn; chuyển bù ${new Intl.NumberFormat('vi-VN').format(outcome.remainingAmount ?? 0)} ₫ bằng cùng nội dung chuyển khoản (mã QR trên trang hóa đơn đã cập nhật số còn thiếu) trước hạn hiển thị trên hóa đơn. Nếu hóa đơn hết hiệu lực trước khi trả bù, khoản đã nhận sẽ được cộng vào ví Micahost.`,
+      `Micahost received ${new Intl.NumberFormat('en-US').format(outcome.receivedAmount ?? input.amountVnd)} VND toward invoice ${outcome.invoiceNumber}. It accumulates toward the invoice; transfer the remaining ${new Intl.NumberFormat('en-US').format(outcome.remainingAmount ?? 0)} VND with the same transfer note (the QR on the invoice page now shows the remaining amount) before the due time shown on the invoice. If the invoice expires before you top up, the amount received is credited to your Micahost wallet.`,
+      `/customer/invoices/${input.invoiceId}/`,
+    );
   }
   if (outcome.reason === 'credited_to_wallet' && outcome.accountId && outcome.invoiceNumber) {
     void emailCustomerBilingual(
@@ -3134,6 +3184,7 @@ export function issueRenewalInvoices(now = Date.now(), leadDays = 7) {
 function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number): number {
   const grace = Math.max(1, Math.min(14, graceDays)) * 24 * 60 * 60 * 1000;
   const db = database();
+  ensureGatewayLedger(db);
   const run = db.transaction(() => {
     // L3: hoá đơn đơn-coupon hủy ngay khi quá due_at (2h) để nhả lượt
     // coupon; hoá đơn thường giữ ân hạn graceDays như cũ.
@@ -3163,7 +3214,12 @@ function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number)
           'SELECT product_id FROM orders WHERE id = ?').get(invoice.order_id);
         if (ord) restoreWaitlistAfterOrderCancel(invoice.account_id, ord.product_id);
       }
-      return { ...invoice, serviceId: service?.id ?? null };
+      // Bughunt34: a partial already received must not be emailed as
+      // "no payment being reconciled" — it is swept to the wallet.
+      const partialPaidAmount = db.query<{ total: number }, [string]>(
+        "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+      ).get(invoice.id)?.total ?? 0;
+      return { ...invoice, serviceId: service?.id ?? null, partialPaidAmount };
     });
   });
   const cancelled = run.immediate();
@@ -3175,7 +3231,16 @@ function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number)
     const nextEn = invoice.serviceId
       ? 'Open the service in your account if you want to create a new renewal invoice.'
       : 'Open the store in your account if you still want to order a plan.';
-    enqueueCustomerEmailBilingual(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Invoice ${invoice.number} has expired`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, `Invoice ${invoice.number} was cancelled because it expired with no payment being reconciled. ${nextEn}`, path);
+    if (invoice.partialPaidAmount > 0) {
+      enqueueCustomerEmailBilingual(invoice.account_id,
+        `Hóa đơn ${invoice.number} đã quá hạn — ${new Intl.NumberFormat('vi-VN').format(invoice.partialPaidAmount)} ₫ đã nhận sẽ cộng vào ví`,
+        `Invoice ${invoice.number} has expired — ${new Intl.NumberFormat('en-US').format(invoice.partialPaidAmount)} VND received will be credited to your wallet`,
+        `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn. Khoản ${new Intl.NumberFormat('vi-VN').format(invoice.partialPaidAmount)} ₫ Micahost đã nhận cho hóa đơn này sẽ được cộng vào ví của bạn để dùng cho lần thanh toán sau. ${next}`,
+        `Invoice ${invoice.number} was cancelled because it expired. The ${new Intl.NumberFormat('en-US').format(invoice.partialPaidAmount)} VND Micahost already received for it will be credited to your wallet for your next payment. ${nextEn}`,
+        path);
+    } else {
+      enqueueCustomerEmailBilingual(invoice.account_id, `Hóa đơn ${invoice.number} đã quá hạn`, `Invoice ${invoice.number} has expired`, `Hóa đơn ${invoice.number} đã bị hủy vì quá hạn và không có giao dịch đang đối soát. ${next}`, `Invoice ${invoice.number} was cancelled because it expired with no payment being reconciled. ${nextEn}`, path);
+    }
   }
   return cancelled.length;
 }

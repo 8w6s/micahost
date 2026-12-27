@@ -309,16 +309,28 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   const config = getSepaySettings();
   /* Thiếu hướng giao dịch không thể xem là tiền đã về. */
   const transferType = String(payload.transferType ?? '').trim().toLowerCase();
-  if (transferType !== 'in') {
-    return {
-      ok: true,
-      status: 200,
-      ignored: transferType === 'out' ? 'outgoing_transfer' : 'unknown_transfer_type',
-    };
+  if (transferType === 'out') {
+    return { ok: true, status: 200, ignored: 'outgoing_transfer' };
   }
   const amount = Math.floor(Number(payload.transferAmount ?? 0));
   if (!Number.isFinite(amount) || amount <= 0) {
     return { ok: true, status: 200, ignored: 'invalid_amount' };
+  }
+  if (transferType !== 'in') {
+    // Bughunt34: money with a missing/unknown direction was acked and
+    // dropped. It cannot settle, but it must not vanish silently —
+    // park it in the reconciliation queue like a wrong-note transfer.
+    const externalId = String(payload.id ?? payload.referenceCode ?? '').trim()
+      || `sepay-unmatched:${createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 40)}`;
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'sepay',
+      externalId,
+      amount,
+      invoiceNumbers: [],
+      reason: 'unknown_transfer_type',
+      payload: JSON.stringify(payload),
+    });
+    return { ok: true, status: 200, ignored: 'unknown_transfer_type', reconciliationHoldId: holdId };
   }
   // H3: redelivery of an already-recorded transaction is a duplicate,
   // not new unmatched money needing a reconciliation hold.

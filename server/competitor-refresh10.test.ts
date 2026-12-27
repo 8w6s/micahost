@@ -38,7 +38,7 @@ describe('competitor-refresh10 payment recovery paths are public and true', () =
   test('VI copy: landing, services and terms state the recovery paths', () => {
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain('Chuyển thiếu được cộng dồn chờ trả bù, chuyển thừa phần dư vào ví');
-    expect(vi).toContain('sai nội dung thì mở ticket kèm chứng từ để đối soát tay');
+    expect(vi).toContain('sai nội dung thì mở ticket ghi mã giao dịch, số tiền và thời gian chuyển để đối soát tay');
     expect(vi).toContain('tiền không mất im lặng');
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('khoản đã nhận được cộng dồn cho hóa đơn');
