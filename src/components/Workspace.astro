@@ -485,6 +485,17 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             <p class="service-detail-note">{wt.account.noActiveSessions}</p>
           )}
         </section>
+        {!admin && (
+          <section class="ws-card" data-account-data>
+            <div class="ws-card-head">
+              <div><h2><Icon name="archive-file" /> {wt.account.dataTitle}</h2><p>{wt.account.dataDesc}</p></div>
+            </div>
+            <div class="service-state-actions">
+              <a class="ws-primary" href="/customer/services/">{wt.account.dataServicesBtn}</a>
+              <a class="ws-secondary" href="/privacy/">{wt.account.dataPrivacyBtn}</a>
+            </div>
+          </section>
+        )}
         <section class="ws-card account-sessions-card">
           <div class="ws-card-head">
             <div><h2><Icon name="activity" /> {wt.account.loginHistoryTitle} <span class="ws-count">{loginHistory.length}</span></h2><p>{wt.account.loginHistorySub}</p></div>

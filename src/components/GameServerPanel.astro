@@ -311,7 +311,17 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         )}
         {!isProvisioning && !preview && !connected && service && !service.docker_container_id && !connectionError && <Notice tone="warning" title={g.noticeUnlinkedTitle}>{g.noticeUnlinkedDesc}</Notice>}
         {connectionError && <Notice tone="danger" title={g.noticeSyncErrTitle}>{connectionError}</Notice>}
-        {!isProvisioning && !operable && service && <Notice tone="warning" title={service.status === 'active' ? g.noticeExpiredTitle : g.noticeNotOperableTitle}>{service.status === 'active' ? g.noticeExpiredDesc : `${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
+        {!isProvisioning && !operable && service && ['active', 'suspended'].includes(service.status) && (
+          <section class="gp-state-banner" role="alert" data-state-banner>
+            <strong>{service.status === 'active' ? g.noticeExpiredTitle : g.svcSuspended}</strong>
+            <p>{g.noticeExpiredDesc}</p>
+            <div class="gp-state-actions">
+              <a class="game-power-button start" href={`/panel/${serverId}/?tab=backups`}><Icon name="download" size={14} /> {g.noticeExportBtn}</a>
+              {!isAdmin && <a class="game-power-button" href={`/customer/services/${serverId}/#gia-han`}>{g.noticeRenewBtn}</a>}
+            </div>
+          </section>
+        )}
+        {!isProvisioning && !operable && service && !['active', 'suspended'].includes(service.status) && <Notice tone="warning" title={g.noticeNotOperableTitle}>{`${g.noticeNotOperablePrefix} ${serviceLabel}.`}</Notice>}
         <p class="game-panel-feedback" role="status" data-feedback hidden></p>
       </div>
 
@@ -4178,6 +4188,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const bkFmtBytes = (n: number) => formatByteSize(n, bkIsEn ? 'en-US' : 'vi-VN') ?? '—';
       /* Ux9: manual backups are never pruned, so an old copy must not
          read as this year's — include the year outside the current one. */
+      const bkFmtTimeVN = (ms: number | null) => ms
+        ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', {
+            day: '2-digit', month: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+          }).format(ms)
+        : g.bkNever;
       const bkFmtTime = (ms: number | null) => ms
         ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', {
             day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -4462,10 +4478,15 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (showWindow) {
             const titleEl = msnapWindow.querySelector('[data-msnap-window-title]');
             const descEl = msnapWindow.querySelector('[data-msnap-window-desc]');
-            if (titleEl) titleEl.textContent = String(g.msnapWindowTitle)
-              .replace('{days}', String(win.daysLeft ?? 0));
+            /* Ux25: under 24h left, "0/1 days" reads wrong; the
+               deadline is stated in Vietnam time like customer dates,
+               not the browser's local timezone. */
+            const msLeft = (win.deadline ?? 0) - Date.now();
+            if (titleEl) titleEl.textContent = msLeft < 86_400_000
+              ? String(g.msnapWindowTitleLastDay)
+              : String(g.msnapWindowTitle).replace('{days}', String(win.daysLeft ?? 0));
             if (descEl) descEl.textContent = String(g.msnapWindowDesc)
-              .replace('{date}', bkFmtTime(win.deadline));
+              .replace('{date}', bkFmtTimeVN(win.deadline));
           }
         }
         if (msnapUnsupported) msnapUnsupported.hidden = !msnapState
@@ -4599,8 +4620,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
             btn.addEventListener('click', () => { void bkAction(action, row); });
             return btn;
           };
+          const downloadBtn = mkBtn(g.bkDownload, 'download');
+          /* Ux25: before purge/termination the download is the one
+             action that must not be missed; restore is locked anyway. */
+          if (bkInactive || msnapState?.window?.state === 'download') downloadBtn.classList.add('start');
           actions.append(
-            mkBtn(g.bkDownload, 'download'),
+            downloadBtn,
             mkBtn(g.bkRestore, 'restore'),
             mkBtn(g.bkDelete, 'delete', true),
           );

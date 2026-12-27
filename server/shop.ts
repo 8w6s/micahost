@@ -362,6 +362,10 @@ export interface ShopService {
   provision_task_id?: string | null;
   provision_error?: string | null;
   status_note?: string | null;
+  /** Bughunt59: stamped when the terminated-service sweep deleted
+   *  the container/files on the node; null = deletion still queued.
+   *  s.* selects already carry it; ux25 surfaces deleted vs queued. */
+  container_deleted_at?: number | null;
   is_demo?: number;
 }
 
