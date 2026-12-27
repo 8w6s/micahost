@@ -517,9 +517,10 @@ test('M1 inspect failure aborts import before any write', async () => {
   const target = insertService({ files: { 'world/level.dat': 'keep-me' } });
   const deps = fakeDeps();
   deps.inspectRunning = async () => { throw new Error('agent unreachable'); };
+  // Bughunt33: raw agent errors stay in logs; customer copy is plain.
   await expect(snap.importSnapshot(target.serviceId, exported.filePath, {
     accountId, now: T0, deps,
-  })).rejects.toThrow(/agent unreachable/);
+  })).rejects.toThrow(/Nhập bản chụp thất bại\. Dữ liệu không đổi/);
   expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
   rmSync(exported.filePath, { force: true });
 });

@@ -472,13 +472,29 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   // suspended/expired/unsupported services are never scheduled (the
   // panel showed a next run in the past), a failed attempt retries
   // after 1h, and a fresh service is due at the next tick.
+  // Bughunt33: sleeping/stopping/waking services are also skipped
+  // until the last ready scheduled backup (or service creation) is
+  // 3 intervals old (selectDueBackups) — the panel promised a backup
+  // in ~24h that the scheduler would not run for up to ~3 days.
+  ensureSleepSchema(db);
+  const sleepState = db.query<{ state: string }, [string]>(
+    'SELECT state FROM service_sleep_settings WHERE service_id = ?',
+  ).get(serviceId)?.state ?? null;
+  const lastReadyScheduled = backups.find(
+    (b) => b.kind === 'scheduled' && b.status === 'ready');
+  const awakeNext = !lastScheduled
+    ? now
+    : lastScheduled.status === 'failed'
+      ? lastScheduled.created_at + 3_600_000
+      : lastScheduled.created_at + cfg.intervalMs;
+  const sleeping = sleepState === 'sleeping' || sleepState === 'stopping'
+    || sleepState === 'waking';
   const nextScheduledAt = !support.supported || !operable(ctx, now)
     ? null
-    : !lastScheduled
-      ? now
-      : lastScheduled.status === 'failed'
-        ? lastScheduled.created_at + 3_600_000
-        : lastScheduled.created_at + cfg.intervalMs;
+    : sleeping
+      ? Math.max(awakeNext,
+        (lastReadyScheduled?.created_at ?? ctx.created_at) + cfg.intervalMs * 3)
+      : awakeNext;
   return {
     supported: support.supported,
     reason: support.reason,
@@ -732,11 +748,15 @@ async function createServiceBackupInner(
     db.query(`UPDATE service_backups SET status = 'failed', error = ?, completed_at = ?
       WHERE id = ? AND status = 'running'`)
       .run(message.slice(0, 500), options.now ?? Date.now(), backupId);
-    recordBackupEvent(db, ctx, `Sao lưu ${kind} thất bại: ${message.slice(0, 200)}`, options.now ?? Date.now());
+    /* Bughunt33: the raw agent error (server paths, errno) stays in
+       the DB row + log for ops. Customer channels — the thrown
+       message (task-tray outcome slot) and the VI service-history
+       note — get plain copy only, like the ux9 row rendering. */
+    recordBackupEvent(db, ctx, `Sao lưu ${kind} thất bại`, options.now ?? Date.now());
     recordBackupOutcome(kind, 'failed');
     log.error('backup.create_failed', { backupId, serviceId, kind, message });
     if (error instanceof BackupError) throw error;
-    throw new BackupError('failed', `Tạo bản sao lưu thất bại: ${message.slice(0, 200)}`, 502);
+    throw new BackupError('failed', 'Tạo bản sao lưu thất bại. Dữ liệu không đổi; thử lại sau hoặc liên hệ hỗ trợ.', 502);
   } finally {
     inFlightServices.delete(serviceId);
   }
@@ -954,11 +974,12 @@ async function restoreServiceBackupLocked(
     return { backup, preRestoreBackupId: safety.id, files: result.files, bytes: result.bytes, wasRunning };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    log.error('backup.restore_failed', { serviceId, backupId: backup.id, message });
     recordBackupEvent(db, ctx,
-      `Khôi phục bản sao lưu ${backup.id.slice(0, 8)} thất bại: ${message.slice(0, 200)}; bản an toàn: ${safety.id.slice(0, 8)}`,
+      `Khôi phục bản sao lưu ${backup.id.slice(0, 8)} thất bại; bản an toàn: ${safety.id.slice(0, 8)}`,
       options.now ?? Date.now());
     throw new BackupError('failed',
-      `Khôi phục thất bại: ${message.slice(0, 200)}. Dữ liệu trước khôi phục nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}.`,
+      `Khôi phục thất bại. Dữ liệu trước khôi phục nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}.`,
       502);
   }
 }

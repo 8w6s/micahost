@@ -592,8 +592,9 @@ async function importWorldZipInner(
       safety = await deps.safetyBackup(serviceId, ctx.account_id, safetyPaths);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      log.error('world.safety_backup_failed', { serviceId, message });
       throw new WorldImportError('failed',
-        `Chưa tạo được bản sao lưu an toàn nên đã hủy nhập world (dữ liệu chưa bị đụng): ${message.slice(0, 200)}`,
+        'Chưa tạo được bản sao lưu an toàn nên đã hủy nhập world (dữ liệu chưa bị đụng). Thử lại sau hoặc liên hệ hỗ trợ.',
         502);
     }
 
@@ -644,28 +645,34 @@ async function importWorldZipInner(
              the old world may exceed the current disk cap (plan
              downgrade). The agent still applies its own ceiling. */
           200 * 1024 ** 3);
+        log.error('world.import_failed', { serviceId, message });
         recordWorldEvent(ctx,
-          `Nhập world thất bại (${message.slice(0, 160)}); đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
+          `Nhập world thất bại; đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());
         throw new WorldImportError('failed',
-          `Nhập world thất bại: ${message.slice(0, 200)}. Dữ liệu trước nhập đã được khôi phục từ bản an toàn ${safety.id.slice(0, 8)}.`,
+          `Nhập world thất bại. Dữ liệu trước nhập đã được khôi phục từ bản an toàn ${safety.id.slice(0, 8)}.`,
           502);
       } catch (rollbackError) {
         if (rollbackError instanceof WorldImportError
           && rollbackError.message.includes('đã được khôi phục')) {
           throw rollbackError;
         }
+        log.error('world.import_rollback_failed', {
+          serviceId, message,
+          rollbackMessage: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        });
         recordWorldEvent(ctx,
-          `Nhập world thất bại (${message.slice(0, 140)}) và khôi phục an toàn cũng lỗi; bản an toàn: ${safety.id.slice(0, 8)}`,
+          `Nhập world thất bại và khôi phục an toàn cũng lỗi; bản an toàn: ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());
         throw new WorldImportError('failed',
-          `Nhập world thất bại: ${message.slice(0, 160)}. Khôi phục tự động không xong — dữ liệu trước nhập nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}, hãy khôi phục bản đó trong mục Sao lưu.`,
+          `Nhập world thất bại. Khôi phục tự động không xong — dữ liệu trước nhập nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}, hãy khôi phục bản đó trong mục Sao lưu.`,
           502);
       }
     }
     if (error instanceof WorldImportError) throw error;
+    log.error('world.import_failed', { serviceId, message });
     throw new WorldImportError('failed',
-      `Nhập world thất bại: ${message.slice(0, 200)}`, 502);
+      'Nhập world thất bại. Dữ liệu không đổi; thử lại sau hoặc liên hệ hỗ trợ.', 502);
   } finally {
     rmSync(tarPath, { force: true });
     inFlight.delete(serviceId);

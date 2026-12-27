@@ -736,7 +736,8 @@ async function exportSnapshotInner(
     rmSync(snapPath, { force: true });
     if (error instanceof SnapError) throw error;
     const message = error instanceof Error ? error.message : String(error);
-    throw new SnapError('failed', `Xuất bản chụp thất bại: ${message.slice(0, 200)}`, 502);
+    log.error('snap.export_failed', { serviceId, message });
+    throw new SnapError('failed', 'Xuất bản chụp thất bại. Dữ liệu không đổi; thử lại sau hoặc liên hệ hỗ trợ.', 502);
   } finally {
     rmSync(rawPath, { force: true });
     rmSync(payloadPath, { force: true });
@@ -949,27 +950,33 @@ async function importSnapshotInner(
           capsFor(cfg, ctx.disk).maxTotalBytes);
         restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
         restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
+        log.error('snap.import_failed', { serviceId, message });
         recordSnapEvent(ctx,
-          `Nhập bản chụp thất bại (${message.slice(0, 160)}); đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
+          `Nhập bản chụp thất bại; đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());
         throw new SnapError('failed',
-          `Nhập bản chụp thất bại: ${message.slice(0, 200)}. Dữ liệu trước nhập đã được khôi phục từ bản an toàn ${safety.id.slice(0, 8)}.`,
+          `Nhập bản chụp thất bại. Dữ liệu trước nhập đã được khôi phục từ bản an toàn ${safety.id.slice(0, 8)}.`,
           502);
       } catch (rollbackError) {
         if (rollbackError instanceof SnapError
           && rollbackError.message.includes('đã được khôi phục')) {
           throw rollbackError;
         }
+        log.error('snap.import_rollback_failed', {
+          serviceId, message,
+          rollbackMessage: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        });
         recordSnapEvent(ctx,
-          `Nhập bản chụp thất bại (${message.slice(0, 140)}) và khôi phục an toàn cũng lỗi; bản an toàn: ${safety.id.slice(0, 8)}`,
+          `Nhập bản chụp thất bại và khôi phục an toàn cũng lỗi; bản an toàn: ${safety.id.slice(0, 8)}`,
           options.now ?? Date.now());
         throw new SnapError('failed',
-          `Nhập bản chụp thất bại: ${message.slice(0, 160)}. Khôi phục tự động không xong — dữ liệu trước nhập nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}, hãy khôi phục bản đó trong mục Sao lưu.`,
+          `Nhập bản chụp thất bại. Khôi phục tự động không xong — dữ liệu trước nhập nằm ở bản sao lưu an toàn ${safety.id.slice(0, 8)}, hãy khôi phục bản đó trong mục Sao lưu.`,
           502);
       }
     }
     if (error instanceof SnapError) throw error;
-    throw new SnapError('failed', `Nhập bản chụp thất bại: ${message.slice(0, 200)}`, 502);
+    log.error('snap.import_failed', { serviceId, message });
+    throw new SnapError('failed', 'Nhập bản chụp thất bại. Dữ liệu không đổi; thử lại sau hoặc liên hệ hỗ trợ.', 502);
   } finally {
     rmSync(payloadPath, { force: true });
     inFlight.delete(serviceId);

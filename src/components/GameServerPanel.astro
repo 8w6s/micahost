@@ -4114,7 +4114,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         const cooldown = backupCard.querySelector<HTMLElement>('[data-backup-cooldown]');
         if (cooldown) {
           const reason = !st.supported || preview ? ''
-            : bkInactive ? g.bkInactiveNote
+            : bkInactive ? (msnapState?.canExport ? g.bkInactiveNote : g.bkInactiveNoteNoDownload)
             : bkSlotsFull ? g.bkSlotsFull
             : bkQuotaFull ? g.bkQuotaFull
             : st.cooldownUntil ? String(g.bkCooldown).replace('{time}', bkFmtTime(st.cooldownUntil))
@@ -4258,7 +4258,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const bits = [bkFmtBytes(row.size_bytes)];
           if (row.sha256) bits.push(`${g.bkShaLabel} ${String(row.sha256).slice(0, 12)}…`);
           if (row.skipped_paths?.length) bits.push(`${g.bkSkippedLabel}: ${row.skipped_paths.join(', ')}`);
-          if (row.status === 'failed') bits.push(g.bkFailedNote);
+          if (row.status === 'failed') bits.push(rows.some((b: any) => b.status === 'ready') ? g.bkFailedNote : g.bkFailedNoteNoReady);
           if (row.offsite_status === 'failed') bits.push(g.bkOffsiteFailedNote);
           meta.textContent = bits.join(' · ');
           main.append(title, meta);
