@@ -927,7 +927,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   <script>
     // Ux12: the closed select truncates the price on mobile — keep a
     // visible summary line in sync with the chosen target plan.
-    document.querySelectorAll('[data-upgrade-select]').forEach((select) => {
+    document.querySelectorAll<HTMLSelectElement>('[data-upgrade-select]').forEach((select) => {
       const summary = select.closest('form')?.querySelector('[data-upgrade-summary]');
       select.addEventListener('change', () => {
         const opt = select.selectedOptions?.[0];
