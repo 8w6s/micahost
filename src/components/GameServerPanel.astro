@@ -3662,9 +3662,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
         if (!v) return;
         const claimed = Boolean(v.fqdn);
         for (const card of subCards) {
-          card.hidden = !v.enabled;
+          /* Off state stays visible with its plain note: comp11
+             promised the panel says so when not enabled (H1). */
+          card.hidden = false;
           const desc = card.querySelector<HTMLElement>('[data-sub-desc]');
-          if (desc && !preview) desc.textContent = claimed ? g.subDescClaimed : g.subDesc;
+          if (desc && !preview) desc.textContent = !v.enabled ? g.subOffDesc
+            : claimed ? g.subDescClaimed
+            : v.minecraft ? g.subDesc : g.subDescPort;
           const pill = card.querySelector<HTMLElement>('[data-sub-pill]');
           if (pill) {
             pill.hidden = !claimed;
@@ -3677,15 +3681,30 @@ import { slugifySubdomain } from '../lib/addon-ux';
           }
           const claimedBlock = card.querySelector<HTMLElement>('[data-sub-claimed]');
           const unclaimedBlock = card.querySelector<HTMLElement>('[data-sub-unclaimed]');
-          if (claimedBlock) claimedBlock.hidden = !claimed;
-          if (unclaimedBlock) unclaimedBlock.hidden = claimed;
+          if (claimedBlock) claimedBlock.hidden = !claimed || !v.enabled;
+          if (unclaimedBlock) unclaimedBlock.hidden = claimed || !v.enabled;
+          const ineligible = card.querySelector<HTMLElement>('[data-sub-ineligible]');
+          if (ineligible) {
+            const reason = v.eligible ? ''
+              : v.ineligibleReason === 'session' ? g.subIneligibleSession
+              : v.ineligibleReason === 'term' ? g.subIneligibleTerm
+              : g.subIneligibleInactive;
+            ineligible.hidden = !reason;
+            ineligible.textContent = reason;
+          }
+          const claimBtn = card.querySelector<HTMLButtonElement>('[data-sub-claim]');
+          if (claimBtn) claimBtn.disabled = preview || !v.enabled || !v.eligible;
           const address = card.querySelector<HTMLElement>('[data-sub-address]');
           if (address) address.textContent = v.address || '';
           card.querySelectorAll<HTMLElement>('[data-sub-suffix]').forEach((el) => {
             el.textContent = v.baseDomain ? `.${v.baseDomain}` : '';
           });
           const srvNote = card.querySelector<HTMLElement>('[data-sub-srv-note]');
-          if (srvNote) srvNote.hidden = !v.minecraft;
+          if (srvNote) {
+            srvNote.hidden = !v.minecraft;
+            srvNote.textContent = v.wakeMode === 'off'
+              ? g.subSrvNoteNoWake : g.subSrvNote;
+          }
           card.querySelectorAll<HTMLElement>('[data-sub-provider-note]').forEach((el) => {
             el.hidden = Boolean(v.providerConfigured);
           });

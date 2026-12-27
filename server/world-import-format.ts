@@ -883,7 +883,13 @@ export async function scanWorldZip(
       throw invalid('File .zip dùng cách nén không được hỗ trợ (chỉ nhận zip thường/deflate). Hãy nén lại bằng công cụ zip mặc định.');
     }
     if (source.type === 'file') {
-      if (isForbiddenPayloadPath(source.path)) {
+      /* Host scripts beyond the shared jar/executable list: a .py/.js
+         inside the world folder is not world data and must not land
+         on the node (bughunt36 H3). Datapack .zip/.mcfunction stay:
+         they are world data whose functions run on load, disclosed
+         in panel/terms copy. */
+      if (isForbiddenPayloadPath(source.path)
+        || /\.(py|js|mjs|cjs|ts|mts|cts|php|rb|pl)$/i.test(source.path)) {
         throw invalid(
           `World chứa tệp jar/script/thực thi không được nhập: ${source.path.slice(0, 80)}. Chỉ nhập dữ liệu world; plugin/mod hãy cài qua mục Plugin/Mod.`);
       }

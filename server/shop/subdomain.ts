@@ -356,6 +356,15 @@ export interface GameSubdomainView {
    *  fqdn:port for other games when the port is known. */
   address: string | null;
   minecraft: boolean;
+  /** Wake-on-join exists only in node/panel mode; with wake off the
+   *  SRV points at the container port and joining cannot wake a
+   *  sleeping server, so copy must branch on this (bughunt36 H2). */
+  wakeMode: SubdomainWakeMode;
+  /** Claim eligibility up front (bughunt36 H4): hourly-session and
+   *  short-term services are refused by claim, so the panel shows
+   *  why instead of a live form that can only fail. */
+  eligible: boolean;
+  ineligibleReason: 'session' | 'term' | 'inactive' | 'not-game' | null;
   syncStatus: 'pending' | 'synced' | 'error' | 'deleting' | 'deleted' | null;
   syncError: string | null;
   lastSyncedAt: number | null;
@@ -364,13 +373,21 @@ export interface GameSubdomainView {
   renameAvailableAt: number | null;
 }
 
+interface SubdomainViewContext {
+  minecraft: boolean;
+  eligible: boolean;
+  ineligibleReason: GameSubdomainView['ineligibleReason'];
+}
+
 function rowToView(
   row: SubdomainRow | null,
   env: Record<string, string | undefined>,
   now: number,
+  context?: SubdomainViewContext,
 ): GameSubdomainView {
   const base = gameDomain(env);
   const providerConfigured = dnsProviderConfigState(env).state === 'ready';
+  const wakeMode = subdomainWakeMode(env);
   if (!row || row.status !== 'active') {
     return {
       enabled: base !== null,
@@ -379,7 +396,13 @@ function rowToView(
       name: null,
       fqdn: null,
       address: null,
-      minecraft: false,
+      /* Pre-claim the service itself decides Minecraft-ness; the old
+         hardcoded false made the card promise "no port" to every
+         game and hide the SRV note from Minecraft (bughunt36 H2). */
+      minecraft: context?.minecraft ?? false,
+      wakeMode,
+      eligible: context?.eligible ?? true,
+      ineligibleReason: context?.ineligibleReason ?? null,
       syncStatus: null,
       syncError: null,
       lastSyncedAt: null,
@@ -402,6 +425,9 @@ function rowToView(
     fqdn: row.fqdn,
     address,
     minecraft,
+    wakeMode,
+    eligible: context?.eligible ?? true,
+    ineligibleReason: context?.ineligibleReason ?? null,
     syncStatus: row.sync_status,
     syncError: row.last_error,
     lastSyncedAt: row.last_synced_at,
@@ -427,12 +453,43 @@ export function claimedSubdomainFqdn(serviceId: string): string | null {
   return row?.fqdn ?? null;
 }
 
+/** Mirror of loadEligibleService's gates, as view state (no throw):
+ *  the panel must not offer a claim form to a session/short-term/
+ *  inactive service that claim would refuse (bughunt36 H4). */
+function subdomainViewContext(
+  db: ReturnType<typeof database>, serviceId: string, now: number,
+): SubdomainViewContext {
+  const svc = db.query<{
+    product_name: string; panel_type: string; status: string;
+    docker_image: string | null; selected_os: string | null;
+    expires_at: number;
+  }, [string]>(
+    'SELECT product_name, panel_type, status, docker_image, selected_os, expires_at FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc) return { minecraft: false, eligible: false, ineligibleReason: 'inactive' };
+  const minecraft = isMinecraftJavaService(
+    svc.product_name, svc.docker_image, svc.selected_os);
+  const no = (ineligibleReason: SubdomainViewContext['ineligibleReason']) =>
+    ({ minecraft, eligible: false, ineligibleReason });
+  if (svc.panel_type !== 'game') return no('not-game');
+  if (svc.status !== 'active') return no('inactive');
+  if (tableExists(db, 'rental_sessions')
+    && db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE service_id = ? LIMIT 1',
+    ).get(serviceId)) return no('session');
+  if (!isPayByPlayService(db, serviceId)
+    && svc.expires_at <= now + SUBDOMAIN_MIN_REMAINING_MS) return no('term');
+  return { minecraft, eligible: true, ineligibleReason: null };
+}
+
 export function getGameSubdomain(
   serviceId: string,
   env: Record<string, string | undefined> = process.env,
   now = Date.now(),
 ): GameSubdomainView {
-  return rowToView(getRowByService(database(), serviceId), env, now);
+  const db = database();
+  return rowToView(getRowByService(db, serviceId), env, now,
+    subdomainViewContext(db, serviceId, now));
 }
 
 /* ------------------------------------------------------------------ */

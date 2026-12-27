@@ -21,6 +21,9 @@ const sample: GameSubdomainView = {
   fqdn: 'survival-smp.play.micahost.demo',
   address: 'survival-smp.play.micahost.demo',
   minecraft: true,
+  wakeMode: 'node',
+  eligible: true,
+  ineligibleReason: null,
   syncStatus: 'synced',
   syncError: null,
   lastSyncedAt: Date.now(),
@@ -37,12 +40,17 @@ const syncLabel = !v
       ? g.subSyncError
       : g.subSyncPending;
 const syncState = v?.syncStatus === 'synced' ? 'awake' : v?.syncStatus === 'error' ? 'idle_warning' : 'sleeping';
+const ineligibleText = !v || v.eligible ? ''
+  : v.ineligibleReason === 'session' ? g.subIneligibleSession
+  : v.ineligibleReason === 'term' ? g.subIneligibleTerm
+  : g.subIneligibleInactive;
+const claimDisabled = preview || !operable || !v?.enabled || !v?.eligible;
 const cooldownText = v?.renameAvailableAt
   ? `${g.subCooldown} ${new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(v.renameAvailableAt)}`
   : '';
 ---
 
-{v && v.enabled && (
+{v && (
   <section
     class="game-panel-card gp-sleep-card gp-sub-card"
     data-subdomain-card
@@ -54,7 +62,7 @@ const cooldownText = v?.renameAvailableAt
         <span class="gp-stat-icon" aria-hidden="true"><Icon name="globe" size={16} /></span>
         <div>
           <h2>{g.subTitle}</h2>
-          <p data-sub-desc>{preview ? g.subSampleNote : claimed ? g.subDescClaimed : g.subDesc}</p>
+          <p data-sub-desc>{preview ? g.subSampleNote : !v.enabled ? g.subOffDesc : claimed ? g.subDescClaimed : v.minecraft ? g.subDesc : g.subDescPort}</p>
         </div>
       </div>
       <span class="gp-sleep-pill" data-sub-pill data-state={syncState} hidden={!claimed}>
@@ -63,7 +71,7 @@ const cooldownText = v?.renameAvailableAt
       </span>
     </div>
 
-    <div data-sub-claimed hidden={!claimed}>
+    <div data-sub-claimed hidden={!claimed || !v.enabled}>
       <div class="gp-sub-address-row">
         <div class="gp-sub-address">
           <span>{g.subAddressLabel}</span>
@@ -73,7 +81,7 @@ const cooldownText = v?.renameAvailableAt
           <Icon name="copy" size={14} /> {g.subCopyBtn}
         </button>
       </div>
-      <p class="gp-sub-note" data-sub-srv-note hidden={!v.minecraft}>{g.subSrvNote}</p>
+      <p class="gp-sub-note" data-sub-srv-note hidden={!v.minecraft}>{v.wakeMode === 'off' ? g.subSrvNoteNoWake : g.subSrvNote}</p>
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
       <p class="gp-sleep-note" data-sub-error hidden={!(v.syncStatus === 'error' && v.syncError)}>{v.syncError}</p>
       <div class="gp-sub-actions">
@@ -115,7 +123,7 @@ const cooldownText = v?.renameAvailableAt
     </div>
     <p class="game-panel-feedback" role="status" data-sub-feedback hidden></p>
 
-    <div data-sub-unclaimed hidden={claimed}>
+    <div data-sub-unclaimed hidden={claimed || !v.enabled}>
       <form class="gp-sub-form" data-sub-claim-form>
         <label class="gp-sub-input-group">
           <span class="visually-hidden">{g.subClaimBtn}</span>
@@ -129,17 +137,18 @@ const cooldownText = v?.renameAvailableAt
             spellcheck="false"
             placeholder={g.subPlaceholder}
             value={preview ? '' : suggestedName}
-            disabled={preview || !operable}
+            disabled={claimDisabled}
             aria-label={g.subClaimBtn}
           />
           <span class="gp-sub-suffix" data-sub-suffix>.{v.baseDomain}</span>
         </label>
-        <button type="submit" class="game-power-button start" data-sub-claim disabled={preview || !operable}>
+        <button type="submit" class="game-power-button start" data-sub-claim disabled={claimDisabled}>
           {g.subClaimBtn}
         </button>
       </form>
       <p class="gp-sub-hint" data-sub-availability aria-live="polite">{suggestedName && !preview ? `${g.subSuggestedHint} ${g.subHint}` : g.subHint}</p>
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
+      <p class="gp-sleep-note" data-sub-ineligible hidden={!ineligibleText}>{ineligibleText}</p>
     </div>
   </section>
 )}
