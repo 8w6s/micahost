@@ -1643,7 +1643,7 @@ if (Astro.request.method === 'POST' && section === 'can-xu-ly') {
       const invoiceId = String(form.get('invoice_id') ?? '');
       const approved = intent === 'approve-payment';
       const partialDisposition = String(form.get('partial_disposition') ?? '');
-      const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : 'Từ chối từ hàng đợi Cần xử lý',
+      const review = reviewPayment(invoiceId, account.id, approved, approved ? 'Duyệt nhanh từ hàng đợi Cần xử lý' : String(form.get('review_note') ?? ''),
         partialDisposition === 'settled' || partialDisposition === 'credited_wallet'
           ? { partialDisposition }
           : {});

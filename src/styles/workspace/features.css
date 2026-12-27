@@ -683,5 +683,5 @@
 
 @media (max-width: 720px) {
   .customer-invoice-table tbody td:nth-child(5) { white-space: normal; }
-  .invoice-pay-btn { margin: 6px 0 0; min-height: 36px; }
+  .invoice-pay-btn { margin: 6px 0 0; min-height: 44px; display: inline-flex; align-items: center; } /* ux10: 44px touch target */
 }

@@ -248,6 +248,8 @@ export interface InvoiceRow {
   payment_method?: string | null;
   payment_metadata?: string | null;
   payment_review_note: string | null;
+  /** When the customer reported the latest payment (ux10 queue age). */
+  payment_reported_at?: number | null;
   order_status: string;
   service_status: ShopService['status'] | null;
   coupon_code?: string | null;
@@ -1171,7 +1173,7 @@ export * from './shop/orders';
 
 
 const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoice_type, ucp.name AS upgrade_target_product_name, o.product_name, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, o.location, COALESCE(i.term_months, o.term_months) AS term_months, o.coupon_code, o.discount_amount, o.selected_os, o.status AS order_status, s.status AS service_status,
-  p.status AS payment_status, p.reference AS payment_reference, p.method AS payment_method, p.metadata AS payment_metadata, pr.note AS payment_review_note,
+  p.status AS payment_status, p.reference AS payment_reference, p.method AS payment_method, p.metadata AS payment_metadata, p.created_at AS payment_reported_at, pr.note AS payment_review_note,
   pd.bank_name AS payment_bank_name, pd.bank_bin AS payment_bank_bin, pd.account_number AS payment_account_number,
   pd.account_name AS payment_account_name, pd.note AS payment_note,
   pd.sepay_snapshot_version AS payment_sepay_snapshot_version, pd.sepay_enabled AS payment_sepay_enabled,

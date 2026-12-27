@@ -17,6 +17,15 @@ export interface NextActionInvoice {
   is_demo?: number | null;
   payment_status?: string | null;
   invoice_type?: string | null;
+  partial_paid_amount?: number | null;
+}
+
+/** Ux10: money still to pay on an invoice — a gateway partial already
+ * received must not be asked for again in totals/shortfalls. */
+export function invoiceRemainingAmount(
+  invoice: Pick<NextActionInvoice, 'amount' | 'partial_paid_amount'>,
+): number {
+  return Math.max(0, invoice.amount - Math.max(0, invoice.partial_paid_amount ?? 0));
 }
 
 export function actionableUnpaidInvoices<T extends NextActionInvoice>(
@@ -38,7 +47,7 @@ export function walletShortfallFor(
 ): number {
   const due = actionable
     .filter((item) => item.invoice_type !== 'topup')
-    .reduce((sum, item) => sum + item.amount, 0);
+    .reduce((sum, item) => sum + invoiceRemainingAmount(item), 0);
   return Math.max(0, due - Math.max(0, walletBalance));
 }
 

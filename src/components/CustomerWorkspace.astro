@@ -13,7 +13,7 @@ import { getMessages, localizeCatalogUseCase, localizePaymentCopy, resolveLang }
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { getServicePanelHref, isServiceActiveReady, isServicePending, serviceNeedsInfrastructure } from '../lib/service-state';
 import { isVpsEnabled } from '../lib/features';
-import { actionableUnpaidInvoices, daysUntilStamp, walletShortfallFor } from '../lib/next-action';
+import { actionableUnpaidInvoices, daysUntilStamp, invoiceRemainingAmount, walletShortfallFor } from '../lib/next-action';
 import { localizeWalletNote, walletTxKind } from '../lib/wallet-history';
 import type { IconName } from '../lib/ui';
 import { randomUUID } from 'node:crypto';
@@ -149,7 +149,7 @@ const keptTopupAmount = (() => {
   const raw = Number((Astro.url.searchParams.get('amount') ?? '').replace(/\D/g, ''));
   if (Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999) return raw;
   // adhd6: default to the amount that covers unpaid invoices, not a round 200k.
-  const shortfall = walletShortfallFor(invoices.filter((i) => i.status === 'unpaid' && i.is_demo !== 1 && i.payment_status !== 'pending'), account.balance ?? 0);
+  const shortfall = walletShortfallFor(invoices.filter((i) => i.status === 'unpaid' && i.is_demo !== 1 && i.payment_status !== 'pending' && (i.partial_paid_amount ?? 0) === 0), account.balance ?? 0);
   return shortfall > 0 ? Math.max(10_000, Math.ceil(shortfall / 10_000) * 10_000) : 200_000;
 })();
 const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(keptTopupAmount);
@@ -187,6 +187,12 @@ const gwMethodLabel = (method?: string | null) => method === 'sepay' ? 'SePay' :
 const invoicePartialPaid = invoice && invoice.status === 'unpaid'
   ? Math.min(invoice.amount, Math.max(0, invoice.partial_paid_amount ?? 0)) : 0;
 const invoiceRemaining = invoice ? Math.max(0, invoice.amount - invoicePartialPaid) : 0;
+// Ux10: queue rejects used to store an internal phrase as the customer-
+// visible reason. Map that legacy note to plain copy; real reasons pass through.
+const customerRejectNote = (note?: string | null) => !note ? ''
+  : note.trim() === 'Từ chối từ hàng đợi Cần xử lý'
+    ? (lang === 'en' ? 'Micahost could not match this transfer reference. Check your receipt, then report the correct reference or open a support ticket.' : 'Micahost chưa khớp được mã giao dịch này. Kiểm tra lại biên lai rồi báo đúng mã, hoặc mở ticket hỗ trợ.')
+    : note;
 const plansForType = catalog.filter((plan) => plan.panel_type === (planType === 'hosting' ? 'web' : planType));
 const allCompareLocations = [...new Set(catalog.flatMap((plan) => plan.locations))].sort((a, b) => a.localeCompare(b, lang));
 const typeLocations = [...new Set(plansForType.flatMap((plan) => plan.locations))].sort((a, b) => a.localeCompare(b, lang));
@@ -341,15 +347,22 @@ const activeServicesList = services.filter((item) => isServiceActiveReady(item))
 const totalActiveServices = activeServicesList.length;
 const pendingServiceCount = services.filter((item) => isServicePending(item)).length;
 const unpaidInvoices = invoices.filter((item) => item.status === 'unpaid');
-const unpaidTotal = unpaidInvoices.reduce((sum, item) => sum + item.amount, 0);
+// Ux10: pending-verification count for the list header (not money to pay now).
+const pendingVerifyCount = unpaidInvoices.filter((item) => item.is_demo !== 1 && item.payment_status === 'pending').length;
 // adhd6: one-glance money state — shortfall, earliest due, nearest expiry.
 const walletBalance = account.balance ?? 0;
 // hunt16: primary/shortfall only from invoices the user should pay now —
 // not verifying (double-pay), demo, infra-waiting, or top-up rows.
 const actionableUnpaid = actionableUnpaidInvoices(invoices, invoiceNeedsProvisionedVpsPayment);
 const walletDueInvoices = actionableUnpaid.filter((i) => i.invoice_type !== 'topup');
-const walletDueTotal = walletDueInvoices.reduce((sum, i) => sum + i.amount, 0);
-const walletShortfall = walletShortfallFor(actionableUnpaid, walletBalance);
+const walletDueTotal = walletDueInvoices.reduce((sum, i) => sum + invoiceRemainingAmount(i), 0);
+// Ux10: a partial-received invoice cannot be paid from the wallet, so a
+// top-up never "covers them all" while one is open — split it out.
+const walletPartialDue = walletDueInvoices.filter((i) => (i.partial_paid_amount ?? 0) > 0)
+  .reduce((sum, i) => sum + invoiceRemainingAmount(i), 0);
+// Ux10: every "unpaid total" surface shows the same remaining-to-pay set.
+const unpaidTotal = walletDueTotal;
+const walletShortfall = walletShortfallFor(actionableUnpaid.filter((i) => (i.partial_paid_amount ?? 0) === 0), walletBalance);
 const topupEnoughAmount = walletShortfall > 0 ? Math.max(10_000, Math.ceil(walletShortfall / 10_000) * 10_000) : 0;
 // Bughunt31: checkoutAvailable also turns on for PayPal/crypto-only
 // shops, but the top-up bonus is VietQR-only at settlement and a
@@ -364,7 +377,7 @@ const topupBonusPercent = pricingCfg.topupBonusBps / 100;
 const walletTopupHint = lang === 'en'
   ? `${bankMethodReady && topupBonusPercent > 0 ? `VietQR top-ups from ${currency(pricingCfg.topupBonusMinVnd)} earn +${topupBonusPercent}% bonus balance. ` : 'The VietQR top-up bonus does not apply to the payment methods open right now. '}Topping up 20,000 ₫+ once covers many session shares without small QR payments. Scratch-card top-ups credit ${cardCreditPercent}% of face value — the exact amount is shown before you confirm; a 20,000 ₫ card credits ${currency(Math.floor(20_000 * cardCreditPercent / 100))}.`
   : `${bankMethodReady && topupBonusPercent > 0 ? `Nạp ví VietQR từ ${currency(pricingCfg.topupBonusMinVnd)} được tặng thêm ${topupBonusPercent}% số dư. ` : 'Ưu đãi tặng thêm khi nạp VietQR không áp dụng cho phương thức thanh toán đang mở. '}Nạp một lần từ 20.000 ₫ dùng cho nhiều buổi chia tiền, đỡ quét QR nhỏ lẻ. Nạp thẻ cào ghi nhận ${cardCreditPercent}% mệnh giá vào ví và hiển thị số thực nhận trước khi xác nhận — thẻ 20.000 ₫ nhận ${currency(Math.floor(20_000 * cardCreditPercent / 100))}.`;
-const earliestUnpaid = actionableUnpaid[0] ?? null;
+const earliestUnpaid = walletDueInvoices[0] ?? null;
 const daysUntil = (stamp: number) => daysUntilStamp(stamp);
 const expiryText = (stamp: number) => {
   const d = daysUntil(stamp);
@@ -420,7 +433,7 @@ const interestLine = [
 const accountSummary = [
   totalActiveServices ? `${totalActiveServices} ${totalActiveServices === 1 ? c.overview.runningSummaryOne : c.overview.runningSummary}` : '',
   pendingServiceCount ? `${pendingServiceCount} ${pendingServiceCount === 1 ? c.overview.waitingSummaryOne : c.overview.waitingSummary}` : '',
-  unpaidInvoices.length ? `${unpaidInvoices.length} ${c.overview.pendingInvoicesSuffix} (${currency(unpaidTotal)})` : '',
+  walletDueInvoices.length ? `${walletDueInvoices.length} ${c.overview.pendingInvoicesSuffix} (${currency(unpaidTotal)})` : '',
 ].filter(Boolean).join(' · ') || (vpsEnabled ? c.overview.emptyWelcome : (lang === 'en' ? 'Choose hosting or a game server to create a service.' : 'Chọn hosting hoặc server game để tạo dịch vụ.'));
 
 const serviceTone = (item: ShopService) => {
@@ -574,8 +587,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       <p>{accountSummary}</p>
       {earliestUnpaid ? (
         <p class="next-action-line">{lang === 'en'
-          ? `Next: pay ${currency(earliestUnpaid.amount)} (${dueText(earliestUnpaid.due_at)})${walletShortfall > 0 ? ` — wallet is short ${currency(walletShortfall)}` : ' — wallet covers it'}`
-          : `Việc tiếp theo: trả ${currency(earliestUnpaid.amount)} (${dueText(earliestUnpaid.due_at)})${walletShortfall > 0 ? ` — ví còn thiếu ${currency(walletShortfall)}` : ' — ví đủ trả'}`}</p>
+          ? `Next: pay ${currency(invoiceRemainingAmount(earliestUnpaid))} (${dueText(earliestUnpaid.due_at)})${(earliestUnpaid.partial_paid_amount ?? 0) > 0 ? ' — top up the rest by bank transfer, the wallet cannot pay this one' : walletShortfall > 0 ? ` — wallet is short ${currency(walletShortfall)}` : ' — wallet covers it'}`
+          : `Việc tiếp theo: trả ${currency(invoiceRemainingAmount(earliestUnpaid))} (${dueText(earliestUnpaid.due_at)})${(earliestUnpaid.partial_paid_amount ?? 0) > 0 ? ' — chuyển bù phần còn thiếu bằng chuyển khoản, ví không trả thay được' : walletShortfall > 0 ? ` — ví còn thiếu ${currency(walletShortfall)}` : ' — ví đủ trả'}`}</p>
       ) : expiringSoon ? (
         <p class="next-action-line">{lang === 'en'
           ? `Next: ${expiringSoon.display_name || expiringSoon.product_name} ${expiryText(expiringSoon.expires_at)} — renew before ${money(expiringSoon.expires_at)}`
@@ -586,7 +599,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     </div>
     <div class="ws-welcome-actions">
       {earliestUnpaid ? (
-        <a class="ws-primary" href={`/customer/invoices/${earliestUnpaid.id}/`}><Icon name="invoice" /> {lang === 'en' ? `Pay ${currency(earliestUnpaid.amount)}` : `Trả ${currency(earliestUnpaid.amount)}`}</a>
+        <a class="ws-primary" href={`/customer/invoices/${earliestUnpaid.id}/`}><Icon name="invoice" /> {lang === 'en' ? `Pay ${currency(invoiceRemainingAmount(earliestUnpaid))}` : `Trả ${currency(invoiceRemainingAmount(earliestUnpaid))}`}</a>
       ) : expiringSoon ? (
         <a class="ws-primary" href={`/customer/services/${expiringSoon.id}/#gia-han`}><Icon name="renew" /> {lang === 'en' ? 'Renew now' : 'Gia hạn ngay'}</a>
       ) : interestOpen.length ? (
@@ -614,7 +627,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     </a>
     <a class="ws-stat" href="/customer/invoices/?status=unpaid">
       <span class="ws-stat-top">{c.overview.kpiUnpaidInvoices} <Icon name="invoice" /></span>
-      <strong>{unpaidInvoices.length}</strong>
+      <strong>{walletDueInvoices.length}</strong>
       <small>{earliestUnpaid ? `${currency(unpaidTotal)} · ${dueText(earliestUnpaid.due_at)}` : c.overview.kpiNoUnpaid}</small>
     </a>
     <a class="ws-stat" href="/customer/support/">
@@ -939,7 +952,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       </form>
     </section>
   )}
-</> : <p class="service-detail-note">{c.services.renewalActiveOnly}</p>}<div class="ws-card-head related-invoices-head"><div><h3>{c.services.serviceInvoicesTitle}</h3><p>{c.services.serviceInvoicesSub}</p></div><a href="/customer/invoices/">{c.services.allInvoices} <Icon name="arrow-right" /></a></div>{serviceInvoices.length ? <div class="ws-table-wrap"><table class="ws-table service-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.services.colTerm}</th><th>{c.services.colDue}</th><th>{c.services.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{serviceInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.services.colTerm}>{termDuration(item.term_months)}</td><td data-label={c.services.colDue}>{money(item.due_at)}{item.status === 'unpaid' && <small class:list={['admin-subline', { 'expiry-soon': daysUntil(item.due_at) <= 3 }]}>{dueText(item.due_at)}</small>}</td><td data-label={c.services.colStatus}><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}><span class="tabular">{currency(item.amount)}</span>{item.status === 'unpaid' && item.payment_status !== 'pending' && item.is_demo !== 1 && !invoiceNeedsProvisionedVpsPayment(item) && <a class="ws-btn-sm primary invoice-pay-btn" href={`/customer/invoices/${item.id}/`}>{lang === 'en' ? 'Pay' : 'Trả ngay'}</a>}</td></tr>)}</tbody></table></div> : <p class="service-detail-note">{c.services.noServiceInvoices}</p>}{!serviceNeedsInfrastructure(service) && <div class="service-help-link"><span>{c.services.needHelpServer}</span><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.sendRequest} <Icon name="arrow-right" /></a></div>}</section>}
+</> : <p class="service-detail-note">{c.services.renewalActiveOnly}</p>}<div class="ws-card-head related-invoices-head"><div><h3>{c.services.serviceInvoicesTitle}</h3><p>{c.services.serviceInvoicesSub}</p></div><a href="/customer/invoices/">{c.services.allInvoices} <Icon name="arrow-right" /></a></div>{serviceInvoices.length ? <div class="ws-table-wrap"><table class="ws-table service-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.services.colTerm}</th><th>{c.services.colDue}</th><th>{c.services.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{serviceInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.services.colTerm}>{termDuration(item.term_months)}</td><td data-label={c.services.colDue}>{money(item.due_at)}{item.status === 'unpaid' && <small class:list={['admin-subline', { 'expiry-soon': daysUntil(item.due_at) <= 3 }]}>{dueText(item.due_at)}</small>}</td><td data-label={c.services.colStatus}><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}><span class="tabular">{currency(item.status === 'unpaid' ? invoiceRemainingAmount(item) : item.amount)}</span>{item.status === 'unpaid' && (item.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{lang === 'en' ? `received ${currency(item.partial_paid_amount ?? 0)} of ${currency(item.amount)}` : `đã nhận ${currency(item.partial_paid_amount ?? 0)} / ${currency(item.amount)}`}</small>}{item.status === 'unpaid' && item.payment_status !== 'pending' && item.is_demo !== 1 && !invoiceNeedsProvisionedVpsPayment(item) && <a class="ws-btn-sm primary invoice-pay-btn" href={`/customer/invoices/${item.id}/`} aria-label={lang === 'en' ? `Pay invoice ${item.number}, ${currency(invoiceRemainingAmount(item))} still due` : `Trả hóa đơn ${item.number}, còn thiếu ${currency(invoiceRemainingAmount(item))}`}>{lang === 'en' ? 'Pay' : 'Trả ngay'}</a>}</td></tr>)}</tbody></table></div> : <p class="service-detail-note">{c.services.noServiceInvoices}</p>}{!serviceNeedsInfrastructure(service) && <div class="service-help-link"><span>{c.services.needHelpServer}</span><a class="ws-secondary" href={`/customer/support/new/?service=${service.id}`}>{c.services.sendRequest} <Icon name="arrow-right" /></a></div>}</section>}
 
 {section === 'mua-server' && <>
   {shopError === 'unavailable' && <p class="client-alert error" role="alert">{c.order.errUnavailable}</p>}
@@ -1759,8 +1772,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
               ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — wallet is short ${currency(walletShortfall)} and top-ups are not open yet` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — ví còn thiếu ${currency(walletShortfall)}, nạp ví chưa mở`)
               : cardOnlyTopup
                 ? (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — wallet is short ${currency(walletShortfall)}; scratch cards credit ${cardCreditPercent}% of face value, so about ${currency(cardFaceNeeded)} in cards covers it` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — ví còn thiếu ${currency(walletShortfall)}; thẻ cào chỉ ghi nhận ${cardCreditPercent}% mệnh giá nên cần khoảng ${currency(cardFaceNeeded)} thẻ mới đủ`)
-                : (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover them all` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả hết`))
-            : (lang === 'en' ? `Covers all ${walletDueInvoices.length} unpaid invoices (${currency(walletDueTotal)})` : `Đủ trả ${walletDueInvoices.length} hóa đơn chưa trả (${currency(walletDueTotal)})`)}</p>
+                : (lang === 'en' ? `${walletDueInvoices.length} unpaid invoices total ${currency(walletDueTotal)} — top up ${currency(topupEnoughAmount)} to cover ${walletPartialDue > 0 ? 'the ones the wallet can pay' : 'them all'}` : `${walletDueInvoices.length} hóa đơn chưa trả tổng ${currency(walletDueTotal)} — nạp ${currency(topupEnoughAmount)} là đủ trả ${walletPartialDue > 0 ? 'các hóa đơn ví trả được' : 'hết'}`))
+            : (lang === 'en' ? `${walletPartialDue > 0 ? 'Wallet covers the invoices it can pay' : `Covers all ${walletDueInvoices.length} unpaid invoices`} (${currency(walletDueTotal)} still due)` : `${walletPartialDue > 0 ? 'Ví đủ trả các hóa đơn ví trả được' : `Đủ trả ${walletDueInvoices.length} hóa đơn chưa trả`} (còn thiếu ${currency(walletDueTotal)})`)}{walletPartialDue > 0 ? (lang === 'en' ? `. Of that, ${currency(walletPartialDue)} is the remainder of a part-paid invoice — pay that by bank transfer; the wallet cannot pay it.` : `. Trong đó ${currency(walletPartialDue)} là phần còn thiếu của hóa đơn đã nhận một phần — chuyển khoản bù, ví không trả thay được.`) : ''}</p>
         ) : <p>{c.wallet.balanceDesc}</p>}
       </div>
     </div>
@@ -1970,7 +1983,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   </script>
 </div>}
 
-{section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{c.invoices.listTitle}</h2><p>{earliestUnpaid ? (lang === 'en' ? `${unpaidInvoices.length} unpaid · ${currency(unpaidTotal)} · earliest ${dueText(earliestUnpaid.due_at)}` : `${unpaidInvoices.length} hóa đơn chưa trả · ${currency(unpaidTotal)} · sớm nhất ${dueText(earliestUnpaid.due_at)}`) : c.invoices.listSub}</p></div></div>{invoices.length > 0 && <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.invoices.filterAria}><a class:list={{ active: invoiceStatus === 'all' }} href={invoiceFilterHref('all')}>{c.common.all}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href={invoiceFilterHref('unpaid')}>{c.common.unpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href={invoiceFilterHref('paid')}>{c.common.paid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href={invoiceFilterHref('cancelled')}>{c.common.cancelled}</a></nav><form action="/customer/invoices/" method="get">{invoiceStatus !== 'all' && <input type="hidden" name="status" value={invoiceStatus} />}<label class="visually-hidden" for="invoice-search">{c.invoices.searchLabel}</label><input id="invoice-search" name="q" type="search" placeholder={c.invoices.searchPlaceholder} value={invoiceQueryRaw} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div>}{visibleInvoices.length > renderedInvoices.length && <p class="client-alert">{lang === 'en' ? `Showing the first ${renderedInvoices.length} of ${visibleInvoices.length} — search or filter to narrow the list.` : `Đang hiển thị ${renderedInvoices.length} mục đầu trong ${visibleInvoices.length} mục — tìm kiếm/lọc để thu hẹp.`}</p>}{visibleInvoices.length ? <div class="ws-table-wrap customer-invoice-table-wrap"><table class="ws-table customer-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.invoices.colService}</th><th>{c.services.colDue}</th><th>{c.orders.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{renderedInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.invoices.colService}>{invoiceServiceName(item.product_name, item.location)}</td><td data-label={c.services.colDue}>{money(item.due_at)}{item.status === 'unpaid' && <small class:list={['admin-subline', { 'expiry-soon': daysUntil(item.due_at) <= 3 }]}>{dueText(item.due_at)}</small>}</td><td><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}><span class="tabular">{currency(item.amount)}</span>{item.status === 'unpaid' && item.payment_status !== 'pending' && item.is_demo !== 1 && !invoiceNeedsProvisionedVpsPayment(item) && <a class="ws-btn-sm primary invoice-pay-btn" href={`/customer/invoices/${item.id}/`}>{lang === 'en' ? 'Pay' : 'Trả ngay'}</a>}</td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="invoice" title={c.invoices.emptyTitle} description={c.invoices.emptyDesc}>
+{section === 'hoa-don' && <section class="ws-card"><div class="ws-card-head"><div><h2>{c.invoices.listTitle}</h2><p>{earliestUnpaid ? (lang === 'en' ? `${walletDueInvoices.length} to pay · ${currency(unpaidTotal)} still due · earliest ${dueText(earliestUnpaid.due_at)}${pendingVerifyCount ? ` · ${pendingVerifyCount} being verified` : ''}` : `${walletDueInvoices.length} hóa đơn cần trả · còn thiếu ${currency(unpaidTotal)} · sớm nhất ${dueText(earliestUnpaid.due_at)}${pendingVerifyCount ? ` · ${pendingVerifyCount} đang đối soát` : ''}`) : pendingVerifyCount ? (lang === 'en' ? `${pendingVerifyCount} payment(s) being verified — nothing else to pay right now.` : `${pendingVerifyCount} khoản đang đối soát — hiện không còn hóa đơn nào phải trả thêm.`) : c.invoices.listSub}</p></div></div>{invoices.length > 0 && <div class="client-table-tools"><nav class="client-filter-tabs" aria-label={c.invoices.filterAria}><a class:list={{ active: invoiceStatus === 'all' }} href={invoiceFilterHref('all')}>{c.common.all}</a><a class:list={{ active: invoiceStatus === 'unpaid' }} href={invoiceFilterHref('unpaid')}>{c.common.unpaid}</a><a class:list={{ active: invoiceStatus === 'paid' }} href={invoiceFilterHref('paid')}>{c.common.paid}</a><a class:list={{ active: invoiceStatus === 'cancelled' }} href={invoiceFilterHref('cancelled')}>{c.common.cancelled}</a></nav><form action="/customer/invoices/" method="get">{invoiceStatus !== 'all' && <input type="hidden" name="status" value={invoiceStatus} />}<label class="visually-hidden" for="invoice-search">{c.invoices.searchLabel}</label><input id="invoice-search" name="q" type="search" placeholder={c.invoices.searchPlaceholder} value={invoiceQueryRaw} /><button class="ws-secondary" type="submit">{c.common.search}</button></form></div>}{visibleInvoices.length > renderedInvoices.length && <p class="client-alert">{lang === 'en' ? `Showing the first ${renderedInvoices.length} of ${visibleInvoices.length} — search or filter to narrow the list.` : `Đang hiển thị ${renderedInvoices.length} mục đầu trong ${visibleInvoices.length} mục — tìm kiếm/lọc để thu hẹp.`}</p>}{visibleInvoices.length ? <div class="ws-table-wrap customer-invoice-table-wrap"><table class="ws-table customer-invoice-table"><thead><tr><th>{c.services.colInvoice}</th><th>{c.invoices.colService}</th><th>{c.services.colDue}</th><th>{c.orders.colStatus}</th><th>{c.services.colAmount}</th></tr></thead><tbody>{renderedInvoices.map((item) => <tr><th scope="row"><a class="ticket-subject" href={`/customer/invoices/${item.id}/`}>{item.number}</a></th><td data-label={c.invoices.colService}>{invoiceServiceName(item.product_name, item.location)}</td><td data-label={c.services.colDue}>{money(item.due_at)}{item.status === 'unpaid' && <small class:list={['admin-subline', { 'expiry-soon': daysUntil(item.due_at) <= 3 }]}>{dueText(item.due_at)}</small>}</td><td><span class:list={['ws-status', invoiceTone(item)]}>{invoiceStatusLabel(item)}</span>{invoiceNeedsProvisionedVpsPayment(item) && <small class="invoice-state-note">{c.invoices.waitingForVpsPayment}</small>}</td><td data-label={c.services.colAmount}><span class="tabular">{currency(item.status === 'unpaid' ? invoiceRemainingAmount(item) : item.amount)}</span>{item.status === 'unpaid' && (item.partial_paid_amount ?? 0) > 0 && <small class="admin-subline">{lang === 'en' ? `received ${currency(item.partial_paid_amount ?? 0)} of ${currency(item.amount)}` : `đã nhận ${currency(item.partial_paid_amount ?? 0)} / ${currency(item.amount)}`}</small>}{item.status === 'unpaid' && item.payment_status !== 'pending' && item.is_demo !== 1 && !invoiceNeedsProvisionedVpsPayment(item) && <a class="ws-btn-sm primary invoice-pay-btn" href={`/customer/invoices/${item.id}/`} aria-label={lang === 'en' ? `Pay invoice ${item.number}, ${currency(invoiceRemainingAmount(item))} still due` : `Trả hóa đơn ${item.number}, còn thiếu ${currency(invoiceRemainingAmount(item))}`}>{lang === 'en' ? 'Pay' : 'Trả ngay'}</a>}</td></tr>)}</tbody></table></div> : <EmptyState className="client-empty compact" iconClassName="client-empty-icon" icon="invoice" title={c.invoices.emptyTitle} description={c.invoices.emptyDesc}>
         <a slot="actions" class="ws-secondary" href="/customer/order/">{c.invoices.chooseService} <Icon name="arrow-right" /></a>
       </EmptyState>}</section>}
 
@@ -2126,8 +2139,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                       </div>
                     </div>
                   </div>
-                  <div class="invoice-countdown-box" data-invoice-countdown={String(invoice.due_at)} data-expired-label={lang === 'en' ? 'Expired' : 'Đã quá hạn'}>
-                    <span>{lang === 'en' ? 'Payment expires in' : 'Link thanh toán hết hạn sau'}</span>
+                  <div class="invoice-countdown-box" data-invoice-countdown={String(invoice.due_at)} data-expired-label={lang === 'en' ? 'Overdue — you can still pay below' : 'Đã quá hạn — vẫn trả được ở dưới'}>
+                    <span>{lang === 'en' ? 'Due in' : 'Đến hạn sau'}</span>
                     <strong data-countdown-display>--:--</strong>
                   </div>
                   <div class="invoice-wait-status" data-invoice-wait-status role="status">
@@ -2144,7 +2157,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                       <img src="/assets/pay-wallet.svg" alt="" width="44" height="44" />
                       <div>
                         <strong>{c.invoices.walletPayTitle}</strong>
-                        <small>{c.invoices.availableBalanceLabel} <strong>{currency(account.balance ?? 0)}</strong>{(account.balance ?? 0) >= invoice.amount ? c.invoices.walletEnoughSuffix : `${c.invoices.walletShortPrefix} ${currency(invoice.amount - (account.balance ?? 0))}`}</small>
+                        <small>{c.invoices.availableBalanceLabel} <strong>{currency(account.balance ?? 0)}</strong>{(account.balance ?? 0) >= invoiceRemaining ? c.invoices.walletEnoughSuffix : `${c.invoices.walletShortPrefix} ${currency(invoiceRemaining - (account.balance ?? 0))}`}</small>
                       </div>
                     </div>
                     {invoicePartialPaid > 0 ? (
@@ -2338,7 +2351,6 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   });
 
   const countdownBox = document.querySelector<HTMLElement>('[data-invoice-countdown]');
-  let countdownExpired = false;
   if (countdownBox) {
     const dueMs = Number(countdownBox.dataset.invoiceCountdown || 0);
     const display = countdownBox.querySelector<HTMLElement>('[data-countdown-display]');
@@ -2347,7 +2359,6 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       if (!display || !dueMs) return;
       const diff = Math.max(0, Math.floor((dueMs - Date.now()) / 1000));
       if (diff <= 0) {
-        countdownExpired = true;
         display.textContent = expiredLabel;
         countdownBox.classList.add('is-expired');
         return;
@@ -2360,9 +2371,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       display.textContent = d > 0 ? `${d}d ${pad(h)}:${pad(m)}:${pad(s)}` : h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
     };
     renderCountdown();
-    const cdTimer = window.setInterval(() => {
+    window.setInterval(() => {
       renderCountdown();
-      if (countdownExpired) window.clearInterval(cdTimer);
     }, 1000);
   }
 
@@ -2381,7 +2391,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
       const checkFeedback = liveInvoiceSection.querySelector<HTMLElement>('[data-invoice-check-feedback]');
       const pollInvoice = async (manual = false) => {
         if (stopped || inFlight) return;
-        if (!manual && (document.hidden || countdownExpired)) return;
+        if (!manual && document.hidden) return;
         inFlight = true;
         try {
           const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}/status`, {
@@ -2436,7 +2446,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           }
         } finally {
           inFlight = false;
-          if (!stopped && !document.hidden && !countdownExpired) {
+          if (!stopped && !document.hidden) {
             timer = window.setTimeout(() => void pollInvoice(), retryDelay);
           }
         }
@@ -2480,8 +2490,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   }
 </script>
 
-{invoice && section.startsWith('hoa-don/') && invoice.payment_status === 'rejected' && invoice.payment_review_note && <p class="client-alert error" role="alert"><strong>{c.invoices.rejectReasonLabel}</strong> {invoice.payment_review_note}</p>}
-{invoice && section.startsWith('hoa-don/') && paymentAttempts.length > 0 && <details class="payment-history customer-payment-history"><summary>{c.invoices.paymentHistorySummary} {(paymentAttempts[0]?.attempt_total ?? paymentAttempts.length)} {c.invoices.attemptUnit}</summary><ul>{paymentAttempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? c.common.verifying : attempt.status === 'confirmed' ? c.invoices.attemptConfirmed : c.common.rejected}</strong><small>{money(attempt.created_at)} · {attempt.reference}</small>{attempt.review_note && <small>{c.invoices.rejectReasonLabel} {attempt.review_note}</small>}</li>)}</ul></details>}
+{invoice && section.startsWith('hoa-don/') && invoice.payment_status === 'rejected' && invoice.payment_review_note && <p class="client-alert error" role="alert"><strong>{c.invoices.rejectReasonLabel}</strong> {customerRejectNote(invoice.payment_review_note)}</p>}
+{invoice && section.startsWith('hoa-don/') && paymentAttempts.length > 0 && <details class="payment-history customer-payment-history"><summary>{c.invoices.paymentHistorySummary} {(paymentAttempts[0]?.attempt_total ?? paymentAttempts.length)} {c.invoices.attemptUnit}</summary><ul>{paymentAttempts.map((attempt) => <li><strong>{attempt.status === 'pending' ? c.common.verifying : attempt.status === 'confirmed' ? c.invoices.attemptConfirmed : c.common.rejected}</strong><small>{money(attempt.created_at)} · {attempt.reference}</small>{attempt.review_note && <small>{c.invoices.rejectReasonLabel} {customerRejectNote(attempt.review_note)}</small>}</li>)}</ul></details>}
 {invoice && section.startsWith('hoa-don/') && Astro.url.searchParams.has('cancelled') && <p class="client-alert success" role="status">{c.invoices.cancelledBanner}</p>}
 {invoice && section.startsWith('hoa-don/') && shopError === 'cancel' && <p class="client-alert error" role="alert">{c.invoices.cancelError}</p>}
 {invoice && section.startsWith('hoa-don/') && invoice.status === 'unpaid' && invoice.payment_status === 'pending' && <section class="ws-card invoice-cancel-card"><div><span class="client-kicker">{c.invoices.changeMindKicker}</span><h2>{c.invoices.withdrawPaymentTitle}</h2><p>{c.invoices.withdrawPaymentSub}</p></div><form action={`/customer/invoices/${invoice.id}/`} method="post"><input type="hidden" name="intent" value="withdraw-payment" /><button class="ws-secondary" type="submit">{c.invoices.withdrawPaymentBtn}</button></form></section>}
