@@ -307,11 +307,18 @@ if (section === 'tai-khoan' && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? 'password');
   if (intent === 'update-profile') {
+    const draftName = String(form.get('full_name') ?? '');
     try {
-      updateAccountSelfProfile(account.id, String(form.get('full_name') ?? ''));
+      updateAccountSelfProfile(account.id, draftName);
       return Astro.redirect('/customer/account/?saved=profile', 303);
-    } catch {
-      return Astro.redirect('/customer/account/?error=profile', 303);
+    } catch (error) {
+      /* Ux29: a reserved (staff-impersonating) name used to report the
+         80-character error and lose what was typed. Name the real
+         reason and keep the draft in the box to edit. */
+      const reserved = error instanceof Error && error.message.includes('dễ gây nhầm');
+      const params = new URLSearchParams({ error: reserved ? 'profile-reserved' : 'profile' });
+      if (draftName.trim()) params.set('name', draftName.slice(0, 80));
+      return Astro.redirect(`/customer/account/?${params}#account-full-name`, 303);
     }
   }
   if (intent === 'add-ssh-key') {

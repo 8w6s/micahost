@@ -62,8 +62,12 @@
      until it covered half the phone. The full notes stay in the order
      summary above the checkout button; the sticky bar keeps price,
      location and the panel-capability tag only. */
-  .gp-mobile-meta small:not([data-mobile-location]):not([data-mobile-panel-tag]) { display: none; }
-  .gp-mobile-meta small[data-mobile-panel-tag] { white-space: normal; line-height: 1.35; }
+  /* Ux29: the transfer tag also stays — buying a long term or topping
+     up expecting a resale/transfer is the one irreversible mistake
+     the sticky bar can still prevent at the moment of payment. */
+  .gp-mobile-meta small:not([data-mobile-location]):not([data-mobile-panel-tag]):not([data-mobile-transfer-tag]) { display: none; }
+  .gp-mobile-meta small[data-mobile-panel-tag],
+  .gp-mobile-meta small[data-mobile-transfer-tag] { white-space: normal; line-height: 1.35; }
   .gp-mobile-checkout > button { min-width: 0; flex: 0 1 auto; min-height: 46px; padding-inline: 12px; white-space: normal; line-height: 1.25; text-align: center; }
   .gp-mobile-checkout > button:disabled { cursor: not-allowed; opacity: .48; }
   .gp-mobile-checkout { transition: transform .18s ease; }

@@ -191,7 +191,7 @@ const transferSupportHref = preview
   ? '/#faq'
   : isAdmin
     ? '/admin/support/'
-    : `/customer/support/new/?service=${service.id}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`;
+    : `/customer/support/new/?service=${service.id}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}&body=${encodeURIComponent(lang === 'en' ? 'I need to ask about (keep the line that applies, delete the other):\n- Changing my sign-in email. New email: ... Reason: ...\n- Ownership / transferring this service. Question: ...\nDo not paste your password into the ticket.' : 'Mình cần hỏi về (giữ lại dòng đúng ý, xóa dòng còn lại):\n- Đổi email đăng nhập. Email mới muốn đổi sang: ... Lý do: ...\n- Chủ sở hữu / chuyển nhượng dịch vụ này. Câu hỏi: ...\nKhông dán mật khẩu vào ticket.')}`;
 const providerStatus = proxmoxStatus?.status?.trim();
 const powerStateKnown = ['running', 'stopped'].includes(providerStatus?.toLowerCase() ?? '');
 const currentStatusLabel = providerStatus
@@ -1716,13 +1716,19 @@ const activityItems = [
                 <p class="server-panel-note">{lang === 'en'
                   ? 'This service belongs to the account that bought it. There is no transfer button yet: the service, its remaining term, address, backups/snapshots and invoices cannot be moved, gifted or resold to another account, accounts cannot be merged, and wallet balance cannot be transferred to another account. There are no subusers or per-person panel permissions either — do not share your password, because it also opens your wallet, invoices and every service on the account.'
                   : 'Dịch vụ này thuộc tài khoản đã mua. Chưa có nút chuyển nhượng: dịch vụ, kỳ hạn còn lại, địa chỉ, bản sao lưu/snapshot và hóa đơn không chuyển, tặng hay bán lại sang tài khoản khác được, chưa gộp được tài khoản và số dư ví không chuyển sang tài khoản khác được. Panel cũng chưa có người dùng phụ hay phân quyền cho từng người — đừng chia sẻ mật khẩu, vì mật khẩu đó mở cả ví, hóa đơn và mọi dịch vụ trong tài khoản.'}</p>
-                <p class="server-panel-note">{service.panel_type === 'vps'
-                  ? (lang === 'en'
-                    ? 'To hand the data to someone else, back up the data inside the VPS yourself and give them the copies; they buy their own service in their account and rebuild there — term, wallet and IP address do not follow. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, signs out existing sessions, and changes who controls the whole account, not just this service.'
-                    : 'Muốn đưa dữ liệu cho người khác, hãy tự sao lưu dữ liệu trong VPS rồi đưa bản sao cho họ; họ tự mua dịch vụ trong tài khoản của họ và dựng lại ở đó — kỳ hạn, ví và địa chỉ IP không đi theo. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.')
-                  : (lang === 'en'
-                    ? 'To hand the data to someone else, back up/download your files and database yourself and give them the copies; they buy their own service in their account and rebuild there — term, wallet, address and subdomain do not follow. The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, signs out existing sessions, and changes who controls the whole account, not just this service.'
-                    : 'Muốn đưa dữ liệu cho người khác, hãy tự sao lưu/tải tệp và cơ sở dữ liệu của bạn rồi đưa bản sao cho họ; họ tự mua dịch vụ trong tài khoản của họ và dựng lại ở đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo. Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.')}</p>
+                <p class="server-panel-note">{lang === 'en' ? 'Handing the data to someone else takes 3 steps:' : 'Bàn giao dữ liệu cho người khác gồm 3 bước:'}</p>
+                <ol class="server-transfer-steps" data-transfer-steps>
+                  <li>{service.panel_type === 'vps'
+                    ? (lang === 'en' ? 'Back up the data inside the VPS yourself.' : 'Tự sao lưu dữ liệu trong VPS.')
+                    : (lang === 'en' ? 'Back up/download your files and database yourself.' : 'Tự sao lưu/tải tệp và cơ sở dữ liệu của bạn.')}</li>
+                  <li>{lang === 'en' ? 'Give them the copies; they buy their own service in their account.' : 'Đưa bản sao cho họ; họ tự mua dịch vụ trong tài khoản của họ.'}</li>
+                  <li>{service.panel_type === 'vps'
+                    ? (lang === 'en' ? 'They rebuild there — term, wallet and IP address do not follow.' : 'Họ dựng lại ở đó — kỳ hạn, ví và địa chỉ IP không đi theo.')
+                    : (lang === 'en' ? 'They rebuild there — term, wallet, address and subdomain do not follow.' : 'Họ dựng lại ở đó — kỳ hạn, ví, địa chỉ và subdomain không đi theo.')}</li>
+                </ol>
+                <p class="server-panel-note">{lang === 'en'
+                  ? 'The account page has no self-serve sign-in email change form; an email change needs a ticket from the signed-in account and identity/ownership verification, is not promised in advance, signs out existing sessions, and changes who controls the whole account, not just this service.'
+                  : 'Trang tài khoản chưa có form tự đổi email đăng nhập; đổi email cần ticket từ chính tài khoản đang đăng nhập kèm xác minh danh tính/chủ sở hữu, không được cam kết trước, đổi xong các phiên cũ bị đăng xuất, và đổi email là đổi chủ toàn bộ tài khoản chứ không riêng dịch vụ này.'}</p>
                 <div class="gp-settings-action-row">
                   <a class="btn-power btn-neutral" href={transferSupportHref}>{lang === 'en' ? 'Ask about email / ownership' : 'Hỏi về email / chủ sở hữu'}</a>
                 </div>

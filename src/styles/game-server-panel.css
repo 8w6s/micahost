@@ -1506,6 +1506,9 @@
 
 .gp-dd-copy { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; }
 .gp-settings-action-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.gp-transfer-steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--dim); }
+[data-panel-transfer] .gp-settings-action-row { margin-top: 14px; }
+[data-panel-transfer] .gp-settings-action-row .game-power-button { min-height: 44px; }
 @media (max-width: 480px) {
   .game-metric-grid { gap: 8px; }
   .game-metric-grid .mica-ui-metric > strong { overflow-wrap: normal; white-space: nowrap; font-size: clamp(14px, 4.4vw, 18px); }

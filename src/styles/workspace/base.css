@@ -572,6 +572,11 @@ html { scrollbar-gutter: stable; }
 .account-name-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-name-row input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
 .account-name-row button { flex: none; min-height: 44px; padding: 0 14px; }
+.account-name-hint { color: var(--dim); font-size: 12px; line-height: 1.5; }
+.account-transfer-lead { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.account-transfer-steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+[data-account-transfer] .service-state-actions { margin-top: 14px; }
+[data-account-transfer] .service-state-actions a { min-height: 44px; display: inline-flex; align-items: center; }
 @media (max-width: 800px) { .ws-primary, .ws-secondary { min-height: 44px; } }
 .account-ua-raw { max-width: 280px; overflow-wrap: anywhere; font-family: var(--font-mono); opacity: .82; }
 .account-session-state { display: grid; justify-items: start; gap: 6px; }
