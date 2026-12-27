@@ -1,0 +1,34 @@
+---
+import WebPanelPrototype from '../../../components/WebPanelPrototype.astro';
+import { getMessages, resolveLang } from '../../../lib/i18n';
+import { isWebPanelPrototypeEnabled } from '../../../lib/features';
+
+export const prerender = false;
+
+// Design prototype only (docs/web-panel.md): hidden unless explicitly
+// enabled for review, and even then it shows illustrative data with every
+// action locked. No real website/domain/database logic exists behind it.
+if (!isWebPanelPrototypeEnabled()) {
+  return new Response(null, { status: 404 });
+}
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/', 303);
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const t = getMessages(lang).webpanel;
+---
+
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050507" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/png" href="/micahost-logo-96.png" />
+  <title>{t.pageTitle}</title>
+</head>
+<body>
+  <WebPanelPrototype lang={lang} />
+</body>
+</html>

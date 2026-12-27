@@ -5,6 +5,7 @@ import { adminVi } from './admin-vi';
 import { surfacesVi } from './surfaces-vi';
 import { errorsVi } from './errors-vi';
 import { legalVi } from './legal-vi';
+import { webpanelVi } from './webpanel-vi';
 
 export const vi = {
   common: {
@@ -631,4 +632,5 @@ export const vi = {
   surfaces: surfacesVi,
   errors: errorsVi,
   legal: legalVi,
+  webpanel: webpanelVi,
 } as const;

@@ -1,0 +1,291 @@
+---
+import '../styles/global.css';
+import '../styles/web-panel.css';
+import Badge from './ui/Badge.astro';
+import { getMessages, type Lang } from '../lib/i18n';
+import { smoothAreaPath, smoothPath, slotCenters } from '../lib/chart';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = getMessages(lang).webpanel;
+
+// Illustrative sample data only. Nothing here reads or writes real state;
+// every action button below is disabled (docs/web-panel.md).
+const groups = [
+  { name: 'Store team', meta: '3' },
+  { name: 'Personal', meta: '1' },
+];
+const projects = [
+  { name: 'Hoa Tuoi', meta: '2' },
+  { name: 'Personal blog', meta: '1' },
+];
+const sites = [
+  { name: 'Hoa Tuoi', domain: 'shophoatuoi.example', runtime: 'PHP 8.4 · PHP-FPM', root: 'public_html', waiting: false },
+  { name: 'Orders API', domain: 'api.shophoatuoi.example', runtime: 'Bun 1', root: 'app', waiting: false },
+  { name: 'Intro page', domain: 'gioithieu.example', runtime: 'Static files', root: 'public', waiting: true },
+];
+const visits = [820, 910, 860, 1040, 1180, 1420, 1310, 1090, 980, 1120, 1260, 1510, 1390, 1240];
+const chartW = 720;
+const chartH = 160;
+const xs = slotCenters(visits.length, 8, chartW - 16);
+const maxVisit = Math.max(...visits);
+const points = visits.map((v, i) => ({ x: xs[i], y: chartH - 12 - (v / maxVisit) * (chartH - 32) }));
+const tabs = [
+  ['overview', t.tabOverview], ['domains', t.tabDomains], ['files', t.tabFiles],
+  ['databases', t.tabDatabases], ['process', t.tabProcess], ['mail', t.tabMail],
+  ['backups', t.tabBackups], ['logs', t.tabLogs], ['members', t.tabMembers],
+  ['limits', t.tabLimits],
+] as const;
+const limits = [
+  [t.limitCpu, 42, '0,42 / 1 vCPU'], [t.limitRam, 61, '624 MB / 1 GB'],
+  [t.limitDisk, 83, '8,3 / 10 GB'], [t.limitBandwidth, 34, '34 / 100 GB'],
+  [t.limitDatabases, 50, '2 / 4'],
+] as const;
+---
+
+<div class="wp-shell">
+  <p class="wp-crumb">{t.breadcrumb}</p>
+  <div class="wp-head">
+    <h1>{t.title}</h1>
+    <Badge tone="warning" dot>{t.prototypeBadge}</Badge>
+    <span class="wp-sample">{t.sampleNote}</span>
+  </div>
+
+  <div class="wp-banner" role="note">
+    <strong>{t.prototypeTitle}</strong>
+    <p>{t.prototypeBody}</p>
+  </div>
+
+  <div class="wp-layout">
+    <aside class="wp-rail">
+      <h2>{t.groups}</h2>
+      {groups.map((g, i) => (
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="group">
+          {g.name}<span class="wp-meta">{g.meta}</span>
+        </button>
+      ))}
+      <h2>{t.projects}</h2>
+      {projects.map((p, i) => (
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="project">
+          {p.name}<span class="wp-meta">{p.meta}</span>
+        </button>
+      ))}
+      <h2>{t.websites}</h2>
+      {sites.map((s, i) => (
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="site"
+          data-name={s.name} data-domain={s.domain} data-runtime={s.runtime} data-root={s.root}>
+          <span class:list={['wp-dot', { 'is-waiting': s.waiting }]} aria-hidden="true"></span>
+          {s.name}
+        </button>
+      ))}
+    </aside>
+
+    <main class="wp-main">
+      <section class="wp-card">
+        <h2 class="wp-site-name" id="wp-site-name">{sites[0].name}</h2>
+        <p class="wp-site-domain" id="wp-site-domain">{sites[0].domain}</p>
+        <ol class="wp-route" aria-label={t.routeAria}>
+          <li><b>{t.routeDomain}</b><span>{t.routeOk}</span></li>
+          <li><b>{t.routeSsl}</b><span>{t.routeOk}</span></li>
+          <li><b>{t.routeProcess}</b><span id="wp-route-runtime">{sites[0].runtime}</span></li>
+          <li><b>{t.routeDatabase}</b><span>MariaDB · {t.routeOk}</span></li>
+        </ol>
+      </section>
+
+      <div class="wp-metrics">
+        <div class="wp-metric"><span>{t.metricVisits}</span><b>1.240</b></div>
+        <div class="wp-metric"><span>{t.metricBandwidth}</span><b>34 GB</b></div>
+        <div class="wp-metric"><span>{t.metricDisk}</span><b>8,3 GB</b></div>
+        <div class="wp-metric"><span>{t.metricUptime}</span><b>13d 4h</b></div>
+      </div>
+
+      <section class="wp-card">
+        <h2>{t.chartTitle}</h2>
+        <svg class="wp-chart" viewBox={`0 0 ${chartW} ${chartH}`} role="img" aria-label={t.chartAria}>
+          <path d={smoothAreaPath(points, chartH - 4)} fill="var(--accent-soft)" />
+          <path d={smoothPath(points)} fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" />
+          {points.map((p) => <circle cx={p.x} cy={p.y} r="2.5" fill="var(--accent)" />)}
+        </svg>
+      </section>
+
+      <div class="wp-tabs" role="tablist" aria-label={t.tabsAria}>
+        {tabs.map(([id, label], i) => (
+          <button type="button" class="wp-tab" role="tab" id={`wp-tab-${id}`}
+            aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`wp-panel-${id}`} data-tab={id}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <section class="wp-card wp-panel" id="wp-panel-overview" role="tabpanel" aria-labelledby="wp-tab-overview">
+        <h2>{t.tabOverview}</h2>
+        <dl class="wp-rows">
+          <div><dt>{t.overviewRuntime}</dt><dd id="wp-runtime">{sites[0].runtime}</dd></div>
+          <div><dt>{t.overviewRoot}</dt><dd class="wp-mono" id="wp-root">{sites[0].root}</dd></div>
+          <div><dt>{t.overviewSleep}</dt><dd>{t.overviewSleepOff}</dd></div>
+        </dl>
+        <div class="wp-actions">
+          <button type="button" class="wp-btn" disabled title={t.lockedTitle}>{t.actionRestart}</button>
+          <button type="button" class="wp-btn" disabled title={t.lockedTitle}>{t.actionStop}</button>
+        </div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-domains" role="tabpanel" aria-labelledby="wp-tab-domains" hidden>
+        <h2>{t.domainsTitle}</h2>
+        <p class="wp-hint">{t.domainsHint}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colDomain}</th><th>{t.colRecord}</th><th>{t.colSsl}</th><th>{t.colStatus}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">shophoatuoi.example</td><td class="wp-mono">A → 203.0.113.10</td><td>{t.sslRenews.replace('{date}', '2027-03-14')}</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
+            <tr><td class="wp-mono">www.shophoatuoi.example</td><td class="wp-mono">CNAME → shophoatuoi.example</td><td>{t.sslRenews.replace('{date}', '2027-03-14')}</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
+            <tr><td class="wp-mono">gioithieu.example</td><td class="wp-mono">A → 203.0.113.10</td><td>{t.sslPending}</td><td><Badge tone="warning" dot>{t.statusWaitingDns}</Badge></td></tr>
+          </tbody>
+        </table></div>
+        <div class="wp-actions"><button type="button" class="wp-btn wp-btn-primary" disabled title={t.lockedTitle}>{t.actionAdd} {t.routeDomain.toLowerCase()}</button></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-files" role="tabpanel" aria-labelledby="wp-tab-files" hidden>
+        <h2>{t.filesTitle}</h2>
+        <p class="wp-hint">{t.filesHint}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colName}</th><th class="wp-num">{t.colSize}</th><th class="wp-num">{t.colChanged}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">public_html/</td><td class="wp-num">412 MB</td><td class="wp-num">2026-12-27 09:12</td></tr>
+            <tr><td class="wp-mono">public_html/index.php</td><td class="wp-num">18 KB</td><td class="wp-num">2026-12-26 21:40</td></tr>
+            <tr><td class="wp-mono">uploads/</td><td class="wp-num">7,6 GB</td><td class="wp-num">2026-12-27 08:03</td></tr>
+            <tr><td class="wp-mono">.env</td><td class="wp-num">1 KB</td><td class="wp-num">2026-12-20 10:15</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-databases" role="tabpanel" aria-labelledby="wp-tab-databases" hidden>
+        <h2>{t.databasesTitle}</h2>
+        <p class="wp-hint">{t.databasesHint}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colName}</th><th>{t.colEngine}</th><th class="wp-num">{t.colUsed}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">shop_main</td><td>MariaDB 11</td><td class="wp-num">286 MB</td></tr>
+            <tr><td class="wp-mono">shop_orders</td><td>PostgreSQL 17</td><td class="wp-num">94 MB</td></tr>
+            <tr><td class="wp-mono">cache.sqlite</td><td>SQLite</td><td class="wp-num">12 MB</td></tr>
+          </tbody>
+        </table></div>
+        <div class="wp-actions"><button type="button" class="wp-btn wp-btn-primary" disabled title={t.lockedTitle}>{t.actionCreate} {t.routeDatabase.toLowerCase()}</button></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-process" role="tabpanel" aria-labelledby="wp-tab-process" hidden>
+        <h2>{t.processTitle}</h2>
+        <dl class="wp-rows">
+          <div><dt>{t.processCommand}</dt><dd class="wp-mono">php-fpm · pool shop</dd></div>
+          <div><dt>{t.processEnv}</dt><dd class="wp-mono">APP_ENV=production · DB_PASSWORD=••••••••</dd></div>
+        </dl>
+        <p class="wp-hint">{t.processEnvHint}</p>
+        <h2>{t.cronTitle}</h2>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colName}</th><th>{t.colSchedule}</th><th>{t.colLastRun}</th><th>{t.colResult}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">send-order-mail</td><td class="wp-mono">*/5 * * * *</td><td>2026-12-27 15:35</td><td>{t.cronOk}</td></tr>
+            <tr><td class="wp-mono">nightly-report</td><td class="wp-mono">30 2 * * *</td><td>2026-12-27 02:30</td><td>{t.cronOk}</td></tr>
+          </tbody>
+        </table></div>
+        <div class="wp-actions"><button type="button" class="wp-btn" disabled title={t.lockedTitle}>{t.actionAdd} cron</button></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-mail" role="tabpanel" aria-labelledby="wp-tab-mail" hidden>
+        <h2>{t.mailTitle}</h2>
+        <p class="wp-hint">{t.mailBody}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colRecord}</th><th>{t.colStatus}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">MX → mail.provider.example</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
+            <tr><td class="wp-mono">TXT SPF · DKIM · DMARC</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
+            <tr><td class="wp-mono">hello@shophoatuoi.example → owner mailbox</td><td><Badge tone="warning" dot>{t.statusWaitingDns}</Badge></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-backups" role="tabpanel" aria-labelledby="wp-tab-backups" hidden>
+        <h2>{t.backupsTitle}</h2>
+        <p class="wp-hint">{t.backupsHint}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colBackup}</th><th>{t.colKind}</th><th class="wp-num">{t.colSize}</th></tr></thead>
+          <tbody>
+            <tr><td class="wp-mono">2026-12-27 03:00</td><td>{t.backupAuto}</td><td class="wp-num">1,9 GB</td></tr>
+            <tr><td class="wp-mono">2026-12-26 03:00</td><td>{t.backupAuto}</td><td class="wp-num">1,8 GB</td></tr>
+            <tr><td class="wp-mono">before-redesign.micasnap</td><td>{t.backupManual}</td><td class="wp-num">2,1 GB</td></tr>
+          </tbody>
+        </table></div>
+        <div class="wp-actions"><button type="button" class="wp-btn wp-btn-primary" disabled title={t.lockedTitle}>{t.actionBackupNow}</button></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-logs" role="tabpanel" aria-labelledby="wp-tab-logs" hidden>
+        <h2>{t.logsTitle}</h2>
+        <p class="wp-hint">{t.logsHint}</p>
+        <ul class="wp-log">
+          <li>15:36:02 GET / 200 · 84 ms</li>
+          <li>15:36:05 GET /products/rose 200 · 112 ms</li>
+          <li>15:36:09 POST /cart 302 · 96 ms</li>
+          <li class="is-error">15:36:14 GET /old-photo.jpg 404 · 12 ms</li>
+          <li>15:36:20 cron send-order-mail {t.cronOk} · 1,2 s</li>
+        </ul>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-members" role="tabpanel" aria-labelledby="wp-tab-members" hidden>
+        <h2>{t.membersTitle}</h2>
+        <p class="wp-hint">{t.membersHint}</p>
+        <div class="wp-table-wrap"><table class="wp-table">
+          <thead><tr><th>{t.colMember}</th><th>{t.colRole}</th><th>{t.colScope}</th></tr></thead>
+          <tbody>
+            <tr><td>owner@example.com</td><td>{t.roleOwner}</td><td>{t.groups}</td></tr>
+            <tr><td>dev@example.com</td><td>{t.roleProjectAdmin}</td><td>Hoa Tuoi</td></tr>
+            <tr><td>content@example.com</td><td>{t.roleEditor}</td><td>Hoa Tuoi</td></tr>
+            <tr><td>accounting@example.com</td><td>{t.roleViewer}</td><td>{t.groups}</td></tr>
+          </tbody>
+        </table></div>
+        <div class="wp-actions"><button type="button" class="wp-btn wp-btn-primary" disabled title={t.lockedTitle}>{t.actionInvite}</button></div>
+      </section>
+
+      <section class="wp-card wp-panel" id="wp-panel-limits" role="tabpanel" aria-labelledby="wp-tab-limits" hidden>
+        <h2>{t.limitsTitle}</h2>
+        <p class="wp-hint">{t.limitsHint}</p>
+        {limits.map(([label, pct, value]) => (
+          <div class="wp-limit">
+            <span>{label}</span>
+            <div class="wp-bar" role="img" aria-label={`${label}: ${value}`}>
+              <i class={pct >= 80 ? 'is-high' : undefined} style={`width:${pct}%`}></i>
+            </div>
+            <b>{value}</b>
+          </div>
+        ))}
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  // Prototype only: tab + picker selection swaps illustrative labels in the
+  // browser. No network calls, no state is saved anywhere.
+  document.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', 'false'));
+      btn.setAttribute('aria-selected', 'true');
+      document.querySelectorAll<HTMLElement>('.wp-panel').forEach((p) => { p.hidden = true; });
+      const panel = document.getElementById('wp-panel-' + btn.dataset.tab);
+      if (panel) panel.hidden = false;
+    });
+  });
+  document.querySelectorAll<HTMLElement>('[data-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll(`[data-pick="${btn.dataset.pick}"]`)
+        .forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      btn.setAttribute('aria-pressed', 'true');
+      if (btn.dataset.pick === 'site') {
+        const set = (id: string, value: string | undefined) => { const el = document.getElementById(id); if (el) el.textContent = value ?? ''; };
+        set('wp-site-name', btn.dataset.name);
+        set('wp-site-domain', btn.dataset.domain);
+        set('wp-runtime', btn.dataset.runtime);
+        set('wp-route-runtime', btn.dataset.runtime);
+        set('wp-root', btn.dataset.root);
+      }
+    });
+  });
+</script>

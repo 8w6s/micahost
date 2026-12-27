@@ -18,3 +18,14 @@ export function isInfraEnabled(): boolean {
   const raw = process.env.MICAHOST_ENABLE_INFRA?.trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
+
+/**
+ * Web hosting panel is design + interface prototype only (docs/web-panel.md):
+ * no real sites, domains or databases exist behind it. The prototype page
+ * stays hidden (404, no links to it) unless explicitly enabled via
+ * MICAHOST_ENABLE_WEB_PANEL_PROTOTYPE=1 for design review.
+ */
+export function isWebPanelPrototypeEnabled(): boolean {
+  const raw = process.env.MICAHOST_ENABLE_WEB_PANEL_PROTOTYPE?.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+}

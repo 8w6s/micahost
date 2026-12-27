@@ -5,6 +5,7 @@ import { adminEn } from './admin-en';
 import { surfacesEn } from './surfaces-en';
 import { errorsEn } from './errors-en';
 import { legalEn } from './legal-en';
+import { webpanelEn } from './webpanel-en';
 
 export const en = {
   common: {
@@ -631,4 +632,5 @@ export const en = {
   surfaces: surfacesEn,
   errors: errorsEn,
   legal: legalEn,
+  webpanel: webpanelEn,
 } as const;
