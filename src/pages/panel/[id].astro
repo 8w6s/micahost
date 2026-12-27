@@ -157,9 +157,14 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
   };
 
   try {
-    if (panelBlocked) throw new Error(pId.errInactive);
     const powerAction = form.get('power_action');
     const intent = String(form.get('intent') ?? '');
+    /* Ux26: suspended/expired owners can still disable/delete VPS
+       schedules (cleanup), matching the schedules tab copy; every
+       other mutation stays blocked. */
+    if (panelBlocked && intent !== 'schedule-toggle' && intent !== 'schedule-delete') {
+      throw new Error(pId.errInactive);
+    }
 
     if (typeof powerAction === 'string' && powerAction) {
       if (hasProxmox) {
@@ -323,7 +328,21 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     }
     return redirectWith(pId.errUnknownOp, 'error');
   } catch (error) {
-    return redirectWith(error instanceof Error ? error.message : pId.errOpFailed, 'error');
+    /* Ux26: schedule validation errors are internal English codes in
+       shop.ts; never show them raw to a Vietnamese customer. */
+    const scheduleErrors: Record<string, string> = {
+      'invalid schedule name': pId.errScheduleName,
+      'invalid schedule action': pId.errScheduleAction,
+      'invalid schedule frequency': pId.errScheduleFreq,
+      'invalid schedule time': pId.errScheduleTime,
+      'invalid weekday': pId.errScheduleWeekday,
+      'schedule limit reached': pId.errScheduleLimit,
+      'schedule not found': pId.errScheduleMissing,
+      'invalid schedule': pId.errScheduleMissing,
+    };
+    const raw = error instanceof Error ? error.message : '';
+    return redirectWith(scheduleErrors[raw] ?? (raw || pId.errOpFailed), 'error',
+      raw in scheduleErrors ? 'schedules' : undefined);
   }
 }
 

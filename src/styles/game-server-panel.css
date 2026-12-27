@@ -2263,3 +2263,23 @@
 
 /* Reopen pill shares the tray corner: sit above it when both show. */
 body:has(.mica-tray:not([hidden])) .mp-editor-reopen { bottom: 86px; }
+
+/* Ux26 console/panel comprehension */
+.gp-cron-note { margin: 0; padding: 10px 14px; border-top: 1px solid var(--border-strong); background: var(--surface); color: var(--muted); font-size: 13px; line-height: 1.55; }
+.gp-cron-note .gp-inline-link { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 4px; font-weight: 600; }
+.gp-console-feedback { margin: 0; padding: 10px 14px; border-top: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.gp-console-feedback.error { border-top-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.game-tab-card .gp-console-feedback { margin-top: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+.gp-log-latest { align-self: flex-end; min-height: 44px; margin: 8px 12px 0; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.gp-log-latest[hidden] { display: none; }
+.gp-log-latest:hover { border-color: var(--dim); background: var(--surface-hover); }
+.gp-log-latest:focus-visible, .game-console-screen:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gp-settings-subhead { margin: 18px 0 6px; color: var(--ink); font-size: 14px; font-weight: 700; }
+.gp-settings-subhead:first-of-type { margin-top: 4px; }
+[data-panel-console-tasks] .gp-settings-action-row { margin-top: 16px; }
+[data-panel-console-tasks] .gp-settings-action-row .game-power-button { min-height: 44px; }
+@media (max-width: 720px) {
+  /* Ux26: alias tabs (schedules/players/whitelist) must land below the
+     taller mobile header, not under it. */
+  .gp-settings-card { scroll-margin-top: 136px; }
+}

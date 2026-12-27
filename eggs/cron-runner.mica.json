@@ -3,7 +3,7 @@
   "id": "cron-runner",
   "name": "Cron / Scheduled Tool",
   "author": "Micahost",
-  "description": "Chạy tool theo lịch cron (giờ Việt Nam, mặc định mỗi 15 phút): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Đổi lịch/lệnh bằng tệp cron.json trong panel; tiến trình chờ lịch luôn chạy, job tối đa 10 phút/lần.",
+  "description": "Chạy tool theo lịch cron (giờ Việt Nam, mặc định mỗi 15 phút): cào dữ liệu nhẹ, gửi thông báo, đồng bộ. Đổi lịch/lệnh bằng tệp cron.json trong panel (lưu xong tự áp dụng, không cần khởi động lại); tiến trình chờ lịch luôn chạy, job tối đa 10 phút/lần.",
   "dockerImages": {
     "Bun 1": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
     "Node 22": "node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"
