@@ -75,8 +75,15 @@ const settings = getSecuritySettings();
         type="text"
         maxlength="280"
         value={settings.login_banner_text}
-        placeholder={isEn ? 'e.g. Flash Sale 20% off NAT VPS with code MICA20' : 'vd: Giảm 20% gói NAT VPS mới với mã MICA20'}
+        data-banner-text
+        aria-describedby="login-banner-hint login-banner-count"
+        placeholder={isEn ? 'e.g. Maintenance 02:00-03:00 tonight — please wait, no need to ticket' : 'vd: Bảo trì 02:00–03:00 đêm nay — bạn chờ giúp, chưa cần mở ticket'}
       />
+      <small class="u-block u-dim" id="login-banner-hint">{isEn ? 'Write what happened, since when, and what the reader should do (wait / ticket / order as usual) — the banner shows no timestamp of its own. Empty text shows nothing even when enabled above.' : 'Viết rõ chuyện gì, từ lúc nào, và người đọc cần làm gì (chờ / mở ticket / đặt như thường) — banner không tự hiện mốc thời gian. Để trống thì không hiện gì dù đã bật ở trên.'}</small>
+      <small class="u-block u-dim" id="login-banner-count" data-banner-count aria-live="polite"></small>
+      {settings.login_banner_enabled === 1 && !settings.login_banner_text && (
+        <small class="u-block" data-banner-empty-warning role="alert">{isEn ? 'Warning: banner is enabled but the message is empty, so visitors currently see nothing.' : 'Cảnh báo: banner đang bật nhưng nội dung trống, nên khách hiện không thấy thông báo nào.'}</small>
+      )}
     </label>
     <div>
       <button class="ws-primary" type="submit">{isEn ? 'Save security settings' : 'Lưu cài đặt bảo mật'}</button>
@@ -92,6 +99,18 @@ const settings = getSecuritySettings();
       const box = form.querySelector<HTMLInputElement>('input[name="require_customer_login_otp"]');
       if (box && !box.checked) form.removeAttribute('data-confirm');
     }, true);
+  });
+
+  // UX30: live 280-char counter so staff see the cap before saving.
+  document.querySelectorAll<HTMLInputElement>('input[data-banner-text]').forEach((input) => {
+    const out = document.querySelector('[data-banner-count]');
+    if (!out) return;
+    const render = () => {
+      const n = [...input.value].length;
+      out.textContent = `${n}/280`;
+    };
+    input.addEventListener('input', render);
+    render();
   });
 </script>
 <style>
