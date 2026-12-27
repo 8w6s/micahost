@@ -18,7 +18,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  buildSnapFile, parseSnapFile, extractSnapPayload, scanTarGz, DEFAULT_SNAP_CAPS,
+  buildSnapFile, parseSnapFile, extractSnapPayload, filterTarGz,
+  isForbiddenPayloadPath, isSecretSnapPath, isSessionLockPath, DEFAULT_SNAP_CAPS,
 } from '../server/micasnap-format';
 
 const BASE = (process.env.MICA_AGENT_URL ?? 'http://127.0.0.1:9710').replace(/\/+$/, '');
@@ -123,6 +124,14 @@ async function main() {
   await api('POST', '/v1/servers/accept-a/power', { action: 'restart' });
   const log2 = await waitLog('accept-a', 'Done (', 300_000, 2);
   check('plugin loads after restart', /chunky/i.test(log2));
+  const chunkyArtifact = {
+    source: 'modrinth', kind: 'plugin',
+    projectId: versions[0].project_id, projectSlug: 'chunky', projectName: 'Chunky',
+    versionId: versions[0].id, versionName: versions[0].version_number,
+    fileName: 'Chunky.jar', targetDir: 'plugins',
+    sha256: (await import('node:crypto')).createHash('sha256').update(jar).digest('hex'),
+    sha512: file.hashes?.sha512 ?? null, sizeBytes: jar.length,
+  };
 
   // Stats evidence.
   const stats = await api('GET', '/v1/servers/accept-a/stats');
@@ -162,20 +171,25 @@ async function main() {
   fs.writeFileSync(backupPath, Buffer.from(await backupRes.arrayBuffer()));
   check('backup archive', fs.statSync(backupPath).size > 0,
     `${fs.statSync(backupPath).size} bytes`);
-  const scanned = await scanTarGz(backupPath, DEFAULT_SNAP_CAPS);
+  const payloadFiltered = backupPath.replace('backup.tar.gz', 'snap-filtered.tar.gz');
+  const scanned = await filterTarGz(backupPath, payloadFiltered,
+    ({ path: entryPath, type }) => type === 'dir'
+      || (!isForbiddenPayloadPath(entryPath) && !isSecretSnapPath(entryPath)
+        && !isSessionLockPath(entryPath)),
+    DEFAULT_SNAP_CAPS);
   const snapPath = path.join(tmp, 'accept.micasnap');
-  await buildSnapFile(backupPath, {
+  await buildSnapFile(payloadFiltered, {
     format: 'micasnap', version: 1, createdAt: new Date().toISOString(),
     egg: { id: 'minecraft-paper', category: 'minecraft' },
     game: { version: '26.3', loader: 'purpur' },
     variables: { SERVER_SOFTWARE: 'purpur', MINECRAFT_VERSION: 'latest' },
     paths: ['world', 'plugins', 'server.properties', 'acceptance.txt'],
     includedPaths: ['world', 'plugins', 'server.properties', 'acceptance.txt'],
-    worldIncluded: true, files: scanned.files, artifacts: [], modpack: null,
-    excluded: { secretFiles: 0, redactedFiles: 0, unmanagedJars: [] },
+    worldIncluded: true, files: scanned.entries.map(({ mtimeMs, ...rest }) => rest), artifacts: [chunkyArtifact], modpack: null,
+    excluded: { secretFiles: 0, redactedFiles: scanned.redactedFiles, unmanagedJars: scanned.dropped.filter((d) => d.endsWith('.jar')) },
     payload: {
-      codec: 'tar+gzip', entries: scanned.files.length,
-      totalBytes: scanned.files.reduce((x, f) => x + f.size, 0),
+      codec: 'tar+gzip', entries: scanned.entries.length,
+      totalBytes: scanned.totalBytes,
     },
     service: { panelType: 'game', productName: 'Minecraft Paper' },
   } as any, snapPath, DEFAULT_SNAP_CAPS);
@@ -191,6 +205,10 @@ async function main() {
     body: fs.readFileSync(payloadPath),
   });
   check('.micasnap import into fresh container', restoreRes.ok, await restoreRes.text());
+  // Artifact reinstall: panel re-downloads from Modrinth; here the
+  // already-verified jar is uploaded through the file API.
+  await api('PUT', '/v1/servers/accept-b/files/content?path=plugins/Chunky.jar&upload=1',
+    undefined, jar);
   await api('POST', '/v1/servers/accept-b/power', { action: 'start' });
   const logB = await waitLog('accept-b', 'Done (', 300_000);
   check('fresh container Done with imported world/plugin', /chunky/i.test(logB));
