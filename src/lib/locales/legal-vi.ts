@@ -40,7 +40,8 @@ export const legalVi = {
         ],
         "bullets": [
           "Cấm tuyệt đối: tấn công DDoS/DoS, quét cổng trái phép, phát tán mã độc, lừa đảo (phishing), spam hoặc đào tiền ảo trái phép.",
-          "Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt mà không hoàn lại chi phí."
+          "Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt mà không hoàn lại chi phí.",
+          "Tài khoản và quyền quản lý: panel chỉ dành cho chủ tài khoản — Micahost chưa có người dùng phụ hay phân quyền panel cho người khác. Khách hàng không chia sẻ mật khẩu; mọi thao tác thực hiện bằng tài khoản được coi là của chủ tài khoản, gồm cả thao tác trên ví và hóa đơn. Quyền trong game (ví dụ OP) do chủ server cấp trong game và không phải quyền panel. Link đánh thức cho bạn bè (server bật tự ngủ) chỉ đánh thức server, không cấp quyền panel; giờ chơi phát sinh từ link trừ vào ví chủ server theo trần chủ server đã đặt, và chủ server đổi hoặc thu hồi link trong panel bất cứ lúc nào."
         ]
       },
       {

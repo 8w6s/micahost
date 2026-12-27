@@ -40,7 +40,8 @@ export const legalEn = {
         ],
         "bullets": [
           "Strictly prohibited: DDoS/DoS attacks, port scanning, phishing, malware distribution, or unauthorized crypto mining.",
-          "Violating services may be suspended or terminated without refund."
+          "Violating services may be suspended or terminated without refund.",
+          "Account and management access: the panel is for the account owner only — Micahost has no subusers or per-person panel permissions yet. Customers must not share their password; actions taken under an account are treated as the account owner's, including wallet and invoice actions. In-game rights (for example OP) are granted by the server owner inside the game and are not panel access. The friend wake link (on servers with auto-sleep enabled) only wakes the server and grants no panel access; play hours started from the link are charged to the owner wallet under the cap the owner set, and the owner can rotate or revoke the link in the panel at any time."
         ]
       },
       {
