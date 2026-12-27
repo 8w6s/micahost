@@ -187,7 +187,14 @@ test('buffered email logs survive a locked-DB flush failure', async () => {
   const db = database();
   const before = db.query<{ n: number }, []>(
     "SELECT COUNT(*) n FROM email_logs WHERE subject LIKE 'H21-LOCK-%'").get()?.n ?? 0;
+  // Quiesce background email flushes, then take the write lock with a
+  // busy_timeout: a bare locker (timeout 0) flakes with instant
+  // SQLITE_BUSY if any transient writer (buffered flush/retry timer
+  // from an earlier test) holds the lock at this instant — that is
+  // what failed CI on the ux15 push (0.47ms, line of the UPDATE).
+  await notifications.customerEmailQueueDrained();
   const locker = new Database(dbPath);
+  locker.run('PRAGMA busy_timeout = 5000');
   locker.run('BEGIN IMMEDIATE');
   locker.query("UPDATE accounts SET balance = balance WHERE id = ?").run(customerId);
   // Shorten busy_timeout so the locked flush fails fast in the test

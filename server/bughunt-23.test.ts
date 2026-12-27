@@ -139,7 +139,14 @@ test('fresh launch-readiness collect seeds the TTL cache', () => {
 
 test('outbox flush failure backs off instead of blocking every enqueue', async () => {
   const db = accounts.database();
+  // Quiesce background email flushes, then take the write lock with a
+  // busy_timeout: a bare locker (timeout 0) flakes with instant
+  // SQLITE_BUSY if any transient writer (buffered flush/retry timer
+  // from an earlier test) holds the lock at this instant — that is
+  // what failed CI on the ux15 push (0.47ms, line of the UPDATE).
+  await notifications.customerEmailQueueDrained();
   const locker = new Database(dbPath);
+  locker.run('PRAGMA busy_timeout = 5000');
   locker.run('BEGIN IMMEDIATE');
   locker.query('UPDATE accounts SET balance = balance WHERE id = ?').run(customerId);
   db.run('PRAGMA busy_timeout = 100');
