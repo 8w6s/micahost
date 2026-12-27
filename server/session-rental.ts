@@ -323,7 +323,7 @@ export function bundlePriceVnd(
   const pack = sessionBundlePacks().find((p) => p.sessions === sessions);
   if (!pack) throw new Error('invalid bundle pack');
   const listPerSession = sessionPriceVnd(ram, hours, override3hVnd);
-  const pricePerSession = Math.max(100, Math.floor((listPerSession * (10_000 - pack.discountBps)) / 10_000 / 100) * 100);
+  const pricePerSession = Math.min(listPerSession, Math.max(100, Math.floor((listPerSession * (10_000 - pack.discountBps)) / 10_000 / 100) * 100)); // hunt57: never above list
   const total = pricePerSession * sessions;
   return {
     sessions,
@@ -1719,6 +1719,12 @@ function applyExtension(
 function restorePowerInBackground(serviceId: string | null) {
   if (!serviceId) return;
   void powerSyncImpl(serviceId, 'restore').catch(() => undefined);
+}
+
+/** hunt57: display price must include the per-product extend override
+ *  the charge path applies — SessionRental quoted the RAM ladder. */
+export function sessionExtendVndForProduct(productId: string, ram: string, hours: number): number {
+  return sessionExtendVnd(ram, hours, extendOverrideFor(database(), productId));
 }
 
 function extendOverrideFor(db: ReturnType<typeof database>, productId: string): number | null {

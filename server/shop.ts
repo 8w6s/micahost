@@ -260,6 +260,8 @@ export interface InvoiceRow {
   service_status: ShopService['status'] | null;
   coupon_code?: string | null;
   discount_amount?: number;
+  /** hunt57: one-time setup fee, initial invoice only (0 on renewal/upgrade). */
+  setup_fee?: number;
   selected_os?: string | null;
   email?: string;
   account_name?: string | null;
@@ -1175,7 +1177,11 @@ import { createOrder } from './shop/orders';
 export * from './shop/orders';
 
 
-const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoice_type, ucp.name AS upgrade_target_product_name, o.product_name, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, o.location, COALESCE(i.term_months, o.term_months) AS term_months, o.coupon_code, o.discount_amount, o.selected_os, o.status AS order_status, s.status AS service_status,
+const invoiceSelect = `SELECT i.*, COALESCE(i.invoice_type, 'service') AS invoice_type, ucp.name AS upgrade_target_product_name, o.product_name, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, o.location, COALESCE(i.term_months, o.term_months) AS term_months,
+  CASE WHEN COALESCE(i.invoice_type, 'service') = 'service' AND i.id = (SELECT id FROM invoices WHERE order_id = o.id ORDER BY period_start ASC, rowid ASC LIMIT 1) THEN o.coupon_code END AS coupon_code,
+  CASE WHEN COALESCE(i.invoice_type, 'service') = 'service' AND i.id = (SELECT id FROM invoices WHERE order_id = o.id ORDER BY period_start ASC, rowid ASC LIMIT 1) THEN o.discount_amount ELSE 0 END AS discount_amount,
+  CASE WHEN COALESCE(i.invoice_type, 'service') = 'service' AND i.id = (SELECT id FROM invoices WHERE order_id = o.id ORDER BY period_start ASC, rowid ASC LIMIT 1) THEN COALESCE(o.setup_fee, 0) ELSE 0 END AS setup_fee,
+  o.selected_os, o.status AS order_status, s.status AS service_status,
   p.status AS payment_status, p.reference AS payment_reference, p.method AS payment_method, p.metadata AS payment_metadata, p.created_at AS payment_reported_at, pr.note AS payment_review_note,
   pd.bank_name AS payment_bank_name, pd.bank_bin AS payment_bank_bin, pd.account_number AS payment_account_number,
   pd.account_name AS payment_account_name, pd.note AS payment_note,
@@ -2989,8 +2995,9 @@ export function settleInvoiceAutomatically(input: {
       if (!checkout
         || checkout.invoice_id !== invoice.id
         || checkout.account_id !== invoice.account_id
-        || checkout.invoice_amount !== invoice.amount
-        || input.amountVnd !== invoice.amount
+        || checkout.invoice_amount <= 0
+        || checkout.invoice_amount > invoice.amount
+        || input.amountVnd !== checkout.invoice_amount
         || checkout.currency !== input.currency
         || checkout.status !== 'captured'
         || checkout.capture_id !== externalId
@@ -6391,6 +6398,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
   if (!isCheckoutAvailable()) throw new Error('Cổng thanh toán chưa sẵn sàng.');
 
   const db = database();
+  ensureGatewayLedger(db);
   const now = Date.now();
   const run = db.transaction(() => {
     const service = db.query<ShopService & { order_id: string; term_months: number; order_product_id: string; order_monthly_price: number; order_ptero_databases: number; order_ptero_allocations: number; order_ptero_backups: number }, [string, number]>(`
@@ -6462,6 +6470,29 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
             service.order_monthly_price, service.order_ptero_databases,
             service.order_ptero_allocations, service.order_ptero_backups,
             openUpgrade.id);
+        // hunt57: repricing below a partial already received left an
+        // unpaid invoice with nothing left to pay (remaining 0, upgrade
+        // never applied, partial stranded until expiry). The money in
+        // hand covers the new amount: settle now, overpay to wallet.
+        const partialPaid = db.query<{ total: number }, [string]>(
+          "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+        ).get(openUpgrade.id)?.total ?? 0;
+        if (partialPaid >= selected.proratedAmount && partialPaid > 0) {
+          db.query("UPDATE gateway_payment_ledger SET disposition = 'settled' WHERE invoice_id = ? AND disposition = 'partial'")
+            .run(openUpgrade.id);
+          if (partialPaid > selected.proratedAmount) {
+            creditWalletAmount(db, accountId, partialPaid - selected.proratedAmount,
+              `Cộng ví phần chuyển thừa cho hóa đơn ${openUpgrade.number}`, openUpgrade.id, now);
+          }
+          db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
+            VALUES (?, ?, ?, ?, 'sepay', 'confirmed', ?, ?)`)
+            .run(randomUUID(), openUpgrade.id, accountId, `PARTIAL-${openUpgrade.number}`, now, now);
+          applyInvoicePaidTransition(db, {
+            invoiceId: openUpgrade.id, orderId: service.order_id, actorId: accountId, now,
+            sourceLabel: 'Đã nhận đủ tiền nâng cấp (khoản trả một phần trước đó); cấu hình mới đang áp dụng',
+            paymentChannel: 'vietqr',
+          });
+        }
         return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
       }
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(openUpgrade.id);
@@ -6988,7 +7019,10 @@ export function adminCreateDirectService(
   const invoiceId = randomUUID();
   const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
   const periodEnd = addBillingMonths(now, months, now);
-  const charge = monthlyPrice * months;
+  // hunt57: same total the customer order path charges — term
+  // discount + one-time setup fee, not gross monthly x months.
+  const setupFee = Math.max(0, Number(pkg.setup_fee ?? 0) || 0);
+  const charge = calculateTermCharge(monthlyPrice, months).finalSubtotal + setupFee;
 
   const run = db.transaction(() => {
     // Bughunt45: admin direct creation is not a stock/location
@@ -7013,9 +7047,9 @@ export function adminCreateDirectService(
     }
     if (billingMode === 'unpaid_invoice') {
       db.query(`INSERT INTO orders
-        (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, selected_os, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, amount, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?)`)
-        .run(orderId, customer.id, pkg.id, pkg.name, pkg.kind, pkg.panel_type, location, pkg.cpu, pkg.ram, pkg.disk, finalOs, pkg.ptero_databases, pkg.ptero_allocations, pkg.ptero_backups, months, monthlyPrice, charge, now);
+        (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, selected_os, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, setup_fee, amount, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', ?)`)
+        .run(orderId, customer.id, pkg.id, pkg.name, pkg.kind, pkg.panel_type, location, pkg.cpu, pkg.ram, pkg.disk, finalOs, pkg.ptero_databases, pkg.ptero_allocations, pkg.ptero_backups, months, monthlyPrice, setupFee, charge, now);
       db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, due_at, period_start, period_end)
         VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)`)
         .run(invoiceId, orderId, customer.id, number, charge, now + 3 * 86_400_000, now, periodEnd);
@@ -7061,9 +7095,9 @@ export function adminCreateDirectService(
     const serviceStatus = activeImmediate ? 'active' : 'pending';
 
     db.query(`INSERT INTO orders
-      (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, selected_os, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, amount, status, billing_anchor_at, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(orderId, customer.id, pkg.id, pkg.name, pkg.kind, pkg.panel_type, location, pkg.cpu, pkg.ram, pkg.disk, finalOs, pkg.ptero_databases, pkg.ptero_allocations, pkg.ptero_backups, months, monthlyPrice, charge, orderStatus, now, now);
+      (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, selected_os, ptero_databases, ptero_allocations, ptero_backups, term_months, monthly_price, setup_fee, amount, status, billing_anchor_at, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(orderId, customer.id, pkg.id, pkg.name, pkg.kind, pkg.panel_type, location, pkg.cpu, pkg.ram, pkg.disk, finalOs, pkg.ptero_databases, pkg.ptero_allocations, pkg.ptero_backups, months, monthlyPrice, setupFee, charge, orderStatus, now, now);
 
     db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, due_at, paid_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'paid', ?, ?, ?, ?)`)
@@ -9123,6 +9157,7 @@ export function createCustomOrder(
     disk: `${disk} GB`,
     useCase: 'Cấu hình tự chọn',
     price: monthlyPrice,
+    setupFee: 0, // hunt57: custom summary shows no setup fee; never inherit a stale one
     enabled: true,
     selectedLocations: listLocations(),
     // VPS without a template stays orderable for manual pool fulfilment;

@@ -39,6 +39,7 @@ export const POST: APIRoute = async ({ request, locals, url, redirect }) => {
       invoiceUrl: created.invoiceUrl,
       priceAmount: created.priceAmount,
       priceCurrency: created.priceCurrency,
+      amountVnd: created.amountVnd,
       fiat,
     });
     return redirect(created.invoiceUrl, 303);

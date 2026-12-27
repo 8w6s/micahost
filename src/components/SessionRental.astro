@@ -10,7 +10,7 @@ import {
   listSessionProducts,
   firstSessionPromoEligible,
   sessionBundlePacks,
-  sessionExtendVnd,
+  sessionExtendVndForProduct,
   splitShares,
   SESSION_MAX_HOURS,
   SESSION_MAX_SPLIT,
@@ -19,7 +19,7 @@ import {
   SESSION_WAKE_GRACE_MS,
   SESSION_MIN_PRICE_VND,
 } from '../../server/session-rental';
-import { getPricingConfig } from '../../server/pricing';
+import { getPricingConfig, parseRamGb } from '../../server/pricing';
 import { slotDefaultText } from '../../server/games-catalog';
 import { fmt, formatVndLang, getMessages, intlLocale, plural, resolveLang } from '../lib/i18n';
 
@@ -150,7 +150,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-bundle-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseRamGb(product.ram) ?? 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
                   {product.name}{product.version_label ? ' · ' + product.version_label : ''} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -244,7 +244,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <label>{t.gamePlan}
             <select name="product_id" required data-sr-product>
               {products.map((product) => (
-                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseFloat(product.ram) || 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
+                <option value={product.id} data-session3h-vnd={product.session_3h_vnd} data-ram-gb={parseRamGb(product.ram) ?? 0} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})} data-specs={(product.version_label ? product.version_label + ' · ' : '') + product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + product.locations.join(', ')}>
                   {product.name}{product.version_label ? ' · ' + product.version_label : ''} · {product.cpu} · {product.ram} · {product.disk}
                 </option>
               ))}
@@ -448,7 +448,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
               <label>{t.extendLabel}
-                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVnd(view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
+                <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVndForProduct(view.session.product_id, view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVndForProduct(view.session.product_id, view.session.ram, h)) })}</option>)}</select>
               </label>
               <button class="ws-secondary" type="submit">{t.extendWallet}</button>
               <small>{fmt(t.walletBalance, { balance: vnd(account.balance ?? 0) })}<a href="/customer/wallet/">{t.topupLink}</a></small>
@@ -457,10 +457,10 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> {fmt(t.extendQr1, { price: vnd(sessionExtendVnd(view.session.ram, 1)) })}
+                <Icon name="qr" /> {fmt(t.extendQr1, { price: vnd(sessionExtendVndForProduct(view.session.product_id, view.session.ram, 1)) })}
               </button>
               <button class="ws-secondary" type="button" data-sr-extend-qr="3">
-                {fmt(t.extendQr3, { price: vnd(sessionExtendVnd(view.session.ram, 3)) })}
+                {fmt(t.extendQr3, { price: vnd(sessionExtendVndForProduct(view.session.product_id, view.session.ram, 3)) })}
               </button>
               <div class="sr-qr" data-sr-extend-qr-box hidden>
                 <img data-sr-extend-qr-img alt={t.extendQrAlt} width="220" height="220" />
@@ -484,11 +484,11 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           {view.is_host && canWake && (
             <div class="sr-extend-qr">
               <button class="ws-primary" type="button" data-sr-extend-qr="1">
-                <Icon name="qr" /> {fmt(t.wakeQr1, { price: vnd(sessionExtendVnd(view.session.ram, 1)) })}
+                <Icon name="qr" /> {fmt(t.wakeQr1, { price: vnd(sessionExtendVndForProduct(view.session.product_id, view.session.ram, 1)) })}
               </button>
               <form class="sr-extend" data-sr-extend>
                 <label>{t.wakeWalletLabel}
-                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVnd(view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVnd(view.session.ram, h)) })}</option>)}</select>
+                  <select name="hours">{[1, 2, 3, 4, 6].map((h) => <option value={h} data-price={sessionExtendVndForProduct(view.session.product_id, view.session.ram, h)}>{fmt(t.extendOption, { hours: h, price: vnd(sessionExtendVndForProduct(view.session.product_id, view.session.ram, h)) })}</option>)}</select>
                 </label>
                 <button class="ws-secondary" type="submit">{fmt(t.wakeWallet, { balance: vnd(account.balance ?? 0) })}</button>
               </form>
@@ -959,7 +959,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       const h = Number(hours.value); const count = Number(sessions.value);
       const factor5h = Number(bundleForm.dataset.srFactor5h || 1.5);
       const list = h <= 3 ? base3h : Math.ceil((base3h * (h === 5 ? factor5h : h / 3)) / 1000) * 1000;
-      const per = Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100);
+      const per = Math.min(list, Math.max(100, Math.floor((list * (10000 - (packs[count] ?? 0))) / 10000 / 100) * 100));
       bundleForm.querySelector('[data-sr-bundle-total]')!.textContent = vnd(per * count);
       bundleForm.querySelector('[data-sr-bundle-per]')!.textContent = fill(srCopy.bundlePerDetail || '{per}', { per: vnd(per), list: vnd(list) });
       bundleForm.querySelector('[data-sr-bundle-saved]')!.textContent = vnd(list * count - per * count);
