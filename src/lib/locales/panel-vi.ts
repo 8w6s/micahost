@@ -1132,7 +1132,7 @@ export const panelVi = {
     jsVarSaved: 'Đã cập nhật biến khởi động trong panel.',
     jsVarSaveErr: 'Không lưu được biến khởi động.',
     bkTitle: 'Sao lưu tệp server',
-    bkDesc: 'Bản sao lưu tự động và thủ công của world/plugin theo egg. Khôi phục sẽ dừng server và tạo bản an toàn trước khi ghi đè.',
+    bkDesc: 'Bản sao lưu world/plugin theo egg: tự động mỗi 24 giờ, giữ 3 bản gần nhất; bản thủ công theo số slot của gói. Khôi phục sẽ dừng server và tạo bản an toàn trước khi ghi đè.',
     bkCreateNowBtn: 'Tạo sao lưu ngay',
     bkCreating: 'Đang tạo sao lưu…',
     bkCreated: 'Đã tạo bản sao lưu.',

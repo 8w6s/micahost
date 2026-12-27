@@ -1132,7 +1132,7 @@ export const panelEn = {
     jsVarSaved: 'Startup variable updated in the panel.',
     jsVarSaveErr: 'Unable to save startup variable.',
     bkTitle: 'Server file backups',
-    bkDesc: 'Automatic and manual backups of your world/plugins per the egg. Restore stops the server and takes a safety backup before overwriting.',
+    bkDesc: 'World/plugin backups per the egg: automatic every 24 hours, keeping the 3 most recent; manual backups within your plan slots. Restore stops the server and takes a safety backup before overwriting.',
     bkCreateNowBtn: 'Create backup now',
     bkCreating: 'Creating backup…',
     bkCreated: 'Backup created.',

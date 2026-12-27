@@ -48,6 +48,7 @@ export const legalVi = {
           "Với server game, chủ dịch vụ xuất được toàn bộ server thành một file .micasnap trong panel (world và cấu hình; plugin/mod cài qua panel được ghi lại để tải lại từ Modrinth khi nhập; tệp và khóa bí mật bị loại hoặc che; jar tự tải tay không nằm trong file và panel báo rõ trước khi xuất). File nhập lại được vào dịch vụ cùng game đã thanh toán của chính khách hàng."
         ],
         "bullets": [
+          "Server game và code/bot đang hoạt động trên node hỗ trợ sao lưu tệp (panel báo rõ nếu dịch vụ chưa hỗ trợ) được sao lưu tự động mỗi 24 giờ theo thư mục save/workspace của egg, giữ 3 bản gần nhất; khách hàng tạo thêm bản thủ công theo số slot của gói, tải xuống hoặc khôi phục trong panel (khôi phục dừng server, tạo bản an toàn trước khi ghi đè và để server ở trạng thái dừng). Sao lưu là tiện ích vận hành, không phải cam kết không mất dữ liệu: bản tự động có thể chậm khi server ngủ dài (tối đa khoảng 3 ngày), và dịch vụ đang tạm ngưng/hết hạn không tạo bản tự động mới — hãy tự giữ bản .micasnap hoặc bản tải xuống của world quan trọng.",
           "Gói thuê server game hết hạn (không gồm buổi chơi, xem mục 5): dịch vụ tạm ngưng, dữ liệu giữ nguyên; khách hàng có 7 ngày kể từ ngày hết hạn để xuất file .micasnap hoặc gia hạn trước khi dịch vụ bị chấm dứt.",
           "Sau mốc 7 ngày trên, dịch vụ quá hạn bị chấm dứt và Micahost không cam kết khôi phục dữ liệu. Dịch vụ bị chấm dứt do vi phạm (mục 3) không thuộc cửa sổ xuất file này."
         ]
