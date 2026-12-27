@@ -39,7 +39,7 @@ const errors = {
   invalid: register ? t.errInvalidRegister : (isEn ? 'Incorrect email/username or password.' : 'Email/tên đăng nhập hoặc mật khẩu không đúng.'),
   captcha: isEn ? 'Please complete the security check and try again.' : 'Vui lòng hoàn tất bước xác minh bảo mật rồi thử lại.',
   username: isEn ? 'Username must be 3–32 characters (letters, numbers, ., _, -).' : 'Tên đăng nhập gồm 3–32 ký tự (chữ, số, ., _, -).',
-  otp: isEn ? 'Invalid or expired OTP code. Sign in again to get a new code.' : 'Mã OTP không đúng hoặc đã hết hạn. Đăng nhập lại để nhận mã mới.',
+  otp: isEn ? 'That code did not match. Check the 6 digits in your email and enter them again — after 5 wrong tries the code is cancelled. If it expired or never arrived, sign in again to get a new code.' : 'Mã chưa đúng. Kiểm tra lại 6 chữ số trong email rồi nhập lại — nhập sai quá 5 lần mã sẽ bị hủy. Nếu mã đã hết hạn hoặc chưa tới nơi, đăng nhập lại để nhận mã mới.',
   password: t.errPassword,
   unavailable: t.errUnavailable,
   limit: t.errLimit,
@@ -101,7 +101,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
     </div>
     <section class="auth-card" aria-labelledby="auth-title">
       <h1 id="auth-title">{title}</h1>
-      {!(nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') && <p>{isOtpStep ? (isEn ? 'Enter the 6-digit verification code sent to your email.' : 'Nhập mã xác thực 6 chữ số vừa được gửi tới email của bạn.') : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>}
+      {!(nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset') && <p>{isOtpStep ? (isEn ? `Enter the 6-digit code sent to your email. It expires in ${securitySettings.otp_ttl_minutes} minutes — check Spam/Promotions if you do not see it.` : `Nhập mã 6 chữ số vừa gửi tới email của bạn. Mã hết hạn sau ${securitySettings.otp_ttl_minutes} phút — chưa thấy thư thì kiểm tra mục Spam/Quảng cáo.`) : mode === 'forgot' ? emailDeliveryReady ? t.forgotLeadReady : t.forgotLeadUnavailable : mode === 'reset' ? t.resetLead : register ? t.registerLead : t.loginLead}</p>}
       {securitySettings.login_banner_enabled === 1 && securitySettings.login_banner_text && !isOtpStep && (
         <Notice tone="info" title={isEn ? 'Notice' : 'Thông báo'}>{securitySettings.login_banner_text}</Notice>
       )}
@@ -110,13 +110,19 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       {reset && <p class="auth-success" role="status">{t.resetSuccess}</p>}
       {nextContext && !isOtpStep && mode !== 'forgot' && mode !== 'reset' && <Notice tone="info" title={isEn ? 'Almost there' : 'Sắp xong rồi'}>{nextContext}</Notice>}
       {message && <p class="auth-error" role="alert">{message}</p>}
+      {securitySettings.require_customer_login_otp === 1 && !isOtpStep && (mode === 'login' || register) && (
+        <Notice tone="info" title={isEn ? 'Email OTP is on' : 'Đang bật OTP qua email'}>{register
+          ? (isEn ? 'After creating the account you will enter a 6-digit code sent to this email, so use an inbox you can open right now.' : 'Tạo tài khoản xong bạn sẽ nhập mã 6 chữ số gửi tới email này, nên hãy dùng hộp thư bạn mở được ngay lúc này.')
+          : (isEn ? 'After your password, you will enter a 6-digit code sent to your account email.' : 'Sau mật khẩu, bạn sẽ nhập thêm mã 6 chữ số gửi tới email tài khoản.')}</Notice>
+      )}
       <p class="auth-error" role="alert" id="auth-validation" data-auth-validation hidden>{isEn ? 'Please complete the highlighted fields and try again.' : 'Kiểm tra lại các ô còn thiếu hoặc chưa đúng định dạng rồi thử lại.'}</p>
       {isOtpStep ? (
         <form action={action} method="post" data-wait-label={isEn ? 'Please wait…' : 'Đang xử lý…'}>
           {next && <input type="hidden" name="next" value={next} />}
           <input type="hidden" name="challenge_id" value={otpChallenge} />
           <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
-          <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required placeholder="123456" />
+          <input id="otp" name="otp" class="auth-otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required placeholder="123456" aria-describedby="otp-hint" />
+          <small class="auth-hint" id="otp-hint">{isEn ? 'Paste works too — spaces are removed for you.' : 'Dán mã cũng được — khoảng trắng sẽ tự bị loại bỏ.'}</small>
           <button class="button button-primary" type="submit" data-submit-label={submitLabel} data-loading-label={isEn ? 'Verifying…' : 'Đang xác thực…'}>{submitLabel}</button>
         </form>
         <p class="auth-switch" data-otp-resend-hint>{isEn ? 'No code, or it expired?' : 'Chưa nhận được mã, hoặc mã đã hết hạn?'} <a href={`/login/${authQuery}`}>{isEn ? 'Sign in again to get a new code' : 'Đăng nhập lại để nhận mã mới'}</a>{isEn ? ' — the old code stops working.' : ' — mã cũ sẽ hết hiệu lực.'}</p>
@@ -133,7 +139,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         {mode !== 'reset' && (
           <>
             <label for="email">{register || mode === 'forgot' ? t.emailLabel : (isEn ? 'Email or username' : 'Email hoặc tên đăng nhập')}</label>
-            <input id="email" name="email" type={register || mode === 'forgot' ? 'email' : 'text'} inputmode="email" autocomplete={register ? 'email' : 'username'} autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint={mode === 'forgot' ? 'send' : 'next'} maxlength="254" required />
+            <input id="email" name="email" type={register || mode === 'forgot' ? 'email' : 'text'} inputmode="email" autocomplete={register || mode === 'forgot' ? 'email' : 'username'} autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint={mode === 'forgot' ? 'send' : 'next'} maxlength="254" placeholder={register || mode === 'forgot' ? (isEn ? 'e.g. you@email.com' : 'vd: ban@email.com') : (isEn ? 'e.g. you@email.com or nguyenvana' : 'vd: ban@email.com hoặc nguyenvana')} required />
           </>
         )}
         {mode !== 'forgot' && <><label for="password">{mode === 'reset' ? t.newPasswordLabel : t.passwordLabel}</label><PasswordInput id="password" name="password" autocomplete={register || mode === 'reset' ? 'new-password' : 'current-password'} minLength={register || mode === 'reset' ? 8 : undefined} maxLength={128} required describedBy={register || mode === 'reset' ? 'password-hint' : undefined} />{(register || mode === 'reset') && <small class="auth-hint" id="password-hint">{t.passwordHint}</small>}</>}
@@ -162,6 +168,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
         </div>
       )}
       {mode === 'login' && !register && <p class="auth-switch"><a href={`/forgot-password/${authQuery}`}>{t.forgotLink}</a></p>}
+      {mode === 'reset' && !token && <p class="auth-switch" data-reset-new-link><a href={`/forgot-password/${authQuery}`}>{isEn ? 'Request a new reset link' : 'Yêu cầu liên kết đặt lại mới'}</a></p>}
       {mode === 'forgot' || mode === 'reset' ? <p class="auth-switch"><a href={`/login/${authQuery}`}>{t.backToLogin}</a>{mode === 'forgot' && !emailDeliveryReady && <> · <a href="/customer/support/new/">{t.createTicket}</a></>}</p> : <p class="auth-switch">{register ? t.alreadyHaveAccount : t.noAccount} <a href={`${register ? '/login/' : '/register/'}${authQuery}`}>{register ? t.loginTitle : t.registerLink}</a></p>}
     </section>
   </main>
@@ -191,6 +198,13 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       usernameInput.value = savedUser.slice(0, 32);
     }
   } catch { /* storage unavailable: form still works */ }
+  // OTP paste: mail apps often copy "123 456" or surrounding text;
+  // keep only the first 6 digits so paste never fails the pattern.
+  const otpInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="otp"]');
+  otpInput?.addEventListener('input', () => {
+    const digits = otpInput.value.replace(/\D/g, '').slice(0, 6);
+    if (digits !== otpInput.value) otpInput.value = digits;
+  });
   document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
     const validationSummary = document.querySelector<HTMLElement>('[data-auth-validation]');
     const showValidationSummary = () => {
@@ -254,6 +268,7 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
   .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }
   .auth-security-note { margin: 14px 0 0; font-size: 12px; line-height: 1.5; }
+  .auth-card :global(.auth-otp-input) { min-height: 60px; font-size: 26px; font-weight: 700; letter-spacing: .35em; text-align: center; }
   .auth-switch { margin: 18px 0 0; text-align: center; }
   .auth-switch a { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 6px; color: var(--muted); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; transition: color .14s ease; }
   .auth-switch a:hover { color: var(--ink); }
