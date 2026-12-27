@@ -190,7 +190,8 @@ export const legalEn = {
       {
         "title": "1. 99.5% monthly uptime target",
         "paragraphs": [
-          "Micahost targets 99.5% monthly network and server availability for active services. This is an operating target, not yet a measured figure: Micahost does not monitor uptime in real time (see the status page)."
+          "Micahost targets 99.5% monthly network and server availability for active services. This is an operating target, not yet a measured figure: Micahost does not monitor uptime in real time (see the status page).",
+          "The status page shows current configuration only (plans open for sale, nodes enabled/paused in config), with no measured uptime percentage, incident history, or subscription for incident/maintenance notices; Micahost publishes no automated per-service or per-region uptime measurement and promises no fixed advance maintenance notice. Compensation under section 2 is reviewed manually by ticket against Micahost's operating logs, not credited automatically from a public uptime measurement."
         ]
       },
       {
