@@ -492,7 +492,7 @@ export const customerVi = {
     customWalletEnough: 'Đủ số dư để thanh toán (còn lại {amount}).',
     customWalletShort: 'Số dư ví hiện tại thiếu {amount}.',
     planPriceRowLabel: 'Giá gói',
-    couponPlanOnlyHint: 'Mỗi đơn một mã; mã giảm trên giá gói, không giảm phí cài đặt (nếu có). Mã tháng đầu chỉ giảm phần tháng đầu và không áp khi gia hạn.',
+    couponPlanOnlyHint: 'Mỗi đơn một mã; mã giảm trên giá gói, không giảm phí cài đặt (nếu có), không áp gói trả theo giờ chơi. Mã tháng đầu chỉ giảm phần tháng đầu và không áp khi gia hạn.',
     setupRowLabel: 'Phí setup (một lần)',
     totalLabel: 'Tổng',
     forPrefix: 'cho',
