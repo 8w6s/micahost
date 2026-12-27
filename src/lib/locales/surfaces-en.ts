@@ -197,7 +197,7 @@ export const surfacesEn = {
     portDefaultPrefix: 'Default ',
     backupTitle: 'Default backup',
     panelFeatures: 'Panel features',
-    featureSchedules: 'Schedules (restart/backup)',
+    featureSchedules: 'Automatic backups every 24 hours',
     payTitle: 'Pay the way you play',
     sleepFact: '{sleep}. On pay-by-play: pay per awake hour, no monthly commitment: entry {ram}GB plan {hourly}/hour, cap {cap}/30 days (play free past the cap), world-keeping fee {diskFee}/month while asleep — waived at ≥{waiverHours} awake hours/30 days.',
     noSleepFact: '{sleep}. On pay-by-play: pay per running hour, no monthly commitment: entry {ram}GB plan {hourly}/hour, cap {cap}/30 days (play free past the cap). Stop the server in the panel when not playing to stop the hourly meter; world-keeping fee {diskFee}/month while stopped — waived at ≥{waiverHours} running hours/30 days.',

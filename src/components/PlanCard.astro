@@ -51,9 +51,10 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
     <div><dt><Icon name="ram" /> RAM</dt><dd>{plan.ram}</dd></div>
     <div><dt><Icon name="disk" /> {t.disk}</dt><dd>{plan.disk}</dd></div>
     {plan.provision_config?.os && <div><dt><Icon name="os-linux" /> {t.os}</dt><dd>{plan.provision_config.os}</dd></div>}
+    {/* Ux9: databases/extra-port quotas are legacy Pterodactyl fields
+        the custom panel does not deliver — do not sell them. The
+        backup number is the manual-slot count the panel honours. */}
     {plan.panel_type === 'game' && <>
-      <div><dt>{t.databases}</dt><dd>{plan.ptero_databases || t.off}</dd></div>
-      <div><dt>{t.allocations}</dt><dd>{plan.ptero_allocations || t.off}</dd></div>
       <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}
   </dl>

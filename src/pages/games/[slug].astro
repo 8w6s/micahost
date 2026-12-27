@@ -86,7 +86,6 @@ const featureLabels = features ? [
   features.plugins && 'Plugin',
   features.mods && 'Mod',
   features.modpacks && 'Modpack',
-  features.databases && 'Database',
   features.schedules && t.featureSchedules,
 ].filter(Boolean) as string[] : [];
 const genreLabel = game ? (g.genreLabels[game.genre as keyof typeof g.genreLabels] || game.genreLabel) : '';

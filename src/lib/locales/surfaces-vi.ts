@@ -162,7 +162,7 @@ export const surfacesVi = {
     portDefaultPrefix: 'Mặc định ',
     backupTitle: 'Sao lưu mặc định',
     panelFeatures: 'Tính năng panel',
-    featureSchedules: 'Lịch tự động (restart/sao lưu)',
+    featureSchedules: 'Sao lưu tự động mỗi 24 giờ',
     payTitle: 'Trả theo cách chơi',
     sleepFact: '{sleep}. Ở gói trả theo giờ chơi: trả theo giờ thức, không cần cam kết tháng: gói vào {ram}GB {hourly}/giờ, trần {cap}/30 ngày (chạm trần chơi tiếp miễn phí), phí giữ world {diskFee}/tháng khi ngủ — miễn nếu thức ≥{waiverHours}h/30 ngày.',
     noSleepFact: '{sleep}. Ở gói trả theo giờ chơi: trả theo giờ máy chạy, không cần cam kết tháng: gói vào {ram}GB {hourly}/giờ, trần {cap}/30 ngày (chạm trần chơi tiếp miễn phí). Tắt máy trong panel khi không chơi để ngừng tính giờ; phí giữ world {diskFee}/tháng khi tắt — miễn nếu chạy ≥{waiverHours}h/30 ngày.',

@@ -3856,9 +3856,15 @@ import { slugifySubdomain } from '../lib/addon-ux';
     if (backupCard) {
       const bkIsEn = fileLocale === 'en-US';
       const bkFmtBytes = (n: number) => formatByteSize(n, bkIsEn ? 'en-US' : 'vi-VN') ?? '—';
+      /* Ux9: manual backups are never pruned, so an old copy must not
+         read as this year's — include the year outside the current one. */
       const bkFmtTime = (ms: number | null) => ms
-        ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(ms)
+        ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', {
+            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+            ...(new Date(ms).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}),
+          }).format(ms)
         : g.bkNever;
+      const bkRowLabel = (row: any) => `${bkKindLabel(row.kind)} · ${bkFmtTime(row.created_at)} · ${bkFmtBytes(row.size_bytes)}`;
       const bkKindLabel = (kind: string) => kind === 'scheduled' ? g.bkKindScheduled : kind === 'pre-restore' ? g.bkKindPreRestore : g.bkKindManual;
       const bkStatusLabel = (status: string) => status === 'ready' ? g.bkStatusReady : status === 'running' ? g.bkStatusRunning : g.bkStatusFailed;
       let bkBusy = false;
@@ -4095,19 +4101,31 @@ import { slugifySubdomain } from '../lib/addon-ux';
         setText('[data-backup-schedule]', String(g.bkScheduleValue).replace('{hours}', String(st.intervalHours)).replace('{keep}', String(st.keepScheduled)));
         setText('[data-backup-slots]', `${st.manualUsed}/${st.manualSlots}`);
         setText('[data-backup-quota]', `${bkFmtBytes(st.usedBytes)} / ${bkFmtBytes(st.quotaBytes)}`);
-        setText('[data-backup-next]', st.nextScheduledAt ? bkFmtTime(st.nextScheduledAt) : g.bkNever);
+        setText('[data-backup-next]', st.nextScheduledAt ? bkFmtTime(st.nextScheduledAt) : '—');
         setText('[data-backup-paths]', (st.paths ?? []).join(' · ') || '—');
         const fill = backupCard.querySelector<HTMLElement>('[data-backup-quota-fill]');
         if (fill) fill.style.width = `${st.quotaBytes > 0 ? Math.min(100, Math.round((st.usedBytes / st.quotaBytes) * 100)) : 0}%`;
+        /* Ux9: a disabled create button must say why — slots/quota full
+           and inactive services previously disabled it in silence (or,
+           for quota, left it live to fail on click). */
+        const bkInactive = root.dataset.active !== 'true';
+        const bkSlotsFull = st.manualUsed >= st.manualSlots;
+        const bkQuotaFull = st.quotaBytes > 0 && st.usedBytes >= st.quotaBytes;
         const cooldown = backupCard.querySelector<HTMLElement>('[data-backup-cooldown]');
         if (cooldown) {
-          cooldown.hidden = !st.cooldownUntil;
-          if (st.cooldownUntil) cooldown.textContent = String(g.bkCooldown).replace('{time}', bkFmtTime(st.cooldownUntil));
+          const reason = !st.supported || preview ? ''
+            : bkInactive ? g.bkInactiveNote
+            : bkSlotsFull ? g.bkSlotsFull
+            : bkQuotaFull ? g.bkQuotaFull
+            : st.cooldownUntil ? String(g.bkCooldown).replace('{time}', bkFmtTime(st.cooldownUntil))
+            : '';
+          cooldown.hidden = !reason;
+          cooldown.textContent = reason;
         }
         const createBtn = backupCard.querySelector<HTMLButtonElement>('[data-backup-create]');
         if (createBtn) createBtn.hidden = !st.supported;
-        if (createBtn) createBtn.disabled = preview || bkBusy || !st.supported || root.dataset.active !== 'true' || Boolean(st.cooldownUntil)
-          || st.manualUsed >= st.manualSlots
+        if (createBtn) createBtn.disabled = preview || bkBusy || !st.supported || bkInactive || Boolean(st.cooldownUntil)
+          || bkSlotsFull || bkQuotaFull
           || (st.backups ?? []).some((b: any) => b.status === 'running');
         /* .micasnap section: window countdown + export/import state. */
         const msnapWindow = backupCard.querySelector<HTMLElement>('[data-msnap-window]');
@@ -4129,14 +4147,18 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
         if (msnapUnsupported) msnapUnsupported.hidden = !msnapState
           || Boolean(msnapState.supported) || Boolean(msnapState.canQueueImport);
+        /* Ux9: queue-import is also open on an active-but-unlinked
+           server; calling that "provisioning" was false. Only a real
+           pending/provisioning service gets the provisioning copy. */
+        const msnapProvisioningState = ['pending', 'provisioning'].includes(msnapState?.serviceStatus);
         const msnapProvisioning = backupCard.querySelector<HTMLElement>('[data-msnap-provisioning]');
         if (msnapProvisioning) msnapProvisioning.hidden = !msnapState
-          || !msnapState.canQueueImport || Boolean(msnapState.canImport);
+          || !msnapProvisioningState || !msnapState.canQueueImport || Boolean(msnapState.canImport);
         const msnapHint = backupCard.querySelector<HTMLElement>('[data-msnap-hint]');
         if (msnapHint) {
           const deepLink = new URLSearchParams(window.location.search).get('snap') === 'import';
           msnapHint.hidden = !((msnapState?.canQueueImport || msnapState?.canImport)
-            && (deepLink || (msnapState?.canQueueImport && !msnapState?.canImport)));
+            && (deepLink || (msnapProvisioningState && msnapState?.canQueueImport && !msnapState?.canImport)));
         }
         /* Queued re-rent import banner: waiting / running / outcome,
            with cancel while queued and a support path on failure. */
@@ -4236,8 +4258,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const bits = [bkFmtBytes(row.size_bytes)];
           if (row.sha256) bits.push(`${g.bkShaLabel} ${String(row.sha256).slice(0, 12)}…`);
           if (row.skipped_paths?.length) bits.push(`${g.bkSkippedLabel}: ${row.skipped_paths.join(', ')}`);
-          if (row.status === 'failed' && row.error) bits.push(String(row.error));
-          if (row.offsite_status === 'failed' && row.offsite_error) bits.push(String(row.offsite_error));
+          if (row.status === 'failed') bits.push(g.bkFailedNote);
+          if (row.offsite_status === 'failed') bits.push(g.bkOffsiteFailedNote);
           meta.textContent = bits.join(' · ');
           main.append(title, meta);
           const actions = document.createElement('div');
@@ -4247,8 +4269,10 @@ import { slugifySubdomain } from '../lib/addon-ux';
             btn.type = 'button';
             btn.className = `game-power-button${danger ? ' stop' : ''}`;
             btn.textContent = label;
+            btn.setAttribute('aria-label', `${label} — ${bkRowLabel(row)}`);
             btn.disabled = preview || bkBusy || row.status === 'running'
-              || (action !== 'delete' && row.status !== 'ready');
+              || (action !== 'delete' && row.status !== 'ready')
+              || (action === 'restore' && (!st.supported || root.dataset.active !== 'true'));
             btn.addEventListener('click', () => { void bkAction(action, row); });
             return btn;
           };
@@ -4323,13 +4347,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
             return;
           }
           if (action === 'delete') {
-            if (!await bkConfirm(g.bkDeleteConfirm, g.jsBkDelTitle, g.bkDelete)) return;
+            if (!await bkConfirm(String(g.bkDeleteConfirm).replace('{label}', bkRowLabel(row)), g.jsBkDelTitle, g.bkDelete)) return;
             bkBusy = true; bkRender();
             const result = await bkFetch('game-backup-delete', { backupId: row.id });
             bkState = result.backups;
             showFeedback(g.bkDeleted);
           } else if (action === 'restore') {
-            if (!await bkConfirm(g.bkRestoreConfirm, g.bkRestoreTitle, g.bkRestoreConfirmBtn)) return;
+            if (!await bkConfirm(String(g.bkRestoreConfirm).replace('{label}', bkRowLabel(row)), g.bkRestoreTitle, g.bkRestoreConfirmBtn)) return;
             bkBusy = true; bkRender();
             showFeedback(g.bkRestoring);
             const taskId = bkBeginTask('restore', g.ttRestoreTitle, reuseTaskId);

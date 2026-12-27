@@ -468,12 +468,26 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   const cooldownUntil = lastManual && cfg.manualCooldownMs > 0
     ? lastManual.created_at + cfg.manualCooldownMs
     : null;
+  // Ux9: next-auto must mirror the scheduler, not just last+interval —
+  // suspended/expired/unsupported services are never scheduled (the
+  // panel showed a next run in the past), a failed attempt retries
+  // after 1h, and a fresh service is due at the next tick.
+  const nextScheduledAt = !support.supported || !operable(ctx, now)
+    ? null
+    : !lastScheduled
+      ? now
+      : lastScheduled.status === 'failed'
+        ? lastScheduled.created_at + 3_600_000
+        : lastScheduled.created_at + cfg.intervalMs;
   return {
     supported: support.supported,
     reason: support.reason,
     eggId: support.eggId,
     paths: support.paths,
-    backups,
+    // Ux9: raw agent/offsite errors carry server paths and hook output;
+    // they stay in the DB for the admin summary, never in the customer
+    // payload (the panel renders plain localized failure copy).
+    backups: backups.map((b) => ({ ...b, error: null, offsite_error: null })),
     manualSlots: manualSlots(ctx, cfg),
     manualUsed: ready.filter((b) => b.kind === 'manual').length,
     quotaBytes: backupQuotaBytes(ctx, cfg),
@@ -481,7 +495,7 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
     keepScheduled: cfg.keepScheduled,
     intervalHours: Math.round(cfg.intervalMs / 3_600_000),
     lastScheduledAt: lastScheduled?.created_at ?? null,
-    nextScheduledAt: lastScheduled ? lastScheduled.created_at + cfg.intervalMs : null,
+    nextScheduledAt,
     cooldownUntil: cooldownUntil && cooldownUntil > now ? cooldownUntil : null,
     offsiteConfigured: Boolean(cfg.offsiteCmd),
     opProgress: getOpProgress(serviceId),
