@@ -11,6 +11,7 @@ import {
   leaveRentalSession,
   payShareWithWallet,
   revokeGuestLink,
+  rotateInviteCode,
 } from '../../../../../server/session-rental';
 import { createPaymentQr, getPaymentSettings, paymentMemo } from '../../../../../server/shop';
 import { requireIdempotencyKey } from '../../../../../server/idempotency';
@@ -18,7 +19,7 @@ import { serializeSessionView, sessionErrorResponse, sessionRateLimited } from '
 
 export const prerender = false;
 
-const ACTIONS = new Set(['pay-wallet', 'pay-qr', 'cover', 'cancel', 'leave', 'kick', 'extend', 'extend-qr', 'guest-link', 'guest-link-revoke']);
+const ACTIONS = new Set(['pay-wallet', 'pay-qr', 'cover', 'cancel', 'leave', 'kick', 'extend', 'extend-qr', 'guest-link', 'guest-link-revoke', 'invite-rotate']);
 
 export const POST: APIRoute = async ({ locals, params, request }) => {
   const account = locals.account;
@@ -104,6 +105,9 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
       }
       case 'guest-link-revoke':
         revokeGuestLink(sessionId, account.id);
+        break;
+      case 'invite-rotate':
+        extra = { invite_code: rotateInviteCode(sessionId, account.id).inviteCode };
         break;
     }
     const view = getRentalSessionView(sessionId, account.id);

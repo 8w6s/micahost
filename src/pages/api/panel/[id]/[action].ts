@@ -772,6 +772,8 @@ async function handleSleepGet(service: ShopService, actorId: number, m: ApiMessa
     return json({ sleep: {
       ...status,
       wakeLinkPath: null,
+      wakeLinkConfigured: false,
+      wakeLinkExpiresAt: null,
       balanceVnd: 0,
       spendingCapVnd: 0,
       spendingCapSetting: null,
@@ -794,6 +796,10 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
     return errJson(m, 'sleepOwnerOnly', 403);
   }
   const body = await payload(request);
+  // Bughunt42: every sleep POST response carries the wake-link state;
+  // rotate used to return a status without the new link, so the row
+  // vanished until the next poll (and forever after revoke/expiry).
+  const withWakeLink = () => getSleepStatus(service.id, Date.now(), { includeWakeLink: true });
   try {
     if (actorId !== service.account_id) {
       recordPanelOperation(service.id, actorId, `Thao tác ${action} bởi quản trị #${actorId} trên dịch vụ của khách #${service.account_id}`);
@@ -804,23 +810,27 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
       const spendingCapVnd = body?.spendingCapVnd === null || typeof body?.spendingCapVnd === 'number'
         ? body.spendingCapVnd as number | null : undefined;
       const meteringMinutes = typeof body?.meteringMinutes === 'number' ? body.meteringMinutes : undefined;
-      return json({ sleep: await setSleepSettings(service.id, accountId, { enabled, idleMinutes, spendingCapVnd, meteringMinutes }) });
+      await setSleepSettings(service.id, accountId, { enabled, idleMinutes, spendingCapVnd, meteringMinutes });
+      return json({ sleep: withWakeLink() });
     }
     if (action === 'sleep-convert') {
       const result = await convertToPayByPlay(service.id, accountId);
-      return json({ sleep: result.status, creditVnd: result.creditVnd });
+      return json({ sleep: withWakeLink() ?? result.status, creditVnd: result.creditVnd });
     }
-    if (action === 'sleep-wake') return json({ sleep: await wakeService(service.id, accountId) });
+    if (action === 'sleep-wake') { await wakeService(service.id, accountId); return json({ sleep: withWakeLink() }); }
     if (action === 'sleep-link-rotate') {
+      // No dormant links: minting while auto-sleep is off would make a
+      // link go live unseen when the owner later enables auto-sleep.
+      if (!getSleepStatus(service.id)?.enabled) return errJson(m, 'wakeLinkDisabled', 409);
       const path = rotateWakeLink(service.id, process.env, Date.now(), database());
       if (!path) return errJson(m, 'wakeLinkDisabled', 409);
-      return json({ sleep: getSleepStatus(service.id) });
+      return json({ sleep: withWakeLink() });
     }
     if (action === 'sleep-link-revoke') {
       revokeWakeLinks(service.id, Date.now(), database());
-      return json({ sleep: getSleepStatus(service.id) });
+      return json({ sleep: withWakeLink() });
     }
-    if (action === 'sleep-now') return json({ sleep: await sleepServiceNow(service.id, accountId) });
+    if (action === 'sleep-now') { await sleepServiceNow(service.id, accountId); return json({ sleep: withWakeLink() }); }
   } catch (error) {
     // L9: sleep errors are whitelisted; internal messages never leak raw.
     const raw = error instanceof Error ? error.message : '';

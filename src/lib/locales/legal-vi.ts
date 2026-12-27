@@ -41,7 +41,7 @@ export const legalVi = {
         "bullets": [
           "Cấm tuyệt đối: tấn công DDoS/DoS, quét cổng trái phép, phát tán mã độc, lừa đảo (phishing), spam hoặc đào tiền ảo trái phép.",
           "Dịch vụ vi phạm có thể bị tạm ngưng hoặc chấm dứt mà không hoàn lại chi phí.",
-          "Tài khoản và quyền quản lý: panel chỉ dành cho chủ tài khoản — Micahost chưa có người dùng phụ hay phân quyền panel cho người khác. Khách hàng không chia sẻ mật khẩu; mọi thao tác thực hiện bằng tài khoản được coi là của chủ tài khoản, gồm cả thao tác trên ví và hóa đơn. Quyền trong game (ví dụ OP) do chủ server cấp trong game và không phải quyền panel. Link đánh thức cho bạn bè (server bật tự ngủ) chỉ đánh thức server, không cấp quyền panel; giờ chơi phát sinh từ link trừ vào ví chủ server theo trần chủ server đã đặt, và chủ server đổi hoặc thu hồi link trong panel bất cứ lúc nào."
+          "Tài khoản và quyền quản lý: panel chỉ dành cho chủ tài khoản — Micahost chưa có người dùng phụ hay phân quyền panel cho người khác. Khách hàng không chia sẻ mật khẩu; mọi thao tác thực hiện bằng tài khoản được coi là của chủ tài khoản, gồm cả thao tác trên ví và hóa đơn. Quyền trong game (ví dụ OP) do chủ server cấp trong game và không phải quyền panel. Link đánh thức cho bạn bè (server bật tự ngủ) chỉ đánh thức server, không cấp quyền panel, và hết hạn sau 30 ngày; giờ chơi phát sinh từ link trừ vào ví chủ server theo cài đặt trần trong panel (trần mặc định, trần chủ tự đặt, hoặc không trần nếu chủ đã bỏ trần), và chủ server đổi hoặc thu hồi link trong panel bất cứ lúc nào."
         ]
       },
       {
@@ -75,7 +75,7 @@ export const legalVi = {
         ],
         "bullets": [
           "Khi server ngủ, phí giữ world tính theo mức tháng ghi trên gói nhưng trừ theo ngày: mỗi ngày ngủ trừ 1/30 mức tháng (làm tròn lên). Phí được miễn khi số giờ thức trong 30 ngày đạt mức ghi trên gói.",
-          "Chủ server chịu trách nhiệm giữ số dư ví đủ cho giờ chơi; link đánh thức công khai tính tiền giờ chơi vào ví chủ server theo trần chủ server đã đặt."
+          "Chủ server chịu trách nhiệm giữ số dư ví đủ cho giờ chơi; link đánh thức công khai tính tiền giờ chơi vào ví chủ server theo cài đặt trần trong panel của chủ server."
         ]
       },
       {

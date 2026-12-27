@@ -112,6 +112,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
   bundleRefundConfirm: t.bundleRefundConfirm,
   cancelConfirm: t.cancelConfirm,
   guestRevokeConfirm: t.guestRevokeConfirm,
+  inviteRotateConfirm: t.inviteRotateConfirm,
   countdownExpired: t.countdownExpired,
   countdownHM: t.countdownHM,
   countdownMS: t.countdownMS,
@@ -316,7 +317,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <section class="ws-card">
       <div class="ws-card-head">
         <div>
-          <span class="client-kicker">{fmt(t.detailKicker, { code: view.session.invite_code })}</span>
+          <span class="client-kicker">{view.is_host ? fmt(t.detailKicker, { code: view.session.invite_code }) : t.joinKicker}</span>
           <h2>{view.session.title || view.session.product_name}</h2>
           <p>{fmt(t.detailMeta, { name: view.session.product_name, cpu: view.session.cpu, ram: view.session.ram, disk: view.session.disk, location: view.session.location ? ` · ${view.session.location}` : '', hours: view.session.duration_hours })}</p>
         </div>
@@ -329,11 +330,17 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <span style={`width:${progress}%`}></span>
           </div>
           <p class="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
-          <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
-          </div>
-          <small class="sr-note">{t.inviteNote}</small>
+          {!view.session.bundle_id && (view.is_host ? (
+            <>
+              <div class="sr-invite">
+                <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+                <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
+              </div>
+              <small class="sr-note">{t.inviteNote}</small>
+            </>
+          ) : (
+            <small class="sr-note">{t.inviteHostOnlyNote}</small>
+          ))}
         </>
       )}
       {view.session.status === 'active' && view.remaining_amount > 0 && (
@@ -342,10 +349,12 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
             <span style={`width:${progress}%`}></span>
           </div>
           <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
-          <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
-          </div>
+          {view.is_host && (
+            <div class="sr-invite">
+              <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+              <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
+            </div>
+          )}
         </>
       )}
 
@@ -366,11 +375,13 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       )}
       {view.session.bundle_id && ['collecting', 'active'].includes(view.session.status) && (
         <>
-          <p class="client-alert">{t.bundleSessionNote}</p>
-          <div class="sr-invite">
-            <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
-            <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button>
-          </div>
+          <p class="client-alert">{view.is_host ? t.bundleSessionNote : t.bundleSessionNoteFriend}</p>
+          {view.is_host && (
+            <div class="sr-invite">
+              <input readonly value={inviteUrl} data-sr-invite-url aria-label={t.inviteAria} />
+              <button class="ws-secondary" type="button" data-sr-copy><Icon name="copy" /> {t.copyLink}</button><button class="ws-secondary" type="button" data-sr-share><Icon name="mica-share" /> {t.shareLink}</button><button class="ws-secondary" type="button" data-sr-invite-rotate>{t.inviteRotate}</button>
+            </div>
+          )}
         </>
       )}
 
@@ -379,8 +390,19 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <p class:list={['client-alert', { warn: warn15 }]}>
             {fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[0]}<strong data-sr-countdown data-target={view.session.ends_at}>…</strong>{fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[1]}
           </p>
-          {view.session.service_id && (
+          {view.service_address ? (
+            <div class="sr-invite">
+              <input readonly value={view.service_address} data-sr-address aria-label={t.serverAddressLabel} />
+              <button class="ws-secondary" type="button" data-sr-copy-address><Icon name="copy" /> {t.copyAddress}</button>
+            </div>
+          ) : (
+            <small class="sr-note">{t.addressPendingNote}</small>
+          )}
+          {view.is_host && view.session.service_id && (
             <a class="ws-primary" href={`/panel/${view.session.service_id}/`}><Icon name="play" /> {t.openPanel}</a>
+          )}
+          {!view.is_host && (
+            <small class="sr-note">{t.memberPanelNote}</small>
           )}
           {view.is_host && (
             <form class="sr-extend" data-sr-extend>
@@ -953,6 +975,16 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
       }));
     detail.querySelector('[data-sr-copy]')?.addEventListener('click', async (event) => {
       const input = detail.querySelector<HTMLInputElement>('[data-sr-invite-url]')!;
+      const btn = event.currentTarget as HTMLButtonElement;
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
+      catch { input.select(); }
+    });
+    detail.querySelectorAll('[data-sr-invite-rotate]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        if (confirm(srCopy.inviteRotateConfirm || '')) void act('invite-rotate');
+      }));
+    detail.querySelector('[data-sr-copy-address]')?.addEventListener('click', async (event) => {
+      const input = detail.querySelector<HTMLInputElement>('[data-sr-address]')!;
       const btn = event.currentTarget as HTMLButtonElement;
       try { await navigator.clipboard.writeText(input.value); btn.textContent = srCopy.copied || 'Copied!'; }
       catch { input.select(); }

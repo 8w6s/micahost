@@ -498,6 +498,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
             <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
             <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
+            <span class="gp-sleep-link-note" data-sleep-link-note></span>
           </div>
         </section>
 
@@ -803,6 +804,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <button type="button" class="game-power-button" data-sleep-link-copy>{lang === 'en' ? 'Copy' : 'Sao chép'}</button>
             <button type="button" class="game-power-button" data-sleep-link-rotate>{lang === 'en' ? 'New link' : 'Link mới'}</button>
             <button type="button" class="game-power-button" data-sleep-link-revoke>{lang === 'en' ? 'Revoke' : 'Thu hồi'}</button>
+            <span class="gp-sleep-link-note" data-sleep-link-note></span>
           </div>
         </section>
 
@@ -3512,9 +3514,39 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (meteringSel) { meteringSel.selectedIndex = unitMin === 1 ? 1 : 0; meteringSel.disabled = sleepBusy || !st.enabled; meteringSel.dispatchEvent(new Event('change')); }
           const linkWrap = card.querySelector<HTMLElement>('[data-sleep-link-wrap]');
           if (linkWrap) {
-            linkWrap.hidden = !st.wakeLinkPath;
+            // Bughunt42: the row stays visible while auto-sleep is on
+            // (owner/full-admin only) even with no active link — hiding
+            // it after revoke/expiry removed the only way to create a
+            // fresh link. Secret-off deployments say so plainly.
+            const canManageSleep = root.dataset.canManage === 'true';
+            linkWrap.hidden = !st.enabled || !canManageSleep;
+            const hasLink = Boolean(st.wakeLinkPath);
             const linkInput = card.querySelector<HTMLInputElement>('[data-sleep-link]');
-            if (linkInput && st.wakeLinkPath) linkInput.value = `${window.location.origin}${st.wakeLinkPath}`;
+            if (linkInput) {
+              linkInput.value = hasLink ? `${window.location.origin}${st.wakeLinkPath}` : '';
+              linkInput.placeholder = st.wakeLinkConfigured
+                ? (isEn ? 'No active wake link' : 'Chưa có link đang hoạt động')
+                : (isEn ? 'Wake link is not enabled on this system' : 'Link đánh thức chưa được bật trên hệ thống này');
+            }
+            const copyBtn = card.querySelector<HTMLButtonElement>('[data-sleep-link-copy]');
+            if (copyBtn) copyBtn.hidden = !hasLink;
+            const revokeBtn = card.querySelector<HTMLButtonElement>('[data-sleep-link-revoke]');
+            if (revokeBtn) revokeBtn.hidden = !hasLink;
+            const rotateBtn = card.querySelector<HTMLButtonElement>('[data-sleep-link-rotate]');
+            if (rotateBtn) {
+              rotateBtn.textContent = hasLink ? (isEn ? 'New link' : 'Link mới') : (isEn ? 'Create link' : 'Tạo link');
+              rotateBtn.disabled = sleepBusy || !st.wakeLinkConfigured;
+            }
+            const linkNote = card.querySelector<HTMLElement>('[data-sleep-link-note]');
+            if (linkNote) {
+              linkNote.textContent = !st.wakeLinkConfigured
+                ? (isEn ? 'Friends cannot wake this server by link until Micahost enables wake links.' : 'Bạn bè chưa đánh thức bằng link được cho tới khi Micahost bật tính năng này.')
+                : hasLink
+                  ? (isEn
+                    ? `Anyone with this link can wake the server (charges go to your wallet). Expires ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('en-US') : 'in 30 days'}.`
+                    : `Ai có link cũng đánh thức được server (tiền giờ chơi trừ ví của bạn). Link hết hạn ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('vi-VN') : 'sau 30 ngày'}.`)
+                  : (isEn ? 'The old link was revoked or expired. Create a new one to share again.' : 'Link cũ đã thu hồi hoặc hết hạn. Tạo link mới để gửi lại cho bạn bè.');
+            }
           }
           if (toggle) {
             toggle.checked = Boolean(st.enabled);
@@ -3623,7 +3655,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         });
         card.querySelector<HTMLButtonElement>('[data-sleep-link-rotate]')?.addEventListener('click', async () => {
           const msg = isEn ? 'Create a new wake link? The old link stops working immediately.' : 'T\u1ea1o link \u0111\u00e1nh th\u1ee9c m\u1edbi? Link c\u0169 s\u1ebd ng\u1eebng ho\u1ea1t \u0111\u1ed9ng ngay.';
-          const ok = window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'New wake link' : 'Link \u0111\u00e1nh th\u1ee9c m\u1edbi', confirmLabel: isEn ? 'Create new link' : 'T\u1ea1o link m\u1edbi' }) : window.confirm(msg);
+          const ok = !sleepState?.wakeLinkPath || (window.micaConfirm ? await window.micaConfirm(msg, { title: isEn ? 'New wake link' : 'Link \u0111\u00e1nh th\u1ee9c m\u1edbi', confirmLabel: isEn ? 'Create new link' : 'T\u1ea1o link m\u1edbi' }) : window.confirm(msg));
           if (ok) void runSleepAction('sleep-link-rotate', {}, isEn ? 'New wake link created. The old link no longer works.' : '\u0110\u00e3 t\u1ea1o link m\u1edbi. Link c\u0169 kh\u00f4ng c\u00f2n d\u00f9ng \u0111\u01b0\u1ee3c.');
         });
         card.querySelector<HTMLButtonElement>('[data-sleep-link-revoke]')?.addEventListener('click', async () => {

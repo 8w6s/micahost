@@ -41,7 +41,7 @@ export const legalEn = {
         "bullets": [
           "Strictly prohibited: DDoS/DoS attacks, port scanning, phishing, malware distribution, or unauthorized crypto mining.",
           "Violating services may be suspended or terminated without refund.",
-          "Account and management access: the panel is for the account owner only — Micahost has no subusers or per-person panel permissions yet. Customers must not share their password; actions taken under an account are treated as the account owner's, including wallet and invoice actions. In-game rights (for example OP) are granted by the server owner inside the game and are not panel access. The friend wake link (on servers with auto-sleep enabled) only wakes the server and grants no panel access; play hours started from the link are charged to the owner wallet under the cap the owner set, and the owner can rotate or revoke the link in the panel at any time."
+          "Account and management access: the panel is for the account owner only — Micahost has no subusers or per-person panel permissions yet. Customers must not share their password; actions taken under an account are treated as the account owner's, including wallet and invoice actions. In-game rights (for example OP) are granted by the server owner inside the game and are not panel access. The friend wake link (on servers with auto-sleep enabled) only wakes the server, grants no panel access, and expires after 30 days; play hours started from the link are charged to the owner wallet under the cap setting in the panel (the default cap, a cap the owner set, or no cap if the owner removed it), and the owner can rotate or revoke the link in the panel at any time."
         ]
       },
       {
@@ -75,7 +75,7 @@ export const legalEn = {
         ],
         "bullets": [
           "While the server sleeps, the world-keeping fee uses the monthly rate stated on the plan but is charged daily: each asleep day costs 1/30 of the monthly rate, rounded up. It is waived when awake hours in 30 days reach the level stated on the plan.",
-          "The server owner keeps enough wallet balance for play hours; a public wake link bills play hours to the owner wallet under the cap the owner set."
+          "The server owner keeps enough wallet balance for play hours; a public wake link bills play hours to the owner wallet under the owner's cap setting in the panel."
         ]
       },
       {

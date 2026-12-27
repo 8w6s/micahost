@@ -128,7 +128,9 @@ export function serializeSessionView(view: RentalSessionView) {
     split_count: session.split_count,
     total_amount: session.total_amount,
     status: session.status,
-    invite_code: session.invite_code,
+    // Bughunt42: invite code is the host's to share/rotate; members
+    // already joined and do not need it re-served.
+    invite_code: view.is_host ? session.invite_code : null,
     service_id: session.service_id,
     service_status: view.service_status,
     collect_deadline_at: session.collect_deadline_at,
@@ -146,6 +148,7 @@ export function serializeSessionView(view: RentalSessionView) {
       })),
     bundle_id: session.bundle_id,
     has_guest_link: view.has_guest_link,
+    service_address: view.service_address,
     remaining_amount: view.remaining_amount,
     is_host: view.is_host,
     my_share: view.my_member

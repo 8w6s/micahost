@@ -8,7 +8,8 @@ import { RateLimiter } from '../rate-limit';
  * Token = `v2.<serviceId>.<jti>.<expMs>.<sig>`; the jti must match an
  * unrevoked, unexpired row in wake_links (M3), so the owner can rotate /
  * revoke a leaked link and disabling auto-sleep kills existing links
- * permanently (re-enabling mints a fresh jti, old links stay dead). The
+ * permanently (old links stay dead after re-enabling; the owner mints a
+ * fresh one explicitly with the panel's create/rotate button). The
  * panel always shows the SAME current link instead of minting a new valid
  * token on every view. Secret from MICAHOST_WAKE_LINK_SECRET; without it
  * no links are issued and verification fails closed. Legacy v1 stateless
@@ -96,14 +97,27 @@ function insertWakeLink(db: Database, serviceId: string, now: number): { jti: st
 
 /** Current active wake-link path (stable across panel views), or null when
  *  the secret is not configured / no db (feature off, fail closed). */
-export function wakeLinkPath(
+export interface WakeLinkInfo {
+  /** Secret configured on this deployment; false = feature off, panel must say so. */
+  configured: boolean;
+  path: string | null;
+  expiresAt: number | null;
+}
+
+/**
+ * Current wake-link state for the panel (bughunt42): configured/path/
+ * expiry are separate facts. After revoke/expiry path is null but
+ * configured stays true, so the panel keeps the row visible with a
+ * create button instead of hiding the only way back.
+ */
+export function wakeLinkInfo(
   serviceId: string,
   env: Record<string, string | undefined> = process.env,
   now = Date.now(),
   db?: Database,
-): string | null {
+): WakeLinkInfo {
   const secret = wakeLinkSecret(env);
-  if (!secret || !db) return null;
+  if (!secret || !db) return { configured: Boolean(secret), path: null, expiresAt: null };
   ensureWakeLinkSchema(db);
   // L7: claim/mint inside an immediate transaction — concurrent first
   // views cannot mint two valid links; legacy duplicates are revoked
@@ -128,8 +142,21 @@ export function wakeLinkPath(
     return insertWakeLink(db, serviceId, now);
   });
   const link = run.immediate();
-  if (!link) return null;
-  return `/wake/${tokenFor(serviceId, link.jti, link.expiresAt, secret)}/`;
+  if (!link) return { configured: true, path: null, expiresAt: null };
+  return {
+    configured: true,
+    path: `/wake/${tokenFor(serviceId, link.jti, link.expiresAt, secret)}/`,
+    expiresAt: link.expiresAt,
+  };
+}
+
+export function wakeLinkPath(
+  serviceId: string,
+  env: Record<string, string | undefined> = process.env,
+  now = Date.now(),
+  db?: Database,
+): string | null {
+  return wakeLinkInfo(serviceId, env, now, db).path;
 }
 
 /** Rotate: revoke every existing link, mint a fresh one. */

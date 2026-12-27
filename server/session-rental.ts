@@ -17,6 +17,8 @@ import {
   getInfraNode,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
+  getGameSubdomain,
+  selectPublicWakeAddress,
   syncServiceCorePower,
   walletTopupProductId,
 } from './shop';
@@ -205,6 +207,10 @@ export interface RentalSessionView {
   my_member: RentalMember | null;
   service_status: string | null;
   has_guest_link: boolean;
+  /** Bughunt42: public join address for the host and paid members.
+   *  The panel is host-only, so without this a paid friend had no way
+   *  to actually join the game. Unpaid members get null. */
+  service_address: string | null;
 }
 
 /**
@@ -1175,6 +1181,31 @@ function sweepForRead(nowMs: number) {
   }
 }
 
+function sessionServiceAddress(
+  db: ReturnType<typeof database>,
+  session: RentalSession,
+  me: RentalMember,
+): string | null {
+  if (!session.service_id || session.status !== 'active') return null;
+  if (me.is_host !== 1 && me.status !== 'paid') return null;
+  const row = db.query<{ hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
+    'SELECT hostname, ip_address, published_host_port FROM services WHERE id = ?',
+  ).get(session.service_id);
+  if (!row) return null;
+  let syncedAddress: string | null = null;
+  try {
+    const subdomain = getGameSubdomain(session.service_id);
+    if (subdomain.enabled && subdomain.providerConfigured
+      && subdomain.syncStatus === 'synced') syncedAddress = subdomain.address;
+  } catch { /* subdomain table unavailable: fall back to host/IP */ }
+  return selectPublicWakeAddress({
+    syncedAddress,
+    hostname: row.hostname,
+    ipAddress: row.ip_address,
+    port: row.published_host_port,
+  });
+}
+
 export function getRentalSessionView(sessionId: string, accountId: number): RentalSessionView | null {
   ensureSessionRentalTables();
   sweepForRead(Date.now());
@@ -1206,6 +1237,7 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
     my_member: me,
     service_status: serviceStatus,
     has_guest_link: hasGuestLink,
+    service_address: sessionServiceAddress(db, session, me),
   };
 }
 
@@ -1300,6 +1332,7 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
       my_member: me,
       service_status: session.service_id ? serviceStatus.get(session.service_id) ?? null : null,
       has_guest_link: guestLinkSessions.has(id),
+      service_address: null,
     });
   }
   return views;
@@ -1469,6 +1502,33 @@ export function coverRemainingWithWallet(sessionId: string, accountId: number, n
   const outcome = run.immediate();
   provisionInBackground(outcome.activatedServiceId, accountId);
   return outcome;
+}
+
+/**
+ * Bughunt42: host rotates the invite code (leaked code / free bundle
+ * seats). The old code stops joining/previewing immediately; existing
+ * members stay. Host-only, collecting/active only.
+ */
+export function rotateInviteCode(sessionId: string, accountId: number, now = Date.now()): { inviteCode: string } {
+  ensureSessionRentalTables();
+  const db = database();
+  const run = db.transaction(() => {
+    const { session } = requireMemberSession(db, sessionId, accountId);
+    if (session.host_account_id !== accountId) throw new Error('host only');
+    if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
+    let inviteCode = newInviteCode();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const clash = db.query<{ id: string }, [string]>(
+        'SELECT id FROM rental_sessions WHERE invite_code = ?',
+      ).get(inviteCode);
+      if (!clash && inviteCode !== session.invite_code) break;
+      inviteCode = newInviteCode();
+    }
+    db.query('UPDATE rental_sessions SET invite_code = ?, updated_at = ? WHERE id = ?')
+      .run(inviteCode, now, session.id);
+    return { inviteCode };
+  });
+  return run.immediate();
 }
 
 export function cancelRentalSession(sessionId: string, accountId: number, now = Date.now()) {

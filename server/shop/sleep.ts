@@ -18,7 +18,7 @@ import {
   type DockerContainerStatus,
 } from '../docker';
 import { getInfraNode, isLegacyDemoProduct, isValidServiceId, type InfraNode } from '../shop';
-import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkPath, type DiscordWakeInfo } from './wake-link';
+import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkInfo, wakeLinkSecret, type DiscordWakeInfo } from './wake-link';
 import {
   codeTierHourlyVnd,
   diskFeeMonthlyForRamVnd,
@@ -1015,6 +1015,10 @@ export interface SleepStatusView {
   unitPriceVnd: number;
   minSessionCostVnd: number;
   wakeLinkPath: string | null;
+  /** Bughunt42: secret configured / link expiry, so the panel can show
+   *  create-link after revoke/expiry and say when the feature is off. */
+  wakeLinkConfigured: boolean;
+  wakeLinkExpiresAt: number | null;
   discordWebhookConfigured: boolean;
 }
 
@@ -1096,6 +1100,9 @@ export function getSleepStatus(
     wakeBlockedReason = `Đã chạm trần ngân sách 30 ngày bạn tự đặt (${fmtVnd(effectiveSpendingCapVnd(ctx))}). Nâng trần trong cài đặt tự ngủ để chơi tiếp.`;
   }
   else if (ctx.state !== 'sleeping') wakeBlockedReason = 'Server đang thức.';
+  const wakeInfo = ctx.enabled === 1 && options.includeWakeLink
+    ? wakeLinkInfo(serviceId, process.env, now, db)
+    : { configured: wakeLinkSecret() !== null, path: null, expiresAt: null };
   return {
     supported,
     enabled: ctx.enabled === 1,
@@ -1143,7 +1150,9 @@ export function getSleepStatus(
     meteringMinutes: unit,
     unitPriceVnd: price,
     minSessionCostVnd: minSessionCost,
-    wakeLinkPath: ctx.enabled === 1 && options.includeWakeLink ? wakeLinkPath(serviceId, process.env, now, db) : null,
+    wakeLinkPath: wakeInfo.path,
+    wakeLinkConfigured: wakeInfo.configured,
+    wakeLinkExpiresAt: wakeInfo.expiresAt,
     discordWebhookConfigured: discordWakeWebhookUrl() !== null,
   };
 }
