@@ -23,7 +23,9 @@ const script: string = (egg.installScript as string)
 test('paper egg installScript uses Fill v3, not the sunset v2 API', () => {
   expect(script).not.toContain('api.papermc.io/v2');
   expect(script).toContain('fill.papermc.io/v3/projects/');
-  expect(script).toContain('/builds/latest');
+  /* Bughunt37: builds/latest can be ALPHA/BETA; stable channel only. */
+  expect(script).not.toContain('/builds/latest');
+  expect(script).toContain('builds?channel=STABLE&limit=1');
 });
 
 test('paper egg installScript verifies sha256 and fails loudly', () => {
@@ -31,7 +33,7 @@ test('paper egg installScript verifies sha256 and fails loudly', () => {
   expect(script).toContain('sha256sum -c -');
   /* No error-swallowing on the download path. */
   expect(script).not.toContain('|| true');
-  expect(script).toContain('[ ! -s server.jar ]');
+  expect(script).toContain('[ ! -s "$TMP" ]');
 });
 
 test('paper egg installScript honours SERVER_SOFTWARE', () => {
