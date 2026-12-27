@@ -120,9 +120,15 @@ export function allowAdminMailAction(kind: 'verify' | 'test' | 'send', actorKey:
 function isValidEmailAddressSpec(value: string): boolean {
   const clean = value.trim();
   if (!clean || clean.length > 255 || /[\r\n]/.test(clean)) return false;
-  const angle = clean.match(/<([^<>]+)>$/);
-  const addr = (angle ? angle[1] : clean).trim();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr);
+  const angle = clean.match(/^(.*?)<([^<>]+)>$/);
+  const addr = (angle ? angle[2] : clean).trim();
+  // Nodemailer 11 refuses addresses it used to repair: a fully quoted
+  // address, and an unquoted address used as the display name. Reject
+  // both at config time instead of failing every send with EENVELOPE.
+  if (/["']/.test(addr)) return false;
+  const displayName = angle ? angle[1].trim() : '';
+  if (displayName.includes('@') && !/^"[^"]*"$/.test(displayName)) return false;
+  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(addr);
 }
 
 function validateSmtpFields(input: {
@@ -399,12 +405,16 @@ export async function sendShopEmailDetailed(
         }
       } catch { /* Link bị bỏ qua nếu origin sai, nội dung email vẫn gửi được. */ }
     }
-    await active.sender.sendMail({
+    const info = await active.sender.sendMail({
       from: active.from,
       to: cleanTo,
       subject: `[Micahost] ${subject}`,
       text: `${body}${link ? `\n\nXem chi tiết / View details: ${link}` : ''}`,
     });
+    // Nodemailer 11 lists unusable recipients in info.rejected instead
+    // of dropping them silently; a rejected sole recipient is a failed
+    // send, not a sent one.
+    if (info.rejected?.length) throw new Error('Máy chủ SMTP từ chối địa chỉ người nhận.');
     logSink(cleanTo, subject, 'sent');
     return { ok: true };
   } catch (error) {

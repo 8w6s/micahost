@@ -118,11 +118,8 @@ const questions = [
           <p class="hero-price-line">{heroPriceLine(heroLive ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
         </div>
         <div class="hero-art">
-          <div id="network-globe" aria-hidden="true"></div>
-          {/* Product preview is the permanent hero visual (SSR, first
-              paint). The WebGL globe only fades in as a dim backdrop
-              behind it on desktop with motion allowed — it never
-              replaces the card. Data is illustrative, labelled as such. */}
+          {/* Product preview is the hero visual (SSR, first paint).
+              Data is illustrative, labelled as such. */}
           <figure class="hero-fallback" aria-label={m.landing.heroPreviewAria}>
             <div class="hero-fallback-head">
               <span class="hero-fallback-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
@@ -228,8 +225,6 @@ const questions = [
     </div>
   </footer>
   <script>
-    import '../scripts/globe';
-
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const planList = document.querySelector<HTMLElement>('[data-plan-list]');
     const emptyState = document.querySelector<HTMLElement>('[data-filter-empty]');

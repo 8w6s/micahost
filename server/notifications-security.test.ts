@@ -41,6 +41,16 @@ test('staff mail actions are rate limited per actor', () => {
   expect(notif.allowAdminMailAction('test', 'actor-2')).toBe(true);
 });
 
+test('SMTP from forms nodemailer 11 refuses are rejected at save time', () => {
+  const base = { host: 'smtp.gmail.com', port: 587, secure: false, username: '', password: '' };
+  // Fully quoted address and unquoted address-as-display-name used to
+  // be repaired by nodemailer <=10; 11 fails the send with EENVELOPE.
+  expect(() => notif.saveSmtpPanelSettings({ ...base, from: '"shop@example.com"' })).toThrow();
+  expect(() => notif.saveSmtpPanelSettings({ ...base, from: 'shop@example.com <shop@example.com>' })).toThrow();
+  expect(() => notif.saveSmtpPanelSettings({ ...base, from: 'Micahost <shop@example.com>' })).not.toThrow();
+  expect(() => notif.saveSmtpPanelSettings({ ...base, from: 'shop@example.com' })).not.toThrow();
+});
+
 test('cleanup', () => {
   accounts.closeDatabase();
   rmSync(dir, { recursive: true, force: true });

@@ -71,7 +71,6 @@ const ALLOWLIST: Array<[string, string, string]> = [
   // Demo/example content, not UI copy.
   ['EggRecipes.astro', 'Server nhóm mình', 'example MOTD in placeholder JSON'],
   ['GameServerPanel.astro', 'say Xin chào', 'example console quick command'],
-  ['globe.ts', 'Việt Nam', 'proper noun (country label on globe)'],
   ['AdminCommerce.astro', 'VNĐ', 'currency proper name'],
   ['AdminServiceHistory.astro', 'Dữ liệu giả để review giao diện', 'matches demo seed note prefix'],
   ['order/index.astro', 'Không vào được danh sách chờ', 'VI flash message; EN renders generic'],

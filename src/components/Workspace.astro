@@ -1170,7 +1170,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       };
       userMenuBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        setUserMenu(userMenu.hidden);
+        setUserMenu(userMenu.hidden !== false); // TS6: hidden is string | boolean
       });
       document.addEventListener('click', (e) => {
         if (!userMenu.hidden && !userMenu.contains(e.target as Node) && !userMenuBtn.contains(e.target as Node)) {
@@ -1216,7 +1216,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         };
         switcherBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          setSwitcher(switcherMenu.hidden);
+          setSwitcher(switcherMenu.hidden !== false);
         });
         document.addEventListener('click', (e) => {
           if (!switcherMenu.hidden && !switcherMenu.contains(e.target as Node) && !switcherBtn.contains(e.target as Node)) {

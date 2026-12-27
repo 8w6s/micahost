@@ -249,7 +249,9 @@ const app = new Elysia()
             upstream.close();
             return;
           }
-          upstream.send(chunk);
+          // TS7: Buffer<ArrayBufferLike> is not a BufferSource; a view
+          // over the same pool bytes is (Buffer pools are ArrayBuffer).
+          upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
         } else if (upstream.readyState === WebSocket.CONNECTING) {
           state.pending.push(chunk);
           state.pendingBytes += chunk.length;
@@ -285,7 +287,7 @@ const app = new Elysia()
 
       upstream.onopen = () => {
         if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
-        for (const chunk of state.pending) upstream.send(chunk);
+        for (const chunk of state.pending) upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
         state.pending.length = 0;
         state.pendingBytes = 0;
       };
