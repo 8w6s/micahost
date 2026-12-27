@@ -434,6 +434,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
               <input readonly value={view.service_address} data-sr-address aria-label={t.serverAddressLabel} />
               <button class="ws-secondary" type="button" data-sr-copy-address><Icon name="copy" /> {t.copyAddress}</button>
             </div>
+            <small class="sr-note" data-sr-join-hint>{t.joinHint}</small>
           ) : view.my_member?.status === 'unpaid' ? (
             <small class="sr-note">{t.memberAddressUnpaid} <a href="#sr-pay">{t.memberPayLink}</a></small>
           ) : (

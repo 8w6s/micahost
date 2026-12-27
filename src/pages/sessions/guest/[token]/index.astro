@@ -64,6 +64,7 @@ const statusLabel: Record<string, string> = {
           <span>{t.serverAddressLabel}</span>
           <code data-guest-address></code>
           <button type="button" class="guest-copy" data-guest-copy-address>{t.copyAddress}</button>
+          <small class="guest-join-hint">{t.joinHint}</small>
         </div>
         <a class="guest-btn" href="/">{t.backHome}</a>
       </section>
@@ -102,6 +103,7 @@ const statusLabel: Record<string, string> = {
           <span>{t.serverAddressLabel}</span>
           <code data-guest-address></code>
           <button type="button" class="guest-copy" data-guest-copy-address>{t.copyAddress}</button>
+          <small class="guest-join-hint">{t.joinHint}</small>
         </div>
 
         {canPay ? (
@@ -239,6 +241,7 @@ const statusLabel: Record<string, string> = {
     .guest-address[hidden] { display: none; }
     .guest-address span { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
     .guest-address code { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+    .guest-join-hint { color: var(--muted); font-size: 13px; line-height: 1.55; text-align: center; }
     .guest-done { margin: 0; padding: 12px 14px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); font-weight: 700; }
     .guest-alert { margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted); }
     .guest-note { color: var(--dim); }
@@ -333,7 +336,8 @@ const statusLabel: Record<string, string> = {
       document.querySelector('[data-guest-copy-address]')?.addEventListener('click', async (event) => {
         const address = document.querySelector('[data-guest-address]')?.textContent?.trim() ?? '';
         const btn = event.currentTarget as HTMLButtonElement;
-        try { await navigator.clipboard.writeText(address); btn.textContent = guestCopy.copied ?? 'Copied!'; }
+        const original = btn.textContent;
+        try { await navigator.clipboard.writeText(address); btn.textContent = guestCopy.copied ?? 'Copied!'; window.setTimeout(() => { btn.textContent = original; }, 2000); }
         catch { showError(guestCopy.copyFailed ?? guestCopy.genericError ?? 'Error'); }
       });
       /* Minor 11: QR expiry is a live countdown; on expiry the form

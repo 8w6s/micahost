@@ -54,9 +54,11 @@ describe('bughunt47: adversarial ux15 file/MySQL/port surfaces', () => {
   });
 
   test('H2 panel port truth matches allocation count and service type', () => {
-    // Single published port is listed too, not only >1.
+    // Single published port is listed too, not only >1. Ux24: the main
+    // port is the primary address itself (not repeated as a competing
+    // row); every extra port is listed, even a single one.
     expect(panel).not.toContain('allocations.length > 1');
-    expect(panel).toContain('allocations.length >= 1');
+    expect(panel).toContain('visiblePortRows.length >= 1');
     // Outbound-only code service says no inbound port is opened.
     expect(panel).toContain('data-no-inbound-port');
     // Host fallback for copy/display when allocation host is 0.0.0.0.

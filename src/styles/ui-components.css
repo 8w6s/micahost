@@ -317,3 +317,8 @@
 }
 
 .mica-confirm-message { white-space: pre-line; }
+
+/* Ux24: copy buttons are thumb targets on phones. */
+@media (max-width: 800px) {
+  .mica-ui-copy-value button { width: 44px; height: 44px; }
+}
