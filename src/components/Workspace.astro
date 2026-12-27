@@ -466,7 +466,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                           <div class="account-session-state">
                             <span class:list={['ws-status', { 'is-ok': sess.is_current }]}>{sess.is_current ? wt.account.currentSession : wt.account.activeSession}</span>
                             {!sess.is_current && (
-                              <form action={`${base}account/`} method="post">
+                              <form action={`${base}account/`} method="post" data-confirm={wt.account.revokeOneConfirm} data-confirm-title={wt.account.revokeOneTitle} data-confirm-label={wt.account.signOutOne}>
                                 <input type="hidden" name="intent" value="revoke-session" />
                                 <input type="hidden" name="token_prefix" value={sess.token_prefix} />
                                 <button class="ws-secondary account-revoke-btn" type="submit">{wt.account.signOutOne}</button>

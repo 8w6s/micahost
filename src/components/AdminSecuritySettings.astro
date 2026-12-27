@@ -39,7 +39,18 @@ const settings = getSecuritySettings();
     </p>
   )}
 
-  <form class="admin-product-card" action="/admin/settings/#security" method="post">
+  {settings.require_customer_login_otp !== 1 && !smtpReady && (
+    <p class="client-alert error" role="alert" data-otp-smtp-prewarn>
+      {isEn
+        ? 'SMTP is not configured yet. Do not turn email OTP on until SMTP works: sign-in fails closed, so customers and admins would be locked out.'
+        : 'Chưa cấu hình SMTP. Đừng bật OTP qua email trước khi SMTP hoạt động: đăng nhập bị chặn (fail-closed), khách và admin sẽ bị khóa ngoài.'}
+    </p>
+  )}
+
+  <form class="admin-product-card" action="/admin/settings/#security" method="post"
+    data-confirm={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on email OTP for every account? Everyone signed in now will be signed out except your current admin session, and each sign-in (customers, admins, new registrations) will need a 6-digit code from email. Only continue if SMTP already sends mail.' : 'Bật OTP qua email cho mọi tài khoản? Mọi phiên đang đăng nhập sẽ bị đăng xuất, trừ phiên admin hiện tại của bạn, và mỗi lần đăng nhập (khách, admin, đăng ký mới) đều cần mã 6 chữ số từ email. Chỉ tiếp tục khi SMTP đã gửi được thư.')}
+    data-confirm-title={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on email OTP' : 'Bật OTP qua email')}
+    data-confirm-label={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on OTP' : 'Bật OTP')}>
     <input type="hidden" name="intent" value="save-security-settings" />
     <label class="admin-publish">
       <input type="checkbox" name="require_customer_login_otp" value="1" checked={settings.require_customer_login_otp === 1} />
@@ -49,7 +60,7 @@ const settings = getSecuritySettings();
     <div class="admin-product-specs">
       <label>
         {isEn ? 'OTP expiration (minutes)' : 'Thời hạn mã OTP (phút)'}
-        <input name="otp_ttl_minutes" type="number" min="3" max="60" value={String(settings.otp_ttl_minutes)} required />
+        <input name="otp_ttl_minutes" type="number" inputmode="numeric" min="3" max="60" value={String(settings.otp_ttl_minutes)} required />
       </label>
     </div>
     <label class="admin-publish" style="margin-top: 8px;">
@@ -71,3 +82,18 @@ const settings = getSecuritySettings();
     </div>
   </form>
 </section>
+<script>
+  // UX21: the enable-OTP confirm above must not fire for unrelated
+  // saves (banner text, TTL) while OTP stays off. ConfirmDialog reads
+  // data-confirm at submit; drop it unless the box is now checked.
+  document.querySelectorAll<HTMLFormElement>('form[action="/admin/settings/#security"]').forEach((form) => {
+    form.addEventListener('submit', () => {
+      const box = form.querySelector<HTMLInputElement>('input[name="require_customer_login_otp"]');
+      if (box && !box.checked) form.removeAttribute('data-confirm');
+    }, true);
+  });
+</script>
+<style>
+  #security .admin-publish { min-height: 44px; box-sizing: border-box; }
+  #security .ws-primary { min-height: 44px; }
+</style>
