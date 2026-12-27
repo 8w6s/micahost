@@ -135,7 +135,7 @@ export function evaluateCoupon(
   subtotal: number,
   panelType: 'web' | 'game' | 'vps' | 'code',
   options: { accountId?: number | null; termMonths?: number; productId?: string; monthlyPriceVnd?: number } = {},
-): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string } | { valid: false; error: string } {
+): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string; firstMonthPromo: boolean } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };
   const row = database().query<ShopCoupon, [string]>('SELECT * FROM coupons WHERE code = ?').get(code);
@@ -193,7 +193,23 @@ export function evaluateCoupon(
          )`,
     ).get(options.accountId, code)?.n ?? 0;
     if (usedBefore > 0) {
-      return { valid: false, error: 'Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản.' };
+      // Ux28: an unpaid order of the buyer's own holds the code for
+      // up to 2 hours — saying only "once per account" reads as
+      // burned forever. Name the hold and the way out.
+      const heldByOwnUnpaid = db.query<{ n: number }, [number, string]>(
+        `SELECT COUNT(*) AS n FROM orders o
+         WHERE o.account_id = ? AND o.coupon_code = ? AND o.status <> 'cancelled'
+           AND EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
+             AND i.status = 'unpaid'
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))
+           AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
+             AND i.status = 'paid' AND i.refunded_at IS NULL
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))`,
+      ).get(options.accountId, code)?.n ?? 0;
+      if (heldByOwnUnpaid > 0) {
+        return { valid: false, error: 'Mã này đang được giữ cho đơn chưa thanh toán của bạn (tối đa 2 giờ). Thanh toán hoặc hủy đơn đó, hoặc đợi mã được nhả rồi dùng lại.' };
+      }
+      return { valid: false, error: 'Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản. Tài khoản này đã dùng mã đó rồi.' };
     }
     // M3 (bughunt13): only a prior paid MONTHLY game/code order consumes
     // the first-month promo. Session rentals, the 0 ₫ free code tier,
@@ -244,5 +260,6 @@ export function evaluateCoupon(
     discountAmount: discount,
     finalAmount,
     description: row.description || (row.discount_type === 'percent' ? `Giảm ${row.discount_value}%` : `Giảm ${new Intl.NumberFormat('vi-VN').format(row.discount_value)} ₫`),
+    firstMonthPromo: isPromo,
   };
 }
