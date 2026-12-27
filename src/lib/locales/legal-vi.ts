@@ -178,7 +178,7 @@ export const legalVi = {
       {
         "title": "2. Bồi thường bằng số dư ví khi gián đoạn ngoài kế hoạch",
         "paragraphs": [
-          "Nếu thời gian gián đoạn ngoài lịch bảo trì vượt ngưỡng mục tiêu, bạn có thể mở ticket tại /customer/support/new/ trong vòng 30 ngày sau tháng bị ảnh hưởng, ghi dịch vụ và tháng cần xét, để nhận bồi thường cộng vào số dư ví. Micahost đối chiếu nhật ký vận hành của mình; bồi thường ghi vào ví sau khi ticket được xác nhận:"
+          "Nếu thời gian gián đoạn ngoài kế hoạch vượt ngưỡng mục tiêu, bạn có thể mở ticket tại /customer/support/new/ trong vòng 30 ngày sau tháng bị ảnh hưởng, ghi dịch vụ và tháng cần xét, để nhận bồi thường cộng vào số dư ví. Micahost đối chiếu nhật ký vận hành của mình; bồi thường ghi vào ví sau khi ticket được xác nhận:"
         ],
         "bullets": [
           "Uptime 99,0% – 99,49%: cộng 10% giá trị gói tháng của dịch vụ bị ảnh hưởng.",
