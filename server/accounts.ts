@@ -609,6 +609,12 @@ export function database() {
   addColumn('services', 'docker_image', 'docker_image TEXT');
   addColumn('services', 'workspace_root', 'workspace_root TEXT');
   addColumn('services', 'status_note', 'status_note TEXT');
+  // Bughunt59: terminated monthly game/code container/file deletion
+  // sweep state (server/shop.ts deleteTerminatedServiceContainers).
+  addColumn('services', 'container_deleted_at', 'container_deleted_at INTEGER');
+  addColumn('services', 'container_delete_attempts', 'container_delete_attempts INTEGER NOT NULL DEFAULT 0');
+  addColumn('services', 'container_delete_retry_after', 'container_delete_retry_after INTEGER');
+  addColumn('services', 'container_delete_error', 'container_delete_error TEXT');
   addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
   addColumn('payments', 'metadata', 'metadata TEXT');
   addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');
