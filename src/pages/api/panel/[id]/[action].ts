@@ -1,6 +1,6 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import type { APIRoute } from 'astro';
-import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
+import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -310,7 +310,7 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
   if (action === 'status') return json({ installing: false, failed: false, ready: true });
   if (action === 'resources') {
-    const status = await inspectContainerCore(node, containerId);
+    const status = await inspectContainerCore(node, containerId, { publishedHostPort: service.published_host_port, primaryContainerPort: primaryContainerPortForService(service.id) });
     return json({
       attributes: {
         current_state: status.state === 'running' ? 'running' : 'offline',
@@ -693,7 +693,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   if (action === 'status' || action === 'resources') {
-    return json(await inspectContainerCore(node, service.docker_container_id!));
+    return json(await inspectContainerCore(node, service.docker_container_id!, { publishedHostPort: service.published_host_port, primaryContainerPort: primaryContainerPortForService(service.id) }));
   }
   if (action === 'logs') {
     const tail = Number(url.searchParams.get('tail') ?? 120);

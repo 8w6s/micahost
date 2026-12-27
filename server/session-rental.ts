@@ -1261,8 +1261,11 @@ function sessionServiceAddress(
 ): string | null {
   if (!session.service_id || session.status !== 'active') return null;
   if (!canSee) return null;
-  const row = db.query<{ hostname: string | null; ip_address: string | null; published_host_port: number | null }, [string]>(
-    'SELECT hostname, ip_address, published_host_port FROM services WHERE id = ?',
+  const row = db.query<{ hostname: string | null; ip_address: string | null; published_host_port: number | null; node_nat_public_host: string | null; nat_public_host: string | null }, [string]>(
+    `SELECT s.hostname, s.ip_address, s.published_host_port, s.nat_public_host,
+       n.nat_public_host AS node_nat_public_host
+     FROM services s LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
+     WHERE s.id = ?`,
   ).get(session.service_id);
   if (!row) return null;
   let syncedAddress: string | null = null;
@@ -1273,6 +1276,7 @@ function sessionServiceAddress(
   } catch { /* subdomain table unavailable: fall back to host/IP */ }
   return selectPublicWakeAddress({
     syncedAddress,
+    publicHost: row.node_nat_public_host || row.nat_public_host,
     hostname: row.hostname,
     ipAddress: row.ip_address,
     port: row.published_host_port,

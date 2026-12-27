@@ -501,6 +501,11 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
   }
 
   const portMap = netSettings.Ports && typeof netSettings.Ports === 'object' ? netSettings.Ports : {};
+  /* Bughunt58: map key order is daemon-defined (Go sorts keys, so a
+     Geyser 19132/udp entry precedes the 25565/tcp primary). Sort
+     deterministically here; callers that know the egg primary /
+     persisted assigned port re-order primary-first via
+     orderPublishedPorts (server/mica-agent.ts). */
   const ports = Object.entries(portMap as Record<string, Array<{ HostPort?: string }> | null>)
     .flatMap(([key, bindings]) => {
       const mapped = bindings?.[0]?.HostPort;
@@ -511,7 +516,9 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
         protocol: (key.endsWith('/udp') ? 'udp' : 'tcp') as 'tcp' | 'udp',
         hostPort: Number(mapped),
       }];
-    });
+    })
+    .sort((a, b) => a.containerPort - b.containerPort
+      || (a.protocol === b.protocol ? 0 : a.protocol === 'tcp' ? -1 : 1));
   const hostPort = ports[0]?.hostPort;
   const containerPort = ports[0]?.containerPort;
 
