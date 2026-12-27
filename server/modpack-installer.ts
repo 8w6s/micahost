@@ -227,6 +227,9 @@ export interface InstallerContext {
   containerId: string | null;
   nodeId: string | null;
   profile: InstallerProfile | null;
+  /** Ux26: provisioned egg id (panel uses it to surface cron.json
+   *  guidance only on cron-runner code services). */
+  eggId: string | null;
   /** Ux16: provisioned version/type label for any game egg (panel card). */
   versionLabel: string | null;
   /** Ux17: shipped/provisioned player-slot maximum for the panel
@@ -306,6 +309,7 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
     containerId: row.docker_container_id,
     nodeId: row.infra_node_id,
     profile,
+    eggId,
     versionLabel: provisionedVersionLabel(
       { eggId, env: typeof cfg.env === 'string' ? cfg.env : undefined,
         environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined },

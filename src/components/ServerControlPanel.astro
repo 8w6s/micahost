@@ -375,6 +375,19 @@ const scheduleNextRun = (schedule: ServerSchedule, now = Date.now()) => {
   const yesterday = runAt - dayMs;
   return catchUp(yesterday) ? yesterday : runAt + dayMs;
 };
+/* Ux26: schedule form states the user can act on before submitting —
+   preview shows the (locked) form instead of a dead end, the 12-slot
+   cap and suspended/expired pause are stated up front. */
+const scheduleLimitReached = schedules.length >= 12;
+const scheduleServiceInactive = !preview && (service.status !== 'active' || isExpired);
+const canCreateSchedule = (preview || hasProxmoxVm) && !scheduleLimitReached && !scheduleServiceInactive;
+const scheduleFormPreviewNext = scheduleNextRun({
+  id: 'preview', service_id: service.id, account_id: service.account_id,
+  name: '', action: 'backup', frequency: 'daily', weekday: null,
+  run_hour: 3, run_minute: 0, enabled: 1, last_run_at: null,
+  last_attempt_at: null, attempt_count: 0, last_status: null,
+  created_at: Date.now(), enabled_at: Date.now(),
+} as ServerSchedule);
 const serviceEventTag = (eventType: ServiceEvent['event_type']) => ({
   created: pv.logEventCreated,
   status: pv.logEventStatus,
@@ -1288,11 +1301,19 @@ const activityItems = [
                 </div>
               </div>
               <p class="server-panel-note">{pv.schNote}</p>
-              {schedules.length > 0 && !hasProxmoxVm && (
+              <p class="panel-schedule-count" data-schedule-count>{schedules.length}{pv.schCountSuffix}</p>
+              {preview && <Notice tone="info" title={pv.schTitle}>{pv.schPreviewSample}</Notice>}
+              {!preview && schedules.length > 0 && !hasProxmoxVm && (
                 <Notice tone="warning" title={pv.schPausedTitle}>{pv.schPausedDesc}</Notice>
               )}
+              {scheduleServiceInactive && (
+                <Notice tone="warning" title={pv.schInactiveTitle}>{pv.schInactiveDesc}</Notice>
+              )}
+              {scheduleLimitReached && !scheduleServiceInactive && (
+                <Notice tone="warning" title={pv.schLimitTitle}>{pv.schLimitDesc}</Notice>
+              )}
 
-              {hasProxmoxVm ? (
+              {canCreateSchedule ? (
                 <form class="panel-schedule-form" method="post" action={`/panel/${service.id}/`}>
                   <input type="hidden" name="intent" value="schedule-create" />
                   <label>
@@ -1324,20 +1345,21 @@ const activityItems = [
                   </label>
                   <label>
                     {pv.schHourLabel}
-                    <input name="run_hour" type="number" min="0" max="23" value="3" required disabled={preview} />
+                    <input name="run_hour" type="number" inputmode="numeric" min="0" max="23" step="1" value="3" required disabled={preview} />
                   </label>
                   <label>
                     {pv.schMinuteLabel}
-                    <input name="run_minute" type="number" min="0" max="59" value="0" required disabled={preview} />
+                    <input name="run_minute" type="number" inputmode="numeric" min="0" max="59" step="1" value="0" required disabled={preview} />
                   </label>
+                  <p class="panel-schedule-next" data-schedule-next-preview data-prefix={pv.schNextPreviewPrefix} data-suffix={pv.schNextPreviewSuffix} data-locale={dateLocale}>{pv.schNextPreviewPrefix} {date(scheduleFormPreviewNext)} {pv.schNextPreviewSuffix}</p>
                   <button class="btn-power btn-start" type="submit" disabled={preview}>{pv.schAddBtn}</button>
                 </form>
-              ) : (
+              ) : !preview && !hasProxmoxVm ? (
                 <div class="server-panel-feature-empty">
                   <strong>{pv.schNoPveTitle}</strong>
                   <p>{pv.schNoPveDesc}</p>
                 </div>
-              )}
+              ) : null}
 
               {schedules.length ? (
                 <div class="panel-list">
@@ -1345,12 +1367,10 @@ const activityItems = [
                     <article class="panel-list-item">
                       <div>
                         <strong>{sc.name}</strong>
-                        <small>
-                          {scheduleActionLabels[sc.action] ?? sc.action} ·{' '}
-                          {sc.frequency === 'weekly' && sc.weekday !== null ? `${pv.schWeekly} (${weekdayLabels[sc.weekday]})` : pv.schDaily}{' '}{pv.schAtTime}{' '}
-                          {String(sc.run_hour).padStart(2, '0')}:{String(sc.run_minute).padStart(2, '0')}
-                          {preview ? pv.schSampleNote : sc.enabled ? (proxmoxReady && service.status === 'active' && !isExpired) ? `${pv.schNextPrefix} ${date(scheduleNextRun(sc))}` : pv.schPausedNote : pv.schDisabledNote}
-                          {sc.last_run_at ? `${pv.schLastPrefix} ${date(sc.last_run_at)} (${sc.last_status ?? pv.schUnknownStatus})` : pv.schNeverRun}
+                        <small class="panel-schedule-meta">
+                          <span>{scheduleActionLabels[sc.action] ?? sc.action} · {sc.frequency === 'weekly' && sc.weekday !== null ? `${pv.schWeekly} (${weekdayLabels[sc.weekday]})` : pv.schDaily} {pv.schAtTime} {String(sc.run_hour).padStart(2, '0')}:{String(sc.run_minute).padStart(2, '0')} (UTC+7)</span>
+                          <span>{preview ? pv.schSampleNote.replace(/^ · /, '') : sc.enabled ? (proxmoxReady && service.status === 'active' && !isExpired) ? `${pv.schNextPrefix.replace(/^ · /, '')} ${date(scheduleNextRun(sc))}` : pv.schPausedNote.replace(/^ · /, '') : pv.schDisabledNote.replace(/^ · /, '')}</span>
+                          <span>{sc.last_run_at ? `${pv.schLastPrefix.replace(/^ · /, '')} ${date(sc.last_run_at)} (${sc.last_status ?? pv.schUnknownStatus})` : pv.schNeverRun.replace(/^ · /, '')}</span>
                         </small>
                       </div>
                       <div class="panel-list-actions">
@@ -1369,7 +1389,7 @@ const activityItems = [
                     </article>
                   ))}
                 </div>
-              ) : hasProxmoxVm ? (
+              ) : canCreateSchedule ? (
                 <div class="server-panel-feature-empty">
                   <strong>{pv.schEmptyTitle}</strong>
                   <p>{pv.schEmptyDesc}</p>
@@ -1754,6 +1774,40 @@ const activityItems = [
   };
   freqSelect?.addEventListener('change', syncFrequency);
   syncFrequency();
+
+  /* Ux26: show the first run (Vietnam time) while the form is being
+     filled, so 03:00 never reads as the customer's local timezone. */
+  const scheduleForm = document.querySelector<HTMLFormElement>('.panel-schedule-form');
+  const scheduleNextPreview = document.querySelector<HTMLElement>('[data-schedule-next-preview]');
+  const syncScheduleNext = () => {
+    if (!scheduleForm || !scheduleNextPreview) return;
+    /* Read values directly: FormData drops disabled controls, which
+       would turn the preview form's 03:00 into 00:00. */
+    const field = (name: string) => scheduleForm.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)?.value ?? '';
+    const hour = Number(field('run_hour'));
+    const minute = Number(field('run_minute'));
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23
+      || !Number.isInteger(minute) || minute < 0 || minute > 59) return;
+    const offset = 7 * 60 * 60 * 1000;
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const vnNow = new Date(now + offset);
+    const todayStart = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - offset;
+    let next = todayStart + (hour * 60 + minute) * 60 * 1000;
+    if (field('schedule_frequency') === 'weekly') {
+      const weekday = Number(field('schedule_weekday') || 0);
+      next += ((weekday - vnNow.getUTCDay() + 7) % 7) * dayMs;
+      if (next <= now) next += 7 * dayMs;
+    } else if (next <= now) next += dayMs;
+    const formatted = new Intl.DateTimeFormat(scheduleNextPreview.dataset.locale || 'vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(next);
+    scheduleNextPreview.textContent = `${scheduleNextPreview.dataset.prefix} ${formatted} ${scheduleNextPreview.dataset.suffix}`;
+  };
+  scheduleForm?.addEventListener('input', syncScheduleNext);
+  scheduleForm?.addEventListener('change', syncScheduleNext);
+  syncScheduleNext();
 
   const panelMain = document.querySelector<HTMLElement>('.server-panel-main');
   const loadingStatus = document.querySelector<HTMLElement>('.server-panel-loading-status');

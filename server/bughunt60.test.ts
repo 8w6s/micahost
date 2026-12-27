@@ -224,8 +224,8 @@ describe('hunt60 copy truth anchored to code', () => {
     expect(panel).toContain('if (preview || installerProfile) quickCommands.push');
     expect(panel).toContain('stickToBottom');
     expect(panel).toContain("lines.slice(-300)");
-    expect(read('src/lib/locales/panel-vi.ts')).toContain('không có đếm ngược cảnh báo trong game');
-    expect(read('src/lib/locales/panel-en.ts')).toContain('no in-game warning countdown');
+    expect(read('src/lib/locales/panel-vi.ts')).toContain('không có đếm ngược cảnh báo; kết nối hiện tại (người chơi/bot)'); // ux26: neutral for code too
+    expect(read('src/lib/locales/panel-en.ts')).toContain('no warning countdown; current connections (players/bots)');
     const vps = read('src/components/ServerControlPanel.astro');
     expect(vps).toContain('data-docker-shell-unavailable');
     expect(read('src/pages/panel/[id].astro')).toContain("dockerShellReady = node.driver === 'docker'");
