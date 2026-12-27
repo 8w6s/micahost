@@ -251,7 +251,7 @@ export const customerEn = {
     suspendedTitle: 'Service suspended',
     suspendedPendingPay: 'An invoice is pending verification. Open it to review payment status.',
     suspendedUnpaid: 'There is an unpaid invoice linked to this service. Open it to view payment instructions.',
-    suspendedOther: 'If you are unsure why this service is suspended, contact Micahost support.',
+    suspendedOther: 'The suspension reason is shown below. If you believe the suspension is wrong or you have fixed the cause, send a support request with your explanation so Micahost can review restoring it.',
     askAboutService: 'Ask about service',
     terminatedTitle: 'Service terminated',
     terminatedDesc: 'This service is no longer active. Contact support if unexpected, or deploy a new plan.',
