@@ -31,6 +31,7 @@ import {
   upstreamSpacingMs,
 } from './upstream-throttle';
 import { provisionedVersionLabel, resolvedProvisionEnv } from './version-profile';
+import { defaultSlotInfo, loadGameEggs } from './games-catalog';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
   deleteAgentPath,
@@ -227,6 +228,10 @@ export interface InstallerContext {
   profile: InstallerProfile | null;
   /** Ux16: provisioned version/type label for any game egg (panel card). */
   versionLabel: string | null;
+  /** Ux17: shipped/provisioned player-slot maximum for the panel
+   *  resource card (plan/recipe MAX_PLAYERS wins over the egg default;
+   *  config-mode values may since have been edited in the file manager). */
+  slotInfo: { max: number; mode: 'startup' | 'config'; fromPlan: boolean } | null;
   reason: InstallerReason;
   /** Mutations allowed right now (active + not expired + linked). */
   operable: boolean;
@@ -305,6 +310,15 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
         environmentJson: typeof cfg.environmentJson === 'string' ? cfg.environmentJson : undefined },
       overrideRows.map((row) => [row.key, row.value] as const),
     ),
+    slotInfo: (() => {
+      if (row.panel_type !== 'game' || !eggId) return null;
+      const egg = loadGameEggs().find((e) => e.id === eggId);
+      const info = egg ? defaultSlotInfo(egg) : null;
+      if (!info) return null;
+      const planned = Number(env.MAX_PLAYERS);
+      const fromPlan = Number.isInteger(planned) && planned >= 1;
+      return { max: fromPlan ? planned : info.defaultMax, mode: info.mode, fromPlan };
+    })(),
     reason,
     operable: Boolean(profile) && row.status === 'active' && !expired
       && Boolean(row.docker_container_id && row.infra_node_id),

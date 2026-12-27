@@ -2413,6 +2413,9 @@ export function guestShareAmountVnd(session: RentalSession, paidTotalAmount: num
 export interface GuestSessionView {
   title: string;
   product_name: string;
+  cpu: string;
+  ram: string;
+  disk: string;
   version_label: string | null;
   location: string;
   duration_hours: number;
@@ -2455,6 +2458,9 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
   return {
     title: session.title,
     product_name: session.product_name,
+    cpu: session.cpu,
+    ram: session.ram,
+    disk: session.disk,
     version_label: sessionVersionLabel(db, session.product_id),
     location: session.location,
     duration_hours: session.duration_hours,

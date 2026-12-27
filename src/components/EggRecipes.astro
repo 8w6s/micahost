@@ -251,11 +251,12 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
           <label hidden={products.length === 1}>{t.usePlanLabel}
             <select name="product_id" required disabled={products.length === 1}>
               {products.map((product) => (
-                <option value={product.id} data-version-label={product.version_label ?? ''} data-plan-name={product.name} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}{product.version_label ? ` · ${product.version_label}` : ''} · {product.locations.join(', ')}</option>
+                <option value={product.id} data-version-label={product.version_label ?? ''} data-plan-name={product.name} data-plan-specs={product.cpu + ' · ' + product.ram + ' · ' + product.disk + ' · ' + vnd(product.monthly_price) + (lang === 'en' ? '/mo' : '/tháng')} data-locations={JSON.stringify(product.locations)} data-location-remaining={JSON.stringify(product.location_remaining ?? {})}>{fmt(t.usePlanOption, { name: product.name, cpu: product.cpu, ram: product.ram, disk: product.disk, price: vnd(product.monthly_price) })}{product.version_label ? ` · ${product.version_label}` : ''} · {product.locations.join(', ')}</option>
               ))}
             </select>
           </label>
-          {products[0]?.version_label && <p class="er-muted" data-er-use-version>{products[0].name} · {products[0].version_label}</p>}
+          {products[0] && <p class="er-muted" data-er-use-version>{products[0].name}{products[0].version_label ? ' · ' + products[0].version_label : ''}</p>}
+          {products[0] && <p class="er-muted" data-er-use-specs>{products[0].cpu} · {products[0].ram} · {products[0].disk} · {vnd(products[0].monthly_price)}{lang === 'en' ? '/mo' : '/tháng'}</p>}
           <label>{messages.sessions.locationLabel}
             <select name="location" data-er-location>
               {(products[0]?.locations ?? []).map((loc) => {
@@ -744,9 +745,13 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         if (firstOpen) useLocationSelect.value = firstOpen.value;
       }
       const useVersion = useForm.querySelector<HTMLElement>('[data-er-use-version]');
-      if (useVersion && opt?.dataset.versionLabel) {
-        useVersion.textContent = `${opt.dataset.planName || ''} · ${opt.dataset.versionLabel}`;
+      if (useVersion && opt) {
+        useVersion.textContent = opt.dataset.versionLabel
+          ? `${opt.dataset.planName || ''} · ${opt.dataset.versionLabel}`
+          : (opt.dataset.planName || '');
       }
+      const useSpecs = useForm.querySelector<HTMLElement>('[data-er-use-specs]');
+      if (useSpecs && opt?.dataset.planSpecs) useSpecs.textContent = opt.dataset.planSpecs;
       const soldOut = locs.length > 0 && locs.every((loc) => rem[loc] === 0);
       const note = useForm.querySelector<HTMLElement>('[data-er-sold-out]');
       if (note) note.hidden = !soldOut;

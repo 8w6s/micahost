@@ -76,7 +76,9 @@ const statusLabel: Record<string, string> = {
         {view.location && <p class="guest-sub">{messages.sessions.joinLocation}: <strong>{view.location}</strong></p>}
         {view.version_label && <p class="guest-sub" data-guest-version-label>{lang === 'en' ? 'Version / type' : 'Phiên bản / loại'}: <strong>{view.version_label}</strong></p>}
         <p class="guest-note" data-guest-network-note>{messages.pricingCompare.pingShort} {messages.pricingCompare.ddosShort}</p>
+        <p class="guest-sub" data-guest-specs>{view.cpu} · {view.ram} · {view.disk}</p>
         <p class="guest-note" data-guest-version-note>{messages.pricingCompare.versionShort}</p>
+        <p class="guest-note" data-guest-resource-note>{messages.pricingCompare.resourceShort}</p>
 
         <div class="guest-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
           <span style={`width:${progress}%`}></span>

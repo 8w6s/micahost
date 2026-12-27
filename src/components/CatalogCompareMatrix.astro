@@ -11,7 +11,10 @@ interface Props {
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).compareMatrix;
+const pc = getMessages(lang).surfaces.pricingCompare;
 const { plans, orderable = true, title = t.defaultTitle } = Astro.props;
+const hasGame = plans.some((p) => p.panel_type === 'game');
+const hasCode = plans.some((p) => p.panel_type === 'code');
 const currency = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
 const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b) => a.localeCompare(b, lang));
 ---
@@ -98,6 +101,8 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
           </tbody>
         </table>
       </div>
+      {hasGame && <p class="catalog-resource-note" data-matrix-resource-note>{pc.resourceShort}</p>}
+      {hasCode && <p class="catalog-resource-note" data-matrix-code-resource-note>{pc.codeResourceShort}</p>}
       <p class="catalog-filter-empty" data-catalog-empty hidden>{t.empty}</p>
     </div>
   </div>

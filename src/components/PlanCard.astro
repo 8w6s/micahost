@@ -9,6 +9,7 @@ interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolea
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).planCard;
+const pc = getMessages(lang).surfaces.pricingCompare;
 const currency = (amount: number) => formatVndLang(amount, lang);
 const payByPlay = plan.provision_config?.billingType === 'pay_by_play';
 // Bughunt22: code pay-by-run cards must quote what metering charges
@@ -61,6 +62,7 @@ const isFreeTier = plan.panel_type === 'code' && plan.provision_config?.codeTier
       <div><dt>{t.backups}</dt><dd>{Math.min(20, plan.ptero_backups || 3)}</dd></div>
     </>}
   </dl>
+  {(plan.panel_type === 'game' || plan.panel_type === 'code') && <p class="plan-resource-tag" data-plan-resource-tag>{plan.panel_type === 'game' ? pc.resourceStickyTag : pc.codeResourceShort}</p>}
   <div class="plan-footer">
     {orderable ? <a class="plan-detail plan-detail-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`} aria-label={`${t.orderAriaPrefix} ${plan.name}`}>
       {t.orderNow} <Icon name="arrow-right" />

@@ -649,6 +649,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .plan-price strong { color: var(--accent); }
 .plan-price span { color: var(--dim); font-size: 14px; font-weight: 500; }
 .plan-status { display: inline-flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+.plan-resource-tag { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
 .plan-specs { margin: 0; border-top: 1px solid var(--border); align-self: start; }
 .plan-specs div { display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid var(--border); padding: 10px 0; }
 .plan-specs dt { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
@@ -1102,6 +1103,7 @@ html, body { overflow-x: clip; }
 .catalog-compare-cta { display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px; border-radius: var(--radius-sm); background: var(--brand); color: var(--on-brand); font-weight: 700; font-size: 12px; white-space: nowrap; }
 .catalog-compare-cta:hover { filter: brightness(1.08); }
 .catalog-compare-disabled { color: var(--dim); font-size: 12px; }
+.catalog-resource-note { margin: 0; padding: 12px 16px; font-size: 12px; line-height: 1.6; color: var(--dim); border-top: 1px solid var(--border); }
 .catalog-filter-empty { margin: 0; padding: 20px; text-align: center; color: var(--muted); font-size: 14px; }
 
 .status-cluster-banner { margin-bottom: 28px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }

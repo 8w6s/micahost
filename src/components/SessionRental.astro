@@ -357,6 +357,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
           <p>{fmt(t.detailMeta, { name: view.session.product_name, cpu: view.session.cpu, ram: view.session.ram, disk: view.session.disk, location: view.session.location ? ` · ${view.session.location}` : '', hours: view.session.duration_hours })}</p>
           {view.version_label && <p data-sr-version-label><small>{view.version_label} · {allMessages.surfaces.pricingCompare.versionStickyTag}</small></p>}
           <p><small>{allMessages.surfaces.pricingCompare.pingShort} {allMessages.surfaces.pricingCompare.ddosShort}</small></p>
+          <p data-sr-detail-resource-note><small>{allMessages.surfaces.pricingCompare.resourceShort}</small></p>
         </div>
         <span class:list={['ws-status', statusTone[view.session.status]]}>{statusLabel[view.session.status]}</span>
       </div>
@@ -616,6 +617,7 @@ const canWake = view?.session.status === 'ended' && view.session.ends_at
     <dl class="sr-join-dl">
       <div><dt>{t.joinPrice}</dt><dd>{vnd(preview.session.total_amount)}</dd></div>
       {preview.session.location && <div><dt>{t.joinLocation}</dt><dd>{preview.session.location}</dd></div>}
+      <div data-sr-join-specs><dt>CPU · RAM · Disk</dt><dd>{preview.session.cpu} · {preview.session.ram} · {preview.session.disk}</dd></div>
       {preview.version_label && <div data-sr-join-version><dt>{lang === 'en' ? 'Version / type' : 'Phiên bản / loại'}</dt><dd>{preview.version_label}</dd></div>}
       <div><dt>{t.joinYourShare}</dt><dd>{preview.session.bundle_id ? t.joinFreeShare : vnd(preview.friend_share)}</dd></div>
       <div><dt>{t.joinMembers}</dt><dd>{fmt(t.joinMembersValue, { count: preview.member_count, split: preview.session.split_count, paid: vnd(preview.paid_total) })}</dd></div>

@@ -2,7 +2,7 @@
 import GamesShell from '../../components/GamesShell.astro';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
-import { gameCatalog, liveLineupEntry, sellableLineupEntry } from '../../../server/games-catalog';
+import { defaultSlotInfo, effectiveMaxPlayers, gameCatalog, liveLineupEntry, sellableLineupEntry, slotDefaultText } from '../../../server/games-catalog';
 import { monthlySlotFits } from '../../../server/publish';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
@@ -141,7 +141,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
         const recommended = byRam[1] ?? small;
         return (
           <article class="game-card" style={`--game-color:${game.egg.mica.color}`}
-            data-genre={game.genre} data-max-players={game.maxPlayers}
+            data-genre={game.genre} data-max-players={effectiveMaxPlayers(game.egg, game.maxPlayers)} data-effective-players={effectiveMaxPlayers(game.egg, game.maxPlayers)}
             data-search={`${game.title} ${game.egg.name} ${game.genreLabel} ${versionLabelFor ?? ''}`.toLowerCase()}>
             <div class="game-card-top">
               <span class="game-icon" aria-hidden="true"><Icon name={game.egg.mica.icon as IconName} size={28} /></span>
@@ -153,7 +153,8 @@ const suggestedFor = (eggId: string, ramMb: number) =>
             <p>{t.blurbs[game.slug as keyof typeof t.blurbs] || game.blurb}</p>
             <div class="game-meta">
               <span>{t.genreLabels[game.genre as keyof typeof t.genreLabels] || game.genreLabel}</span>
-              {game.playersLabel && <span>{game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
+              {game.playersLabel && <span>{(lang === 'en' ? 'Suggested group: ' : 'Quy mô gợi ý: ') + game.playersLabel.replace(/người$/, t.playersSuffix)}</span>}
+              {slotDefaultText(defaultSlotInfo(game.egg), lang) && <span data-game-slot-default>{slotDefaultText(defaultSlotInfo(game.egg), lang)}</span>}
               {state !== 'license' && <span>{t.sessionLabels[game.session as keyof typeof t.sessionLabels] || game.sessionLabel}</span>}
               {game.licenseLabel && <span>{t.licenseLabels[game.license as keyof typeof t.licenseLabels] || game.licenseLabel}</span>}
               {versionLabelFor && <span data-game-version-label>{versionLabelFor}</span>}

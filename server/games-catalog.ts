@@ -224,6 +224,32 @@ export function defaultSlotInfo(egg: MicaEgg): { defaultMax: number; mode: 'star
   return null;
 }
 
+/** Ux17: plain shipped-slot label for cards/hero/panel, next to any
+ *  player-range guidance (the range alone read as the slot sold). */
+export function slotDefaultText(
+  info: { defaultMax: number; mode: 'startup' | 'config' } | null,
+  lang: string,
+): string | null {
+  if (!info) return null;
+  if (lang === 'en') {
+    return info.mode === 'startup'
+      ? `Ships with max ${info.defaultMax} players, set at provisioning`
+      : `Ships with max ${info.defaultMax} players, editable in the config file`;
+  }
+  return info.mode === 'startup'
+    ? `Cấp phát mặc định tối đa ${info.defaultMax} người, đặt lúc cấp phát`
+    : `Cấp phát mặc định tối đa ${info.defaultMax} người, sửa trong tệp cấu hình`;
+}
+
+/** Ux17: group-size filter ceiling. Config-editable games can be
+ *  raised past the shipped default, so the guidance range stands;
+ *  startup-set games cannot be raised in the panel, so the shipped
+ *  default is the honest ceiling. */
+export function effectiveMaxPlayers(egg: MicaEgg, rangeMax: number): number {
+  const info = defaultSlotInfo(egg);
+  return info?.mode === 'startup' ? info.defaultMax : rangeMax;
+}
+
 /** Short storefront name: "Minecraft Java — Paper/Folia/Purpur" -> "Minecraft Java". */
 export const gameShortTitle = (title: string) => title.split(' — ')[0];
 

@@ -4,7 +4,7 @@ import InterestBox from '../../components/InterestBox.astro';
 import { PublishError, hasEnabledInfraNode, monthlySlotFits, myInterests, registerInterest, withdrawInterest, type InterestBillingType } from '../../../server/publish';
 import Icon from '../../components/Icon.astro';
 import type { IconName } from '../../lib/ui';
-import { defaultSlotInfo, gameBySlug } from '../../../server/games-catalog';
+import { defaultSlotInfo, gameBySlug, slotDefaultText } from '../../../server/games-catalog';
 import { isCatalogProductOrderable, listCatalogProducts } from '../../../server/shop';
 import { diskFeeMonthlyForRamVnd, getPricingConfig, monthlyCapVnd, parseRamGb, payByPlayHourlyVnd, sessionPriceForRamVnd, suggestedMonthlyPriceVnd } from '../../../server/pricing';
 import { fmt, formatVndLang, getMessages, resolveLang } from '../../lib/i18n';
@@ -229,7 +229,8 @@ const heroPrice = ctaState === 'license'
         <p class="game-cta-note" role="status">{ctaState === 'license' ? gspNotice : ctaState === 'open' ? t.openNotice : ctaState === 'quota' ? t.quotaNotice : ctaState === 'session' ? t.sessionNotice : t.draftNotice}</p>
         {heroVersionLabel && <p class="game-cta-note" data-game-hero-version>{lang === 'en' ? 'Version / type of the plan above' : 'Phiên bản / loại của gói trên'}: <strong>{heroVersionLabel}</strong></p>}
         <div class="game-meta" style="margin-top:14px">
-          {game.playersLabel && <span>{game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
+          {game.playersLabel && <span>{(lang === 'en' ? 'Suggested group: ' : 'Quy mô gợi ý: ') + game.playersLabel.replace(/người$/, g.playersSuffix)}</span>}
+          {slotDefaultText(defaultSlotInfo(game.egg), lang) && <span data-game-hero-slot>{slotDefaultText(defaultSlotInfo(game.egg), lang)}</span>}
           {licenseLabel && <span>{licenseLabel}</span>}
           {game.tier !== 'top' && <span>{t.tierSecond}</span>}
         </div>

@@ -133,6 +133,7 @@ const versionSupportLabel = isAdmin && !isOwnerService && !preview
 const installerCtx = !preview && service?.panel_type === 'game' ? getInstallerContext(serverId) : null;
 const installerProfile = installerCtx?.profile ?? null;
 const installerVersionLabel = installerCtx?.versionLabel ?? null;
+const installerSlotInfo = installerCtx?.slotInfo ?? null;
 const canManageAddons = preview
   || (accountId > 0 && service !== null
     && (accountId === service.account_id || isFullAdmin(accountId)));
@@ -386,7 +387,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>
             <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '25%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
-              <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '100%' : service?.cpu || '100%'}</span>
+              <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '400%' : service?.cpu || '100%'}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
               <span class="gp-chart-line is-base"></span>
@@ -441,7 +442,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>
           </article>
         </section>
-
+        <p class="gp-inline-note" data-chart-resource-note>{lang === 'en'
+          ? 'CPU % counts 100% as one core; the plan vCPU figure is the quota ceiling (not a dedicated or pinned physical core). RAM is the total container limit with no extra swap, not Java heap alone; exceeding it can get the server stopped by the system.'
+          : 'CPU % tính 100% là một core; số vCPU của gói là trần quota (không phải core vật lý riêng hay core ghim riêng). RAM là giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java; vượt RAM server có thể bị hệ thống dừng.'}</p>
 
         {codeUsage && (
           <section class="game-panel-card gp-sleep-card gp-egress-card" data-egress-card aria-label={g.egressTitle}>
@@ -791,6 +794,31 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </section>
           </div>
         </div>
+
+        {isGameOrCode && <section class="game-panel-card game-tab-card gp-settings-card" data-panel-resource-card aria-label={lang === 'en' ? 'Plan resources and player slots' : 'Tài nguyên gói và slot người chơi'}>
+          <div class="game-card-heading gp-card-head-compact">
+            <div>
+              <h2>{lang === 'en' ? 'Plan resources and player slots' : 'Tài nguyên gói và slot người chơi'}</h2>
+              <p>{preview
+                ? (lang === 'en' ? 'Sample plan below. On a real server these are the limits your plan was provisioned with.' : 'Gói mẫu bên dưới. Trên server thật, đây là giới hạn gói của bạn được cấp phát.')
+                : (lang === 'en' ? 'The limits this service was provisioned with.' : 'Giới hạn dịch vụ này được cấp phát.')}</p>
+            </div>
+          </div>
+          <dl class="game-settings-dl">
+            <div><dt>CPU</dt><dd>{service?.cpu || (preview ? '4 vCPU' : '—')} — {lang === 'en' ? 'quota ceiling, not a dedicated or pinned physical core' : 'trần quota, không phải core vật lý riêng hay core ghim riêng'}</dd></div>
+            <div><dt>RAM</dt><dd>{service?.ram || (preview ? '8 GB' : '—')} — {service?.panel_type === 'code'
+              ? (lang === 'en' ? 'total container limit, no extra swap' : 'giới hạn tổng của container, không có swap cộng thêm')
+              : (lang === 'en' ? 'total container limit, no extra swap, not Java heap alone' : 'giới hạn tổng của container, không có swap cộng thêm, không phải riêng heap của Java')}</dd></div>
+            <div><dt>Disk</dt><dd>{service?.disk || (preview ? '80 GB NVMe' : '—')}</dd></div>
+            {service?.panel_type !== 'code' && <div><dt>{lang === 'en' ? 'Player slots' : 'Slot người chơi'}</dt><dd>{preview
+              ? (lang === 'en' ? 'No per-plan slot cap is sold. Sample: ships with max 20 players, editable in server.properties in the file manager.' : 'Không bán trần slot theo gói. Mẫu: cấp phát mặc định tối đa 20 người, sửa max-players trong server.properties ở trình quản lý tệp.')
+              : installerSlotInfo
+                ? (lang === 'en'
+                  ? `No per-plan slot cap is sold. This server was provisioned with max ${installerSlotInfo.max} players${installerSlotInfo.mode === 'startup' ? ', set at provisioning — the panel has no startup-variable editor, so ask Micahost if you need a different number' : ', editable in the server config file in the file manager (the value there may since have been changed)'}. A higher maximum does not make that many players run smoothly; that depends on CPU, RAM, plugins/mods and world activity.`
+                  : `Không bán trần slot theo gói. Server này cấp phát tối đa ${installerSlotInfo.max} người${installerSlotInfo.mode === 'startup' ? ', đặt lúc cấp phát — panel chưa có chỗ sửa biến khởi động, cần số khác hãy hỏi Micahost' : ', sửa được trong tệp cấu hình server ở trình quản lý tệp (giá trị trong tệp có thể đã được đổi sau đó)'}. Đặt tối đa cao hơn không có nghĩa chừng đó người vào sẽ mượt; còn phụ thuộc CPU, RAM, plugin/mod và hoạt động trong world.`)
+                : (lang === 'en' ? 'No per-plan slot cap is sold; the maximum is set by the game/server configuration.' : 'Không bán trần slot theo gói; số người tối đa do cấu hình game/server quyết định.')}</dd></div>}
+          </dl>
+        </section>}
 
         {isGameOrCode && service?.panel_type !== 'code' && <section class="game-panel-card game-tab-card gp-settings-card" id="version-type-switch" data-panel-version-type data-legacy-tab={legacyVersionTab ? 'true' : undefined} aria-label={lang === 'en' ? 'Version, server type and game switching' : 'Phiên bản, loại server và đổi game'}>
           <div class="game-card-heading gp-card-head-compact">
