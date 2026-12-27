@@ -332,6 +332,7 @@ const heroPrice = ctaState === 'license'
           <li><Icon name="gauge" /><span><strong>{t.runtimeLabel}</strong> {game.egg.mica.runtime.engine} {game.egg.mica.runtime.versions.join(', ')}</span></li>
           {provisionedVersionLabel({ eggId: game.egg.id }) && <li data-game-default-version><Icon name="layers" /><span>{lang === 'en' ? 'Default version / type' : 'Phiên bản / loại mặc định'}: <strong>{provisionedVersionLabel({ eggId: game.egg.id })}</strong>{lang === 'en' ? ' — a plan or recipe may set a different one; the order page names it per plan.' : ' — gói hoặc công thức có thể đặt khác; trang đặt hàng ghi rõ theo từng gói.'}</span></li>}
           <li data-game-version-note><Icon name="layers" /><span>{messages.pricingCompare.versionShort}</span></li>
+          <li data-game-update-aside-note><Icon name="layers" /><span>{messages.pricingCompare.updateShort}</span></li>
           {licenseLabel && <li><Icon name="key" /><span><strong>{t.noteLabel}</strong> {licenseLabel}.</span></li>}
           {ctaState === 'license'
             ? <li><Icon name="shield-check" /><span>{game.gspStatus === 'held' ? t.heldFact : t.demandOnlyFact}</span></li>
@@ -355,7 +356,7 @@ const heroPrice = ctaState === 'license'
       ? fmt(t.stickyFrom, { price: `${fmtVnd(cheapestOpen.monthly_price ?? 0)}${lang === 'en' ? '/month' : '/tháng'}` })
       : ctaState === 'session'
         ? fmt(t.stickyFrom, { price: sessionFrom })
-        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}{ctaState !== 'license' && <> · <span data-sticky-file-tag>{messages.pricingCompare.fileStickyTag}</span> · <span data-sticky-version-tag>{messages.pricingCompare.versionStickyTag}</span> · <span data-sticky-disk-tag>{messages.pricingCompare.diskStickyTag}</span></>}</small></span>
+        : t.stateDraft}<small>{ctaState === 'license' ? (game.gspStatus === 'held' ? t.stickyHeldNote : t.stickyDraftNote) : ctaState === 'open' ? t.stickyMonthlyNote : ctaState === 'quota' ? t.stickyQuotaNote : ctaState === 'session' ? t.stickySessionNote : t.stickyDraftNote}{ctaState !== 'license' && <> · <span data-sticky-file-tag>{messages.pricingCompare.fileStickyTag}</span> · <span data-sticky-version-tag>{messages.pricingCompare.versionStickyTag}</span> · <span data-sticky-disk-tag>{messages.pricingCompare.diskStickyTag}</span> · <span data-sticky-update-tag>{messages.pricingCompare.updateStickyTag}</span></>}</small></span>
     {ctaState === 'license' && game.gspStatus === 'held'
       ? <a class="button button-primary" href="/games/">{t.otherGames}</a>
       : ctaState === 'open' && cheapestOpen
