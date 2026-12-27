@@ -5,7 +5,7 @@ import SeoMeta from '../../components/SeoMeta.astro';
 import Notice from '../../components/ui/Notice.astro';
 import { proxmoxConfigured } from '../../../server/proxmox';
 import { database } from '../../../server/accounts';
-import { summarizeAgentHealth, summarizeAgentHealthByLocation } from '../../../server/agent-health';
+import { latestAgentProbeAt, summarizeAgentHealth, summarizeAgentHealthByLocation } from '../../../server/agent-health';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts, listPublicInfraNodes } from '../../../server/shop';
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
@@ -58,14 +58,27 @@ const containerState: 'ready' | 'partial' | 'down' | 'none' =
   : agentTrouble > 0 ? 'partial'
   : 'ready';
 
-function containerRow(name: string, hasPlans: boolean, panelType: string, readyDetail: string, notReadyDetail: string) {
+/* UX30: every row answers "what should I do?" in plain words (order /
+   wait / ticket / do not pay yet), with an explicit tone — agent-down
+   and partial must not render muted-grey like "not on sale". */
+type StatusRow = {
+  name: string; detail: string; action: string; ok: boolean;
+  label: string; tone: 'ok' | 'warn' | 'muted';
+  href?: string; hrefLabel?: string;
+};
+
+function containerRow(name: string, hasPlans: boolean, panelType: string, readyDetail: string, notReadyDetail: string): StatusRow {
   if (!hasPlans) {
     const published = publishedOf(panelType);
     return {
       name,
       detail: published ? m.status.publishedNotOrderable : notReadyDetail,
+      action: published ? m.status.actionPublished : m.status.actionNoPlans,
       ok: false,
       label: published ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+      tone: published ? 'warn' : 'muted',
+      href: '/services/',
+      hrefLabel: m.status.viewPlans,
     };
   }
   return {
@@ -74,11 +87,18 @@ function containerRow(name: string, hasPlans: boolean, panelType: string, readyD
       : containerState === 'partial' ? m.status.agentPartialDetail
       : containerState === 'down' ? m.status.agentDownDetail
       : m.status.containerNoNodeDetail,
+    action: containerState === 'ready' ? m.status.actionReady
+      : containerState === 'partial' ? m.status.actionPartial
+      : containerState === 'down' ? m.status.actionAgentDown
+      : m.status.actionNoNode,
     ok: containerState === 'ready',
     label: containerState === 'ready' ? m.status.stateOk
       : containerState === 'partial' ? m.status.stateDegraded
       : containerState === 'down' ? m.status.stateAgentDown
       : m.status.stateNeedsSetup,
+    tone: containerState === 'ready' ? 'ok' : 'warn',
+    href: containerState === 'ready' ? '/services/' : '/customer/support/new/',
+    hrefLabel: containerState === 'ready' ? m.status.viewPlans : m.status.openTicket,
   };
 }
 
@@ -92,6 +112,11 @@ const services = [
     label: hasVpsPlans && pveReady
       ? m.status.stateOk
       : hasVpsPlans || pveReady ? m.status.stateNeedsSetup : m.status.stateUnavailable,
+    action: hasVpsPlans && pveReady ? m.status.actionReady
+      : hasVpsPlans ? m.status.actionNoNode : m.status.actionNoPlans,
+    tone: hasVpsPlans && pveReady ? 'ok' as const : hasVpsPlans || pveReady ? 'warn' as const : 'muted' as const,
+    href: hasVpsPlans && pveReady ? '/services/' : '/contact/',
+    hrefLabel: hasVpsPlans && pveReady ? m.status.viewPlans : m.status.contactUs,
   }] : []),
   containerRow('Server & Web Hosting', hasHostingPlans, 'web', m.status.hostingReady, m.status.hostingNotReady),
   containerRow('Game Server', hasGamePlans, 'game', m.status.gameReady, m.status.gameClosed),
@@ -99,14 +124,22 @@ const services = [
   {
     name: m.status.portalTitle,
     detail: m.status.portalDesc,
+    action: m.status.actionPortal,
     ok: true,
     label: m.status.stateResponding,
+    tone: 'ok' as const,
+    href: '/login/',
+    hrefLabel: lang === 'en' ? 'Sign in to the panel' : 'Đăng nhập xem panel',
   },
   {
     name: m.status.billingTitle,
     detail: checkoutReady ? m.status.billingReady : m.status.billingMaint,
+    action: checkoutReady ? m.status.actionBillingReady : m.status.actionBillingDown,
     ok: checkoutReady,
     label: checkoutReady ? m.status.stateOk : m.status.stateNeedsSetup,
+    tone: checkoutReady ? 'ok' as const : 'warn' as const,
+    href: checkoutReady ? '/services/' : '/contact/',
+    hrefLabel: checkoutReady ? m.status.viewPlans : m.status.contactUs,
   },
 ];
 
@@ -144,6 +177,20 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
   year: 'numeric',
   timeZone: 'Asia/Ho_Chi_Minh',
 }).format(new Date());
+/* UX30 freshness: "latest check" rows must say when that check was.
+   Timestamp only, no node identity. Stale = older than 3 probe
+   intervals + 60s slack, same rule as isAgentHealthStale (60s default
+   interval, so >4 minutes here is already off-rhythm). */
+const lastProbeAt = latestAgentProbeAt(database());
+const hasAgentNodes = (agents?.total ?? 0) > 0;
+const lastProbeLabel = lastProbeAt
+  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      day: '2-digit', month: '2-digit', year: 'numeric',
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(new Date(lastProbeAt))
+  : null;
+const lastProbeStale = lastProbeAt !== null && Date.now() - lastProbeAt > 4 * 60_000;
 ---
 <!doctype html>
 <html lang={lang}>
@@ -165,6 +212,9 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
         <div>
           <h1>{m.status.heading}</h1>
           <p class="st-meta">{m.status.updatedAt} {checkedAt} (GMT+7)</p>
+          {hasAgentNodes && (lastProbeLabel
+            ? <p class="st-meta" data-status-freshness>{m.status.lastAgentCheck} {lastProbeLabel} (GMT+7){lastProbeStale ? <> — {m.status.lastAgentCheckStale}</> : ''}</p>
+            : <p class="st-meta" data-status-freshness>{m.status.lastAgentCheckNever}</p>)}
         </div>
         <div class:list={['st-overall', allCoreOk ? 'is-ok' : 'is-warn']} role="status">
           <span class="st-dot" aria-hidden="true"></span>
@@ -173,6 +223,12 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
       </div>
 
       <div data-status-truth><Notice tone="info" title={m.status.scopeTitle}>{m.status.scopeNote}</Notice></div>
+
+      <div class="st-legend" data-status-legend aria-label={m.status.whatToDo}>
+        <span class="st-state is-ok"><span class="st-dot" aria-hidden="true"></span>{m.status.legendOk}</span>
+        <span class="st-state is-warn"><span class="st-dot" aria-hidden="true"></span>{m.status.legendWarn}</span>
+        <span class="st-state is-muted"><span class="st-dot" aria-hidden="true"></span>{m.status.legendMuted}</span>
+      </div>
 
       <section class="st-panel" aria-labelledby="st-services-heading">
         <div class="st-panel-head">
@@ -185,8 +241,9 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
               <div class="st-row-main">
                 <strong>{item.name}</strong>
                 <span>{item.detail}</span>
+                <span class="st-action" data-status-action><strong>{m.status.whatToDo}:</strong>{' '}{item.action}{item.href && <> <a class="st-action-link" href={item.href}>{item.hrefLabel}</a></>}</span>
               </div>
-              <span class:list={['st-state', item.ok ? 'is-ok' : item.label === m.status.stateNeedsSetup ? 'is-warn' : 'is-muted']}>
+              <span class:list={['st-state', `is-${item.tone}`]}>
                 <span class="st-dot" aria-hidden="true"></span>
                 {item.label}
               </span>
@@ -226,6 +283,10 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
                 <div>
                   <strong>{loc}</strong>
                   <small>{nodeSummary}</small>
+                  {regionState !== 'ok' && <small class="st-region-action" data-region-action>{regionState === 'agent-down' ? m.status.actionRegionDown
+                    : regionState === 'degraded' ? m.status.actionRegionPartial
+                    : regionState === 'maint' ? m.status.actionRegionPaused
+                    : m.status.actionRegionUnavailable}</small>}
                 </div>
                 <span class:list={['st-state', regionState === 'ok' ? 'is-ok' : regionState === 'unavailable' ? 'is-muted' : 'is-warn']}>
                   <span class="st-dot" aria-hidden="true"></span>
@@ -263,6 +324,11 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
         )}
       </section>
     </div>
+    <nav class="st-sticky-actions" data-status-sticky aria-label={m.status.whatToDo}>
+      <a href="/services/">{m.status.viewPlans}</a>
+      <a href="/customer/support/new/">{m.status.openTicket}</a>
+      <a href="/status/">{m.status.reloadStatus}</a>
+    </nav>
   </main>
 
   <footer>
@@ -282,7 +348,17 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
     .st-overall { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
     .st-overall.is-ok { border-color: rgba(34, 197, 94, 0.35); color: var(--success); background: rgba(34, 197, 94, 0.08); }
     .st-overall.is-warn { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; background: rgba(245, 158, 11, 0.08); }
-    .st-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+    .st-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+    /* UX30: state is shape + text, never color alone — warning is a
+       triangle, muted is a hollow square, ok stays a filled circle. */
+    .st-state.is-warn .st-dot, .st-overall.is-warn .st-dot { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+    .st-state.is-muted .st-dot { border-radius: 2px; background: transparent; border: 2px solid currentColor; box-sizing: border-box; }
+    .st-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 2px 2px 0; }
+    .st-action { color: var(--text, inherit) !important; }
+    .st-action strong { font-size: 13px; }
+    .st-action-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; margin: -10px 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+    .st-region-action { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+    .st-sticky-actions { display: none; }
 
     .st-panel { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
     .st-panel-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border); }
@@ -313,11 +389,18 @@ const checkedAt = new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
       .st-row { align-items: flex-start; flex-direction: column; gap: 8px; }
       .st-state { white-space: normal; }
       .st-loc-grid { grid-template-columns: minmax(0, 1fr); }
-      .st-loc-item { min-width: 0; }
+      .st-loc-item { min-width: 0; align-items: flex-start; }
+      .st-loc-item .st-state { flex: 0 0 auto; max-width: 42%; text-align: right; justify-content: flex-end; }
       .st-loc-item > div { min-width: 0; }
       .st-loc-item small { display: block; overflow-wrap: anywhere; }
       .st-panel-head { gap: 12px; }
       .st-panel-head span { text-align: right; }
+      /* UX30: next step stays reachable on a phone without scrolling
+         back up; 44px targets, safe-area aware. */
+      .st-main { padding-bottom: 96px; }
+      .st-sticky-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
+      .st-sticky-actions a { flex: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; text-align: center; }
+      .st-action-link { margin: 0; }
     }
   </style>
 </body>
