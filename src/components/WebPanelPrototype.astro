@@ -11,18 +11,22 @@ const t = getMessages(lang).webpanel;
 
 // Illustrative sample data only. Nothing here reads or writes real state;
 // every action button below is disabled (docs/web-panel.md).
+// Bughunt41: the rail is a real hierarchy (group -> project -> site)
+// and each site carries its own route/process state. Picking the
+// waiting-DNS site used to keep showing route/SSL/database OK and
+// the PHP process command; group/project picks changed nothing.
 const groups = [
-  { name: 'Store team', meta: '3' },
-  { name: 'Personal', meta: '1' },
+  { id: 'store', name: 'Store team', meta: '3' },
+  { id: 'personal', name: 'Personal', meta: '1' },
 ];
 const projects = [
-  { name: 'Hoa Tuoi', meta: '2' },
-  { name: 'Personal blog', meta: '1' },
+  { id: 'hoa-tuoi', group: 'store', name: 'Hoa Tuoi', meta: '2' },
+  { id: 'blog', group: 'personal', name: 'Personal blog', meta: '1' },
 ];
 const sites = [
-  { name: 'Storefront', domain: 'shophoatuoi.example', runtime: 'PHP 8.4 · PHP-FPM', root: 'public_html', waiting: false },
-  { name: 'Orders API', domain: 'api.shophoatuoi.example', runtime: 'Bun 1', root: 'app', waiting: false },
-  { name: 'Intro page', domain: 'gioithieu.example', runtime: 'Static files', root: 'public', waiting: true },
+  { project: 'hoa-tuoi', name: 'Storefront', domain: 'shophoatuoi.example', runtime: 'PHP 8.4 · PHP-FPM', root: 'public_html', waiting: false, process: 'php-fpm · pool shop', db: 'MariaDB' },
+  { project: 'hoa-tuoi', name: 'Orders API', domain: 'api.shophoatuoi.example', runtime: 'Bun 1', root: 'app', waiting: false, process: 'bun · app/server.ts', db: 'PostgreSQL' },
+  { project: 'blog', name: 'Intro page', domain: 'gioithieu.example', runtime: 'Static files', root: 'public', waiting: true, process: 'static · no process', db: 'SQLite' },
 ];
 const visits = [820, 910, 860, 1040, 1180, 1420, 1310, 1090, 980, 1120, 1260, 1510, 1390, 1240];
 const chartW = 720;
@@ -44,7 +48,7 @@ const limits = [
 ---
 
 <div class="wp-shell">
-  <p class="wp-crumb">{t.breadcrumb}</p>
+  <p class="wp-crumb"><a href="/panel/">{t.breadcrumb}</a></p>
   <div class="wp-head">
     <h1>{t.title}</h1>
     <Badge tone="warning" dot>{t.prototypeBadge}</Badge>
@@ -60,20 +64,21 @@ const limits = [
     <aside class="wp-rail">
       <h2>{t.groups}</h2>
       {groups.map((g, i) => (
-        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="group">
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="group" data-group={g.id}>
           {g.name}<span class="wp-meta">{g.meta}</span>
         </button>
       ))}
       <h2>{t.projects}</h2>
       {projects.map((p, i) => (
-        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="project">
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="project" data-group={p.group} data-project={p.id}>
           {p.name}<span class="wp-meta">{p.meta}</span>
         </button>
       ))}
       <h2>{t.websites}</h2>
       {sites.map((s, i) => (
-        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="site"
-          data-name={s.name} data-domain={s.domain} data-runtime={s.runtime} data-root={s.root}>
+        <button type="button" class="wp-pick" aria-pressed={i === 0 ? 'true' : 'false'} data-pick="site" data-project={s.project}
+          data-name={s.name} data-domain={s.domain} data-runtime={s.runtime} data-root={s.root}
+          data-waiting={s.waiting ? 'true' : 'false'} data-process={s.process} data-db={s.db}>
           <span class:list={['wp-dot', { 'is-waiting': s.waiting }]} aria-hidden="true"></span>
           {s.name}
         </button>
@@ -84,11 +89,12 @@ const limits = [
       <section class="wp-card">
         <h2 class="wp-site-name" id="wp-site-name">{sites[0].name}</h2>
         <p class="wp-site-domain" id="wp-site-domain">{sites[0].domain}</p>
-        <ol class="wp-route" aria-label={t.routeAria}>
-          <li><b>{t.routeDomain}</b><span>{t.routeOk}</span></li>
-          <li><b>{t.routeSsl}</b><span>{t.routeOk}</span></li>
+        <ol class="wp-route" id="wp-route" aria-label={t.routeAria}
+          data-ok={t.routeOk} data-waiting={t.statusWaitingDns} data-ssl-pending={t.sslPending}>
+          <li id="wp-route-domain-li"><b>{t.routeDomain}</b><span id="wp-route-domain">{t.routeOk}</span></li>
+          <li id="wp-route-ssl-li"><b>{t.routeSsl}</b><span id="wp-route-ssl">{t.routeOk}</span></li>
           <li><b>{t.routeProcess}</b><span id="wp-route-runtime">{sites[0].runtime}</span></li>
-          <li><b>{t.routeDatabase}</b><span>MariaDB · {t.routeOk}</span></li>
+          <li><b>{t.routeDatabase}</b><span id="wp-route-db">{sites[0].db} · {t.routeOk}</span></li>
         </ol>
       </section>
 
@@ -110,7 +116,7 @@ const limits = [
 
       <div class="wp-tabs" role="tablist" aria-label={t.tabsAria}>
         {tabs.map(([id, label], i) => (
-          <button type="button" class="wp-tab" role="tab" id={`wp-tab-${id}`}
+          <button type="button" class="wp-tab" role="tab" id={`wp-tab-${id}`} tabindex={i === 0 ? 0 : -1}
             aria-selected={i === 0 ? 'true' : 'false'} aria-controls={`wp-panel-${id}`} data-tab={id}>
             {label}
           </button>
@@ -134,7 +140,7 @@ const limits = [
         <h2>{t.domainsTitle}</h2>
         <p class="wp-hint">{t.domainsHint}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colDomain}</th><th>{t.colRecord}</th><th>{t.colSsl}</th><th>{t.colStatus}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colDomain}</th><th scope="col">{t.colRecord}</th><th scope="col">{t.colSsl}</th><th scope="col">{t.colStatus}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">shophoatuoi.example</td><td class="wp-mono">A → 203.0.113.10</td><td>{t.sslRenews.replace('{date}', '2027-03-14')}</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
             <tr><td class="wp-mono">www.shophoatuoi.example</td><td class="wp-mono">CNAME → shophoatuoi.example</td><td>{t.sslRenews.replace('{date}', '2027-03-14')}</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
@@ -148,7 +154,7 @@ const limits = [
         <h2>{t.filesTitle}</h2>
         <p class="wp-hint">{t.filesHint}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colName}</th><th class="wp-num">{t.colSize}</th><th class="wp-num">{t.colChanged}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colName}</th><th scope="col" class="wp-num">{t.colSize}</th><th scope="col" class="wp-num">{t.colChanged}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">public_html/</td><td class="wp-num">412 MB</td><td class="wp-num">2026-12-27 09:12</td></tr>
             <tr><td class="wp-mono">public_html/index.php</td><td class="wp-num">18 KB</td><td class="wp-num">2026-12-26 21:40</td></tr>
@@ -162,7 +168,7 @@ const limits = [
         <h2>{t.databasesTitle}</h2>
         <p class="wp-hint">{t.databasesHint}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colName}</th><th>{t.colEngine}</th><th class="wp-num">{t.colUsed}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colName}</th><th scope="col">{t.colEngine}</th><th scope="col" class="wp-num">{t.colUsed}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">shop_main</td><td>MariaDB 11</td><td class="wp-num">286 MB</td></tr>
             <tr><td class="wp-mono">shop_orders</td><td>PostgreSQL 17</td><td class="wp-num">94 MB</td></tr>
@@ -175,13 +181,13 @@ const limits = [
       <section class="wp-card wp-panel" id="wp-panel-process" role="tabpanel" aria-labelledby="wp-tab-process" hidden>
         <h2>{t.processTitle}</h2>
         <dl class="wp-rows">
-          <div><dt>{t.processCommand}</dt><dd class="wp-mono">php-fpm · pool shop</dd></div>
+          <div><dt>{t.processCommand}</dt><dd class="wp-mono" id="wp-process-command">{sites[0].process}</dd></div>
           <div><dt>{t.processEnv}</dt><dd class="wp-mono">APP_ENV=production · DB_PASSWORD=••••••••</dd></div>
         </dl>
         <p class="wp-hint">{t.processEnvHint}</p>
         <h2>{t.cronTitle}</h2>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colName}</th><th>{t.colSchedule}</th><th>{t.colLastRun}</th><th>{t.colResult}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colName}</th><th scope="col">{t.colSchedule}</th><th scope="col">{t.colLastRun}</th><th scope="col">{t.colResult}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">send-order-mail</td><td class="wp-mono">*/5 * * * *</td><td>2026-12-27 15:35</td><td>{t.cronOk}</td></tr>
             <tr><td class="wp-mono">nightly-report</td><td class="wp-mono">30 2 * * *</td><td>2026-12-27 02:30</td><td>{t.cronOk}</td></tr>
@@ -194,7 +200,7 @@ const limits = [
         <h2>{t.mailTitle}</h2>
         <p class="wp-hint">{t.mailBody}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colRecord}</th><th>{t.colStatus}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colRecord}</th><th scope="col">{t.colStatus}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">MX → mail.provider.example</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
             <tr><td class="wp-mono">TXT SPF · DKIM · DMARC</td><td><Badge tone="success" dot>{t.statusConnected}</Badge></td></tr>
@@ -207,7 +213,7 @@ const limits = [
         <h2>{t.backupsTitle}</h2>
         <p class="wp-hint">{t.backupsHint}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colBackup}</th><th>{t.colKind}</th><th class="wp-num">{t.colSize}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colBackup}</th><th scope="col">{t.colKind}</th><th scope="col" class="wp-num">{t.colSize}</th></tr></thead>
           <tbody>
             <tr><td class="wp-mono">2026-12-27 03:00</td><td>{t.backupAuto}</td><td class="wp-num">1,9 GB</td></tr>
             <tr><td class="wp-mono">2026-12-26 03:00</td><td>{t.backupAuto}</td><td class="wp-num">1,8 GB</td></tr>
@@ -233,7 +239,7 @@ const limits = [
         <h2>{t.membersTitle}</h2>
         <p class="wp-hint">{t.membersHint}</p>
         <div class="wp-table-wrap"><table class="wp-table">
-          <thead><tr><th>{t.colMember}</th><th>{t.colRole}</th><th>{t.colScope}</th></tr></thead>
+          <thead><tr><th scope="col">{t.colMember}</th><th scope="col">{t.colRole}</th><th scope="col">{t.colScope}</th></tr></thead>
           <tbody>
             <tr><td>owner@example.com</td><td>{t.roleOwner}</td><td>{t.groups}</td></tr>
             <tr><td>dev@example.com</td><td>{t.roleProjectAdmin}</td><td>Hoa Tuoi</td></tr>
@@ -259,33 +265,82 @@ const limits = [
       </section>
     </main>
   </div>
+  <noscript><style>.wp-panel[hidden]{display:block}.wp-tabs{display:none}</style></noscript>
 </div>
 
 <script>
   // Prototype only: tab + picker selection swaps illustrative labels in the
   // browser. No network calls, no state is saved anywhere.
-  document.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', 'false'));
-      btn.setAttribute('aria-selected', 'true');
-      document.querySelectorAll<HTMLElement>('.wp-panel').forEach((p) => { p.hidden = true; });
-      const panel = document.getElementById('wp-panel-' + btn.dataset.tab);
-      if (panel) panel.hidden = false;
+  const tabs = [...document.querySelectorAll<HTMLElement>('[data-tab]')];
+  const selectTab = (btn: HTMLElement, focus = false) => {
+    tabs.forEach((b) => {
+      b.setAttribute('aria-selected', String(b === btn));
+      b.tabIndex = b === btn ? 0 : -1;
+    });
+    document.querySelectorAll<HTMLElement>('.wp-panel').forEach((p) => { p.hidden = true; });
+    const panel = document.getElementById('wp-panel-' + btn.dataset.tab);
+    if (panel) panel.hidden = false;
+    if (focus) btn.focus();
+  };
+  tabs.forEach((btn, i) => {
+    btn.addEventListener('click', () => selectTab(btn));
+    // APG tab pattern: arrows/Home/End move and select.
+    btn.addEventListener('keydown', (event) => {
+      const last = tabs.length - 1;
+      const next = event.key === 'ArrowRight' ? (i === last ? 0 : i + 1)
+        : event.key === 'ArrowLeft' ? (i === 0 ? last : i - 1)
+        : event.key === 'Home' ? 0
+        : event.key === 'End' ? last
+        : -1;
+      if (next >= 0) { event.preventDefault(); selectTab(tabs[next], true); }
     });
   });
-  document.querySelectorAll<HTMLElement>('[data-pick]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll(`[data-pick="${btn.dataset.pick}"]`)
-        .forEach((b) => b.setAttribute('aria-pressed', 'false'));
-      btn.setAttribute('aria-pressed', 'true');
-      if (btn.dataset.pick === 'site') {
-        const set = (id: string, value: string | undefined) => { const el = document.getElementById(id); if (el) el.textContent = value ?? ''; };
-        set('wp-site-name', btn.dataset.name);
-        set('wp-site-domain', btn.dataset.domain);
-        set('wp-runtime', btn.dataset.runtime);
-        set('wp-route-runtime', btn.dataset.runtime);
-        set('wp-root', btn.dataset.root);
-      }
+
+  const picks = (kind: string) => [...document.querySelectorAll<HTMLElement>(`[data-pick="${kind}"]`)];
+  const setText = (id: string, value: string | undefined) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value ?? '';
+  };
+  const selectSite = (btn: HTMLElement) => {
+    picks('site').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    setText('wp-site-name', btn.dataset.name);
+    setText('wp-site-domain', btn.dataset.domain);
+    setText('wp-runtime', btn.dataset.runtime);
+    setText('wp-route-runtime', btn.dataset.runtime);
+    setText('wp-root', btn.dataset.root);
+    setText('wp-process-command', btn.dataset.process);
+    // Route state follows the site: a waiting-DNS site must not
+    // read domain/SSL/database OK.
+    const route = document.getElementById('wp-route');
+    const waiting = btn.dataset.waiting === 'true';
+    setText('wp-route-domain', waiting ? route?.dataset.waiting : route?.dataset.ok);
+    setText('wp-route-ssl', waiting ? route?.dataset.sslPending : route?.dataset.ok);
+    setText('wp-route-db', `${btn.dataset.db ?? ''} · ${route?.dataset.ok ?? ''}`);
+    document.getElementById('wp-route-domain-li')?.classList.toggle('is-waiting', waiting);
+    document.getElementById('wp-route-ssl-li')?.classList.toggle('is-waiting', waiting);
+  };
+  const selectProject = (btn: HTMLElement) => {
+    picks('project').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    let first: HTMLElement | undefined;
+    picks('site').forEach((site) => {
+      site.hidden = site.dataset.project !== btn.dataset.project;
+      if (!site.hidden && !first) first = site;
     });
-  });
+    if (first) selectSite(first);
+  };
+  const selectGroup = (btn: HTMLElement) => {
+    picks('group').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    let first: HTMLElement | undefined;
+    picks('project').forEach((project) => {
+      project.hidden = project.dataset.group !== btn.dataset.group;
+      if (!project.hidden && !first) first = project;
+    });
+    if (first) selectProject(first);
+  };
+  picks('group').forEach((btn) => btn.addEventListener('click', () => selectGroup(btn)));
+  picks('project').forEach((btn) => btn.addEventListener('click', () => selectProject(btn)));
+  picks('site').forEach((btn) => btn.addEventListener('click', () => selectSite(btn)));
+  // Initial rail matches the selected group/project hierarchy.
+  const initialGroup = picks('group')[0];
+  if (initialGroup) selectGroup(initialGroup);
 </script>

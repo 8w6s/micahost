@@ -17,6 +17,8 @@
  * Never include secret *values* in messages — names only.
  */
 
+import { isValidEmailAddressSpec } from './email-address';
+
 export interface EnvValidationResult {
   production: boolean;
   errors: string[];
@@ -259,6 +261,12 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     if (!parsed || !['smtp:', 'smtps:'].includes(parsed.protocol)) {
       errors.push('MICAHOST_SMTP_URL must be an smtp:// or smtps:// URL.');
     }
+  }
+  // Bughunt41: a From nodemailer 11 refuses (fully quoted address,
+  // address-as-display-name, empty domain label, ...) otherwise
+  // boots clean, verifies OK, and fails every send with EENVELOPE.
+  if (smtp && get(env, 'MICAHOST_EMAIL_FROM') && !isValidEmailAddressSpec(get(env, 'MICAHOST_EMAIL_FROM'))) {
+    errors.push('MICAHOST_EMAIL_FROM must be a single address or "Name <address>" that the mailer accepts (no fully quoted address, no address as display name).');
   }
   if (!smtp) warnings.push('SMTP not configured: password-reset and notification email will not send.');
 

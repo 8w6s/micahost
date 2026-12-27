@@ -6,6 +6,7 @@ import { RateLimiter } from './rate-limit';
 import { database, recordEmailLog } from './accounts';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import { isNonPublicIpAddress } from './ip-ranges';
+import { isValidEmailAddressSpec } from './email-address';
 
 export interface SmtpPanelSettings {
   host: string;
@@ -117,20 +118,6 @@ export function allowAdminMailAction(kind: 'verify' | 'test' | 'send', actorKey:
   return adminMailLimiter.allow(`smtp-${kind}:${actorKey}`, kind === 'send' ? 20 : 5, ADMIN_MAIL_WINDOW_MS);
 }
 
-function isValidEmailAddressSpec(value: string): boolean {
-  const clean = value.trim();
-  if (!clean || clean.length > 255 || /[\r\n]/.test(clean)) return false;
-  const angle = clean.match(/^(.*?)<([^<>]+)>$/);
-  const addr = (angle ? angle[2] : clean).trim();
-  // Nodemailer 11 refuses addresses it used to repair: a fully quoted
-  // address, and an unquoted address used as the display name. Reject
-  // both at config time instead of failing every send with EENVELOPE.
-  if (/["']/.test(addr)) return false;
-  const displayName = angle ? angle[1].trim() : '';
-  if (displayName.includes('@') && !/^"[^"]*"$/.test(displayName)) return false;
-  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(addr);
-}
-
 function validateSmtpFields(input: {
   host?: string;
   port?: number | string;
@@ -198,7 +185,10 @@ function getEffectiveSmtpConfig(): EffectiveSmtpConfig | null {
 
   const smtpUrl = (process.env.MICAHOST_SMTP_URL ?? '').trim();
   const from = (process.env.MICAHOST_EMAIL_FROM ?? '').trim();
-  if (!smtpUrl || !from) return null;
+  // Bughunt41: the env sender bypassed the panel validation, so a
+  // From nodemailer 11 refuses still read as configured/ready and
+  // verify passed while every send failed with EENVELOPE.
+  if (!smtpUrl || !isValidEmailAddressSpec(from)) return null;
 
   try {
     const url = new URL(smtpUrl);

@@ -140,7 +140,9 @@ const questions = [
               <div><span><Icon name="mica-cpu" size={14} /> CPU</span><strong>24%</strong><i class="hero-demo-bar is-cpu"><b style="width:24%"></b></i></div>
             </div>
             {/* Sequential preview: console -> resources -> split bill.
-                No-JS / reduced motion shows all three stacked; JS cycles. */}
+                One panel tall from first paint; no-JS stacks all
+                three (noscript style below), reduced motion switches
+                manually without auto-cycling. */}
             <div class="hero-demo-stage">
               <div class="hero-demo-panel is-active" data-hero-panel>
                 <div class="hero-demo-log">
@@ -196,6 +198,7 @@ const questions = [
                 <span><Icon name="mica-moon" size={14} /> {m.landing.heroPreviewAutoSleep}</span>
               </div>
             </div>
+            <noscript><style>.hero-demo-stage{display:block}.hero-demo-panel{opacity:1;visibility:visible;transform:none}.hero-demo-panel+.hero-demo-panel{margin-top:12px}.hero-demo-steps{display:none}</style></noscript>
           </figure>
         </div>
       </div>
@@ -268,41 +271,56 @@ const questions = [
   </footer>
   <script>
     // Hero panel demo: cycle console -> resources -> split bill.
-    // Pauses offscreen, on hover/focus, after a manual pick, and
-    // never starts under reduced motion (panels stay stacked).
+    // Bughunt41: one pause state machine — hover, keyboard focus,
+    // offscreen and hidden tab each hold the cycle, and clearing one
+    // must not resume it while another still holds (pointerleave
+    // used to restart cycling under keyboard focus, focusout under
+    // hover, and the progress bar kept running while paused).
+    // Reduced motion: no auto-cycle, manual steps still switch.
     const heroDemo = document.querySelector<HTMLElement>('[data-hero-demo]');
-    if (heroDemo && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (heroDemo) {
+      const motionOk = !matchMedia('(prefers-reduced-motion: reduce)').matches;
       const panels = [...heroDemo.querySelectorAll<HTMLElement>('[data-hero-panel]')];
       const steps = [...heroDemo.querySelectorAll<HTMLButtonElement>('[data-hero-step]')];
       let current = 0;
       let timer: ReturnType<typeof setInterval> | undefined;
       let manual = false;
+      let hovered = false;
+      let focused = false;
+      let intersecting = false;
       const show = (index: number) => {
         current = index;
         panels.forEach((panel, i) => panel.classList.toggle('is-active', i === index));
         steps.forEach((step, i) => {
           step.setAttribute('aria-pressed', String(i === index));
-          step.classList.remove('is-running');
-          if (i === index && !manual) void step.offsetWidth;
-          if (i === index && !manual) step.classList.add('is-running');
+          step.classList.remove('is-running', 'is-paused');
+          if (i === index && !manual && motionOk) void step.offsetWidth;
+          if (i === index && !manual && motionOk) step.classList.add('is-running');
         });
       };
-      const stop = () => { clearInterval(timer); timer = undefined; };
-      const start = () => {
-        if (manual || timer) return;
-        show(current);
-        timer = setInterval(() => show((current + 1) % panels.length), 3600);
+      const sync = () => {
+        const shouldRun = motionOk && !manual && intersecting && !hovered && !focused && !document.hidden;
+        if (shouldRun && !timer) {
+          show(current);
+          timer = setInterval(() => show((current + 1) % panels.length), 3600);
+        } else if (!shouldRun && timer) {
+          clearInterval(timer);
+          timer = undefined;
+          steps[current]?.classList.add('is-paused');
+        }
       };
-      heroDemo.classList.add('is-sequential');
       steps.forEach((step, i) => step.addEventListener('click', () => {
-        manual = true; stop(); show(i);
+        manual = true; show(i); sync();
       }));
-      heroDemo.addEventListener('pointerenter', stop);
-      heroDemo.addEventListener('pointerleave', start);
-      heroDemo.addEventListener('focusin', stop);
-      heroDemo.addEventListener('focusout', start);
+      heroDemo.addEventListener('pointerenter', () => { hovered = true; sync(); });
+      heroDemo.addEventListener('pointerleave', () => { hovered = false; sync(); });
+      heroDemo.addEventListener('focusin', () => { focused = true; sync(); });
+      heroDemo.addEventListener('focusout', (event) => {
+        if (!heroDemo.contains(event.relatedTarget as Node | null)) { focused = false; sync(); }
+      });
+      document.addEventListener('visibilitychange', sync);
       new IntersectionObserver(([entry]) => {
-        if (entry.isIntersecting) start(); else stop();
+        intersecting = entry.isIntersecting; sync();
       }, { threshold: 0.35 }).observe(heroDemo);
     }
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');

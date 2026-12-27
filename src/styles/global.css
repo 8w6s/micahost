@@ -534,11 +534,13 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-demo-bar b { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--violet); }
 .hero-demo-bar.is-cpu b { background: var(--accent); }
 .hero-demo-bar.is-split b { background: var(--success); }
-.hero-demo-stage { margin-top: 12px; }
-.hero-demo-panel + .hero-demo-panel { margin-top: 12px; }
-.hero-demo.is-sequential .hero-demo-stage { display: grid; }
-.hero-demo.is-sequential .hero-demo-panel { grid-area: 1 / 1; margin-top: 0; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .32s ease, transform .32s ease, visibility .32s; }
-.hero-demo.is-sequential .hero-demo-panel.is-active { opacity: 1; visibility: visible; transform: none; }
+/* Bughunt41: sequential is the CSS default so SSR first paint is
+   already one panel tall — stacked-then-JS-collapse shifted the
+   whole page. No-JS stacks via the <noscript> style on the page;
+   reduced motion keeps manual switching, without transitions. */
+.hero-demo-stage { display: grid; margin-top: 12px; }
+.hero-demo-panel { grid-area: 1 / 1; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .32s ease, transform .32s ease, visibility .32s; }
+.hero-demo-panel.is-active { opacity: 1; visibility: visible; transform: none; }
 .hero-demo-log { height: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-family: var(--font-mono); font-size: 12px; line-height: 1.75; color: var(--muted); overflow: hidden; }
 .hero-demo-log p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-demo-log span { color: var(--dim); }
@@ -585,13 +587,14 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .hero-demo-steps button i { position: absolute; left: 12px; right: 12px; bottom: 7px; height: 2px; border-radius: var(--radius-pill); background: var(--border); transform-origin: left; }
 .hero-demo-steps button[aria-pressed='true'] i { background: var(--accent); }
 .hero-demo-steps button.is-running i { animation: hero-demo-progress 3.6s linear; }
+.hero-demo-steps button.is-running.is-paused i { animation-play-state: paused; }
 @keyframes hero-demo-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .hero-demo-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .hero-demo-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--ink-soft); font-size: 12px; font-weight: 600; }
 .hero-demo .icon { width: auto; height: auto; }
 .hero-demo .icon svg { display: block; flex: none; }
 @media (max-width: 480px) { .hero-demo-avatars, .hero-demo-online { display: none; } .hero-demo-head { gap: 8px; } .hero-demo-title { flex: 1 1 auto; font-size: 12px; } .hero-demo-badge { flex: none; } .hero-demo-chips { margin-left: 0; } }
-@media (prefers-reduced-motion: reduce) { .hero-demo-prompt i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hero-demo-prompt i { animation: none; } .hero-demo-panel { transition: none; transform: none; } .hero-demo-steps button.is-running i { animation: none; } }
 .section { padding-block: 72px; }
 .section-intro { display: flex; justify-content: space-between; align-items: end; gap: 32px; margin-bottom: 24px; }
 .section-intro h2, .faq-layout h2 { margin: 8px 0 0; font-size: clamp(27px, 2.8vw, 36px); line-height: 1.28; letter-spacing: -.02em; }
