@@ -505,7 +505,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             </div>
             <div class="service-state-actions">
               <a class="ws-primary" href="/customer/services/">{wsLang === 'en' ? 'Open services to export .micasnap' : 'Mở dịch vụ để xuất .micasnap'}</a>
-              <a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(wsLang === 'en' ? 'Account email change / ownership question' : 'Đổi email tài khoản / hỏi về chủ sở hữu')}`}>{wsLang === 'en' ? 'Ask via ticket' : 'Hỏi qua ticket'}</a>
+              <a class="ws-secondary" href={`/customer/support/new/?department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(wsLang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}`}>{wsLang === 'en' ? 'Ask via ticket' : 'Hỏi qua ticket'}</a>
             </div>
           </section>
         )}
