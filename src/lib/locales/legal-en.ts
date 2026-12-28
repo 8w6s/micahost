@@ -3,6 +3,7 @@
 export const legalEn = {
   "links": {
     "/customer/support/new/": "the support ticket form",
+    "/refund/": "the refund page",
     "/customer/support/": "the support page",
     "/customer/sessions/": "your sessions page",
     "/status/": "the status page",
@@ -23,6 +24,8 @@ export const legalEn = {
     "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "the [Security] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BAccessibility%5D%20": "the [Accessibility] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BData%5D%20": "the [Data] ticket form",
+    "/customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20": "the [Dispute] ticket form",
+    "/customer/support/new/?department=Billing&subject=%5BDispute%5D%20": "the [Dispute] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BPerformance%5D%20": "the [Performance] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20": "the [Security] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BTr%E1%BB%A3%20n%C4%83ng%5D%20": "the [Accessibility] ticket form",
@@ -248,7 +251,13 @@ export const legalEn = {
       {
         "title": "4. Bank or PayPal disputes (chargebacks)",
         "paragraphs": [
-          "Micahost does not have a separate chargeback policy yet: no published dispute fee, processing time, or fixed consequence, and the system does not lock accounts, stop services, or deduct wallet balance automatically just because a dispute exists (PayPal dispute/refund/reversal events are only recorded in the admin reconciliation queue for manual review). Before opening a dispute with your bank or PayPal, open a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 with the invoice number, amount, date, and payment method so Micahost can reconcile it; cases under section 1 are refunded under this policy. If you have already opened a dispute, still send a ticket with the case ID. Per-method detail is at /#faq-q33."
+          "A dispute (chargeback) is when you ask your bank or PayPal to review a transaction and take the money back. Before opening one, open a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 so Micahost can reconcile it first; cases under section 1 are refunded under this policy, without waiting for the bank/PayPal to decide the case.",
+          "If you have already opened a dispute, still send the same ticket, adding the case ID, the date opened, and any response deadline your bank/PayPal gave you.",
+          "Micahost does not have a separate chargeback policy yet: no published dispute fee, processing time, or fixed consequence. The system does not lock accounts, stop services, or deduct wallet balance automatically just because a dispute exists — PayPal dispute/refund/reversal events are only recorded in the admin reconciliation queue for manual review. Per-method detail is at /#faq-q33."
+        ],
+        "bullets": [
+          "Include in the ticket: the invoice number, amount, payment date, payment method, and why you believe it is wrong.",
+          "Do not paste passwords, one-time codes, scratch-card PINs, or full card numbers into a ticket."
         ]
       }
     ]
@@ -302,7 +311,8 @@ export const legalEn = {
           "Micahost has no knowledge base, per-game step-by-step guides, tutorial videos or public Discord/forum community for questions yet; self-serve lookup today is /#faq and /services/#guide. Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body.",
           "Reporting a security vulnerability: Micahost has no dedicated security@ mailbox, no /.well-known/security.txt file and no bug bounty program yet. Open a ticket at /customer/support/new/?department=Technical&subject=%5BSecurity%5D%20 (the link pre-fills the Technical department and the [Security] tag; add a short area after it), details in the ticket body (or use the support email below if one is shown), with the affected path, steps to reproduce on your own account and the impact you saw; do not paste passwords, tokens or other customers' data, and do not publish details before Micahost confirms a fix. There is no separate security department or team yet, so any support staff with ticket access can read the report; a locked account cannot open a ticket. Full reporting guidance is at /#faq-q27.",
           "Accessibility barriers: Micahost has no separate accessibility statement yet, does not claim to meet WCAG, and has no dedicated accessibility mailbox. If a keyboard, screen reader or other assistive technology does not work on some page, open a ticket at /customer/support/new/?department=Technical&subject=%5BAccessibility%5D%20 (the link pre-fills the Technical department and the [Accessibility] tag; add the blocked page after it) or use the support email below if one is shown, with the blocked page, your device/browser, the assistive technology you use, what you tried and what you cannot do; do not paste passwords or tokens; details at /#faq-q28.",
-          "Third parties, subprocessors and DPA: Micahost has no public subprocessor list naming each provider, no template DPA to sign, and no dedicated legal mailbox or team yet. To ask which parties apply to your service, open a ticket at /customer/support/new/?department=Technical&subject=%5BData%5D%20 (the link pre-fills the Technical department and the [Data] tag; add the service or a short question after it) or use the support email below if one is shown, with your service/plan and region, what you need (which parties apply, a named list, or a DPA) and the kind of data you plan to put on the server; do not paste passwords, tokens or other customers' data; details at /#faq-q29."
+          "Third parties, subprocessors and DPA: Micahost has no public subprocessor list naming each provider, no template DPA to sign, and no dedicated legal mailbox or team yet. To ask which parties apply to your service, open a ticket at /customer/support/new/?department=Technical&subject=%5BData%5D%20 (the link pre-fills the Technical department and the [Data] tag; add the service or a short question after it) or use the support email below if one is shown, with your service/plan and region, what you need (which parties apply, a named list, or a DPA) and the kind of data you plan to put on the server; do not paste passwords, tokens or other customers' data; details at /#faq-q29.",
+          "Payment disputes (chargebacks): before opening a dispute with your bank or PayPal, send a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 (the link pre-fills the [Dispute] tag; include the invoice number, amount, date, and payment method). If you have already opened a dispute, still send a ticket with the case ID. Micahost does not lock accounts or deduct wallet balance automatically just because a dispute exists; detail is at /#faq-q33."
         ],
         "bullets": [
           "/customer/support/new/",

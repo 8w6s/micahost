@@ -102,6 +102,19 @@ export function isDomainTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(ten mien|domain|dns|ssl|https)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux42: payment-dispute/chargeback tickets follow the published
+ * format (FAQ q33 / refund section 4: subject starts [Tranh chấp]/
+ * [Dispute], Billing department). Detection only drives form/thread
+ * guidance, like domain. The generic words need the bracket tag — a
+ * bare "Tranh chấp với người chơi khác" is a gameplay argument, not
+ * a payment dispute; only the specific terms (tranh chấp thanh
+ * toán/payment dispute/chargeback) match bare at the start. */
+export function isDisputeTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(tranh chap thanh toan|payment dispute|chargeback)\b/.test(flat)
+    || /[[({\u3010]\s*(tranh chap|dispute|chargeback)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
