@@ -27,7 +27,7 @@ describe('competitor-refresh15 network/ping/DDoS truth is public and true', () =
   test('logic behind the published network model exists', () => {
     // Singapore + estimated ping already disclosed on buying surfaces.
     const surfacesVi = read('src/lib/locales/surfaces-vi.ts');
-    expect(surfacesVi).toContain('Máy đặt ở Singapore, ping từ Việt Nam ước tính khoảng 30–50ms (ước tính, chưa đo trên node thật). Micahost không hứa ping trong nước. Khu vực ghi trên gói khi đặt là khu vực cấp phát;');
+    expect(surfacesVi).toContain('Gói ghi khu vực Singapore thì máy đặt ở Singapore, ping từ Việt Nam ước tính khoảng 30–50ms (ước tính, chưa đo trên node thật; chỉ bán khi đã có node/stock Singapore thật).');
     const surfacesEn = read('src/lib/locales/surfaces-en.ts');
     expect(surfacesEn).toContain('not yet measured on the real node');
     expect(read('src/pages/games/index.astro')).toContain('pingShort');
@@ -62,7 +62,7 @@ describe('competitor-refresh15 network/ping/DDoS truth is public and true', () =
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q6, m.landing.faq.a6],');
     const legal = read('src/lib/locales/legal-vi.ts');
-    expect(legal).toContain('Mạng, ping và tấn công từ bên thứ ba: máy game đặt ở Singapore');
+    expect(legal).toContain('Mạng, ping và tấn công từ bên thứ ba: gói ghi khu vực Singapore thì máy đặt ở Singapore');
     expect(legal).toContain('Micahost chưa công bố hay cam kết lớp chống DDoS riêng gồm sẵn cho mọi gói/game/cổng');
     expect(legal).toContain('bồi thường gián đoạn (nếu có) xét theo trang SLA hiện hành');
   });
@@ -75,7 +75,7 @@ describe('competitor-refresh15 network/ping/DDoS truth is public and true', () =
     expect(en).toContain('do not assume it is included');
     expect(en).toContain('with no separate promise for attack cases');
     const legal = read('src/lib/locales/legal-en.ts');
-    expect(legal).toContain('Network, ping and third-party attacks: game servers run in Singapore');
+    expect(legal).toContain('Network, ping and third-party attacks: plans listing Singapore run in Singapore');
     expect(legal).toContain('Micahost has not published or promised a dedicated DDoS-protection layer included with every plan, game and port');
     expect(legal).toContain('interruption compensation, if any, follows the current SLA page');
   });
