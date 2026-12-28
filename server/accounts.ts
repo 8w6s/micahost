@@ -2253,6 +2253,9 @@ export function resetStaffOtpEnrollment(input: {
       db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
     }
     revokeAuthArtifacts(db, target.id);
+    // Mailbox handover: share artifacts minted for the old owner must
+    // not carry over (same rule as adminUpdateCustomerAccount).
+    if (emailChanged) revokeShareArtifactsOnOwnerChange(db, target.id, Date.now());
     insertAdminAudit(db, input.actorAccountId, actor.email,
       'Reset OTP nhân sự (khôi phục hộp thư)', String(target.id),
       `target=${target.email}; new_email=${emailChanged ? nextEmail : '(unchanged)'}; sessions_revoked=1`,
@@ -2292,6 +2295,7 @@ export function breakGlassResetAdminOtp(input: {
       db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
     }
     revokeAuthArtifacts(db, target.id);
+    if (emailChanged) revokeShareArtifactsOnOwnerChange(db, target.id, Date.now());
     insertAdminAudit(db, target.id, 'system (admin:otp-reset)',
       'Break-glass reset OTP admin (CLI máy chủ)', String(target.id),
       `target=${target.email}; new_email=${emailChanged ? nextEmail : '(unchanged)'}; sessions_revoked=1`,

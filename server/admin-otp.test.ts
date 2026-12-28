@@ -207,3 +207,25 @@ test('wiring anchors: login/OAuth/middleware/step-up all enforce, copy matches b
   expect(auth).not.toContain('console.log(challenge.code');
   expect(read('server/accounts.ts')).not.toContain('console.log(code');
 });
+
+test('reviewer fixes: API-process /metrics needs OTP proof; reset onto new email revokes share artifacts', async () => {
+  // server/index.ts runs outside the Astro middleware gate, so its
+  // /metrics full-admin path must check the session OTP proof itself.
+  const api = read('server/index.ts');
+  expect(api).toContain('sessionCanAccessAdmin(account) && isFullAdmin(account!.id)');
+
+  // Mailbox handover via OTP reset must kill split-bill guest links
+  // minted for the old owner (same rule as admin email change).
+  const actor = (await accounts.createAccount('share-actor@test.local', pw, 'admin'))!;
+  const target = (await accounts.createAccount('share-target@test.local', pw, 'admin'))!;
+  db.query(`CREATE TABLE IF NOT EXISTS rental_guest_links (
+    id TEXT PRIMARY KEY, created_by INTEGER NOT NULL, revoked_at INTEGER)`).run();
+  db.query('INSERT INTO rental_guest_links (id, created_by, revoked_at) VALUES (?, ?, NULL)')
+    .run('link-1', target.id);
+  accounts.resetStaffOtpEnrollment({
+    actorAccountId: actor.id, targetAccountId: target.id, newEmail: 'share-new@test.local',
+  });
+  const link = db.query<{ revoked_at: number | null }, [string]>(
+    'SELECT revoked_at FROM rental_guest_links WHERE id = ?').get('link-1');
+  expect(link?.revoked_at).not.toBeNull();
+});
