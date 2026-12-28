@@ -740,7 +740,7 @@ export const customerVi = {
     gatewayFee: 'Phí cổng',
     paypalTotal: 'Thanh toán PayPal',
     paypalDescPrefix: 'Bạn sẽ được chuyển tới trang xác nhận bảo mật của PayPal',
-    paypalDescSuffix: 'thanh toán bằng số dư PayPal hoặc thẻ Visa/Mastercard, rồi quay về trang hóa đơn.',
+    paypalDescSuffix: 'thanh toán bằng số dư PayPal hoặc thẻ Visa/Mastercard, rồi quay về trang hóa đơn. PayPal đặt cookie riêng trên trang của họ.',
     payWithPaypal: 'Thanh toán qua PayPal',
     livePaidBanner: 'Đã nhận thanh toán. ',
     rejectReasonLabel: 'Lý do từ chối:',

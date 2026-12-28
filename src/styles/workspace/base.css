@@ -190,7 +190,7 @@ html { scrollbar-gutter: stable; }
 .ws-card-head { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
 .ws-card-head h2, .ws-support-note h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; }
 .ws-card-head h2 .icon { color: var(--muted); }
-.ws-card-head p { margin: 4px 0 0; color: var(--dim); font-size: 13px; }
+.ws-card-head p { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .ws-card-head > a { flex: none; padding-block: 3px; color: var(--muted); font-size: 12px; font-weight: 800; white-space: nowrap; }
 /* A11y: the rule above (0,1,1) beat .ws-primary (0,1,0) -> muted on
    white 2.56:1 for card-head CTAs in customer + admin. */
@@ -242,7 +242,7 @@ html { scrollbar-gutter: stable; }
 .ws-table-wrap, .table-wrap { margin-top: 18px; width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .admin-customer-scroll-hint { display: none; }
 .ws-table { width: 100%; min-width: 0; border-collapse: collapse; text-align: left; }
-.ws-table th, .ws-table td { padding: 10px; border-bottom: 1px solid var(--border); font-size: 13px; vertical-align: top; }
+.ws-table th, .ws-table td { padding: 10px; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 1.55; vertical-align: top; }
 .ws-table thead th { color: var(--muted); background: var(--surface-hover); font-size: 12px; letter-spacing: .04em; white-space: nowrap; vertical-align: middle; }
 .ws-table tbody th, .ws-table tbody td { color: var(--muted); white-space: normal; overflow-wrap: break-word; }
 .ws-table tbody th { color: var(--ink); }
@@ -447,7 +447,7 @@ html { scrollbar-gutter: stable; }
 .client-table-tools form { display: flex; flex-wrap: wrap; gap: 7px; max-width: 100%; }
 .client-table-tools input { min-height: 36px; width: min(230px, 48vw); }
 .client-table-tools .ws-secondary { min-height: 36px; padding: 6px 11px; }
-.client-alert { margin: 16px 0; padding: 11px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink-soft); font-size: 13px; }
+.client-alert { margin: 16px 0; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink-soft); font-size: 14px; line-height: 1.65; }
 .client-alert:last-child { margin-bottom: 0; }
 .client-alert-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .client-alert-actions > p { margin: 0; }
@@ -535,7 +535,7 @@ html { scrollbar-gutter: stable; }
 .service-detail-grid dt { color: var(--dim); }
 .service-detail-grid dd { margin: 0; overflow-wrap: anywhere; font-weight: 800; text-align: right; }
 .service-copy-stack { display: grid; gap: 10px; margin-top: 12px; }
-.service-detail-note { margin: 14px 0 0; color: var(--dim); font-size: 12px; }
+.service-detail-note { margin: 14px 0 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
 .service-state-panel { display: grid; gap: 10px; }
 .service-state-panel p { margin: 4px 0 0; color: inherit; font-size: 12px; }
 .service-state-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -575,7 +575,7 @@ html { scrollbar-gutter: stable; }
 .account-name-row input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 7px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: inherit; font-size: 13px; box-sizing: border-box; }
 .account-name-row button { flex: none; min-height: 44px; padding: 0 14px; }
 .account-name-hint { color: var(--dim); font-size: 12px; line-height: 1.5; }
-.account-transfer-lead { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.account-transfer-lead { margin: 12px 0 0; font-size: 14px; line-height: 1.7; color: var(--ink-soft); max-width: 72ch; }
 .account-transfer-steps { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 [data-account-transfer] .service-state-actions { margin-top: 14px; }
 [data-account-transfer] .service-state-actions a { min-height: 44px; display: inline-flex; align-items: center; }
@@ -711,7 +711,7 @@ html { scrollbar-gutter: stable; }
 .payment-history li { color: var(--muted); }
 .payment-history li small { display: block; margin-top: 3px; color: var(--dim); overflow-wrap: anywhere; }
 .customer-payment-history { max-width: 860px; margin-top: 12px; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
-.admin-subline { display: block; max-width: 260px; margin-top: 4px; color: var(--dim); font-size: 12px; font-weight: 500; overflow-wrap: break-word; white-space: normal; }
+.admin-subline { display: block; max-width: 260px; margin-top: 4px; color: var(--dim); font-size: 13px; line-height: 1.5; font-weight: 500; overflow-wrap: break-word; white-space: normal; }
 .admin-services { display: grid; gap: 16px; margin-top: 20px; }
 .admin-provision-form { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); align-items: end; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
 .admin-service-provision-stack { display: grid; gap: 14px; }

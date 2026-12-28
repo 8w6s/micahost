@@ -740,7 +740,7 @@ export const customerEn = {
     gatewayFee: 'Gateway fee',
     paypalTotal: 'PayPal total',
     paypalDescPrefix: 'You will be redirected to PayPal secure checkout',
-    paypalDescSuffix: 'to pay via PayPal balance or Visa/Mastercard, then return automatically.',
+    paypalDescSuffix: 'to pay via PayPal balance or Visa/Mastercard, then return automatically. PayPal sets its own cookies on its pages.',
     payWithPaypal: 'Pay with PayPal',
     livePaidBanner: 'Payment received. ',
     rejectReasonLabel: 'Rejection reason:',
