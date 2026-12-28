@@ -70,8 +70,8 @@ describe('comp41 custom domain/SSL truth anchored to code', () => {
     expect(en).toContain('re-checks after 30 days');
     expect(en).toContain('does not replace the join address');
     expect(en).toContain('pre-fills the [Domain] subject tag');
-    expect(vi).toContain('chỉ lọc 32 câu hiện có');
-    expect(en).toContain('only filters these 32 questions');
+    expect(vi).toContain('chỉ lọc 33 câu hiện có');
+    expect(en).toContain('only filters these 33 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q32, m.landing.faq.a32]');
     expect(index).toContain('href="#faq-q32"');
