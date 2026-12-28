@@ -155,6 +155,17 @@ docker compose exec -e MICAHOST_ADMIN_PASSWORD='<mật khẩu mạnh>' \
 Kiểm chứng khóa demo: `/panel/demo/`, `/panel/servers/demo/`, `/ui-kit/`
 trả 404 khi chưa đăng nhập; catalog công khai rỗng cho tới khi xuất bản.
 
+OTP quản trị bắt buộc: cấu hình SMTP **trước** lần đăng nhập admin đầu
+tiên — admin/nhân sự luôn phải nhập mã OTP gửi qua email để vào khu vực
+quản trị (lần đầu là đăng ký xác thực email), SMTP chưa sẵn sàng thì bị
+chặn fail-closed. Mất hộp thư: quản trị tối cao khác reset trong
+Admin → Nhân sự; admin duy nhất mất hộp thư thì break-glass trên shell
+máy chủ (`MICAHOST_ADMIN_OTP_RESET_CONFIRM=1 bun run admin:otp-reset --
+<email-admin> [email-moi]`); SMTP hỏng toàn bộ thì kill-switch tạm
+`MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1` trong env máy chủ (ghi audit,
+gỡ ngay khi mail hoạt động lại). Chi tiết: `docs/launch-checklist.md`
+mục 3.
+
 ### Bước 3 — Node OVH (chỉ sau duyệt ngân sách ở bước 0)
 
 Theo `docs/ovh-source.md` mục 3 + `docs/deploy.md` mục 3–4. Tóm tắt

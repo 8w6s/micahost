@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { exchangeOAuthCode, findOrCreateOAuthAccount, type OAuthProvider } from '../../../../../../server/oauth';
-import { createLoginOtpChallenge, getSecuritySettings } from '../../../../../../server/accounts';
+import { adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../../../server/notifications';
 import { safeCheckoutDestination } from '../../../../../lib/checkout';
 import { setSession } from '../../../../../lib/session';
@@ -44,7 +44,9 @@ export const GET: APIRoute = async (context) => {
         'Your account just signed in through an external provider with a verified email. The previously registered password (whose email was never verified) was disabled and old sessions were revoked. To sign in with a password, use the forgot-password flow.', '/login/');
     }
     const target = safeCheckoutDestination(nextRaw) || account.home;
-    if (getSecuritySettings().require_customer_login_otp === 1) {
+    // Admin/staff OAuth sign-in passes the same mandatory emailed OTP
+    // as password sign-in, switch on or off; customers follow the switch.
+    if (loginRequiresOtp(account.role)) {
       if (!emailDeliveryReady()) return redirect('/login/?error=otp-unavailable', 303);
       const challenge = createLoginOtpChallenge(account.id, target);
       const sent = await sendShopEmailBilingual(account.email, 'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',
@@ -52,6 +54,9 @@ export const GET: APIRoute = async (context) => {
         `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`, '/login/');
       if (!sent) return redirect('/login/?error=otp-unavailable', 303);
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge.challengeId)}`, 303);
+    }
+    if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
+      recordAdminOtpEmergencyBypass(account.id, account.email, 'oauth-login');
     }
     setSession(context, account.id);
     return redirect(target, 303);

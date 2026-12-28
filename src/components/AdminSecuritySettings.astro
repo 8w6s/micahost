@@ -1,5 +1,5 @@
 ---
-import { getSecuritySettings } from '../../server/accounts';
+import { adminOtpEmergencyDisabled, countUnenrolledAdmins, getSecuritySettings } from '../../server/accounts';
 import { resolveLang } from '../lib/i18n';
 import Icon from './Icon.astro';
 
@@ -12,16 +12,18 @@ const { smtpReady = false, saved = false } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const isEn = lang === 'en';
 const settings = getSecuritySettings();
+const unenrolledAdmins = countUnenrolledAdmins();
+const emergencyBypass = adminOtpEmergencyDisabled();
 ---
 
 <section id="security" class="ws-card client-ticket-form" style="margin-top: 20px;">
   <div class="ws-card-head">
     <div>
       <h2><Icon name="shield" /> {isEn ? 'Security & Auth Notice' : 'Bảo mật & Thông báo đăng nhập'}</h2>
-      <p>{isEn ? 'Control email OTP verification on sign-in for every account (customers and admins, including new registrations) and promotional/security notices.' : 'Bật xác thực OTP qua email khi đăng nhập cho mọi tài khoản (khách và admin, gồm cả đăng ký mới) và thông báo/quảng cáo tại trang đăng nhập.'}</p>
+      <p>{isEn ? 'Admin and staff accounts always pass an emailed OTP before entering the admin area, switch on or off. The switch below extends that OTP to customer sign-ins and new registrations.' : 'Tài khoản quản trị và nhân sự luôn phải qua OTP qua email trước khi vào khu vực quản trị, bất kể công tắc dưới đây. Công tắc này mở rộng OTP đó cho khách đăng nhập và đăng ký mới.'}</p>
     </div>
     <span class:list={['ws-status', settings.require_customer_login_otp === 1 ? 'is-ok' : '']}>
-      {settings.require_customer_login_otp === 1 ? (isEn ? 'Login OTP On' : 'OTP đăng nhập: Bật') : (isEn ? 'Login OTP Off' : 'OTP đăng nhập: Tắt')}
+      {settings.require_customer_login_otp === 1 ? (isEn ? 'Customer OTP On · Admin OTP always on' : 'OTP khách: Bật · OTP admin: luôn bật') : (isEn ? 'Customer OTP Off · Admin OTP always on' : 'OTP khách: Tắt · OTP admin: luôn bật')}
     </span>
   </div>
 
@@ -42,20 +44,36 @@ const settings = getSecuritySettings();
   {settings.require_customer_login_otp !== 1 && !smtpReady && (
     <p class="client-alert error" role="alert" data-otp-smtp-prewarn>
       {isEn
-        ? 'SMTP is not configured yet. Do not turn email OTP on until SMTP works: sign-in fails closed, so customers and admins would be locked out.'
-        : 'Chưa cấu hình SMTP. Đừng bật OTP qua email trước khi SMTP hoạt động: đăng nhập bị chặn (fail-closed), khách và admin sẽ bị khóa ngoài.'}
+        ? 'SMTP is not configured yet. Customer OTP is off, but admin/staff OTP is always on and fails closed: no admin can sign in to the admin area until SMTP works. Configure SMTP before relying on admin access, and do not turn customer OTP on until mail sends.'
+        : 'Chưa cấu hình SMTP. OTP cho khách đang tắt, nhưng OTP admin/nhân sự luôn bật và chặn fail-closed: không admin nào vào được khu vực quản trị tới khi SMTP hoạt động. Hãy cấu hình SMTP trước khi cần vào admin, và đừng bật OTP cho khách trước khi gửi được thư.'}
+    </p>
+  )}
+
+  {emergencyBypass && (
+    <p class="client-alert error" role="alert" data-admin-otp-emergency>
+      {isEn
+        ? 'Emergency kill-switch MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 is set on the server: mandatory admin OTP is currently bypassed (every bypass is audit-logged). Remove it from the server environment as soon as SMTP/mailbox access works again.'
+        : 'Kill-switch khẩn cấp MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 đang bật trên máy chủ: OTP admin bắt buộc đang bị bỏ qua (mỗi lần bỏ qua đều ghi audit). Hãy gỡ khỏi môi trường máy chủ ngay khi SMTP/hộp thư hoạt động lại.'}
+    </p>
+  )}
+
+  {unenrolledAdmins > 0 && (
+    <p class="client-alert" role="status" data-admin-otp-unenrolled>
+      {isEn
+        ? `${unenrolledAdmins} admin/staff account(s) have not completed OTP enrollment yet (email not verified). Each must enter the emailed code at next sign-in before entering the admin area — make sure their mailbox works.`
+        : `${unenrolledAdmins} tài khoản quản trị/nhân sự chưa hoàn tất đăng ký OTP (email chưa xác minh). Mỗi tài khoản phải nhập mã gửi qua email ở lần đăng nhập tới trước khi vào khu vực quản trị — hãy chắc chắn hộp thư của họ dùng được.`}
     </p>
   )}
 
   <form class="admin-product-card" action="/admin/settings/#security" method="post"
-    data-confirm={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on email OTP for every account? Everyone signed in now will be signed out except your current admin session, and each sign-in (customers, admins, new registrations) will need a 6-digit code from email. Only continue if SMTP already sends mail.' : 'Bật OTP qua email cho mọi tài khoản? Mọi phiên đang đăng nhập sẽ bị đăng xuất, trừ phiên admin hiện tại của bạn, và mỗi lần đăng nhập (khách, admin, đăng ký mới) đều cần mã 6 chữ số từ email. Chỉ tiếp tục khi SMTP đã gửi được thư.')}
+    data-confirm={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on email OTP for customers too? Everyone signed in now will be signed out except your current admin session, and each customer sign-in and new registration will need a 6-digit code from email (admins already do). Only continue if SMTP already sends mail.' : 'Bật OTP qua email cho cả khách? Mọi phiên đang đăng nhập sẽ bị đăng xuất, trừ phiên admin hiện tại của bạn, và mỗi lần khách đăng nhập hay đăng ký mới đều cần mã 6 chữ số từ email (admin đã luôn cần). Chỉ tiếp tục khi SMTP đã gửi được thư.')}
     data-confirm-title={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on email OTP' : 'Bật OTP qua email')}
     data-confirm-label={settings.require_customer_login_otp === 1 ? undefined : (isEn ? 'Turn on OTP' : 'Bật OTP')}>
     <input type="hidden" name="intent" value="save-security-settings" />
     <label class="admin-publish">
       <input type="checkbox" name="require_customer_login_otp" value="1" checked={settings.require_customer_login_otp === 1} />
-      {isEn ? 'Require 6-digit Email OTP when any account signs in (customers, admins, new registrations)' : 'Yêu cầu mã OTP 6 chữ số qua email khi mọi tài khoản đăng nhập (khách, admin, đăng ký mới)'}
-      <small class="u-block u-dim">{isEn ? 'Turning OTP on signs out every existing session except your current admin session, so nobody keeps a pre-OTP session. If email delivery later breaks, that kept session is how you turn OTP back off.' : 'Bật OTP sẽ đăng xuất mọi phiên đang có, trừ phiên admin hiện tại của bạn, để không ai giữ phiên từ trước khi có OTP. Nếu email sau này hỏng, phiên được giữ này là đường để bạn tắt OTP lại.'}</small>
+      {isEn ? 'Require 6-digit email OTP for customer sign-ins and new registrations (admin/staff OTP is always on and cannot be switched off here)' : 'Yêu cầu mã OTP 6 chữ số qua email khi khách đăng nhập và đăng ký mới (OTP admin/nhân sự luôn bật, không tắt được ở đây)'}
+      <small class="u-block u-dim">{isEn ? 'Turning customer OTP on signs out every existing session except your current admin session, so nobody keeps a pre-OTP session. Turning it off never disables admin OTP.' : 'Bật OTP cho khách sẽ đăng xuất mọi phiên đang có, trừ phiên admin hiện tại của bạn, để không ai giữ phiên từ trước khi có OTP. Tắt công tắc này không bao giờ tắt OTP admin.'}</small>
     </label>
     <div class="admin-product-specs">
       <label>

@@ -1,6 +1,6 @@
 ---
 import Workspace from '../../components/Workspace.astro';
-import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAdminAccountOptions, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
+import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAdminAccountOptions, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, resetStaffOtpEnrollment, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
 import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToBank, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummaryCached, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNode, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
@@ -1886,6 +1886,27 @@ if (Astro.request.method === 'POST' && section === 'nhan-su') {
       const res = revokeStaffMember({ targetAccountId: targetId, actorAccountId: account.id });
       recordAdminAudit(account.id, 'Thu hồi quyền nhân sự', 'staff', res.email, '', account.email);
       return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(`${rm.staffRevokedPre} ${res.email}.`)}`, 303);
+    }
+    if (intent === 'reset-staff-otp') {
+      // Mailbox-loss recovery: another full admin resets enrollment
+      // (optionally onto a new email); sessions/artifacts revoked and
+      // audit written inside resetStaffOtpEnrollment. Notice goes to
+      // the new mailbox, and to the old one too when it changed.
+      const res = resetStaffOtpEnrollment({
+        actorAccountId: account.id,
+        targetAccountId: Number(form.get('account_id') ?? 0),
+        newEmail: String(form.get('new_email') ?? '').trim() || undefined,
+      });
+      const noticeVi = `Quản trị tối cao ${account.email} vừa reset đăng ký OTP cho tài khoản nhân sự của bạn${res.emailChanged ? ` và chuyển email đăng nhập sang ${res.email}` : ''}. Mọi phiên cũ đã bị đăng xuất. Đăng nhập lại và nhập mã OTP gửi tới ${res.email} để vào khu vực quản trị. Nếu bạn không yêu cầu việc này, hãy liên hệ quản trị ngay.`;
+      const noticeEn = `Full admin ${account.email} just reset the OTP enrollment for your staff account${res.emailChanged ? ` and moved the sign-in email to ${res.email}` : ''}. All old sessions were signed out. Sign in again and enter the OTP sent to ${res.email} to enter the admin area. If you did not ask for this, contact an admin immediately.`;
+      const sentNew = await sendShopEmailBilingual(res.email, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/');
+      if (res.emailChanged) {
+        await sendShopEmailBilingual(res.previousEmail, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/');
+      }
+      const flash = lang === 'en'
+        ? `OTP enrollment reset for ${res.email}; their sessions were revoked.${sentNew ? ' Notice email sent.' : ' Notice email could not be sent (check SMTP).'}`
+        : `Đã reset đăng ký OTP cho ${res.email}; các phiên của họ đã bị thu hồi.${sentNew ? ' Đã gửi email thông báo.' : ' Chưa gửi được email thông báo (kiểm tra SMTP).'}`;
+      return Astro.redirect(`/admin/staff/?queue_flash=${encodeURIComponent(flash)}`, 303);
     }
     if (intent === 'save-role') {
       const bits = form.getAll('perm_bit').map((v) => Number(v));
