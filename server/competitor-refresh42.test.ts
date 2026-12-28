@@ -76,8 +76,8 @@ describe('comp42 chargeback/dispute truth anchored to code', () => {
     expect(en).toContain('PayPal dispute, refund, or reversal events are recorded in the admin reconciliation queue for manual review');
     expect(en).toContain('pre-fills the [Dispute] subject tag');
     expect(en).toContain('department=Billing&subject=%5BDispute%5D%20');
-    expect(vi).toContain('chỉ lọc 33 câu hiện có');
-    expect(en).toContain('only filters these 33 questions');
+    expect(vi).toContain('chỉ lọc 34 câu hiện có');
+    expect(en).toContain('only filters these 34 questions');
     expect(vi).toContain("faqTopicDispute: 'Tranh chấp thanh toán'");
     expect(en).toContain("faqTopicDispute: 'Payment disputes'");
     const index = read('src/pages/index.astro');
