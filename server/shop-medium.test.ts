@@ -306,7 +306,7 @@ test('#19 abuse: validate before insert; resolve only reactivates own suspension
 
 test('#20 domains: reserved/quota/verification/claim expiry', async () => {
   const now = Date.now();
-  const { serviceId } = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY });
+  const { serviceId } = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY, panelType: 'web' });
   expect(() => shop.addServiceDomain({
     accountId: customerId, serviceId, domain: 'evil.micahost.vn', targetPort: 80,
   })).toThrow(/dành riêng/);
@@ -481,8 +481,8 @@ test('M10 domains: competing pending claims, first verified wins, sensitive port
   const otherId = Number(database().query(
     "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('domain-other@example.test', 'test', 'customer', 'Other')",
   ).run().lastInsertRowid);
-  const mine = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY });
-  const theirs = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY, accountId: otherId });
+  const mine = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY, panelType: 'web' });
+  const theirs = seedOrderService({ status: 'active', expiresAt: now + 10 * DAY, accountId: otherId, panelType: 'web' });
   // Sensitive / system ports rejected.
   for (const targetPort of [22, 2375, 3306, 9710, 8006, 53]) {
     expect(() => shop.addServiceDomain({

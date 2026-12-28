@@ -141,8 +141,10 @@ const invoiceStatusLabel = (item: InvoiceRow) =>
     : item.due_at < now ? c.common.overdue
     : c.common.unpaid;
 
+/* Hunt74: same truthful labels as the customer domains page — HTTPS is
+   configured and checked manually, never auto-issued. */
 const sslLabel = (s: ServiceDomainRow['ssl_status']) =>
-  s === 'active' ? (en ? 'SSL Active' : 'SSL hoạt động') : s === 'error' ? (en ? 'SSL Error' : 'Lỗi SSL') : (en ? 'Pending SSL' : 'Chờ SSL');
+  s === 'active' ? (en ? 'HTTPS verified' : 'HTTPS đã xác minh') : s === 'error' ? (en ? 'DNS / SSL review needed' : 'Cần kiểm tra DNS / SSL') : (en ? 'Pending setup' : 'Chờ cấu hình');
 const sslClass = (s: ServiceDomainRow['ssl_status']) =>
   s === 'active' ? 'is-ok' : s === 'error' ? 'is-err' : 'is-warn';
 
@@ -232,8 +234,9 @@ const deleteConfirmMsg = en
   </nav>
 
   {savedState === 'display-name' && <p class="client-alert success" role="status">{en ? 'Display name saved.' : 'Đã lưu tên hiển thị mới.'}</p>}
-  {savedState === 'domain-added' && <p class="client-alert success" role="status">{en ? 'Domain attached. Point your DNS A record to the server host.' : 'Đã gắn tên miền. Vui lòng trỏ bản ghi DNS A về địa chỉ máy chủ.'}</p>}
-  {savedState === 'domain-deleted' && <p class="client-alert success" role="status">{en ? 'Domain removed from this hosting plan.' : 'Đã gỡ tên miền khỏi gói hosting.'}</p>}
+  {savedState === 'domain-added' && <p class="client-alert success" role="status">{en ? 'Domain request recorded. Add the TXT record shown below and verify ownership; Micahost then configures the proxy and SSL manually.' : 'Đã ghi nhận yêu cầu tên miền. Hãy thêm bản ghi TXT hiện bên dưới và xác minh sở hữu; Micahost sẽ cấu hình proxy và SSL thủ công.'}</p>}
+  {savedState === 'domain-verified' && <p class="client-alert success" role="status">{en ? 'Domain ownership verified. Micahost still configures the proxy and SSL manually; the HTTPS status changes only once setup is checked.' : 'Đã xác minh sở hữu tên miền. Micahost vẫn cần cấu hình proxy và SSL thủ công; trạng thái HTTPS chỉ đổi khi đã kiểm tra xong.'}</p>}
+  {savedState === 'domain-deleted' && <p class="client-alert success" role="status">{en ? 'Request removed from Micahost. Proxy configuration outside the panel is not removed; contact support if the domain was already set up.' : 'Đã xóa yêu cầu khỏi Micahost. Cấu hình proxy bên ngoài panel không tự được gỡ; liên hệ hỗ trợ nếu tên miền đã được thiết lập.'}</p>}
   {renewUpdated && <p class="client-alert success" role="status">{c.services.renewalUpdated}</p>}
   {shopError === 'display-name' && <p class="client-alert error" role="alert">{serviceErrorDetail || (en ? 'Invalid display name.' : 'Tên hiển thị chưa hợp lệ.')}</p>}
   {shopError === 'domain' && <p class="client-alert error" role="alert">{serviceErrorDetail || (en ? 'Could not update domain.' : 'Không thể cập nhật tên miền.')}</p>}
@@ -354,7 +357,7 @@ const deleteConfirmMsg = en
               <small>{connectHost ? (en ? 'Hidden by default for safe screen sharing' : 'Mặc định che để an toàn khi chia sẻ màn hình') : (en ? 'Pending host assignment' : 'Đang chờ gán máy chủ')}</small>
             </div>
             <div class="hp-kv-box">
-              <span class="hp-kv-label">{en ? 'Attached Domains' : 'Tên miền đã gắn'}</span>
+              <span class="hp-kv-label">{en ? 'Domain Requests' : 'Yêu cầu tên miền'}</span>
               {serviceDomains.length ? (
                 <div class="hp-domain-preview">
                   {serviceDomains.slice(0, 2).map((d) => <span class="mono">{d.domain}</span>)}
@@ -363,7 +366,7 @@ const deleteConfirmMsg = en
               ) : (
                 <strong>{en ? 'None yet' : 'Chưa gắn'}</strong>
               )}
-              <small><a class="hp-link" href={tabHref('domains')}>{serviceDomains.length ? (en ? 'Manage domains →' : 'Quản lý tên miền →') : (en ? 'Add domain →' : 'Thêm tên miền →')}</a></small>
+              <small><a class="hp-link" href={tabHref('domains')}>{serviceDomains.length ? (en ? 'Domain requests →' : 'Yêu cầu tên miền →') : (en ? 'Request a domain →' : 'Yêu cầu gắn tên miền →')}</a></small>
             </div>
           </div>
 
@@ -373,7 +376,7 @@ const deleteConfirmMsg = en
             ) : (
               <a class="hp-quick-item" href={panelHref} target={panelIsExternal ? '_blank' : undefined} rel={panelIsExternal ? 'noreferrer' : undefined}><Icon name="console" /><span>{en ? 'Open Control Panel' : 'Mở bảng điều khiển'}</span></a>
             )}
-            <a class="hp-quick-item" href={tabHref('domains')}><Icon name="globe" /><span>{en ? 'Add / manage domains' : 'Gắn tên miền'}</span></a>
+            <a class="hp-quick-item" href={tabHref('domains')}><Icon name="globe" /><span>{en ? 'Domain requests' : 'Yêu cầu tên miền'}</span></a>
             <a class="hp-quick-item" href={tabHref('billing')}><Icon name="renew" /><span>{en ? 'Renew / upgrade plan' : 'Gia hạn & nâng cấp'}</span></a>
             <a class="hp-quick-item" href={tabHref('settings')}><Icon name="settings" /><span>{en ? 'Settings & info' : 'Cài đặt gói'}</span></a>
           </div>
@@ -466,7 +469,7 @@ const deleteConfirmMsg = en
           <span class="hp-stat-icon" aria-hidden="true"><Icon name="globe" /></span>
           <div class="hp-stat-body">
             <span class="hp-stat-label">{en ? 'Domains' : 'Tên miền'}</span>
-            <strong>{serviceDomains.length} {en ? 'linked' : 'đã gắn'}</strong>
+            <strong>{serviceDomains.length} {en ? 'requests' : 'yêu cầu'}</strong>
           </div>
         </div>
 
@@ -486,22 +489,22 @@ const deleteConfirmMsg = en
       <article class="hp-card">
         <div class="hp-card-head">
           <div>
-            <h2>{en ? 'Attach Domain' : 'Gắn tên miền mới'}</h2>
-            <p>{en ? 'Point your DNS A record to this hosting server host, then attach it below.' : 'Trỏ bản ghi DNS A về địa chỉ máy chủ hosting, sau đó thêm tên miền bên dưới.'}</p>
+            <h2>{en ? 'Request a Domain' : 'Yêu cầu gắn tên miền'}</h2>
+            <p>{en ? 'Send the domain and app port, verify ownership with a TXT record, then Micahost configures the reverse proxy and SSL manually. Certificates are not issued automatically.' : 'Gửi tên miền và cổng ứng dụng, xác minh sở hữu bằng bản ghi TXT, rồi Micahost cấu hình reverse proxy và SSL thủ công. Chứng chỉ chưa được cấp tự động.'}</p>
           </div>
         </div>
         <form class="hp-domain-form" action={baseUrl} method="post">
           <input type="hidden" name="intent" value="add-domain" />
           <label>
             <span>{en ? 'Domain name' : 'Tên miền'}</span>
-            <input name="domain" type="text" maxlength="253" required placeholder="app.example.com" />
+            <input name="domain" type="text" maxlength="253" required placeholder={en ? 'app.your-domain.com' : 'app.ten-mien-cua-ban.vn'} />
           </label>
           <label>
             <span>{en ? 'Target port' : 'Cổng đích (Port)'}</span>
             <input name="target_port" type="number" min="1" max="65535" value="80" required />
           </label>
           <button class="hp-btn hp-btn-primary" type="submit">
-            <Icon name="plus" /> {en ? 'Add domain' : 'Thêm tên miền'}
+            <Icon name="plus" /> {en ? 'Request setup' : 'Gửi yêu cầu cấu hình'}
           </button>
         </form>
         {connectHost && (
@@ -521,7 +524,7 @@ const deleteConfirmMsg = en
       <article class="hp-card">
         <div class="hp-card-head">
           <div>
-            <h2>{en ? 'Attached Domains' : 'Tên miền đang gắn'} <span class="hp-count">{serviceDomains.length}</span></h2>
+            <h2>{en ? 'Domain Requests' : 'Yêu cầu tên miền'} <span class="hp-count">{serviceDomains.length}</span></h2>
             <p>{en ? 'HTTPS is configured manually by Micahost after ownership verification; the status changes only once setup is checked. See the domain FAQ.' : 'HTTPS do Micahost cấu hình thủ công sau khi xác minh sở hữu; trạng thái chỉ đổi khi đã cấu hình và kiểm tra xong. Xem câu hỏi tên miền.'} <a class="hp-link" href="/#faq-q32">{en ? 'Domain & HTTPS FAQ' : 'Hỏi đáp tên miền & HTTPS'}</a></p>
           </div>
         </div>
@@ -532,7 +535,7 @@ const deleteConfirmMsg = en
                 <tr>
                   <th>{en ? 'Domain' : 'Tên miền'}</th>
                   <th>{en ? 'Port' : 'Port'}</th>
-                  <th>SSL</th>
+                  <th>HTTPS</th>
                   <th>{en ? 'Added' : 'Ngày thêm'}</th>
                   <th><span class="visually-hidden">{en ? 'Actions' : 'Thao tác'}</span></th>
                 </tr>
@@ -540,15 +543,16 @@ const deleteConfirmMsg = en
               <tbody>
                 {serviceDomains.map((item) => (
                   <tr>
-                    <td class="mono"><strong>{item.domain}</strong></td>
+                    <td class="mono"><strong>{item.domain}</strong>{item.verification_status === 'pending' && <div class="ws-cell-sub">{en ? 'Ownership not verified. Add TXT record' : 'Chưa xác minh sở hữu. Thêm bản ghi TXT'} <code>_micahost-verify.{item.domain}</code> = <code>{item.verification_token}</code></div>}</td>
                     <td class="tabular">{item.target_port}</td>
                     <td><span class:list={['hp-pill', sslClass(item.ssl_status)]}><span class="hp-pill-dot" aria-hidden="true"></span>{sslLabel(item.ssl_status)}</span></td>
                     <td>{fmtDate(item.created_at)}</td>
                     <td style="text-align:right;">
-                      <form action={baseUrl} method="post" data-confirm={en ? `Remove ${item.domain}?` : `Gỡ tên miền ${item.domain}?`}>
+                      {(item.verification_status === 'pending' || item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000) && <form action={baseUrl} method="post"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="hp-btn">{en ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
+                      <form action={baseUrl} method="post" data-confirm={en ? `Delete the request for ${item.domain}? This only removes the request from Micahost; a proxy route or certificate already configured on the host is not removed automatically.` : `Xóa yêu cầu ${item.domain}? Thao tác này chỉ xóa yêu cầu trong Micahost; proxy hoặc chứng chỉ đã cấu hình trên máy chủ sẽ không tự được gỡ.`}>
                         <input type="hidden" name="intent" value="delete-domain" />
                         <input type="hidden" name="id" value={item.id} />
-                        <button type="submit" class="hp-btn hp-btn-danger-ghost">{en ? 'Remove' : 'Gỡ'}</button>
+                        <button type="submit" class="hp-btn hp-btn-danger-ghost">{en ? 'Delete request' : 'Xóa yêu cầu'}</button>
                       </form>
                     </td>
                   </tr>
@@ -559,8 +563,8 @@ const deleteConfirmMsg = en
         ) : (
           <div class="hp-empty">
             <Icon name="globe" />
-            <strong>{en ? 'No domains attached yet' : 'Chưa có tên miền nào'}</strong>
-            <p>{en ? 'Add your first custom domain using the form above.' : 'Nhập tên miền của bạn ở biểu mẫu phía trên để bắt đầu.'}</p>
+            <strong>{en ? 'No domain requests yet' : 'Chưa có yêu cầu tên miền'}</strong>
+            <p>{en ? 'Send your first domain request using the form above.' : 'Gửi yêu cầu tên miền đầu tiên ở biểu mẫu phía trên.'}</p>
           </div>
         )}
       </article>

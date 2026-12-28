@@ -604,7 +604,10 @@ const orderTone = (order: ShopOrder) => {
   if (order.status === 'active' || order.status === 'paid') return 'is-ok';
   return '';
 };
-const ownActiveServicesForDomain = services.filter((s) => s.is_demo !== 1 && s.status === 'active' && s.expires_at > Date.now() && !serviceNeedsInfrastructure(s) && Boolean(s.ip_address));
+/* Hunt74: custom HTTPS domains are for web/app services; game servers
+   use the join address / free subdomain (FAQ q32), so they are not
+   offered as domain targets here or accepted by the backend. */
+const ownActiveServicesForDomain = services.filter((s) => s.is_demo !== 1 && s.panel_type !== 'game' && s.status === 'active' && s.expires_at > Date.now() && !serviceNeedsInfrastructure(s) && Boolean(s.ip_address));
 const hasDomainServiceWaiting = services.some((s) => s.is_demo !== 1 && ['pending', 'provisioning', 'active'].includes(s.status) && (!s.ip_address || serviceNeedsInfrastructure(s)));
 const domainSslLabels: Record<ServiceDomainRow['ssl_status'], string> = {
   pending: c.domains.sslPending,
@@ -621,7 +624,8 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   <section class="ws-stack">
     {savedState === 'domain-added' && <p class="client-alert success" role="status">{c.domains.added}</p>}
     {savedState === 'domain-deleted' && <p class="client-alert success" role="status">{c.domains.deleted}</p>}
-    {shopError && <p class="client-alert error" role="alert">{shopError}</p>}
+    {savedState === 'domain-verified' && <p class="client-alert success" role="status">{c.domains.verified}</p>}
+    {shopError === 'domain' && <p class="client-alert error" role="alert">{serviceErrorDetail || c.domains.errorFallback}</p>}
 
     <section class="ws-card">
       <div class="ws-card-head">
@@ -656,7 +660,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           </label>
           <label>
             <span>{c.domains.domainLabel}</span>
-            <input type="text" name="domain" required placeholder="app.example.com" />
+            <input type="text" name="domain" required placeholder={lang === 'en' ? 'app.your-domain.com' : 'app.ten-mien-cua-ban.vn'} />
           </label>
           <label>
             <span>{c.domains.targetPort}</span>
@@ -699,7 +703,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   </td>
                   <td data-label={c.domains.colSsl}><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span></td>
                   <td data-label={c.domains.colActions}>
-                    {item.verification_status === 'pending' && <form method="post" action="/customer/domains/"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="ws-btn is-sm">{lang === 'en' ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
+                    {(item.verification_status === 'pending' || item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000) && <form method="post" action="/customer/domains/"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="ws-btn is-sm">{lang === 'en' ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
                     <form method="post" action="/customer/domains/" data-confirm={c.domains.deleteConfirm} data-confirm-title={c.domains.deleteConfirmTitle} data-confirm-label={c.domains.deleteConfirmLabel}>
                       <input type="hidden" name="intent" value="delete-domain" />
                       <input type="hidden" name="id" value={item.id} />

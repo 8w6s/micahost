@@ -1916,8 +1916,9 @@ if (Astro.request.method === 'POST' && section === 'ten-mien-khach') {
   const intent = String(form.get('intent') ?? '');
   try {
     if (intent === 'update-domain-ssl') {
-      const rawSsl = String(form.get('ssl_status') ?? 'pending');
-      const sslStatus = rawSsl === 'active' || rawSsl === 'error' ? rawSsl : 'pending';
+      const rawSsl = String(form.get('ssl_status') ?? '');
+      if (!['pending', 'active', 'error'].includes(rawSsl)) throw new Error(rm.domainInvalidAction);
+      const sslStatus = rawSsl as 'pending' | 'active' | 'error';
       adminUpdateServiceDomainSsl({
         id: String(form.get('id') ?? ''),
         sslStatus,
@@ -1931,6 +1932,7 @@ if (Astro.request.method === 'POST' && section === 'ten-mien-khach') {
         id: String(form.get('id') ?? ''),
         accountId: account.id,
         isAdmin: true,
+        adminEmail: account.email,
       });
       return Astro.redirect(`/admin/domains/?queue_flash=${encodeURIComponent(rm.domainDeleted)}`, 303);
     }
