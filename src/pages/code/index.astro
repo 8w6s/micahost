@@ -249,16 +249,16 @@ const freeVcpu = lang === 'en'
         <summary><span><span class="eyebrow">{t.tokenEyebrow}</span><strong>{t.tokenHeading}</strong></span><span class="code-details-toggle">{t.detailsToggle}</span></summary>
         <p class="code-details-lead">{t.tokenLead}</p>
         <ol class="code-token-steps" data-token-steps>{t.tokenSteps.map((step) => <li>{step}</li>)}</ol>
-      <div class="code-env-card" aria-label={t.envCardAria}>
+      <div class="code-env-card" role="group" aria-label={t.envCardAria}>
         <p class="code-env-title"><Icon name="mica-key" size={16} /> {fmt(t.envTitle, { name: discordEgg.name })} <span>{t.envExample}</span></p>
         {discordEgg.variables.map((v) => (
           <label class="code-env-field">
             <span>{t.envNames[v.name as keyof typeof t.envNames] || v.name} <code>{v.envVariable}</code>{v.required && <em> {t.envRequired}</em>}</span>
-            <input type={v.secret ? 'password' : 'text'} value={v.secret ? '' : v.defaultValue} placeholder={v.secret ? '••••••••' : ''} autocomplete="off" disabled />
+            <input type={v.secret ? 'password' : 'text'} value={v.secret ? '' : v.defaultValue} placeholder={v.secret ? '••••••••' : ''} autocomplete="off" disabled aria-describedby="code-env-note" />
             <small>{t.envDescriptions[v.envVariable as keyof typeof t.envDescriptions] || v.description}</small>
           </label>
         ))}
-        <p class="code-env-note">{t.envNote}</p>
+        <p class="code-env-note" id="code-env-note">{t.envNote}</p>
       </div>
       </details>
     </section>
@@ -330,8 +330,12 @@ const freeVcpu = lang === 'en'
     .code-env-field { display: grid; gap: 6px; font-size: 14px; }
     .code-env-field code { color: var(--dim); font-size: 12px; }
     .code-env-field em { color: var(--warning); font-style: normal; font-size: 12px; }
-    .code-env-field input { min-height: 42px; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-raised); color: var(--ink); font: inherit; }
+    .code-env-field input { min-height: 44px; width: 100%; box-sizing: border-box; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-raised); color: var(--ink); font: inherit; }
     .code-env-field small, .code-env-note { color: var(--dim); font-size: 12px; margin: 0; }
+    /* Ux36: example-only fields must read as not editable. */
+    .code-env-field input:disabled { opacity: .55; cursor: not-allowed; border-style: dashed; }
+    .code-env-card, .code-env-field { min-width: 0; }
+    .code-env-title { flex-wrap: wrap; }
     .code-rules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
     .code-rule-card h3 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
     .code-billing-note { color: var(--muted); font-size: 14px; margin-top: 20px; }
@@ -382,6 +386,7 @@ const freeVcpu = lang === 'en'
       .code-sticky-cta > span { color: var(--muted); font-size: 12px; line-height: 1.4; }
       .code-sticky-cta small { display: block; }
       .code-sticky-cta .button { min-height: 52px; white-space: nowrap; }
+      @media (max-width: 360px) { .code-sticky-cta .button { white-space: normal; text-align: center; } }
     }
     @media (max-width: 640px) {
       .code-egg-grid, .code-tier-grid, .code-rules-grid, .code-position-grid { grid-template-columns: minmax(0, 1fr); }

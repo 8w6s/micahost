@@ -126,7 +126,7 @@ const legalLinkLabel = (part: { text: string; href?: string }) =>
     .legal-card[id] { scroll-margin-top: 84px; }
     .legal-related a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
     .legal-related a:hover { color: var(--ink); border-color: var(--brand); }
-    .legal-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; }
+    .legal-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; padding-block: 10px; }
     /* UX34: 3-column cookie table squeezed purpose to ~90px at 390px
        and broke cookie names mid-word. Stack each row full-width. */
     @media (max-width: 640px) {
