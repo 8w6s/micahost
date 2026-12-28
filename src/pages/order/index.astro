@@ -696,7 +696,7 @@ if (Astro.request.method === 'POST') {
     const root = document.querySelector<HTMLElement>('[data-public-order]');
     if (root) {
       const TERM_RATES: Record<number, number> = { 1: 0, 3: 0.05, 6: 0.10, 12: 0.15 };
-      const fmtVnd = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.max(0, Math.round(n))) + ' ₫';
+      const fmtVnd = (n: number) => new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN').format(Math.max(0, Math.round(n))) + ' ₫';
       const isSignedIn = root.dataset.isSignedIn === '1';
       const kind = root.dataset.kind || 'hosting';
       const walletBal = Number(root.dataset.walletBal || 0);

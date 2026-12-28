@@ -27,7 +27,7 @@ const sslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   error: 'is-err',
 };
 
-const fmtTime = (ts: number) => new Date(ts).toLocaleString('vi-VN', {
+const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', {
   day: '2-digit',
   month: '2-digit',
   year: 'numeric',

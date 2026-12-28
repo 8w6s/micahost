@@ -15,7 +15,7 @@ const { updates, uiConfig, flash = '', error = '', buildOutput = '' } = Astro.pr
 const lang = resolveLang(Astro.cookies, Astro.url);
 const isEn = lang === 'en';
 const fmtTime = (ts: number) =>
-  new Date(ts).toLocaleString(isEn ? 'en-US' : 'vi-VN', {
+  new Date(ts).toLocaleString(isEn ? 'en-GB' : 'vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

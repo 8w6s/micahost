@@ -104,7 +104,7 @@ const counts = {
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.infrastructure;
 const ovhCopy = getMessages(lang).surfaces.adminInfra;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const statusLabels: Record<ShopService['status'], string> = {
   pending: m.statusPending,
@@ -871,7 +871,7 @@ MICAHOST_PROXMOX_TOKEN_SECRET=your-token-secret</code></pre>
                             )}
                             {rotation?.state === 'grace' && (
                               <>
-                                <span class="ws-status is-warn">{ovhCopy.rotateGrace.replace('{until}', rotation.graceExpiresAt ? new Date(rotation.graceExpiresAt).toLocaleString(intlLocale, { timeZone: 'Asia/Ho_Chi_Minh' }) : '')}</span>
+                                <span class="ws-status is-warn">{ovhCopy.rotateGrace.replace('{until}', rotation.graceExpiresAt ? new Date(rotation.graceExpiresAt).toLocaleString(intlLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : '')}</span>
                                 <form action="/admin/infrastructure/" method="post">
                                   <input type="hidden" name="intent" value="rotate-token-complete" />
                                   <input type="hidden" name="node_id" value={node.id} />

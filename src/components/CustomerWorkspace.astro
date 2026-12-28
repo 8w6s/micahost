@@ -111,7 +111,7 @@ const activityDetail = (act: CustomerActivityItem) => {
   }
   return act.detail;
 };
-const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const dateLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 const termDuration = (months: number) => `${months} ${months === 1 ? c.common.month : c.common.months}`;
 const activityIcon = (act: CustomerActivityItem): IconName => {
   if (act.kind === 'wallet') {
@@ -457,7 +457,7 @@ const keptTopupAmount = (() => {
   if (Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999) return raw;
   return topupEnoughAmount > 0 ? topupEnoughAmount : 200_000;
 })();
-const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN').format(keptTopupAmount);
+const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN').format(keptTopupAmount);
 // Bughunt31: checkoutAvailable also turns on for PayPal/crypto-only
 // shops, but the top-up bonus is VietQR-only at settlement and a
 // scratch card credits only part of face value — copy must key on
@@ -491,7 +491,7 @@ const nearestRenewableExpiry = activeServicesList
 const expiringSoon = nearestRenewableExpiry && daysUntil(nearestRenewableExpiry.expires_at) <= 7 ? nearestRenewableExpiry : null;
 
 const openTickets = tickets.filter((item) => item.status === 'open');
-const vnHour = Number(new Intl.DateTimeFormat('en-US', { hour: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())) % 24;
+const vnHour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())) % 24;
 const greetingPrefix = vnHour < 12 ? c.overview.greetMorning : vnHour < 18 ? c.overview.greetAfternoon : c.overview.greetEvening;
 const greetingDisplayName = (account.full_name || '').trim();
 const greetingHeading = greetingDisplayName ? `${greetingPrefix}, ${greetingDisplayName}` : greetingPrefix;
@@ -2489,7 +2489,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
 
                     <div class="gateway-quote-banner gateway-quote-banner-4">
                       <div><span>{invoicePartialPaid > 0 ? c.invoices.remainingAmountLabel : c.invoices.originalAmount}</span><strong>{currency(invoiceRemainingAmount(invoice))}</strong></div>
-                      <div><span>{c.invoices.convertedAmount} ({cryptoQuote.fiat})</span><strong>{cryptoQuote.fiatFormatted}</strong></div>
+                      <div><span>{c.invoices.convertedAmount} ({cryptoQuote.fiat})</span><strong>{cryptoQuote.fiatFormatted}</strong>{cryptoQuote.fiat !== 'VND' && fxRates[cryptoQuote.fiat] > 0 && <small>1 {cryptoQuote.fiat} = {currency(fxRates[cryptoQuote.fiat])}</small>}</div>
                       <div><span>{c.invoices.markupFee}</span><strong>{cryptoSettings?.markup_percent ?? 0}%</strong><small>{c.invoices.markupIncluded}</small></div>
                       <div><span>{c.invoices.mustSendExact}</span><strong>{cryptoQuote.coinAmount}{' '}<span class="gateway-coin-unit">{cryptoQuote.coin.symbol}</span></strong><small>{cryptoQuote.coin.network}</small></div>
                     </div>
@@ -2535,7 +2535,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
                   <div class="gateway-quote-banner">
                     <div><span>{invoicePartialPaid > 0 ? c.invoices.remainingAmountLabel : c.invoices.invoiceValue}</span><strong>{currency(invoiceRemainingAmount(invoice))}</strong></div>
                     <div><span>{c.invoices.gatewayFee}</span><strong>{paypalQuote.feePercent}%</strong></div>
-                    <div><span>{c.invoices.paypalTotal}</span><strong>{paypalQuote.formatted}</strong></div>
+                    <div><span>{c.invoices.paypalTotal}</span><strong>{paypalQuote.formatted}</strong>{paypalSettings && fxRates[paypalSettings.currency] > 0 && <small>1 {paypalSettings.currency} = {currency(fxRates[paypalSettings.currency])}</small>}</div>
                   </div>
                   <p class="client-alert">{c.invoices.paypalDescPrefix} ({paypalSettings?.mode === 'sandbox' ? 'Sandbox' : 'Live'}), {c.invoices.paypalDescSuffix}</p>
                   <form action="/api/payments/paypal/create-order" method="post">
@@ -2877,7 +2877,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
     });
 
     function fmtVnd(amount: number) {
-      return `${Math.max(0, Math.round(amount)).toLocaleString('vi-VN')} ₫`;
+      return `${Math.max(0, Math.round(amount)).toLocaleString(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN')} ₫`;
     }
 
     document.addEventListener('change', (event) => {

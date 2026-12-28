@@ -41,7 +41,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const en = lang === 'en';
 const c = getMessages(lang).customer;
 const panelMessages = getMessages(lang).panel.vps;
-const dateLocale = en ? 'en-US' : 'vi-VN';
+const dateLocale = en ? 'en-GB' : 'vi-VN';
 
 const validTabs = ['overview', 'domains', 'billing', 'settings', 'activity'] as const;
 type HostingTab = (typeof validTabs)[number];
@@ -60,7 +60,7 @@ const fmtDate = (ts: number) =>
   new Date(ts).toLocaleDateString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
 const fmtDateTime = (ts: number) =>
   new Date(ts).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
-const fmtVnd = (n: number) => `${new Intl.NumberFormat('vi-VN').format(n)} ₫`;
+const fmtVnd = (n: number) => `${new Intl.NumberFormat(dateLocale).format(n)} ₫`;
 const termDuration = (months: number) => `${months} ${months === 1 ? c.common.month : c.common.months}`;
 // Ux12: same renewal price/term/eligibility truth as the non-web detail.
 const renewTerm = service.term_months && [1, 3, 6, 12].includes(service.term_months) ? service.term_months : 1;

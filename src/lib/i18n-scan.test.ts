@@ -12,7 +12,7 @@ import { join } from 'node:path';
  * to EN at render time, which is why matching code is allowlisted.
  */
 const VI = /[àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵđ]/i;
-const EN_BRANCH = /(lang === 'en'|lang !== 'en'|isEn|wsLang|pLang|editorIsEn|=== 'en-US'|\ben \?)/;
+const EN_BRANCH = /(lang === 'en'|lang !== 'en'|isEn|wsLang|pLang|editorIsEn|=== 'en-GB'|\ben \?)/;
 
 // Whole-file exclusions, each with a reason. Keep this list small.
 const EXCLUDED_FILES: Record<string, string> = {

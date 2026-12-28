@@ -1,6 +1,6 @@
 export const adminEn = {
   workspace: {
-    locale: 'en-US',
+    locale: 'en-GB',
     actPendingPay: 'Payments pending review',
     actPendingPayDetail: 'Customer submitted a transaction reference to verify.',
     actFailedSrv: 'Provisioning failures',
@@ -131,7 +131,7 @@ export const adminEn = {
     paySettingsLink: 'Payment Settings',
   },
   serviceHistory: {
-    locale: 'en-US',
+    locale: 'en-GB',
     title: 'Provisioning History',
     desc: 'Creation, status updates, and service renewals.',
     samplePrefix: 'Sample data; ',
@@ -140,7 +140,7 @@ export const adminEn = {
     empty: 'No provisioning changes recorded yet.',
   },
   support: {
-    locale: 'en-US',
+    locale: 'en-GB',
     updatedMsg: 'Ticket updated.',
     queueTitle: 'Support Queue',
     queueDesc: 'Open tickets are prioritized at the top.',

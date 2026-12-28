@@ -59,7 +59,7 @@ const est = estimateSessionCost({
   ...estimateInput,
   sessionsPerWeek: ESTIMATOR_DEFAULT_SESSIONS_PER_WEEK,
 });
-const dec1 = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN', {
+const dec1 = (n: number) => new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
   minimumFractionDigits: 1, maximumFractionDigits: 1,
 }).format(n);
 const estSummary = fmt(t.estimatorSummary, {
@@ -266,7 +266,7 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
     const dec = root.querySelector<HTMLButtonElement>('[data-estimator-dec]');
     const inc = root.querySelector<HTMLButtonElement>('[data-estimator-inc]');
     if (!range || !output) return;
-    const lang = root.dataset.lang === 'en' ? 'en-US' : 'vi-VN';
+    const lang = root.dataset.lang === 'en' ? 'en-GB' : 'vi-VN';
     const vnd = (n: number) =>
       `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(n)} ₫`;
     const dec1 = (n: number) => new Intl.NumberFormat(lang, {

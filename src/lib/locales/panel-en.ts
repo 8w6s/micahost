@@ -643,7 +643,7 @@ export const panelEn = {
     jsVncFailed: 'Connection failed',
   },
   game: {
-    locale: 'en-US',
+    locale: 'en-GB',
     breadcrumbLabel: 'Game Server',
     navAria: 'Server navigation',
     switchAria: 'Select game server',

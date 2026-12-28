@@ -701,7 +701,7 @@ if (Astro.request.method === 'POST' && section === 'xuat-ban') {
       // slot ngay, không chờ scheduler billing.
       const interestNotified = await notifyInterestIfSalesOpen();
       await notifyWaitlistIfSlotFree().catch(() => []);
-      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 1 }) })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
+      const flash = `${fmt(rm.publishPublished, { count: result.published.length, override: result.overrideUsed ? rm.publishOverrideNote : '', ram: result.quota.remainingRamGb.toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', { maximumFractionDigits: 1 }) })}${interestNotified.length ? fmt(rm.publishInterestNotified, { count: interestNotified.length }) : ''}`;
       return Astro.redirect(`/admin/publish/?publish_flash=${encodeURIComponent(flash)}`, 303);
     }
     return Astro.redirect('/admin/publish/', 303);
@@ -1155,7 +1155,7 @@ if (Astro.request.method === 'POST' && (section === 'hoa-don' || Boolean(invoice
       ? `Thanh toán ${amount} ₫ cho hóa đơn ${review.invoiceNumber} đã được xác nhận. Dịch vụ đang chờ cấp phát hoặc đã được gia hạn.`
       : `Mã giao dịch cho hóa đơn ${review.invoiceNumber} chưa được xác nhận. Lý do: ${String(form.get('review_note') ?? '').trim()}`;
     const bodyEn = review.approved
-      ? `Payment of ${new Intl.NumberFormat('en-US').format(review.amount)} VND for invoice ${review.invoiceNumber} has been confirmed. Your service is awaiting provisioning or has been renewed.`
+      ? `Payment of ${new Intl.NumberFormat('en-GB').format(review.amount)} VND for invoice ${review.invoiceNumber} has been confirmed. Your service is awaiting provisioning or has been renewed.`
       : `The transaction reference for invoice ${review.invoiceNumber} was not confirmed. Reason: ${String(form.get('review_note') ?? '').trim()}`;
     if (!invoice?.is_demo) void emailCustomerBilingual(review.accountId, review.approved ? `Đã xác nhận thanh toán ${review.invoiceNumber}` : `Cần kiểm tra lại thanh toán ${review.invoiceNumber}`, review.approved ? `Payment confirmed ${review.invoiceNumber}` : `Payment needs review ${review.invoiceNumber}`, body, bodyEn, `/customer/invoices/${invoiceId}/`);
     return Astro.redirect(`${redirectBase}?saved=1`, 303);

@@ -814,7 +814,7 @@ const canStillExport = Boolean(exportDeadline && Date.now() < exportDeadline);
     import { rememberedKey, unwrapRemembered, wrapRemembered } from '../lib/flow-defaults';
   const srCopy = JSON.parse(document.querySelector<HTMLElement>('[data-sr-i18n]')?.dataset.srI18n || '{}') as Record<string, any>;
   // Map stable API error code -> locale string; EN never shows raw VI.
-  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && srCopy.errors?.[data.code]) || (srCopy.locale === 'en-US' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
+  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && srCopy.errors?.[data.code]) || (srCopy.locale === 'en-GB' ? srCopy.genericError || 'Error' : String(data.error || srCopy.genericError || 'Error'));
   const fill = (template: string, vars: Record<string, string | number>) =>
     template.replace(/\{(\w+)\}/g, (match, key: string) => (key in vars ? String(vars[key]) : match));
   const vnd = (n: number) => `${new Intl.NumberFormat(srCopy.locale || 'vi-VN').format(n)} ₫`;

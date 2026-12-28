@@ -1,6 +1,7 @@
 ---
 import '../../styles/ui-components.css';
 import { clampPercent, formatBytes, formatPercent } from '../../lib/ui';
+import { resolveLang } from '../../lib/i18n';
 
 interface Props {
   label: string;
@@ -13,11 +14,13 @@ interface Props {
 }
 
 const { label, value, max, displayValue, displayMax, format = 'number', tone = 'blue' } = Astro.props;
+const lang = resolveLang(Astro.cookies, Astro.url);
+const byteLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0;
 const safeMax = Number.isFinite(max) && max > 0 ? max : 1;
 const percent = clampPercent(safeValue, safeMax);
-const currentText = displayValue ?? (format === 'bytes' ? formatBytes(safeValue) : formatPercent(safeValue, safeMax));
-const maxText = displayMax ?? (format === 'bytes' ? formatBytes(safeMax) : undefined);
+const currentText = displayValue ?? (format === 'bytes' ? formatBytes(safeValue, byteLocale) : formatPercent(safeValue, safeMax, lang));
+const maxText = displayMax ?? (format === 'bytes' ? formatBytes(safeMax, byteLocale) : undefined);
 ---
 
 <div class:list={['mica-ui-progress', 'mica-ui-progress-' + tone]}>
@@ -25,7 +28,7 @@ const maxText = displayMax ?? (format === 'bytes' ? formatBytes(safeMax) : undef
     <span>{label}</span>
     <strong>{currentText}{maxText && <small> / {maxText}</small>}</strong>
   </div>
-  <div class="mica-ui-progress-track" role="meter" aria-label={label} aria-valuemin="0" aria-valuemax={safeMax} aria-valuenow={Math.min(safeValue, safeMax)} aria-valuetext={formatPercent(safeValue, safeMax)}>
+  <div class="mica-ui-progress-track" role="meter" aria-label={label} aria-valuemin="0" aria-valuemax={safeMax} aria-valuenow={Math.min(safeValue, safeMax)} aria-valuetext={formatPercent(safeValue, safeMax, lang)}>
     <span style={'width:' + percent + '%'}></span>
   </div>
 </div>

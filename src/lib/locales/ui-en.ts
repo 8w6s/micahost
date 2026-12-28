@@ -89,7 +89,7 @@ export const uiEn = {
     defaultLabel: 'Select item',
   },
   analyticsChart: {
-    locale: 'en-US',
+    locale: 'en-GB',
     defaultSubtitle: 'Recorded from paid invoices over the last 14 days.',
     defaultCountLabel: 'invoices',
     daysUnit: 'days',
