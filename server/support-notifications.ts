@@ -24,6 +24,33 @@ export function supportEmailRecipients(): string[] {
     .map((row) => row.email);
 }
 
+/**
+ * Hunt69: a security report's subject is its summary ("[Bảo mật] IDOR
+ * ..."). Ticket notification mail used to quote the full subject into
+ * every ticket-permission staff mailbox and back to the reporter on
+ * reply/status mail — copies Micahost cannot revoke, forwardable and
+ * readable if a mailbox is compromised, before any fix exists. The
+ * body was never emailed; now the subject of a security-tagged ticket
+ * is not either. Detection follows the published reporting format
+ * (FAQ q27: subject starts [Bảo mật]/[Security]) plus the obvious
+ * variants a reporter actually types; a false positive only makes
+ * one notification generic.
+ */
+export function isSecurityTicketSubject(subject: string): boolean {
+  const flat = subject
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .toLowerCase();
+  return /^\s*[[({\u3010]?\s*(bao mat|security|lo hong|vulnerability|bug bounty)\b/.test(flat)
+    || /[[({\u3010]\s*(bao mat|security|lo hong|vulnerability|bug bounty)\s*[\])}\u3011]/.test(flat);
+}
+
+/** Subject safe to quote in notification email, or null to redact. */
+export function emailSafeTicketSubject(subject: string): string | null {
+  return isSecurityTicketSubject(subject) ? null : subject;
+}
+
 export async function emailSupportTeam(subject: string, body: string, path?: string) {
   try {
     const recipients = supportEmailRecipients();
