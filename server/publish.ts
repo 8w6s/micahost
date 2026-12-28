@@ -1422,11 +1422,28 @@ export interface WaitlistEntry {
   position?: number;
 }
 
-function waitlistPosition(db: ReturnType<typeof database>, entry: { product_id: string; created_at: number }): number {
-  const ahead = db.query<{ cnt: number }, [string, number]>(
-    `SELECT COUNT(*) AS cnt FROM plan_waitlist
-     WHERE product_id = ? AND status IN ('waiting', 'notified') AND created_at < ?`,
-  ).get(entry.product_id, entry.created_at)?.cnt ?? 0;
+function waitlistPosition(
+  db: ReturnType<typeof database>,
+  entry: { id: string; product_id: string; created_at: number },
+): number {
+  /* CI 2026-12-28 (run 52284188063): created_at is millisecond-granular,
+     so two joins inside the same millisecond both counted zero entries
+     ahead and both were told position 1. rowid is the insertion order
+     and breaks the tie everywhere the queue is read (position, list,
+     notify claim), keeping FIFO defined at any join speed. */
+  const own = db.query<{ rowid: number }, [string]>(
+    'SELECT rowid FROM plan_waitlist WHERE id = ?',
+  ).get(entry.id);
+  const ahead = own
+    ? db.query<{ cnt: number }, [string, number, number, number]>(
+      `SELECT COUNT(*) AS cnt FROM plan_waitlist
+       WHERE product_id = ? AND status IN ('waiting', 'notified')
+         AND (created_at < ? OR (created_at = ? AND rowid < ?))`,
+    ).get(entry.product_id, entry.created_at, entry.created_at, own.rowid)?.cnt ?? 0
+    : db.query<{ cnt: number }, [string, number]>(
+      `SELECT COUNT(*) AS cnt FROM plan_waitlist
+       WHERE product_id = ? AND status IN ('waiting', 'notified') AND created_at < ?`,
+    ).get(entry.product_id, entry.created_at)?.cnt ?? 0;
   return ahead + 1;
 }
 
@@ -1533,7 +1550,7 @@ export function myWaitlist(accountId: number): WaitlistEntry[] {
   ensurePublishSchema(db);
   return db.query<WaitlistEntry, [number]>(
     `SELECT * FROM plan_waitlist WHERE account_id = ?
-     AND status IN ('waiting', 'notified') ORDER BY created_at`,
+     AND status IN ('waiting', 'notified') ORDER BY created_at, rowid`,
   ).all(accountId).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
 }
 
@@ -1545,7 +1562,7 @@ export function listWaitlistQueue(limit = 200): WaitlistEntry[] {
     `SELECT w.*, a.email FROM plan_waitlist w
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status IN ('waiting', 'notified')
-     ORDER BY w.created_at LIMIT ?`,
+     ORDER BY w.created_at, w.rowid LIMIT ?`,
   ).all(safe).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
 }
 
@@ -1577,7 +1594,7 @@ export function restoreWaitlistAfterOrderCancel(accountId: number, productId: st
   if (active) return;
   const expired = db.query<{ id: string }, [number, string]>(
     `SELECT id FROM plan_waitlist WHERE account_id = ? AND product_id = ?
-     AND status = 'expired' ORDER BY created_at DESC LIMIT 1`,
+     AND status = 'expired' ORDER BY created_at DESC, rowid DESC LIMIT 1`,
   ).get(accountId, productId);
   if (!expired) return;
   db.query(
@@ -1664,7 +1681,7 @@ export async function notifyWaitlistIfSlotFree(options: {
          OR (w.status = 'notified' AND w.notify_channel IN ('mock', 'pending')
              AND COALESCE(w.notified_at, 0) <= ? AND w.hold_until > ?))
        ${options.productId ? 'AND w.product_id = ?' : ''}
-       ORDER BY w.created_at`;
+       ORDER BY w.created_at, w.rowid`;
     const queue = options.productId
       ? db.query<WaitlistEntry & { banned_at: number | null }, [number, number, string]>(
           queueSql,
@@ -2096,7 +2113,7 @@ export function myInterests(accountId: number): InterestEntry[] {
   const nodeOn = hasEnabledInfraNode(db);
   return db.query<Parameters<typeof interestEntryView>[0], [number]>(
     `${INTEREST_SELECT} WHERE i.account_id = ? AND i.status IN ('active', 'notified')
-     ORDER BY i.created_at`,
+     ORDER BY i.created_at, i.rowid`,
   ).all(accountId).map((row) => interestEntryView(row, nodeOn));
 }
 
@@ -2113,7 +2130,7 @@ export function listInterestQueue(limit = 200): InterestEntry[] {
      JOIN accounts a ON a.id = i.account_id
      JOIN catalog_products cp ON cp.id = i.product_id
      WHERE i.status IN ('active', 'notified')
-     ORDER BY i.created_at LIMIT ?`,
+     ORDER BY i.created_at, i.rowid LIMIT ?`,
   ).all(safe).map((row) => interestEntryView(row, nodeOn));
 }
 
@@ -2185,7 +2202,7 @@ export async function notifyInterestIfSalesOpen(options: {
          i.status = 'active'
          OR (i.status = 'notified' AND i.notify_channel IN ('mock', 'pending')
              AND COALESCE(i.notified_at, 0) <= ?))
-       ORDER BY i.created_at`,
+       ORDER BY i.created_at, i.rowid`,
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
