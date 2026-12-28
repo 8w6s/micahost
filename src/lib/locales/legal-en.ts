@@ -248,7 +248,7 @@ export const legalEn = {
       {
         "title": "4. Bank or PayPal disputes (chargebacks)",
         "paragraphs": [
-          "Micahost does not have a separate chargeback policy yet: no published dispute fee, processing time, or fixed consequence, and the system does not lock accounts, stop services, or deduct wallet balance automatically just because a dispute exists. Before opening a dispute with your bank or PayPal, open a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 with the invoice number, amount, date, and payment method so Micahost can reconcile it; cases under section 1 are refunded under this policy. If you have already opened a dispute, still send a ticket with the case ID. Per-method detail is at /#faq-q33."
+          "Micahost does not have a separate chargeback policy yet: no published dispute fee, processing time, or fixed consequence, and the system does not lock accounts, stop services, or deduct wallet balance automatically just because a dispute exists (PayPal dispute/refund/reversal events are only recorded in the admin reconciliation queue for manual review). Before opening a dispute with your bank or PayPal, open a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 with the invoice number, amount, date, and payment method so Micahost can reconcile it; cases under section 1 are refunded under this policy. If you have already opened a dispute, still send a ticket with the case ID. Per-method detail is at /#faq-q33."
         ]
       }
     ]

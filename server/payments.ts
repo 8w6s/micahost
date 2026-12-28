@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import QRCode from 'qrcode';
 import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
-import { recordPaymentReconciliationHold } from './payment-reconciliation';
+import { recordPaymentReconciliationHold, resolvePaymentReconciliationHoldByExternal } from './payment-reconciliation';
 import { isProductionEnv } from './env-validation';
 import { createLogger } from './logger';
 
@@ -702,6 +702,16 @@ export async function createNowPaymentsInvoice(
   return { invoiceUrl: data.invoice_url, id: String(data.id), priceAmount, priceCurrency, amountVnd };
 }
 
+export interface GatewayWebhookOutcome {
+  ok: boolean;
+  status: number;
+  ignored?: string;
+  reason?: string;
+  settled?: boolean;
+  reconciliationHoldId?: string | null;
+  [key: string]: unknown;
+}
+
 export function processNowPaymentsWebhook(payload: {
   payment_id?: number | string;
   payment_status?: string;
@@ -712,17 +722,100 @@ export function processNowPaymentsWebhook(payload: {
   actually_paid?: number | string;
   pay_currency?: string;
   order_id?: string;
-}) {
+}): GatewayWebhookOutcome {
   const status = String(payload.payment_status ?? '').toLowerCase();
-  if (status !== 'finished') {
-    return { ok: true, status: 200, ignored: `status_${status || 'unknown'}` };
-  }
   const invoiceId = String(payload.order_id ?? '').trim();
   const externalId = String(payload.payment_id ?? '').trim();
+  /* Hunt75: every non-finished status used to be acked and dropped.
+     partially_paid / failed / expired with coin actually received is
+     customer money sitting at the gateway with no admin visibility;
+     refunded after a settle is money leaving after the invoice was
+     credited. Park those in the existing reconciliation queue (no
+     clawback/lock — that stays a policy decision). In-flight states
+     (waiting/confirming/confirmed/sending) move no final money. */
+  if (status !== 'finished') {
+    const inFlight = ['waiting', 'confirming', 'confirmed', 'sending'].includes(status);
+    const actuallyPaid = Number(payload.actually_paid);
+    if (inFlight || !externalId || !invoiceId) {
+      return { ok: true, status: 200, ignored: `status_${status || 'unknown'}` };
+    }
+    if (status === 'refunded') {
+      resolvePaymentReconciliationHoldByExternal(
+        'crypto', `crypto-partial:${externalId}`, 'NOWPayments refunded the partial payment');
+    }
+    const paidCoin = Number.isFinite(actuallyPaid) && actuallyPaid > 0;
+    if (!paidCoin && status !== 'refunded') {
+      return { ok: true, status: 200, ignored: `status_${status || 'unknown'}` };
+    }
+    const invoice = getAdminInvoiceById(invoiceId);
+    if (!invoice || invoice.is_demo) {
+      log.warn('crypto.unmatched_status', { status, paymentId: externalId });
+      return { ok: true, status: 200, ignored: 'invoice_not_found' };
+    }
+    const attempt = listInvoicePaymentAttempts(invoice.id).find((row) => {
+      if (row.method !== 'crypto') return false;
+      try { return JSON.parse(row.metadata ?? '{}').gateway === 'nowpayments'; }
+      catch { return false; }
+    });
+    let quoteAmountVnd = invoice.amount;
+    try {
+      const quote = JSON.parse(attempt?.metadata ?? '{}') as { amountVnd?: number };
+      if (Number.isSafeInteger(quote.amountVnd) && (quote.amountVnd ?? 0) > 0) {
+        quoteAmountVnd = Math.min(invoice.amount, quote.amountVnd as number);
+      }
+    } catch { /* fall back to invoice amount */ }
+    const payAmount = Number(payload.pay_amount);
+    const proportion = paidCoin && Number.isFinite(payAmount) && payAmount > 0
+      ? Math.min(1, actuallyPaid / payAmount) : 1;
+    const amountVnd = Math.max(1, Math.floor(quoteAmountVnd * proportion));
+    if (status === 'refunded') {
+      // Refund of a payment that never settled returns the customer's
+      // coin — nothing to chase. Only a refund AFTER our ledger
+      // settled/credited it is money-out against a paid invoice.
+      let settledHere = false;
+      try {
+        settledHere = Boolean(database().query<{ id: string }, [string]>(
+          "SELECT id FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ? AND disposition IN ('settled', 'credited_wallet', 'guest_refund_hold')",
+        ).get(externalId));
+      } catch { /* ledger not created yet */ }
+      if (!settledHere) return { ok: true, status: 200, ignored: 'status_refunded' };
+      const holdId = recordPaymentReconciliationHold({
+        provider: 'crypto', externalId: `crypto:${externalId}`, amount: quoteAmountVnd,
+        invoiceNumbers: [invoice.number], reason: 'crypto_refunded_after_settle',
+        payload: JSON.stringify(payload),
+      });
+      return { ok: true, status: 200, ignored: 'status_refunded', reconciliationHoldId: holdId };
+    }
+    const reason = status === 'partially_paid' ? 'crypto_partially_paid'
+      : status === 'failed' ? 'crypto_payment_failed'
+      : status === 'expired' ? 'crypto_payment_expired'
+      : 'crypto_unknown_status_paid';
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'crypto',
+      externalId: status === 'partially_paid' ? `crypto-partial:${externalId}` : `crypto:${externalId}`,
+      amount: amountVnd, invoiceNumbers: [invoice.number], reason,
+      payload: JSON.stringify(payload),
+    });
+    return { ok: true, status: 200, ignored: `status_${status}`, reconciliationHoldId: holdId };
+  }
   if (!invoiceId || !externalId) return { ok: false, status: 400, reason: 'missing_fields' };
 
   const invoice = getAdminInvoiceById(invoiceId);
-  if (!invoice) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  if (!invoice) {
+    // Finished money for an invoice we cannot name: no VND amount is
+    // knowable, so it cannot enter the VND hold queue — log loudly.
+    log.warn('crypto.finished_invoice_not_found', { paymentId: externalId });
+    return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  }
+  /* Hunt75: a finished payment that cannot settle (invoice already
+     paid by another channel so the checkout attempt is no longer
+     pending, quote drift, underpaid) is real coin received — it must
+     reach the admin queue, not vanish as an ignored webhook. */
+  const holdFinished = (reason: string, amount: number) => recordPaymentReconciliationHold({
+    provider: 'crypto', externalId: `crypto:${externalId}`,
+    amount: Math.max(1, Math.trunc(amount) || invoice.amount),
+    invoiceNumbers: [invoice.number], reason, payload: JSON.stringify(payload),
+  });
 
   const checkout = listInvoicePaymentAttempts(invoice.id).find((attempt) => {
     if (attempt.method !== 'crypto' || attempt.status !== 'pending') return false;
@@ -732,14 +825,20 @@ export function processNowPaymentsWebhook(payload: {
       return false;
     }
   });
-  if (!checkout) return { ok: true, status: 200, ignored: 'checkout_attempt_not_found' };
+  if (!checkout) {
+    const holdId = holdFinished('crypto_checkout_not_found', invoice.amount);
+    return { ok: true, status: 200, ignored: 'checkout_attempt_not_found', reconciliationHoldId: holdId };
+  }
 
   let quote: { priceAmount?: number; priceCurrency?: string; amountVnd?: number };
   try {
     quote = JSON.parse(checkout.metadata ?? '{}') as typeof quote;
   } catch {
-    return { ok: true, status: 200, ignored: 'invalid_checkout_quote' };
+    const holdId = holdFinished('crypto_invalid_checkout_quote', invoice.amount);
+    return { ok: true, status: 200, ignored: 'invalid_checkout_quote', reconciliationHoldId: holdId };
   }
+  const quoteAmountVnd = Number.isSafeInteger(quote.amountVnd) && (quote.amountVnd ?? 0) > 0
+    ? Math.min(invoice.amount, quote.amountVnd as number) : invoice.amount;
   const expectedAmount = Number(quote.priceAmount);
   const receivedAmount = Number(payload.price_amount);
   const payAmount = Number(payload.pay_amount);
@@ -751,7 +850,8 @@ export function processNowPaymentsWebhook(payload: {
     !Number.isFinite(receivedAmount) || receivedAmount + 0.01 < expectedAmount ||
     !expectedCurrency || receivedCurrency !== expectedCurrency
   ) {
-    return { ok: true, status: 200, ignored: 'quote_mismatch' };
+    const holdId = holdFinished('crypto_quote_mismatch', quoteAmountVnd);
+    return { ok: true, status: 200, ignored: 'quote_mismatch', reconciliationHoldId: holdId };
   }
   const paidTolerance = Math.max(payAmount, actuallyPaid) * Number.EPSILON * 4;
   if (
@@ -759,7 +859,8 @@ export function processNowPaymentsWebhook(payload: {
     !Number.isFinite(actuallyPaid) || actuallyPaid <= 0 ||
     actuallyPaid + paidTolerance < payAmount
   ) {
-    return { ok: true, status: 200, ignored: 'underpaid' };
+    const holdId = holdFinished('crypto_underpaid_finished', quoteAmountVnd);
+    return { ok: true, status: 200, ignored: 'underpaid', reconciliationHoldId: holdId };
   }
 
   const display = `${payload.pay_amount ?? ''} ${String(payload.pay_currency ?? 'CRYPTO').toUpperCase()}`.trim();
@@ -768,8 +869,7 @@ export function processNowPaymentsWebhook(payload: {
     provider: 'crypto',
     externalId,
     reference: `NOWPAY-${externalId}`,
-    amountVnd: Number.isSafeInteger(quote.amountVnd) && (quote.amountVnd ?? 0) > 0
-      ? Math.min(invoice.amount, quote.amountVnd as number) : invoice.amount,
+    amountVnd: quoteAmountVnd,
     currency: String(payload.pay_currency ?? 'CRYPTO').toUpperCase(),
     amountDisplay: display || `${invoice.amount} VND`,
     metadata: {
@@ -782,7 +882,16 @@ export function processNowPaymentsWebhook(payload: {
     },
     rawPayload: JSON.stringify(payload),
   });
-  return { ok: true, status: 200, ...outcome };
+  // 'underpaid' here is a tracked gateway partial that accumulates /
+  // sweeps to the wallet — holding it too would double-count the coin.
+  if (outcome.settled || outcome.reason === 'duplicate' || outcome.reason === 'underpaid'
+    || outcome.reason === 'credited_to_wallet' || outcome.reason === 'guest_refund_hold') {
+    resolvePaymentReconciliationHoldByExternal(
+      'crypto', `crypto-partial:${externalId}`, 'NOWPayments payment finished and settled');
+    return { ok: true, status: 200, ...outcome };
+  }
+  const holdId = holdFinished('crypto_unsettled', quoteAmountVnd);
+  return { ok: true, status: 200, ...outcome, reconciliationHoldId: holdId };
 }
 
 /** H4: sandbox không bao giờ được settle hoá đơn production. */
@@ -1141,16 +1250,118 @@ export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: st
   }
 }
 
-export function processPaypalWebhook(event: {
+interface PaypalWebhookEvent {
+  id?: string;
   event_type?: string;
+  create_time?: string;
   resource?: {
     id?: string;
     status?: string;
     custom_id?: string;
+    dispute_id?: string;
+    reason?: string;
     amount?: { currency_code?: string; value?: string };
     supplementary_data?: { related_ids?: { order_id?: string } };
+    links?: Array<{ rel?: string; href?: string }>;
+    disputed_transactions?: Array<{
+      seller_transaction_id?: string;
+      amount?: { currency_code?: string; value?: string };
+    }>;
+    dispute_outcome?: { outcome_code?: string };
   };
-}) {
+}
+
+function getPaypalCheckoutOrderByCapture(captureId: string) {
+  if (!captureId) return undefined;
+  return database().query<PaypalCheckoutOrder, [string]>(`
+    SELECT paypal_order_id, invoice_id, account_id, invoice_amount, currency,
+      amount_value, mode, status, capture_id, capture_value, capture_payload
+    FROM paypal_checkout_orders
+    WHERE capture_id = ?
+  `).get(captureId);
+}
+
+/* Hunt75: dispute / refund / reversal events were acked and dropped —
+   money could leave PayPal after an invoice settled with no admin
+   visibility, and a later ticket refund could pay the customer a
+   second time. Record them in the existing reconciliation queue for
+   manual handling only: no auto-lock, clawback, fee, or invoice
+   change (that policy is still the user's decision, comp42). The
+   stored payload is a trimmed summary — dispute resources carry buyer
+   contact details the queue does not need. */
+function recordPaypalMoneyOutHold(event: PaypalWebhookEvent, reason: string): GatewayWebhookOutcome {
+  const resource = event.resource ?? {};
+  const relatedOrderId = String(resource.supplementary_data?.related_ids?.order_id ?? '').trim();
+  const captureCandidates = [
+    ...(resource.disputed_transactions ?? []).map((tx) => String(tx.seller_transaction_id ?? '').trim()),
+    ...(resource.links ?? []).map((link) => /\/captures\/([^/?#]+)/.exec(link.href ?? '')?.[1] ?? ''),
+    String(resource.id ?? '').trim(),
+  ].filter(Boolean);
+  let order = relatedOrderId ? getPaypalCheckoutOrder(relatedOrderId) : undefined;
+  if (!order) {
+    for (const candidate of captureCandidates) {
+      order = getPaypalCheckoutOrderByCapture(candidate);
+      if (order) break;
+    }
+  }
+  const customInvoiceId = String(resource.custom_id ?? '').trim();
+  const invoice = order
+    ? getAdminInvoiceById(order.invoice_id)
+    : customInvoiceId ? getAdminInvoiceById(customInvoiceId) : null;
+  if (!order && !invoice) {
+    // No known order/invoice = no VND amount to queue (foreign app on
+    // the same webhook, or a capture we never recorded). Log, ack.
+    log.warn('paypal.money_out_unmatched', { eventType: event.event_type ?? '', reason });
+    return { ok: true, status: 200, ignored: reason };
+  }
+  const baseVnd = order?.invoice_amount ?? invoice?.amount ?? 0;
+  const eventAmount = resource.amount ?? resource.disputed_transactions?.[0]?.amount;
+  let amountVnd = baseVnd;
+  if (order && eventAmount?.value && eventAmount.currency_code === order.currency) {
+    const part = paypalAmountMinor(eventAmount.value, order.currency);
+    const whole = paypalAmountMinor(order.capture_value ?? order.amount_value, order.currency);
+    if (part !== null && whole !== null && whole > 0n && part < whole) {
+      amountVnd = Math.max(1, Math.floor(baseVnd * (Number(part) / Number(whole))));
+    }
+  }
+  const disputeId = String(resource.dispute_id ?? '').trim();
+  const externalId = disputeId
+    ? `paypal-dispute:${disputeId}:${event.event_type ?? reason}`
+    : `paypal-money-out:${String(resource.id ?? event.id ?? reason).trim()}`;
+  const captureId = order?.capture_id ?? captureCandidates[0] ?? '';
+  const holdId = recordPaymentReconciliationHold({
+    provider: 'paypal',
+    externalId,
+    amount: Math.max(1, amountVnd),
+    invoiceNumbers: invoice ? [invoice.number] : [],
+    reason,
+    payload: JSON.stringify({
+      event_type: event.event_type ?? '',
+      create_time: event.create_time ?? '',
+      resource: {
+        id: captureId,
+        custom_id: invoice?.number ?? customInvoiceId,
+        status: resource.status ?? '',
+        dispute_id: disputeId,
+        dispute_reason: String(resource.reason ?? '').slice(0, 120),
+        outcome_code: resource.dispute_outcome?.outcome_code ?? '',
+        amount: eventAmount ?? null,
+      },
+    }),
+  });
+  return { ok: true, status: 200, ignored: reason, reconciliationHoldId: holdId };
+}
+
+export function processPaypalWebhook(event: PaypalWebhookEvent): GatewayWebhookOutcome {
+  const moneyOutReasons: Record<string, string> = {
+    'CUSTOMER.DISPUTE.CREATED': 'paypal_dispute_created',
+    'CUSTOMER.DISPUTE.UPDATED': 'paypal_dispute_updated',
+    'CUSTOMER.DISPUTE.RESOLVED': 'paypal_dispute_resolved',
+    'PAYMENT.CAPTURE.REFUNDED': 'paypal_capture_refunded',
+    'PAYMENT.CAPTURE.REVERSED': 'paypal_capture_reversed',
+  };
+  const moneyOutReason = moneyOutReasons[event.event_type ?? ''];
+  if (moneyOutReason) return recordPaypalMoneyOutHold(event, moneyOutReason);
   if (event.event_type !== 'PAYMENT.CAPTURE.COMPLETED') {
     return { ok: true, status: 200, ignored: event.event_type ?? 'unhandled_event' };
   }
@@ -1162,7 +1373,22 @@ export function processPaypalWebhook(event: {
   }
 
   const order = getPaypalCheckoutOrder(paypalOrderId);
-  if (!order) return { ok: true, status: 200, ignored: 'paypal_order_not_found' };
+  if (!order) {
+    log.warn('paypal.capture_order_not_found', { captureId });
+    return { ok: true, status: 200, ignored: 'paypal_order_not_found' };
+  }
+  /* Hunt75: a completed capture is money received at PayPal. Every
+     branch below that cannot settle it must park it in the admin
+     reconciliation queue (like SePay unmatched money), not ack-drop. */
+  const invoiceForHold = getAdminInvoiceById(order.invoice_id);
+  const holdCapture = (reason: string) => recordPaymentReconciliationHold({
+    provider: 'paypal',
+    externalId: `paypal-capture:${captureId}`,
+    amount: Math.max(1, order.invoice_amount),
+    invoiceNumbers: invoiceForHold ? [invoiceForHold.number] : [],
+    reason,
+    payload: JSON.stringify(event),
+  });
   // H4: capture sandbox / mode đã đổi so với cấu hình hiện tại không settle.
   if (paypalSandboxBlockedInProduction(order.mode)
     || getPaypalSettings().mode !== order.mode) {
@@ -1170,7 +1396,7 @@ export function processPaypalWebhook(event: {
       provider: 'paypal',
       externalId: captureId,
       amount: order.invoice_amount,
-      invoiceNumbers: [],
+      invoiceNumbers: invoiceForHold ? [invoiceForHold.number] : [],
       reason: paypalSandboxBlockedInProduction(order.mode)
         ? 'paypal_sandbox_in_production' : 'paypal_mode_mismatch',
       payload: JSON.stringify(event),
@@ -1178,12 +1404,17 @@ export function processPaypalWebhook(event: {
     return { ok: true, status: 200, ignored: 'paypal_mode_mismatch', reconciliationHoldId: holdId };
   }
   if (invoiceId && invoiceId !== order.invoice_id) {
-    return { ok: true, status: 200, ignored: 'invoice_mismatch' };
+    const holdId = holdCapture('paypal_capture_invoice_mismatch');
+    return { ok: true, status: 200, ignored: 'invoice_mismatch', reconciliationHoldId: holdId };
   }
-  const invoice = getAdminInvoiceById(order.invoice_id);
-  if (!invoice || invoice.is_demo) return { ok: true, status: 200, ignored: 'invoice_not_found' };
+  const invoice = invoiceForHold;
+  if (!invoice || invoice.is_demo) {
+    const holdId = holdCapture('paypal_capture_invoice_missing');
+    return { ok: true, status: 200, ignored: 'invoice_not_found', reconciliationHoldId: holdId };
+  }
   if (invoice.account_id !== order.account_id || order.invoice_amount <= 0 || order.invoice_amount > invoice.amount) {
-    return { ok: true, status: 200, ignored: 'invoice_changed' };
+    const holdId = holdCapture('paypal_capture_invoice_changed');
+    return { ok: true, status: 200, ignored: 'invoice_changed', reconciliationHoldId: holdId };
   }
 
   const capture: PaypalCapture = {
@@ -1195,15 +1426,22 @@ export function processPaypalWebhook(event: {
     },
   };
   if (!paypalCaptureMeetsQuote(capture, order)) {
-    return { ok: true, status: 200, ignored: 'amount_or_currency_mismatch' };
+    const holdId = holdCapture('paypal_capture_amount_mismatch');
+    return { ok: true, status: 200, ignored: 'amount_or_currency_mismatch', reconciliationHoldId: holdId };
   }
   if (order.status === 'captured' && order.capture_id !== captureId) {
-    return { ok: true, status: 200, ignored: 'capture_order_mismatch' };
+    const holdId = holdCapture('paypal_capture_order_mismatch');
+    return { ok: true, status: 200, ignored: 'capture_order_mismatch', reconciliationHoldId: holdId };
   }
 
   const rawPayload = JSON.stringify(event);
   savePaypalCapture(order, capture, rawPayload);
   const outcome = settlePaypalCapture(order, capture, rawPayload, 'webhook');
+  if (!outcome.settled && outcome.reason !== 'duplicate' && outcome.reason !== 'underpaid'
+    && outcome.reason !== 'credited_to_wallet' && outcome.reason !== 'guest_refund_hold') {
+    const holdId = holdCapture('paypal_capture_unsettled');
+    return { ok: true, status: 200, ...outcome, reconciliationHoldId: holdId };
+  }
   return { ok: true, status: 200, ...outcome };
 }
 

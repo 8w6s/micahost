@@ -35,18 +35,19 @@ const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
 // (suspension/fee/clawback/evidence) stays a user decision in the
 // feature-freeze backlog.
 describe('comp42 chargeback/dispute truth anchored to code', () => {
-  test('payment code has no dispute handling beyond ignoring non-capture PayPal events', () => {
+  test('payment code records disputes for manual review, no auto consequence', () => {
     const payments = read('server/payments.ts');
     expect(payments).toContain(
       "if (event.event_type !== 'PAYMENT.CAPTURE.COMPLETED')",
     );
     expect(payments).toContain("ignored: event.event_type ?? 'unhandled_event'");
-    // No chargeback/dispute machinery anywhere in the payment code:
-    // if a future change adds auto-suspend/clawback/fees, this test
-    // must be updated together with the published FAQ wording.
-    expect(payments.toLowerCase()).not.toContain('chargeback');
-    expect(payments).not.toContain('CUSTOMER.DISPUTE');
-    expect(payments).not.toContain('PAYMENT.CAPTURE.REVERSED');
+    // Hunt75: dispute/refund/reversal events land in the admin
+    // reconciliation queue. Still no auto-suspend/clawback/fee
+    // machinery: if a future change adds any, this test must be
+    // updated together with the published FAQ wording.
+    expect(payments).toContain("'CUSTOMER.DISPUTE.CREATED': 'paypal_dispute_created'");
+    expect(payments).toContain("'PAYMENT.CAPTURE.REVERSED': 'paypal_capture_reversed'");
+    expect(payments).toContain('recordPaypalMoneyOutHold');
     const legalVi = read('src/lib/locales/legal-vi.ts');
     expect(legalVi).toContain('Đơn đầu tiên: yêu cầu trong vòng 72 giờ');
     expect(legalVi).toContain('4. Tranh chấp qua ngân hàng hoặc PayPal (chargeback)');
@@ -65,14 +66,14 @@ describe('comp42 chargeback/dispute truth anchored to code', () => {
     expect(vi).toContain('chưa có chính sách chargeback/tranh chấp thanh toán riêng');
     expect(vi).toContain('chưa tự khóa tài khoản, tự dừng dịch vụ hay tự trừ số dư ví');
     expect(vi).toContain('không có nút chargeback và Micahost không tự đảo ngược');
-    expect(vi).toContain('chưa tự xử lý sự kiện tranh chấp hay đảo tiền từ PayPal');
+    expect(vi).toContain('sự kiện tranh chấp, hoàn tiền hay đảo tiền từ PayPal được ghi vào hàng đối soát để admin xem thủ công');
     expect(vi).toContain('link đã điền sẵn thẻ [Tranh chấp] ở tiêu đề');
     expect(vi).toContain('department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20');
     expect(en).toContain('What happens if I open a payment dispute (chargeback) with my bank or PayPal?');
     expect(en).toContain('does not have a separate chargeback/payment-dispute policy yet');
     expect(en).toContain('does not currently lock your account, stop your service, or deduct wallet balance automatically');
     expect(en).toContain('there is no chargeback button in Micahost');
-    expect(en).toContain('does not yet process PayPal dispute or reversal events automatically');
+    expect(en).toContain('PayPal dispute, refund, or reversal events are recorded in the admin reconciliation queue for manual review');
     expect(en).toContain('pre-fills the [Dispute] subject tag');
     expect(en).toContain('department=Billing&subject=%5BDispute%5D%20');
     expect(vi).toContain('chỉ lọc 33 câu hiện có');
