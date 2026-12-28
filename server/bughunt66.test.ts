@@ -62,7 +62,7 @@ describe('bughunt66 help/links adversarial', () => {
       }
     }
     const index = read('src/pages/index.astro');
-    expect(index).toContain('splitLegalText(answer)');
+    expect(index).toContain('splitLegalText(para)'); // UX34: answers split into paragraphs, each linkified
     expect(index).toContain('faq-inline-link');
     // Anchor targets exist and clear the sticky header.
     expect(index).toContain('id="faq"');

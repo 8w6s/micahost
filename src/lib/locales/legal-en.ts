@@ -7,7 +7,9 @@ export const legalEn = {
     "/customer/sessions/": "your sessions page",
     "/status/": "the status page",
     "/#faq": "the homepage FAQ",
-    "/services/#guide": "the choosing guide"
+    "/services/#guide": "the choosing guide",
+    "/privacy/#cookies": "the cookie table in the Privacy Policy",
+    "/privacy/#retention": "the retention section in the Privacy Policy"
   },
   "terms": {
     "title": "Terms of Service — Micahost",
@@ -116,7 +118,7 @@ export const legalEn = {
     "eyebrow": "Privacy",
     "heading": "Privacy Policy",
     "updated": "Last updated: December 2026",
-    "lead": "We keep data collection minimal and protect billing and account records by default.",
+    "lead": "We keep data collection minimal and protect billing and account records by default. No analytics or advertising cookies, so there is no cookie consent banner — the cookie table is in section 5.",
     "sections": [
       {
         "title": "1. Data We Collect",
@@ -131,6 +133,8 @@ export const legalEn = {
         ]
       },
       {
+        "id": "retention",
+        "navLabel": "Retention & deletion",
         "title": "3. Retention, deletion and data export",
         "paragraphs": [
           "Monthly game/code service data: while suspended for non-payment the data stays intact; you have 7 days from the expiry date by default to renew and restore it or export a .micasnap file (if the panel/node supports it), after which the service is terminated — the container is stopped, the IP address/subdomain is released, managed backups can no longer be downloaded and are deleted on a scheduled cleanup run, the container and files on the node are also deleted on a scheduled cleanup run after termination (retried on later runs if the node is unreachable), and Micahost does not promise data recovery.",
@@ -148,6 +152,8 @@ export const legalEn = {
         ]
       },
       {
+        "id": "cookies",
+        "navLabel": "Cookies & measurement",
         "title": "5. Cookies, browser storage and measurement",
         "paragraphs": [
           "Micahost runs no analytics or advertising cookies, no Google Analytics, ad pixels or third-party tracking scripts, so there is no cookie consent banner. The cookies that exist only keep you signed in, remember the language and panel style you chose, and protect sign-in through an external provider. If analytics or advertising is ever added, Micahost will ask for consent before turning it on."
