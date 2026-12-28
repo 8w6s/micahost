@@ -8,6 +8,8 @@ import { getMessages, resolveLang } from '../lib/i18n';
 import { splitLegalText } from '../lib/legal-links';
 
 export interface LegalSection {
+  id?: string;
+  navLabel?: string;
   title: string;
   paragraphs: string[];
   bullets?: string[];
@@ -57,17 +59,22 @@ const legalLinkLabel = (part: { text: string; href?: string }) =>
         <h1>{heading}</h1>
         <p class="legal-lead">{lead}</p>
         <small class="legal-updated">{updated}</small>
+        {sections.some((s) => s.id && s.navLabel) && (
+          <nav class="legal-jump" aria-label={lang === 'en' ? 'Jump to section' : 'Đi tới mục'}>
+            {sections.filter((s) => s.id && s.navLabel).map((s) => <a href={`#${s.id}`}>{s.navLabel}</a>)}
+          </nav>
+        )}
       </header>
 
       <div class="legal-sections">
         {sections.map((sec) => (
-          <section class="legal-card">
+          <section class="legal-card" id={sec.id}>
             <h2>{sec.title}</h2>
             {sec.paragraphs.map((p) => <p>{splitLegalText(p).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{legalLinkLabel(part)}</a> : part.text)}</p>)}
             {sec.table && sec.table.rows.length > 0 && (
               <div class="legal-table-wrap"><table class="legal-table">
                 <thead><tr>{sec.table.head.map((h) => <th scope="col">{h}</th>)}</tr></thead>
-                <tbody>{sec.table.rows.map((row) => <tr>{row.map((cell, ci) => ci === 0 ? <th scope="row"><code>{cell}</code></th> : <td>{cell}</td>)}</tr>)}</tbody>
+                <tbody>{sec.table.rows.map((row) => <tr>{row.map((cell, ci) => ci === 0 ? <th scope="row"><code>{cell}</code></th> : <td data-label={sec.table!.head[ci]}>{cell}</td>)}</tr>)}</tbody>
               </table></div>
             )}
             {sec.bullets && sec.bullets.length > 0 && (
@@ -98,23 +105,38 @@ const legalLinkLabel = (part: { text: string; href?: string }) =>
     .legal-wrap { max-width: 820px; display: grid; gap: 24px; }
     .legal-head { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
     .legal-head h1 { margin: 0; font-size: clamp(26px, 4vw, 38px); }
-    .legal-lead { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .legal-lead { margin: 0; color: var(--ink-soft); font-size: 16px; line-height: 1.7; max-width: 70ch; }
     .legal-updated { color: var(--dim); font-size: 13px; }
     .legal-sections { display: grid; gap: 16px; }
     .legal-card { padding: 20px 22px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); display: grid; gap: 10px; }
     .legal-card h2 { margin: 0; font-size: 18px; color: var(--ink); }
-    .legal-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
-    .legal-card ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .legal-card p { margin: 0; color: var(--ink-soft); font-size: 15px; line-height: 1.75; max-width: 70ch; }
+    .legal-card ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 10px; color: var(--ink-soft); font-size: 15px; line-height: 1.7; max-width: 70ch; }
     .legal-table-wrap { overflow-x: auto; min-width: 0; }
-    .legal-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .legal-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 14px; line-height: 1.65; color: var(--ink-soft); }
     .legal-table th, .legal-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
     .legal-table thead th { color: var(--ink); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
     .legal-table tbody th { font-weight: 600; width: 34%; overflow-wrap: anywhere; }
     .legal-table code { font-size: 12px; overflow-wrap: anywhere; }
     .legal-related { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
-    .legal-related a { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
+    .legal-jump { display: flex; flex-wrap: wrap; gap: 8px; }
+    .legal-jump a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-size: 13px; font-weight: 700; }
+    .legal-jump a:hover { border-color: var(--brand); }
+    .legal-card[id] { scroll-margin-top: 84px; }
+    .legal-related a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
     .legal-related a:hover { color: var(--ink); border-color: var(--brand); }
     .legal-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; }
+    /* UX34: 3-column cookie table squeezed purpose to ~90px at 390px
+       and broke cookie names mid-word. Stack each row full-width. */
+    @media (max-width: 640px) {
+      .legal-card { padding: 18px 16px; }
+      .legal-table, .legal-table tbody, .legal-table tr, .legal-table th, .legal-table td { display: block; width: auto; }
+      .legal-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      .legal-table tbody tr { padding: 10px 0; border-bottom: 1px solid var(--border); }
+      .legal-table th, .legal-table td { padding: 2px 0; border-bottom: 0; }
+      .legal-table tbody th { width: auto; }
+      .legal-table td[data-label]::before { content: attr(data-label) ': '; color: var(--ink); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    }
   </style>
 
 </body>

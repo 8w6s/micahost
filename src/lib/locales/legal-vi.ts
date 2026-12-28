@@ -7,7 +7,9 @@ export const legalVi = {
     "/customer/sessions/": "trang buổi chơi",
     "/status/": "trang trạng thái",
     "/#faq": "câu hỏi thường gặp trên trang chủ",
-    "/services/#guide": "hướng dẫn chọn gói"
+    "/services/#guide": "hướng dẫn chọn gói",
+    "/privacy/#cookies": "bảng cookie trong Chính sách bảo mật",
+    "/privacy/#retention": "mục lưu giữ trong Chính sách bảo mật"
   },
   "terms": {
     "title": "Điều khoản dịch vụ — Micahost",
@@ -116,7 +118,7 @@ export const legalVi = {
     "eyebrow": "Quyền riêng tư",
     "heading": "Chính sách bảo mật",
     "updated": "Cập nhật gần nhất: Tháng 12/2026",
-    "lead": "Micahost thu thập tối thiểu dữ liệu cần thiết và bảo vệ thông tin tài khoản theo mặc định.",
+    "lead": "Micahost thu thập tối thiểu dữ liệu cần thiết và bảo vệ thông tin tài khoản theo mặc định. Không cookie phân tích hay quảng cáo nên không có banner xin phép cookie — bảng cookie ở mục 5.",
     "sections": [
       {
         "title": "1. Dữ liệu thu thập",
@@ -131,6 +133,8 @@ export const legalVi = {
         ]
       },
       {
+        "id": "retention",
+        "navLabel": "Lưu giữ & xóa",
         "title": "3. Lưu giữ, xóa và xuất dữ liệu",
         "paragraphs": [
           "Dữ liệu server game/code gói tháng: tạm ngưng do quá hạn thì dữ liệu giữ nguyên; mặc định 7 ngày kể từ ngày hết hạn để gia hạn khôi phục hoặc xuất file .micasnap (nếu panel/node hỗ trợ), sau mốc đó dịch vụ bị chấm dứt — container bị dừng, địa chỉ IP/subdomain được giải phóng, bản sao lưu quản lý không tải xuống được nữa và bị xóa ở lượt dọn định kỳ, container và tệp trên node cũng bị xóa ở lượt dọn định kỳ sau chấm dứt (node không liên lạc được thì thử lại ở các lượt sau), và Micahost không cam kết khôi phục dữ liệu.",
@@ -148,6 +152,8 @@ export const legalVi = {
         ]
       },
       {
+        "id": "cookies",
+        "navLabel": "Cookie & đo lường",
         "title": "5. Cookie, bộ nhớ trình duyệt và đo lường",
         "paragraphs": [
           "Micahost không chạy cookie phân tích hay quảng cáo, không gắn Google Analytics, pixel quảng cáo hay script theo dõi của bên thứ ba, nên không hiện banner xin phép cookie. Cookie hiện có chỉ để giữ đăng nhập, nhớ ngôn ngữ và kiểu giao diện bạn tự chọn, và bảo vệ đăng nhập qua nhà cung cấp ngoài. Nếu sau này thêm phân tích hay quảng cáo, Micahost sẽ xin phép trước khi bật."

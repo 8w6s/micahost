@@ -442,6 +442,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               </form>
             )}
           </div>
+          <p class="service-detail-note" data-shared-device-note>{wt.account.sessionsSharedNote}</p>
           {savedState === 'sessions-revoked' && <p class="client-alert success" role="status">{wt.account.sessionsRevoked}</p>}
           {savedState === 'session-revoked' && <p class="client-alert success" role="status">{wt.account.sessionRevoked}</p>}
           {accountSessions.length > 0 ? (
@@ -493,9 +494,11 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
             <div class="ws-card-head">
               <div><h2><Icon name="archive-file" /> {wt.account.dataTitle}</h2><p>{wt.account.dataDesc}</p></div>
             </div>
+            <p class="service-detail-note" data-account-telemetry-note>{wt.account.dataTelemetryNote}</p>
             <div class="service-state-actions">
               <a class="ws-primary" href="/customer/services/">{wt.account.dataServicesBtn}</a>
-              <a class="ws-secondary" href="/privacy/">{wt.account.dataPrivacyBtn}</a>
+              <a class="ws-secondary" href="/privacy/#retention">{wt.account.dataPrivacyBtn}</a>
+              <a class="ws-secondary" href="/privacy/#cookies">{wt.account.dataCookiesBtn}</a>
             </div>
           </section>
         )}

@@ -1,12 +1,19 @@
 ---
 import { getTurnstileSiteKey, isTurnstileEnabled } from '../lib/turnstile';
 
+interface Props { lang?: string }
+const { lang = 'vi' } = Astro.props;
 const enabled = isTurnstileEnabled();
 const siteKey = getTurnstileSiteKey();
 ---
 {enabled && (
   <div class="turnstile-wrap">
     <div class="cf-turnstile" data-sitekey={siteKey} data-theme="dark"></div>
+    <small class="turnstile-note">{lang === 'en' ? 'Bot check by Cloudflare Turnstile — its script loads only on sign-in, register and forgot-password pages.' : 'Kiểm tra chống bot của Cloudflare Turnstile — script chỉ tải ở trang đăng nhập, đăng ký và quên mật khẩu.'}</small>
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
   </div>
 )}
+
+<style>
+  .turnstile-note { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+</style>

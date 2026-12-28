@@ -19,8 +19,8 @@ new UI must use these tokens/patterns instead of inventing values.
 | `--border` | `rgba(255,255,255,.09)` | default 1px border/divider |
 | `--border-strong` | `#3f3f46` | input/control borders (dominant solid) |
 | `--ink` | `#f5f5f7` | primary text |
-| `--muted` | `#a1a1aa` | secondary text |
-| `--dim` | `#8a8a94` | tertiary text (WCAG AA incl. on `--surface-hover`) |
+| `--muted` | `#bcbcc4` | secondary text (UX34: ≥8.67:1 on all surfaces) |
+| `--dim` | `#a6a6b0` | tertiary text (UX34: ≥6.78:1 incl. on `--surface-hover`) |
 | `--brand` / `--brand-hover` | `#ffffff` / `#e4e4e7` | primary button bg |
 | `--on-brand` | `#09090b` | text on primary |
 | `--accent` | `#38bdf8` | links, highlights, focus (most-used accent) |
@@ -198,7 +198,7 @@ nhập vẫn được giữ nguyên; thử lại sau ít phút."
 
 - Pill vs 8px buttons: `global.css` `.ui-button`/`.header-link` (9999px)
   vs `.button`/`.header-login`/`.plain-link` (8px) on the same homepage.
-- Two grays for everything: `--muted #a1a1aa` vs `#94a3b8/#9aa3b2/#7e8798`
+- Two grays for everything: `--muted #bcbcc4` vs `#94a3b8/#9aa3b2/#7e8798`
   (workspace/panel), `--ink` vs `#f4f5f7/#eef2f8/#f8fafc`.
 - Accent split: `#38bdf8` (56×) vs `#54b2fc` (42×) vs `#7db4f5` (hero)
   vs focus blue `#5b7eff`.
