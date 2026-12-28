@@ -34,10 +34,11 @@ describe('comp33 help/docs truth anchored to code', () => {
     }
     const src = allSrc();
     expect(src).not.toMatch(/discord\.gg|discord\.com\/invite|youtube\.com|youtu\.be/i);
-    // FAQ has no search box of its own (recipes/services search is other data).
+    // UX32: FAQ gained a client filter over the existing 24 items
+    // only — still no KB/article search (recipes/services is other data).
     const index = read('src/pages/index.astro');
     const faqSection = index.slice(index.indexOf('faq-section'), index.indexOf('</main>'));
-    expect(faqSection).not.toContain('type="search"');
+    expect(faqSection).toContain('data-faq-filter');
     expect(faqSection).toContain('id="faq"');
   });
 
@@ -59,10 +60,10 @@ describe('comp33 help/docs truth anchored to code', () => {
     const en = read('src/lib/locales/en.ts');
     expect(vi).toContain('chưa có kho kiến thức (knowledge base/help center)');
     expect(vi).toContain('không phải kênh hỗ trợ');
-    expect(vi).toContain('chưa có ô tìm kiếm riêng cho FAQ');
+    expect(vi).toContain('chỉ lọc 24 câu hiện có, không phải kho bài hướng dẫn');
     expect(en).toContain('there is no knowledge base/help center');
     expect(en).toContain('it is not a support channel');
-    expect(en).toContain('no FAQ search box yet');
+    expect(en).toContain('only filters these 24 questions, it is not a guide library');
     for (const copy of [vi, en]) {
       for (const path of ['/services/#guide', '/games/', '/recipes/', '/status/', '/contact/', '/customer/support/new/']) {
         expect(copy).toContain(path);
