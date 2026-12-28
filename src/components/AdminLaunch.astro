@@ -142,7 +142,7 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
   .lnc-badge.off { background: color-mix(in srgb, currentColor 10%, transparent); }
   .lnc-badge.manual { background: var(--accent-soft); color: var(--accent); }
   .lnc-meter { height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
-  .lnc-meter span { display: block; height: 100%; border-radius: inherit; background: var(--success); transition: width .4s ease; }
+  .lnc-meter span { display: block; height: 100%; border-radius: inherit; background: var(--success); transition: width .3s var(--ease-out, ease-out); }
   .lnc-group-count { font-weight: 800; opacity: .75; }
   .lnc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem; }
   .lnc-item { display: flex; gap: .75rem; padding: .75rem .85rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); align-items: flex-start; }
