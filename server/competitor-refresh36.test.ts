@@ -63,8 +63,8 @@ describe('comp36 security-disclosure truth anchored to code', () => {
     expect(en).toContain('Tickets are capped at five thousand characters with no file attachments yet');
     expect(en).toContain('has not published a good-faith research (safe harbor) exception');
     // a24 filter count stays truthful after q27 lands.
-    expect(vi).toContain('chỉ lọc 32 câu hiện có');
-    expect(en).toContain('only filters these 32 questions');
+    expect(vi).toContain('chỉ lọc 33 câu hiện có');
+    expect(en).toContain('only filters these 33 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q27, m.landing.faq.a27]');
     expect(index).toContain('href="#faq-q27"');
