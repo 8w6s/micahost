@@ -128,7 +128,8 @@ html { scrollbar-gutter: stable; }
 .ws-stats.ws-stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ws-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 14px; margin-bottom: 20px; }
 .ws-shortcut { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); transition: border-color .15s ease, transform .15s ease, background-color .15s ease; }
-.ws-shortcut:hover { transform: translateY(-1px); border-color: var(--brand); background: var(--surface-hover); }
+.ws-shortcut:hover { border-color: var(--brand); background: var(--surface-hover); }
+@media (hover: hover) and (pointer: fine) { .ws-shortcut:hover { transform: translateY(-1px); } }
 .ws-shortcut-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-size: 15px; }
 .ws-shortcut-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .ws-shortcut-copy strong { font-size: 13px; line-height: 1.25; }
@@ -227,7 +228,7 @@ html { scrollbar-gutter: stable; }
 .ws-status.is-brand { background: var(--violet-soft); color: var(--violet); }
 .ws-status.is-info { background: var(--accent-soft); color: var(--accent); }
 .ws-status.is-purple { background: var(--violet-soft); color: var(--violet); }
-.invoice-state-note { display: block; max-width: 26ch; margin-top: 5px; color: var(--dim); font-size: 11px; line-height: 1.35; }
+.invoice-state-note { display: block; max-width: 26ch; margin-top: 5px; color: var(--dim); font-size: 12px; line-height: 1.45; }
 .audit-target-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-hover); color: var(--ink-soft); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .audit-target-pill .icon { width: 13px; height: 13px; color: var(--accent); }
 .ws-count { background: var(--surface-hover); color: var(--muted); }
@@ -300,7 +301,8 @@ html { scrollbar-gutter: stable; }
 .client-welcome h2 { margin: 5px 0 3px; font-size: clamp(20px, 2.4vw, 27px); line-height: 1.25; }
 .client-welcome p, .client-order-summary > p { margin: 0; color: var(--muted); font-size: 13px; }
 .client-stats .ws-stat { transition: border-color .15s ease, transform .15s ease; }
-.client-stats .ws-stat:hover { transform: translateY(-2px); border-color: var(--brand); }
+.client-stats .ws-stat:hover { border-color: var(--brand); }
+@media (hover: hover) and (pointer: fine) { .client-stats .ws-stat:hover { transform: translateY(-2px); } }
 .client-overview { grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); }
 .client-empty { display: grid; justify-items: center; gap: 7px; margin-top: 20px; padding: 30px 16px; border-top: 1px solid var(--border); text-align: center; }
 .client-empty.compact { padding-block: 24px; }
