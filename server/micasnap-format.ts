@@ -123,11 +123,18 @@ export function isSecretSnapPath(path: string): boolean {
  * under an unrecognized key, or inside a binary/large file, can still
  * ride along (documented residual in docs/micasnap.md).
  */
-const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini)$/i;
+/* Hunt73: xml/txt ride in real egg backup paths too (7DTD
+   myserver.xml ServerPassword/TelnetPassword, Terraria
+   serverconfig.txt password=) and used to export unredacted. */
+const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt)$/i;
 const REDACT_MAX_BYTES = 1024 * 1024;
 const SECRET_KEY_SEGMENTS = new Set([
   'password', 'passwd', 'token', 'secret', 'credential', 'credentials',
   'apikey', 'privatekey',
+  /* Hunt73: webhook/dsn values are credentials in URL form; auth/
+     license keys carry the same duplicate-connection risk on a
+     second service as a bot token. */
+  'webhook', 'dsn', 'auth', 'license',
 ]);
 /** Suffix segments that make a secret-ish key a policy knob, not a value. */
 const NON_SECRET_SUFFIXES = new Set([
@@ -161,7 +168,18 @@ export function redactSnapConfigText(
 ): { text: string; redactions: number } | null {
   if (!REDACTABLE_CONFIG_RE.test(path)) return null;
   let redactions = 0;
-  const lines = text.split('\n').map((line) => {
+  const lines = text.split('\n').map((rawLine) => {
+    let line = rawLine;
+    /* Hunt73: XML property form (7DTD myserver.xml):
+       <property name="ServerPassword" value="..."/> — the key lives in
+       the name attribute, so the key=value line test never sees it. */
+    line = line.replace(
+      /(<[^>]*\bname\s*=\s*")([^"]+)("\s+value\s*=\s*")([^"]*)(")/gi,
+      (whole, pre: string, key: string, mid: string, value: string, post: string) => {
+        if (!value || !isSecretConfigKey(key)) return whole;
+        redactions += 1;
+        return `${pre}${key}${mid}${post}`;
+      });
     const match = CONFIG_LINE_RE.exec(line);
     if (match && isSecretConfigKey(match[2])) {
       const value = match[4].trim().replace(/,$/, '');
@@ -173,10 +191,18 @@ export function redactSnapConfigText(
         return `${match[1]}${match[2]}${match[3]}${quoted ? '""' : ''}${comma}`;
       }
     }
-    return line.replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
-      redactions += 1;
-      return `${scheme}REDACTED@`;
-    });
+    return line
+      .replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
+        redactions += 1;
+        return `${scheme}REDACTED@`;
+      })
+      /* Hunt73: a Discord webhook URL is a credential even under a
+         generic key (url:/endpoint:) — blank the token tail. */
+      .replace(/(discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s"']+/gi,
+        (_m, head: string) => {
+          redactions += 1;
+          return `${head}REDACTED`;
+        });
   });
   return { text: lines.join('\n'), redactions };
 }

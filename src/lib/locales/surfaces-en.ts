@@ -906,7 +906,7 @@ export const surfacesEn = {
     fieldChangelogPlaceholder: 'E.g. Updated LuckPerms, added Dynmap',
     publishSubmit: 'Publish recipe',
     advancedTitle: 'Advanced options (plugins/mods, config, variables) — optional',
-    advancedHint: 'A name + base egg is enough to publish. Open this when you want to pin plugins/mods with sha256, override config JSON, or set egg variables.',
+    advancedHint: 'A name + base egg is enough to publish. Open this when you want to pin plugins/mods with sha256, override config JSON, or set egg variables. Do not paste your server token, database password, webhook or secret keys into the config — a recipe is a shareable install set with no world/data/secrets; secret keys are rejected at publish.',
     nameRequiredError: 'Give your recipe a name first (at least 3 characters), then publish again.',
     cancelEdit: 'Cancel edit',
     importLabel: 'Have a friend share code?',
