@@ -67,8 +67,8 @@ describe('comp40 clone/split/template truth anchored to code', () => {
     expect(en).toContain('Copying data today is manual, with a .micasnap file, in 3 steps');
     expect(en).toContain('restoring a backup only overwrites that same service');
     expect(en).toContain('pre-fills the [Clone] subject tag');
-    expect(vi).toContain('chỉ lọc 31 câu hiện có');
-    expect(en).toContain('only filters these 31 questions');
+    expect(vi).toContain('chỉ lọc 32 câu hiện có');
+    expect(en).toContain('only filters these 32 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q31, m.landing.faq.a31]');
     expect(index).toContain('href="#faq-q31"');

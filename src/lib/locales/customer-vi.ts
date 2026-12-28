@@ -71,6 +71,8 @@ export const customerVi = {
     deleteConfirmTitle: 'Xóa yêu cầu tên miền?',
     deleteConfirm: 'Thao tác này chỉ xóa yêu cầu trong Micahost. Proxy hoặc chứng chỉ đã cấu hình trên máy chủ sẽ không tự được gỡ. Tiếp tục?',
     deleteConfirmLabel: 'Xóa yêu cầu',
+    faqNote: 'HTTPS do Micahost cấu hình thủ công sau khi bạn xác minh sở hữu bằng bản ghi TXT — chưa tự cấp chứng chỉ. Cách làm, giới hạn và việc giữ bản ghi TXT:',
+    faqNoteLink: 'Hỏi đáp tên miền & HTTPS',
   },
   overview: {
     title: 'Tổng quan tài khoản',

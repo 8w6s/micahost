@@ -71,6 +71,8 @@ export const customerEn = {
     deleteConfirmTitle: 'Delete domain request?',
     deleteConfirm: 'This only removes the request from Micahost. It does not remove a proxy route or certificate configured on the host. Continue?',
     deleteConfirmLabel: 'Delete request',
+    faqNote: 'HTTPS is configured manually by Micahost after you verify ownership with a TXT record — certificates are not issued automatically yet. Steps, limits and keeping the TXT record:',
+    faqNoteLink: 'Domain & HTTPS FAQ',
   },
   overview: {
     title: 'Account Overview',
