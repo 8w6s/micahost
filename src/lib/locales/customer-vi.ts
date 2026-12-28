@@ -804,7 +804,7 @@ export const customerVi = {
     viewAllTickets: 'Xem tất cả ticket',
     createTicketBtn: 'Tạo yêu cầu hỗ trợ',
     newTitle: 'Gửi yêu cầu mới',
-    newSub: 'Chọn bộ phận và mô tả vấn đề cần hỗ trợ. Phản hồi báo qua email tài khoản và hiện trong ticket; chưa thấy email thì kiểm tra thư rác, đừng tạo ticket trùng.',
+    newSub: 'Chọn bộ phận và mô tả vấn đề cần hỗ trợ. Giờ hỗ trợ 08:30–22:30 (GMT+7) hàng ngày — gửi ngoài giờ này thì ticket chờ tới giờ hỗ trợ tiếp theo. Phản hồi báo qua email tài khoản và hiện trong ticket; chưa thấy email thì kiểm tra thư rác, đừng tạo ticket trùng.',
     backToList: 'Quay lại danh sách',
     validationError: 'Thông tin chưa hợp lệ. Tiêu đề cần 4–120 ký tự, nội dung 10–5.000 ký tự. Nội dung bạn đã nhập vẫn được giữ nguyên.',
     rateLimitError: 'Bạn đã gửi quá nhiều ticket trong 1 giờ. Nội dung đã nhập vẫn được giữ nguyên — đợi một lúc rồi gửi lại; nếu đang trong mốc hoàn tiền, hãy gửi lại ngay khi hết giới hạn và ghi rõ thời điểm đã thử gửi.',
