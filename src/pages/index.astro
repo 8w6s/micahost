@@ -300,7 +300,7 @@ const questions = [
       </div>
       <div class="footer-cols">
         <div class="footer-col">
-          <h4>{m.landing.footerServices}</h4>
+          <h2>{m.landing.footerServices}</h2>
           <a href="/hosting/#cau-hinh">{m.landing.hostingTitle}</a>
           {vpsEnabled && <a href="/vps/#cau-hinh">{m.landing.vpsTitle}</a>}
           <a href="/game-server/#cau-hinh">{m.landing.gameTitle}</a>
@@ -309,7 +309,7 @@ const questions = [
           <a href="/status/">{m.landing.footerStatus}</a>
         </div>
         <div class="footer-col">
-          <h4>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.landing.footerAccount}</h4>
+          <h2>{Astro.locals.account?.role === 'admin' ? m.common.adminArea : m.landing.footerAccount}</h2>
           {Astro.locals.account?.role === 'admin' ? <>
             <a href="/admin/">{m.common.adminArea}</a>
             <a href="/admin/products/">{m.workspace.navAdmin.products}</a>
@@ -323,7 +323,7 @@ const questions = [
           </>}
         </div>
         <div class="footer-col">
-          <h4>{m.landing.footerSupport}</h4>
+          <h2>{m.landing.footerSupport}</h2>
           <a href="/customer/support/new/">{m.landing.footerTicket}</a>
           <a href="/terms/">{lang === 'en' ? 'Terms of Service' : 'Điều khoản dịch vụ'}</a>
           <a href="/privacy/">{lang === 'en' ? 'Privacy Policy' : 'Chính sách bảo mật'}</a>

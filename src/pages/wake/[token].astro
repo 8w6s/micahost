@@ -73,7 +73,8 @@ const t = messages.surfaces.wake;
     <title>{productName ? fmt(t.title, { name: productName }) : t.titleFallback}</title>
   </head>
   <body>
-    <main class="wake-page">
+    <a class="skip-link" href="#main">{messages.common.skipToMain}</a>
+    <main class="wake-page" id="main" tabindex="-1">
       <div class="wake-lang"><LangToggle lang={lang} /></div>
       <section class="wake-card" aria-label={t.aria}>
         <span class="wake-icon" aria-hidden="true"><Icon name={awake ? 'mica-play' : 'mica-moon'} size={30} /></span>

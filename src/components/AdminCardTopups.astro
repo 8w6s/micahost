@@ -48,7 +48,7 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
         <thead><tr>
           {fullAdmin && <th aria-label={t.bulkTitle}></th>}
           <th>{c.colTime}</th><th>{t.customer}</th><th>{t.card}</th>
-          <th>{t.face}</th><th>{t.credit}</th><th>{t.status}</th><th></th>
+          <th>{t.face}</th><th>{t.credit}</th><th>{t.status}</th><th><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th>
         </tr></thead>
         <tbody>
           {rows.map((row) => (
@@ -75,8 +75,8 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
                   <form class="card-resolve-form" action="/admin/action-required/" method="post">
                     <input type="hidden" name="intent" value="card-resolve" />
                     <input type="hidden" name="card_id" value={row.id} />
-                    <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} value={t.noteDefaultCredit} data-note-default-credit={t.noteDefaultCredit} data-note-default-reject={t.noteDefaultReject} />
-                    <input name="credit_override" type="number" min="1" max={adminCardCreditBasis(row).capVnd} placeholder={adminCardCreditBasis(row).requiresExplicit ? t.overrideRequired : `${t.override} · ${t.defaultCredit} ${fmt(adminCardCreditBasis(row).defaultVnd ?? 0)}`} />
+                    <input name="note" type="text" required minlength="3" maxlength="200" placeholder={t.note} aria-label={t.note} value={t.noteDefaultCredit} data-note-default-credit={t.noteDefaultCredit} data-note-default-reject={t.noteDefaultReject} />
+                    <input name="credit_override" type="number" min="1" max={adminCardCreditBasis(row).capVnd} placeholder={adminCardCreditBasis(row).requiresExplicit ? t.overrideRequired : `${t.override} · ${t.defaultCredit} ${fmt(adminCardCreditBasis(row).defaultVnd ?? 0)}`} aria-label={t.override} />
                     <button class="ws-primary" type="submit" name="action" value="credit">{t.creditBtn}</button>
                     <button class="ws-secondary" type="submit" name="action" value="reject">{t.rejectBtn}</button>
                   </form>

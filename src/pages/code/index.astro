@@ -384,7 +384,8 @@ const freeVcpu = lang === 'en'
       .code-sticky-cta .button { min-height: 52px; white-space: nowrap; }
     }
     @media (max-width: 640px) {
-      .code-egg-grid, .code-tier-grid, .code-rules-grid { grid-template-columns: 1fr; }
+      .code-egg-grid, .code-tier-grid, .code-rules-grid, .code-position-grid { grid-template-columns: minmax(0, 1fr); }
+      .code-egg-card, .code-tier-card, .code-rule-card { min-width: 0; overflow-wrap: anywhere; }
       /* Eval minor: the limits table fits the phone width instead of
          scrolling sideways at 533px — smaller type/padding, values wrap. */
       .code-table-wrap { overflow-x: visible; }

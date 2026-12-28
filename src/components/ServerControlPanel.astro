@@ -779,7 +779,7 @@ const activityItems = [
                   <pre class="docker-shell-output" data-docker-shell-output>{lang === 'en' ? 'Ready. Type a command below.' : 'Terminal sẵn sàng.'}</pre>
                   {dockerShellReady ? (
                   <form class="scp-u11" data-docker-exec-form>
-                    <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} class="docker-shell-input" />
+                    <input type="text" name="command" required maxlength="500" placeholder={lang === 'en' ? 'Enter command...' : 'Nhập lệnh shell (vd: cat /sys/fs/cgroup/memory.max)'} class="docker-shell-input" aria-label={lang === 'en' ? 'Shell command' : 'Lệnh shell'} />
                     <button type="submit" class="btn-power btn-start scp-u12">{lang === 'en' ? 'Run' : 'Chạy'}</button>
                   </form>
                   ) : (
