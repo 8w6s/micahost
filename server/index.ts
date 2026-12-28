@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
-import { isFullAdmin, sessionAccount } from './accounts';
+import { isFullAdmin, sessionAccount, sessionCanAccessAdmin } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
 import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
@@ -136,7 +136,9 @@ const app = new Elysia()
   })
   .get('/metrics', ({ set, headers, request, server }) => {
     // Never public: Prometheus token or a signed-in FULL admin session
-    // (bughunt5 L4: limited staff must not read route labels).
+    // that has passed the mandatory admin OTP (this process bypasses
+    // the Astro middleware gate, so check the session proof here too;
+    // bughunt5 L4: limited staff must not read route labels).
     // Hunt64: rate-limit before auth like the web route — auth-first
     // left unauthenticated token guessing and session DB lookups
     // unlimited per IP.
@@ -146,7 +148,7 @@ const app = new Elysia()
     }
     const presented = headers.authorization ?? headers['x-metrics-token'];
     const account = sessionAccount(sessionCookieValue(headers.cookie ?? null));
-    if (!(account?.role === 'admin' && isFullAdmin(account.id)) && !metricsTokenMatches(presented)) {
+    if (!(sessionCanAccessAdmin(account) && isFullAdmin(account!.id)) && !metricsTokenMatches(presented)) {
       set.status = 401;
       set.headers['www-authenticate'] = 'Bearer';
       return 'unauthorized\n';

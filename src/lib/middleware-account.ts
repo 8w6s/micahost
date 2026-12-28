@@ -10,6 +10,7 @@
 export function pathNeedsAccount(path: string, isServerCallback = false): boolean {
   if (isServerCallback) return false;
   if (/^\/(?:admin|customer|panel)(?:\/|$)/.test(path)) return true;
+  if (path === '/admin-otp') return true;
   if (['/login', '/register', '/forgot-password', '/reset-password'].includes(path)) return true;
   if (path === '/api/health') return false;
   return path.startsWith('/api/');

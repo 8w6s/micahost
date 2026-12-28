@@ -98,6 +98,9 @@ const hasBit = (maskStr: string, bit: number) => {
                   <td>
                     <div class="ws-cell-main">{member.full_name || member.email}</div>
                     <div class="ws-cell-sub">{member.email} · #{member.id}</div>
+                    <div class="ws-cell-sub">{member.email_verified_at
+                      ? (lang === 'en' ? 'OTP enrollment: done' : 'Đăng ký OTP: đã xong')
+                      : (lang === 'en' ? 'OTP enrollment: pending — must enter the emailed code at next sign-in' : 'Đăng ký OTP: chưa xong — phải nhập mã qua email ở lần đăng nhập tới')}</div>
                   </td>
                   <td>
                     {member.staff_role_id ? (
@@ -119,6 +122,15 @@ const hasBit = (maskStr: string, bit: number) => {
                         </select>
                         <button type="submit" class="ws-btn is-sm">{m.changeRoleBtn}</button>
                       </form>
+                      {!isSelf && (
+                        <form method="post" action="/admin/staff/" class="ws-inline-form"
+                          data-confirm={lang === 'en' ? `Reset OTP enrollment for ${member.email}? Their sessions will be revoked and they must enter a fresh emailed code at next sign-in. Fill the new-email box only if they lost the old mailbox.` : `Reset đăng ký OTP cho ${member.email}? Các phiên của họ sẽ bị thu hồi và lần đăng nhập tới họ phải nhập mã mới gửi qua email. Chỉ điền email mới khi họ mất hộp thư cũ.`}>
+                          <input type="hidden" name="intent" value="reset-staff-otp" />
+                          <input type="hidden" name="account_id" value={String(member.id)} />
+                          <input type="email" name="new_email" placeholder={lang === 'en' ? 'New email (only if mailbox lost)' : 'Email mới (chỉ khi mất hộp thư)'} aria-label={`${lang === 'en' ? 'New email for' : 'Email mới cho'} ${member.email}`} />
+                          <button type="submit" class="ws-btn is-sm">{lang === 'en' ? 'Reset OTP' : 'Reset OTP'}</button>
+                        </form>
+                      )}
                       {!isSelf && (
                         <form method="post" action="/admin/staff/">
                           <input type="hidden" name="intent" value="revoke-staff" />

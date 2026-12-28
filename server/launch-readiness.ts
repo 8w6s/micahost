@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { database } from './accounts';
+import { adminOtpEmergencyDisabled, countUnenrolledAdmins, database } from './accounts';
 import { summarizeAgentHealth, type AgentHealthSummary } from './agent-health';
 import { isProductionEnv, validateProductionEnv } from './env-validation';
 import { isPinnedDockerImage } from './games-catalog';
@@ -89,6 +89,11 @@ export interface LaunchSnapshot {
   backupDirWritable: boolean;
   backupOffsiteConfigured: boolean;
   smtpReady: boolean;
+  /** Admin/staff without completed OTP enrollment (optional for
+   *  hand-built snapshots in tests; collector always sets it). */
+  unenrolledAdminCount?: number;
+  /** Emergency admin-OTP kill-switch set in server env. */
+  adminOtpEmergencyDisabled?: boolean;
   metricsTokenSet: boolean;
   turnstileConfigured: boolean;
   /** L5 additions (optional for hand-built snapshots in tests). */
@@ -417,6 +422,37 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Chưa cấu hình SMTP: khách quên mật khẩu sẽ không nhận được link đặt lại, email hóa đơn/waitlist không gửi. Cấu hình trước khi mở bán.',
       'SMTP is not configured: password-reset links, invoice and waitlist email will not send. Configure it before selling.',
       '/admin/settings/?tab=mail'));
+
+  // Mandatory admin/staff OTP: SMTP is now on the admin sign-in path
+  // even with the customer switch off, so no SMTP + any admin = nobody
+  // can enter the admin area (fail closed) — a launch blocker, not a
+  // warning. Unenrolled admins with working SMTP only warn: each
+  // enrolls by entering the emailed code at next sign-in.
+  if (s.adminOtpEmergencyDisabled) {
+    checks.push(check('admin-otp', 'ops', 'block',
+      'OTP quản trị bắt buộc', 'Mandatory admin OTP',
+      'Kill-switch khẩn cấp MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 đang bật trên máy chủ: OTP admin/nhân sự đang bị bỏ qua (mỗi lần bỏ qua đều ghi audit). Gỡ khỏi môi trường máy chủ ngay khi SMTP/hộp thư hoạt động lại, trước khi mở bán.',
+      'The emergency kill-switch MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 is set on the server: admin/staff OTP is being bypassed (every bypass is audit-logged). Remove it from the server environment as soon as SMTP/mailbox access works again, before selling.',
+      '/admin/settings/#security'));
+  } else if (!s.smtpReady && (s.adminCount > 0 || s.unenrolledAdminCount)) {
+    checks.push(check('admin-otp', 'ops', 'block',
+      'OTP quản trị bắt buộc', 'Mandatory admin OTP',
+      `Admin/nhân sự luôn phải qua OTP qua email để vào khu vực quản trị, nhưng SMTP chưa cấu hình nên đăng nhập quản trị bị chặn (fail-closed)${s.unenrolledAdminCount ? `; ${s.unenrolledAdminCount} tài khoản quản trị chưa hoàn tất đăng ký OTP` : ''}. Cấu hình SMTP và gửi email test trước khi mở bán.`,
+      `Admin/staff must always pass an emailed OTP to enter the admin area, but SMTP is not configured so admin sign-in fails closed${s.unenrolledAdminCount ? `; ${s.unenrolledAdminCount} admin account(s) have not completed OTP enrollment` : ''}. Configure SMTP and send a test email before selling.`,
+      '/admin/settings/?tab=mail'));
+  } else if (s.unenrolledAdminCount) {
+    checks.push(check('admin-otp', 'ops', 'warn',
+      'OTP quản trị bắt buộc', 'Mandatory admin OTP',
+      `${s.unenrolledAdminCount} tài khoản quản trị/nhân sự chưa hoàn tất đăng ký OTP (email chưa xác minh). Mỗi tài khoản phải nhập mã gửi qua email ở lần đăng nhập tới trước khi vào khu vực quản trị — kiểm tra hộp thư của họ dùng được, hoặc nhờ quản trị tối cao khác reset trong Admin → Nhân sự.`,
+      `${s.unenrolledAdminCount} admin/staff account(s) have not completed OTP enrollment (email not verified). Each must enter the emailed code at next sign-in before entering the admin area — make sure their mailbox works, or have another full admin reset them in Admin → Staff.`,
+      '/admin/staff/'));
+  } else if (s.adminCount > 0) {
+    checks.push(check('admin-otp', 'ops', 'ok',
+      'OTP quản trị bắt buộc', 'Mandatory admin OTP',
+      'Mọi tài khoản quản trị/nhân sự đã hoàn tất đăng ký OTP; mỗi lần đăng nhập quản trị đều cần mã gửi qua email.',
+      'Every admin/staff account has completed OTP enrollment; each admin sign-in needs the emailed code.',
+      '/admin/settings/#security'));
+  }
 
   checks.push(s.turnstileConfigured
     ? check('turnstile', 'ops', 'ok',
@@ -750,6 +786,8 @@ export function collectLaunchSnapshot(
     backupDirWritable: backupDirWritable(backup.dir),
     backupOffsiteConfigured: Boolean(backup.offsiteCmd),
     smtpReady: emailDeliveryReady(),
+    unenrolledAdminCount: (() => { try { return countUnenrolledAdmins(); } catch { snapshotErrors.push('admin OTP enrollment'); return 0; } })(),
+    adminOtpEmergencyDisabled: adminOtpEmergencyDisabled(env),
     metricsTokenSet: Boolean((env.MICAHOST_METRICS_TOKEN ?? '').trim() || (env.MICAHOST_HEALTH_TOKEN ?? '').trim()),
     turnstileConfigured: Boolean((env.TURNSTILE_SITE_KEY ?? '').trim() && (env.TURNSTILE_SECRET_KEY ?? '').trim()),
     wakeMode: (env.MICAHOST_WAKE_MODE ?? '').trim().toLowerCase(),

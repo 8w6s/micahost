@@ -45,7 +45,11 @@ const ambientEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) =>
     !EXTERNAL_ENV_KEYS.has(key) && !EXTERNAL_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))),
 );
-const env = { ...ambientEnv, HOST: '127.0.0.1', MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1', MICAHOST_WAKE_MODE: 'node' };
+// Mandatory admin OTP (launch blocker 2026-12-28): this suite signs in
+// as admin constantly without an SMTP server, so it runs under the
+// audited emergency kill-switch. The real OTP flow (mock SMTP, gate,
+// enrollment, fail-closed) is covered by server/admin-otp-e2e.test.ts.
+const env = { ...ambientEnv, HOST: '127.0.0.1', MICAHOST_ORIGIN: publicOrigin, MICAHOST_DB: join(dir, 'auth.sqlite'), MICAHOST_TRUST_CLOUDFLARE: '0', MICAHOST_ENABLE_VPS: '1', MICAHOST_ENABLE_INFRA: '1', MICAHOST_WAKE_MODE: 'node', MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE: '1' };
 const password = 'test-only-pw-12345';
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let closeDatabase: typeof import('./accounts').closeDatabase | undefined;

@@ -13,6 +13,7 @@
     "build": "bun --bun astro build",
     "preview": "bun run start",
     "admin:create": "bun run server/create-admin.ts",
+    "admin:otp-reset": "bun run server/reset-admin-otp.ts",
     "db:backup": "bun run server/backup.ts",
     "db:restore": "bun run server/restore.ts",
     "env:check": "bun run scripts/check-env.ts",

@@ -211,6 +211,9 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   if (isOn(env, 'MICAHOST_ALLOW_SEPAY_TEST')) {
     errors.push('MICAHOST_ALLOW_SEPAY_TEST=1 lets an admin settle real invoices via a simulated SePay webhook; turn it off in production.');
   }
+  if (get(env, 'MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE').trim() === '1') {
+    warnings.push('MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1: mandatory admin/staff email OTP is BYPASSED (every bypass is audit-logged). Remove it as soon as SMTP/mailbox access works again.');
+  }
   if (get(env, 'MICAHOST_ADMIN_PASSWORD')) {
     warnings.push('MICAHOST_ADMIN_PASSWORD is set — only needed while running `bun run admin:create`; remove it afterwards.');
   }

@@ -58,16 +58,20 @@ describe('competitor-refresh22 account-security truth is public and true', () =>
     // registration bypass (comp22 fix).
     const auth = read('src/pages/api/auth/[action].ts');
     expect(auth).toContain('isTurnstileEnabled()');
-    expect(auth).toContain('if (getSecuritySettings().require_customer_login_otp === 1) {');
+    // Mandatory admin OTP (2026-12-28): the gate is loginRequiresOtp —
+    // system-wide switch for customers, always for admin/staff.
+    expect(auth).toContain('if (loginRequiresOtp(account.role)) {');
     expect(auth).not.toContain('!register && getSecuritySettings()');
+    expect(acc).toContain('export function loginRequiresOtp(');
+    expect(acc).toContain("role === 'admin' && !adminOtpEmergencyDisabled(env)");
     // No TOTP implementation anywhere in server/src (copy says so).
     for (const rel of ['server/accounts.ts', 'server/oauth.ts', 'src/pages/api/auth/[action].ts']) {
       expect(read(rel).toLowerCase()).not.toContain('totp');
     }
-    // Admin toggle label now names every account it applies to.
+    // Admin toggle label: switch = customers; admin OTP always on.
     const admin = read('src/components/AdminSecuritySettings.astro');
-    expect(admin).toContain('khi mọi tài khoản đăng nhập (khách, admin, đăng ký mới)');
-    expect(admin).not.toContain('khi khách hàng đăng nhập');
+    expect(admin).toContain('khi khách đăng nhập và đăng ký mới (OTP admin/nhân sự luôn bật');
+    expect(admin).not.toContain('khi mọi tài khoản đăng nhập');
   });
 
   test('verified email OTP marks the mailbox verified; reset kills sessions', async () => {

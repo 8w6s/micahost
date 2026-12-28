@@ -32,7 +32,7 @@ export function canonicalUrl(origin: string, pathname: string): string {
 /** Areas that must never be indexed/shared: admin, panel, customer,
  *  auth, demo/ui-kit, token links and the API. */
 const NOINDEX_PREFIXES = [
-  '/admin', '/panel', '/customer', '/api',
+  '/admin', '/admin-otp', '/panel', '/customer', '/api',
   '/login', '/register', '/forgot-password', '/reset-password',
   '/ui-kit', '/wake', '/sessions/guest', '/sessions/join',
 ];

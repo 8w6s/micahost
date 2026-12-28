@@ -24,7 +24,7 @@ export function clearSession(context: APIContext) {
   context.cookies.delete(name, { path: '/', secure: secure(context), httpOnly: true, sameSite: 'lax' });
 }
 
-export function setSession(context: APIContext, accountId: number) {
+export function setSession(context: APIContext, accountId: number, opts?: { otpVerified?: boolean }) {
   endSession(context.cookies.get(cookieName(context))?.value);
   const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? context.request.headers.get('cf-connecting-ip') : null;
   let clientIp = cfIp ?? '';
@@ -36,7 +36,7 @@ export function setSession(context: APIContext, accountId: number) {
     }
   }
   const userAgent = context.request.headers.get('user-agent') ?? '';
-  const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp });
+  const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp, otpVerified: opts?.otpVerified });
   context.cookies.set(cookieName(context), token, {
     path: '/', httpOnly: true, sameSite: 'lax', secure: secure(context), maxAge,
   });
