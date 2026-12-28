@@ -729,6 +729,7 @@ export const vi = {
     replySelfLabel: 'Phản hồi ticket',
     replyPlaceholder: 'Nhập nội dung phản hồi',
     securityReplyHint: 'Báo cáo bảo mật dài hơn năm nghìn ký tự: cứ chia thành nhiều phản hồi ngay trong ticket này, đừng tạo ticket mới. Đừng dán mật khẩu, token hay dữ liệu của khách hàng khác; phần nhạy cảm hãy che đi.',
+    accessibilityReplyHint: 'Cần bổ sung mô tả rào cản (trang bị chặn, thiết bị/trình duyệt, công nghệ hỗ trợ, bước đã thử)? Cứ gửi thêm phản hồi ngay trong ticket này, đừng tạo ticket mới. Đừng dán mật khẩu hay token.',
     sendReply: 'Gửi phản hồi',
     sendAndClose: 'Gửi phản hồi & Đóng ticket',
     statusLabel: 'Trạng thái',

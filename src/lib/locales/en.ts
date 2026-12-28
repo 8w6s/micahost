@@ -729,6 +729,7 @@ export const en = {
     replySelfLabel: 'Reply to ticket',
     replyPlaceholder: 'Enter your reply',
     securityReplyHint: 'Report longer than five thousand characters? Split it into replies right here in this ticket instead of opening a new one. Do not paste passwords, tokens or other customers’ data; redact sensitive parts.',
+    accessibilityReplyHint: 'Need to add barrier details (blocked page, device/browser, assistive technology, what you tried)? Send another reply right here in this ticket instead of opening a new one. Do not paste passwords or tokens.',
     sendReply: 'Send reply',
     sendAndClose: 'Send reply & Close ticket',
     statusLabel: 'Status',
