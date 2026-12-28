@@ -52,6 +52,18 @@ export function isAccessibilityTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(tro nang|accessibility|wcag)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux38: data/subprocessor/DPA questions follow the published format
+ * (FAQ q29: subject starts [Dữ liệu]/[Data]). Detection only drives
+ * form/thread guidance, like accessibility. The generic words need
+ * the bracket tag — a bare "Dữ liệu server bị mất" is a data-loss
+ * report, not a subprocessor question; only the specific terms
+ * (subprocessor/DPA) match bare. */
+export function isDataTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(subprocessor|dpa)\b/.test(flat)
+    || /[[({\u3010]\s*(du lieu|data|subprocessor|dpa)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
