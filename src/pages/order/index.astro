@@ -469,6 +469,7 @@ if (Astro.request.method === 'POST') {
                 {planType === 'vps' && <p data-order-transfer-note><Icon name="users" size={15} /> <span>{pc.vpsTransferShort}</span></p>}
                 <p data-order-status-note><Icon name="mica-activity" size={15} /> <span>{pc.statusShort}</span></p>
                 <p data-order-notify-note><Icon name="mica-bell" size={15} /> <span>{pc.notifyShort}</span></p>
+                <p data-order-locale-note><Icon name="globe" size={15} /> <span>{pc.localeShort}</span></p>
               </div>
 
               <p class="public-note" data-pub-sold-out role="alert" hidden={!(currentPlan.locations.length > 0 && currentPlan.locations.every((loc) => currentPlan.location_remaining?.[loc] === 0))}>{c.order.errOutOfStock}</p>
