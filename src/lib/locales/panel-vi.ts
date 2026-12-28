@@ -358,6 +358,7 @@ export const panelVi = {
     chartRamRealtime: 'Bộ nhớ RAM (%) · Realtime',
     sampleUnit: 'mẫu',
     chartNoSamples: 'Chưa có mẫu đo',
+    chartLiveNote: 'VPS container chỉ có biểu đồ trực tiếp trong trang này (tối đa 30 mẫu, khoảng 2 phút); tải lại trang là mất mẫu cũ và khung 1 giờ/24 giờ/7 ngày không áp dụng.',
     chartCpuAria: 'Biểu đồ CPU Container realtime',
     chartRamAria: 'Biểu đồ RAM Container realtime',
     chartRamTitle: 'Bộ nhớ RAM (%)',

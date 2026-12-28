@@ -358,6 +358,7 @@ export const panelEn = {
     chartRamRealtime: 'Container RAM (%) · Realtime',
     sampleUnit: 'samples',
     chartNoSamples: 'No samples yet',
+    chartLiveNote: 'A container VPS only has live charts inside this page (at most 30 samples, about 2 minutes); reloading discards old samples and the 1-hour/24-hour/7-day ranges do not apply.',
     chartCpuAria: 'Realtime Container CPU chart',
     chartRamAria: 'Realtime Container RAM chart',
     chartRamTitle: 'Memory RAM (%)',
