@@ -16,6 +16,7 @@ export const legalEn = {
     "/#faq-q29": "the third-party and DPA question on the homepage",
     "/#faq-q30": "the charts and resource-history question on the homepage",
     "/#faq-q31": "the server clone and template question on the homepage",
+    "/#faq-q32": "the custom domain and HTTPS question on the homepage",
     "/customer/support/new/?department=Technical&subject=%5BNh%C3%A2n%20b%E1%BA%A3n%5D%20": "the [Clone] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BClone%5D%20": "the [Clone] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "the [Security] ticket form",

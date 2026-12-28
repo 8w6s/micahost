@@ -16,6 +16,7 @@ export const legalVi = {
     "/#faq-q29": "câu hỏi bên thứ ba và DPA trên trang chủ",
     "/#faq-q30": "câu hỏi biểu đồ và lịch sử tài nguyên trên trang chủ",
     "/#faq-q31": "câu hỏi nhân bản server và template trên trang chủ",
+    "/#faq-q32": "câu hỏi tên miền riêng và HTTPS trên trang chủ",
     "/customer/support/new/?department=Technical&subject=%5BNh%C3%A2n%20b%E1%BA%A3n%5D%20": "trang tạo ticket [Nhân bản]",
     "/customer/support/new/?department=Technical&subject=%5BClone%5D%20": "trang tạo ticket [Clone]",
     "/customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20": "trang tạo ticket [Bảo mật]",
