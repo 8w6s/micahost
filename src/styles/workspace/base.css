@@ -463,7 +463,7 @@ html { scrollbar-gutter: stable; }
 .client-ticket-form input:not([type="checkbox"]):not([type="radio"]), .client-ticket-form select, .client-ticket-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .client-ticket-form textarea { resize: vertical; }
 .client-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
-.client-form-foot small { color: var(--dim); font-size: 11px; }
+.client-form-foot small { color: var(--muted); font-size: 13px; line-height: 1.6; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .ticket-thread { max-width: 980px; }
 .ticket-thread .ws-card-head h2 { margin: 9px 0 3px; }
@@ -471,6 +471,13 @@ html { scrollbar-gutter: stable; }
 .ticket-back { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--muted); font-size: 12px; font-weight: 800; }
 .ticket-service-link { display: inline-flex; align-items: center; min-height: 44px; }
 .ticket-notify-note { margin: 0 0 1rem; line-height: 1.55; }
+/* Ux35: security-report guidance at the point of writing. */
+.ticket-security-guide { margin: 0 0 14px; padding: 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.ticket-security-guide strong { display: block; margin-bottom: 6px; font-size: 14px; }
+.ticket-security-guide ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink-soft, var(--muted)); font-size: 14px; line-height: 1.65; }
+.ticket-security-link { margin: 0 0 6px; }
+.ticket-security-link a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.ticket-security-reply-hint { margin: 18px 0 8px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); font-size: 14px; line-height: 1.65; }
 .ticket-back .icon { transform: rotate(180deg); }
 .ticket-service-link { display: inline-block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .ticket-open { background: var(--success-soft); color: var(--success); }

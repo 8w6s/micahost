@@ -53,13 +53,13 @@ describe('comp36 security-disclosure truth anchored to code', () => {
     const en = read('src/lib/locales/en.ts');
     expect(vi).toContain('Phát hiện lỗ hổng bảo mật thì báo ở đâu?');
     expect(vi).toContain('chưa có chương trình thưởng lỗ hổng (bug bounty), chưa có hộp thư security@ riêng và chưa có file /.well-known/security.txt');
-    expect(vi).toContain('chọn phòng Kỹ thuật');
+    expect(vi).toContain('link đã điền sẵn phòng Kỹ thuật và thẻ [Bảo mật]');
     expect(vi).toContain('Ticket tối đa năm nghìn ký tự và chưa đính kèm tệp được');
     expect(vi).toContain('chưa công bố ngoại lệ nghiên cứu thiện chí (safe harbor)');
     expect(vi).toContain('chưa cam kết thời gian xác nhận riêng cho báo cáo bảo mật');
     expect(en).toContain('Where do I report a security vulnerability?');
     expect(en).toContain('there is no bug bounty program, no dedicated security@ mailbox and no /.well-known/security.txt file yet');
-    expect(en).toContain('choose the Technical department');
+    expect(en).toContain('pre-fills the Technical department and the [Security] subject tag');
     expect(en).toContain('Tickets are capped at five thousand characters with no file attachments yet');
     expect(en).toContain('has not published a good-faith research (safe harbor) exception');
     // a24 filter count stays truthful after q27 lands.
