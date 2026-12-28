@@ -99,8 +99,8 @@ describe('comp43 age/minor truth anchored to code', () => {
     expect(en).toContain('a parent being the payer does not by itself change where a refund goes');
     expect(en).toContain('pre-fills the [Age] subject tag');
     expect(en).toContain('department=Billing&subject=%5BAge%5D%20');
-    expect(vi).toContain('chỉ lọc 34 câu hiện có');
-    expect(en).toContain('only filters these 34 questions');
+    expect(vi).toContain('chỉ lọc 35 câu hiện có');
+    expect(en).toContain('only filters these 35 questions');
     expect(vi).toContain("faqTopicAge: 'Tuổi & phụ huynh'");
     expect(en).toContain("faqTopicAge: 'Age & parents'");
     const index = read('src/pages/index.astro');
