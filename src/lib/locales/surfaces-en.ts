@@ -877,6 +877,7 @@ export const surfacesEn = {
     copiedCheck: 'Copied',
     publishTitle: 'Publish a hybrid egg recipe',
     publishLead: 'Combine a base egg + version-pinned plugins/mods (with sha256) + config into a recipe to share with friends. No free-form scripts.',
+    publishSecretWarning: 'Do not paste a token, database password, webhook or secret key into any field of this form (including the description): a recipe is a shareable install set, and public ones are visible to everyone in the library. A recipe contains no world/data/secrets from your server, and secret keys in config/variables are rejected at publish.',
     fieldName: 'Recipe name',
     fieldNamePlaceholder: 'E.g. Survival SMP for our crew',
     fieldBaseEgg: 'Base egg',
