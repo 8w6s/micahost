@@ -804,6 +804,7 @@ export const surfacesVi = {
     copiedCheck: 'Đã sao chép',
     publishTitle: 'Đăng công thức egg lai',
     publishLead: 'Ghép egg gốc + plugin/mod ghim đúng phiên bản (kèm sha256) + cấu hình thành công thức chia sẻ cho bạn bè. Không script tự do.',
+    publishSecretWarning: 'Đừng dán token, mật khẩu database, webhook hay khóa bí mật vào bất kỳ ô nào của form này (kể cả mô tả): công thức là bộ cài đặt chia sẻ được, công khai thì ai cũng xem trong thư viện. Recipe không chứa world/dữ liệu/bí mật của server bạn, và khóa bí mật trong cấu hình/biến sẽ bị từ chối khi đăng.',
     fieldName: 'Tên công thức',
     fieldNamePlaceholder: 'Vd: SMP sinh tồn cho nhóm bạn',
     fieldBaseEgg: 'Egg gốc',

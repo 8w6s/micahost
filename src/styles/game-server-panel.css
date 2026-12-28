@@ -1895,6 +1895,15 @@
 .gp-msnap-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; }
 .gp-msnap-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--ink); display: flex; align-items: center; gap: 8px; }
 .gp-msnap-desc { margin: 4px 0 0; font-size: 13px; line-height: 1.55; color: var(--dim); max-width: 72ch; }
+/* Ux40: clone/copy warnings must scan apart from the plain how-to
+   paragraphs stacked in the backups tab — .tar.gz is not redacted
+   (warning), no-clone-button is the path explanation (accent), and
+   code data/-only is a trap (warning). Note links are 44px targets
+   like the ux39 chart-note link (was ~17px at 320px EN). */
+.gp-backup-tar-warning { margin: 0; padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--ink); font-size: 13px; line-height: 1.55; }
+.gp-msnap-clone-note { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--muted); }
+.gp-msnap-code-clone-note { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--muted); }
+.gp-msnap-note-link { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 2px; font-weight: 600; }
 .gp-msnap-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .gp-msnap-window { display: grid; gap: 3px; padding: 12px 14px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); }
 .gp-msnap-window strong { font-size: 14px; color: var(--ink); }

@@ -789,6 +789,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <Icon name="backup" size={14} /> {g.bkCreateNowBtn}
           </button>
         </div>
+        <p class="gp-backup-tar-warning" data-backup-tar-warning role="note">{g.bkTarWarning}</p>
         <p class="gp-sleep-note" data-backup-disk-note>{lang === 'en' ? 'Backup storage below is a separate quota: managed backups do not count toward the server disk cap.' : 'Dung lượng sao lưu bên dưới là hạn mức riêng: bản sao lưu quản lý không tính vào trần đĩa của server.'}</p>
         {service?.panel_type === 'code' && <p class="gp-sleep-note" data-code-backup-scope>{lang === 'en'
           ? 'Scope for code plans: backups cover only the data/ folder. Your config/token file outside data/ and .env files are not in any backup, and restoring will not bring them back — keep your own copy outside Micahost.'
@@ -830,8 +831,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <h3><Icon name="archive-file" size={16} /> {g.msnapTitle}</h3>
               <p class="gp-msnap-desc">{g.msnapDesc}</p>
               <p class="gp-msnap-desc" data-msnap-handover>{g.msnapHandover}</p>
-              <p class="gp-msnap-desc" data-msnap-clone-note>{g.msnapCloneNote} <a class="gp-inline-link" href="/#faq-q31">{lang === 'en' ? 'Clone & templates explained' : 'Giải thích nhân bản & template'}</a></p>
-              {service?.panel_type === 'code' && <p class="gp-msnap-desc" data-msnap-code-clone-note>{g.msnapCodeCloneNote}</p>}
+              <p class="gp-msnap-desc gp-msnap-clone-note" data-msnap-clone-note>{g.msnapCloneNote} <a class="gp-inline-link gp-msnap-note-link" href="/#faq-q31">{lang === 'en' ? 'Clone & templates explained' : 'Giải thích nhân bản & template'}</a>{!preview && !isAdmin && <>{' · '}<a class="gp-inline-link gp-msnap-note-link" data-msnap-clone-support-link href={`/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Clone] ' : '[Nhân bản] ')}${service ? `&service=${encodeURIComponent(service.id)}` : ''}`}>{lang === 'en' ? 'Ask support about cloning' : 'Hỏi hỗ trợ về nhân bản'}</a></>}</p>
+              {service?.panel_type === 'code' && <p class="gp-msnap-desc gp-msnap-code-clone-note" data-msnap-code-clone-note>{g.msnapCodeCloneNote}</p>}
               {preview && <p class="gp-msnap-desc" role="note">{lang === 'en' ? 'Preview only — export/import unlock on a real server.' : 'Bản xem trước — xuất/nhập mở trên server thật.'}</p>}
               <p class="gp-msnap-desc" data-msnap-unsupported hidden>{g.msnapUnsupported}</p>
               <p class="gp-msnap-desc" data-msnap-provisioning hidden>{g.msnapProvisioningNote}</p>
