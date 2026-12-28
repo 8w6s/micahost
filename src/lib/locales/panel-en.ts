@@ -1194,6 +1194,7 @@ export const panelEn = {
     msnapTitle: 'Portable snapshot (.micasnap)',
     msnapDesc: 'One file with your world, configs and plugin/mod list to rebuild this server elsewhere. Secret files (.env, tokens, forwarding.secret) and plugin/mod jars are not packed — plugins/mods are re-downloaded from Modrinth on import; hand-uploaded jars are yours to carry.',
     msnapHandover: 'Handing data to someone else: 1) download the .micasnap file here; 2) give it to the recipient — they buy their own same-egg service in their account (Minecraft must also match version/loader); 3) they import the file from that service\'s Backups tab. Term, wallet, address, subdomain and wake link do not follow the file.',
+    msnapCloneNote: 'There is no clone-server or split-plan button yet: for a test copy, buy a second same-egg service and import the .micasnap file into it. The old server, its address and term stay unchanged; the new service is paid for separately.',
     msnapExportBtn: 'Download .micasnap snapshot',
     msnapExporting: 'Packing the snapshot…',
     msnapExported: 'Snapshot downloaded.',

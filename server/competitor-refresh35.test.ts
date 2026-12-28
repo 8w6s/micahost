@@ -98,8 +98,8 @@ describe('comp35 cookie/tracking truth anchored to code', () => {
     expect(en).toContain('__Host-micahost_session keeps you signed in for up to 7 days (HttpOnly, SameSite=Lax, Secure on https)');
     expect(en).toContain('no separate off switch yet, though blocking it in your browser or with an extension leaves the panel fully usable');
     // a24 filter count stays truthful after q26 lands.
-    expect(vi).toContain('chỉ lọc 30 câu hiện có');
-    expect(en).toContain('only filters these 30 questions');
+    expect(vi).toContain('chỉ lọc 31 câu hiện có');
+    expect(en).toContain('only filters these 31 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q26, m.landing.faq.a26]');
     expect(index).toContain('href="#faq-q26"');
