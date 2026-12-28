@@ -478,7 +478,10 @@ html { scrollbar-gutter: stable; }
 /* Ux39: four tagged report formats grouped under one heading
    (ux38 backlog) instead of stacking loose links above the form. */
 .ticket-prefill-group { margin: 0 0 8px; padding: 4px 14px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
-.ticket-prefill-heading { margin: 10px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.5; }
+/* Ux42: seven prefill links measured ~590px at 320px and pushed the
+   form itself off the first screen; the group collapses behind a
+   44px summary so writing the ticket stays the primary action. */
+.ticket-prefill-heading { display: flex; align-items: center; min-height: 44px; margin: 2px 0; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.5; cursor: pointer; }
 .ticket-security-link { margin: 0 0 6px; }
 .ticket-security-link a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 /* Ux41: custom-domain steps/state comprehension, shared by the
