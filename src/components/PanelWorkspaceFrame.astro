@@ -94,7 +94,7 @@ const initialClockLabel = new Intl.DateTimeFormat(dateLocale, {
   second: '2-digit',
   hour12: false,
   timeZone: 'Asia/Ho_Chi_Minh',
-}).format(new Date());
+}).format(new Date()) + ' (GMT+7)';
 
 const tabbarItems = hasPanelSidebar
   ? (nav.length <= 5 ? nav : nav.slice(0, 4))
@@ -444,6 +444,6 @@ const maskedEmail = (() => {
       hour12: false,
       timeZone: 'Asia/Ho_Chi_Minh',
     });
-    setInterval(() => { clockEl.textContent = fmt.format(new Date()); }, 1000);
+    setInterval(() => { clockEl.textContent = `${fmt.format(new Date())} (GMT+7)`; }, 1000);
   }
 </script>

@@ -53,7 +53,7 @@ const unpaidInvoice = invoices.find((inv) => inv.status === 'unpaid') ?? null;
 
 const now = Date.now();
 const isExpired = service.status === 'active' && service.expires_at <= now;
-const daysRemaining = Math.max(0, Math.ceil((service.expires_at - now) / 86_400_000));
+const daysRemaining = Math.max(0, Math.floor((service.expires_at - now) / 86_400_000)); // Ux33: floor, matches customer daysUntilStamp
 const isExpiringSoon = service.status === 'active' && !isExpired && daysRemaining <= 7;
 
 const fmtDate = (ts: number) =>
@@ -430,7 +430,7 @@ const deleteConfirmMsg = en
           <span class:list={['hp-stat-icon', { 'is-warn': isExpiringSoon, 'is-err': isExpired }]} aria-hidden="true"><Icon name="calendar" /></span>
           <div class="hp-stat-body">
             <span class="hp-stat-label">{en ? 'Expires' : 'Hết hạn'}</span>
-            <strong>{fmtDate(service.expires_at)}</strong>
+            <strong>{fmtDate(service.expires_at)} (GMT+7)</strong>
             <small class:list={{ 'is-warn-text': isExpiringSoon, 'is-err-text': isExpired }}>
               {isExpired ? (en ? 'Expired' : 'Đã hết hạn') : en ? `${daysRemaining} days left` : `còn ${daysRemaining} ngày`}
               {service.auto_renew === 1 && !isExpired ? (en ? ' · auto-renew' : ' · tự gia hạn') : ''}

@@ -50,6 +50,7 @@ export const surfacesEn = {
     statHot: 'popular games',
     statOpen: 'games on sale now',
     statDraft: 'Draft RAM-based pricing, under review before launch',
+    priceCurrencyNote: 'Prices in VND (₫) · all times GMT+7',
     statSession: '3h sessions from {price}',
     statPayByPlay: 'Play hours from {price}/hour ({games}) · 30-day cap · auto-sleeps when empty on supported games',
     filterGenreAria: 'Filter by genre',
