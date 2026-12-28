@@ -32,7 +32,7 @@ describe('comp39 resource graphs/history truth anchored to code', () => {
   test('game/code samples are in-page only; VPS RRD is capped at 36 points', () => {
     const game = read('src/components/GameServerPanel.astro');
     expect(game).toContain('const CHART_POINTS = 120;');
-    expect(game).toContain('const windowMs = (CHART_POINTS - 1) * 2500;');
+    expect(game).toContain('const CHART_WINDOW_MS = (CHART_POINTS - 1) * 2500;');
     expect(game).toContain('window.setInterval(() => { if (!document.hidden) void refreshResources(); }, 2500)');
     expect(game).toContain('Biểu đồ chỉ giữ khoảng 5 phút gần nhất');
     expect(game).toContain('no longer CPU/RAM history is stored');
@@ -42,7 +42,7 @@ describe('comp39 resource graphs/history truth anchored to code', () => {
     expect(proxmox).toContain('.slice(-36)');
     const vps = read('src/components/ServerControlPanel.astro');
     // Timeframe tabs only where RRD backs them, not Docker realtime.
-    expect(vps).toContain('{(preview || proxmoxReady) && <div class="panel-timeframe-tabs"');
+    expect(vps).toContain('{(preview || hasProxmoxVm) && <div class="panel-timeframe-tabs"'); // hunt72: proxmoxReady also covers Docker
     expect(vps).toContain('pv.chartLiveNote');
     expect(vps).toContain('const windowMs = 29 * 4500;');
     expect(read('src/lib/locales/panel-vi.ts')).toContain('khung 1 giờ/24 giờ/7 ngày không áp dụng');

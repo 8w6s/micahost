@@ -62,8 +62,13 @@ const vmConfig: ProxmoxVmConfig = {
   net0: 'virtio=02:00:00:00:00:01,bridge=vmbr0,firewall=1',
 };
 
+// Hunt72: the sample series spans the selected range — switching to
+// 24h/7d used to redraw the same 57-minute series under a 7-day tab.
+const demoTimeframeParam = Astro.url.searchParams.get('timeframe');
+const demoStepSec = demoTimeframeParam === 'week' ? Math.floor(7 * 86400 / 17)
+  : demoTimeframeParam === 'day' ? Math.floor(86400 / 17) : 200;
 const rrdPoints: ProxmoxRrdPoint[] = Array.from({ length: 18 }, (_, index) => ({
-  time: Math.floor(now / 1000) - (17 - index) * 200,
+  time: Math.floor(now / 1000) - (17 - index) * demoStepSec,
   cpu: 0.08 + ((index * 13) % 22) / 100,
   mem: 2_800_000_000 + ((index * 97_000_000) % 800_000_000),
   maxmem: 8_589_934_592,

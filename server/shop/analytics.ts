@@ -81,7 +81,10 @@ export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
   const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
   const now = Date.now();
   const map = emptyDays(safeDays, now);
-  const startBound = now - safeDays * 86_400_000;
+  // Hunt72: start at VN midnight of the oldest chart day. A rolling
+  // now-N*24h bound counted events from the day before the chart in
+  // totals/breakdowns while the curve never showed them.
+  const startBound = Date.parse(`${vnDayKey(now - (safeDays - 1) * 86_400_000)}T00:00:00+07:00`);
   const db = database();
 
   const events = signedEvents(revenueEvents(startBound), startBound);
@@ -141,7 +144,7 @@ export function getCustomerSpendingSeries(accountId: number, daysCount = 14) {
   const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
   const now = Date.now();
   const map = emptyDays(safeDays, now);
-  const startBound = now - safeDays * 86_400_000;
+  const startBound = Date.parse(`${vnDayKey(now - (safeDays - 1) * 86_400_000)}T00:00:00+07:00`);
   // Spending = paid order invoices only; wallet top-ups excluded so
   // topping up and then spending does not double-count (L11).
   for (const { row, ts, sign } of signedEvents(revenueEvents(startBound, accountId), startBound)) {

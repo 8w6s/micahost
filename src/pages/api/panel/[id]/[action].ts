@@ -315,12 +315,16 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
       attributes: {
         current_state: status.state === 'running' ? 'running' : 'offline',
         resources: {
-          cpu_absolute: status.cpuPercent,
-          memory_bytes: status.memoryUsedBytes,
+          // Hunt72: a failed stats read is unknown (null), never a
+          // charted 0; disk usage is not measured on this path at all,
+          // so it is null instead of a confident "0 B" (the panel
+          // shows the plan cap with an unknown used value).
+          cpu_absolute: status.statsAvailable === false ? null : status.cpuPercent,
+          memory_bytes: status.statsAvailable === false ? null : status.memoryUsedBytes,
           memory_limit_bytes: status.memoryLimitBytes,
-          disk_bytes: 0,
-          network_rx_bytes: status.netRxBytes,
-          network_tx_bytes: status.netTxBytes,
+          disk_bytes: null,
+          network_rx_bytes: status.statsAvailable === false ? null : status.netRxBytes,
+          network_tx_bytes: status.statsAvailable === false ? null : status.netTxBytes,
           uptime: status.startedAt ? Math.max(0, Date.now() - Date.parse(status.startedAt)) : 0,
         },
       },

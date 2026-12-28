@@ -17,6 +17,7 @@ import {
   listServerSchedules,
   panelPowerGuard,
   parseSpecCores,
+  parseSpecMb,
   primaryContainerPortForService,
   recordPanelOperation,
   syncPublishedHostPort,
@@ -382,7 +383,7 @@ if (isGame) {
       attributes: {
         current_state: 'running',
         resources: {
-          cpu_absolute: 24.5,
+          cpu_absolute: 148,
           memory_bytes: 3.4 * 1024 * 1024 * 1024,
           memory_limit_bytes: 8 * 1024 * 1024 * 1024,
           disk_bytes: 18.2 * 1024 * 1024 * 1024,
@@ -430,7 +431,7 @@ if (isGame) {
             identifier: service.docker_container_id.slice(0, 8),
             name: service.display_name || service.product_name,
             node: node.name,
-            limits: { cpu: Math.round(parseSpecCores(service.cpu) * 100), memory: Math.round(status.memoryLimitBytes / 1048576), disk: 0 },
+            limits: { cpu: Math.round(parseSpecCores(service.cpu) * 100), memory: Math.round(status.memoryLimitBytes / 1048576), disk: parseSpecMb(service.disk, 0) },
             relationships: {
               allocations: {
                 // Bughunt46: list every published mapping (egg extra
@@ -451,12 +452,14 @@ if (isGame) {
           attributes: {
             current_state: status.state === 'running' ? 'running' : 'offline',
             resources: {
-              cpu_absolute: status.cpuPercent,
-              memory_bytes: status.memoryUsedBytes,
+              // Hunt72: unknown stats / unmeasured disk are null,
+              // not 0 (see the resources API route).
+              cpu_absolute: status.statsAvailable === false ? null : status.cpuPercent,
+              memory_bytes: status.statsAvailable === false ? null : status.memoryUsedBytes,
               memory_limit_bytes: status.memoryLimitBytes,
-              disk_bytes: 0,
-              network_rx_bytes: status.netRxBytes,
-              network_tx_bytes: status.netTxBytes,
+              disk_bytes: null,
+              network_rx_bytes: status.statsAvailable === false ? null : status.netRxBytes,
+              network_tx_bytes: status.statsAvailable === false ? null : status.netTxBytes,
               uptime: status.startedAt ? Math.max(0, Date.now() - Date.parse(status.startedAt)) : 0,
             },
           },
@@ -517,12 +520,15 @@ if (!isGame) {
         dockerShellReady = node.driver === 'docker';
         proxmoxStatus = {
           status: cStatus.state === 'running' ? 'running' : 'stopped',
-          cpu: cStatus.cpuPercent / 100,
-          mem: cStatus.memoryUsedBytes,
+          // Hunt72: cpu here is percent-of-one-core / 100 (can exceed
+          // 1 on multi-core plans); a failed stats read stays unknown
+          // instead of seeding the chart with a fake 0% sample.
+          cpu: cStatus.statsAvailable === false ? undefined : cStatus.cpuPercent / 100,
+          mem: cStatus.statsAvailable === false ? undefined : cStatus.memoryUsedBytes,
           maxmem: cStatus.memoryLimitBytes || undefined,
-          uptime: 0,
-          netin: cStatus.netRxBytes,
-          netout: cStatus.netTxBytes,
+          uptime: undefined,
+          netin: cStatus.statsAvailable === false ? undefined : cStatus.netRxBytes,
+          netout: cStatus.statsAvailable === false ? undefined : cStatus.netTxBytes,
         };
       } catch (error) {
         proxmoxReadError = error instanceof Error ? error.message : pId.errDockerConnect;

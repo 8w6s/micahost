@@ -103,6 +103,16 @@
   height: 150px;
 }
 
+/* Hunt72: RRD charts carry their real first/last sample times. */
+.panel-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
 .panel-rrd-svg line {
   stroke: var(--dim);
   stroke-width: 1;
