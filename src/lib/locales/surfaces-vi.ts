@@ -796,7 +796,7 @@ export const surfacesVi = {
     fork: 'Fork / remix công thức',
     report: 'Báo cáo công thức',
     reportPrompt: 'Lý do báo cáo công thức này (vd: plugin độc, nội dung không phù hợp, nghi vi phạm bản quyền). Báo cáo này chỉ kiểm duyệt công thức — không gỡ nội dung trên server khách và không phải quy trình DMCA:',
-    reportHidden: 'Cảm ơn bạn. Công thức đã đủ 3 báo cáo từ tài khoản đủ tuổi và tạm ẩn chờ kiểm duyệt; việc ẩn này không gỡ nội dung trên server của khách.',
+    reportHidden: 'Cảm ơn bạn. Công thức đã đủ 3 báo cáo từ tài khoản đủ tuổi và tạm ẩn chờ kiểm duyệt; việc ẩn này không gỡ nội dung trên server của khách và không phải kết luận về giấy phép.',
     reportRecorded: 'Cảm ơn bạn, báo cáo đã được ghi nhận để kiểm duyệt công thức (chưa đủ mốc tự ẩn, hoặc tài khoản báo cáo chưa đủ 7 ngày nên chưa tính vào mốc).',
     manageMine: 'Quản lý trong “Công thức của tôi”',
     versionsTitle: 'Lịch sử phiên bản',
