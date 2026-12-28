@@ -70,8 +70,8 @@ describe('ux36 accessibility comprehension', () => {
     expect(css).toContain('.plans-bottom a { display: inline-flex; align-items: center; min-height: 44px;');
     expect(css).toContain('.service-bottom a { display: inline-flex; align-items: center; min-height: 44px; }');
     expect(css).toContain('a.breadcrumb { display: inline-flex; align-items: center; min-height: 44px; }');
-    expect(css).toContain('.faq-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; padding-block: 10px; }');
-    expect(read('src/components/LegalPage.astro')).toContain('padding-block: 10px');
+    expect(css).toContain('.faq-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; padding-block: 14px; }'); // ux42: 38px -> 46px tap target
+    expect(read('src/components/LegalPage.astro')).toContain('padding-block: 14px');
   });
 
   test('240px reflow: no fixed-px grid floor clips key pages', () => {

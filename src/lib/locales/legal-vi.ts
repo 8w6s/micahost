@@ -3,6 +3,7 @@
 export const legalVi = {
   "links": {
     "/customer/support/new/": "trang tạo ticket",
+    "/refund/": "trang hoàn tiền",
     "/customer/support/": "trang hỗ trợ",
     "/customer/sessions/": "trang buổi chơi",
     "/status/": "trang trạng thái",
@@ -27,6 +28,8 @@ export const legalVi = {
     "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "trang tạo ticket [Bảo mật]",
     "/customer/support/new/?department=Technical&subject=%5BAccessibility%5D%20": "trang tạo ticket [Trợ năng]",
     "/customer/support/new/?department=Technical&subject=%5BData%5D%20": "trang tạo ticket [Dữ liệu]",
+    "/customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20": "trang tạo ticket [Tranh chấp]",
+    "/customer/support/new/?department=Billing&subject=%5BDispute%5D%20": "trang tạo ticket [Dispute]",
     "/customer/support/new/?department=Technical&subject=%5BPerformance%5D%20": "trang tạo ticket [Hiệu năng]"
   },
   "terms": {
@@ -248,7 +251,13 @@ export const legalVi = {
       {
         "title": "4. Tranh chấp qua ngân hàng hoặc PayPal (chargeback)",
         "paragraphs": [
-          "Micahost chưa có chính sách chargeback riêng: chưa công bố phí tranh chấp, thời gian xử lý hay hậu quả cố định, và hệ thống chưa tự khóa tài khoản, dừng dịch vụ hay trừ số dư ví chỉ vì có tranh chấp (sự kiện tranh chấp/hoàn tiền/đảo tiền từ PayPal chỉ được ghi vào hàng đối soát để admin xem thủ công). Trước khi mở tranh chấp qua ngân hàng hoặc PayPal, hãy mở ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 ghi số hóa đơn, số tiền, ngày và kênh thanh toán để Micahost đối soát; trường hợp thuộc mục 1 được xử lý hoàn tiền theo chính sách này. Đã mở tranh chấp rồi vẫn gửi ticket kèm mã case. Chi tiết theo kênh thanh toán ở /#faq-q33."
+          "Tranh chấp (chargeback) là khi bạn nhờ ngân hàng hoặc PayPal xem lại một giao dịch và lấy tiền về. Trước khi mở tranh chấp, hãy mở ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 để Micahost đối soát trước; trường hợp thuộc mục 1 được xử lý hoàn tiền theo chính sách này, không phải chờ ngân hàng/PayPal quyết định case.",
+          "Đã mở tranh chấp rồi vẫn gửi ticket như trên, kèm mã case, ngày mở và hạn phản hồi mà ngân hàng/PayPal ghi (nếu có).",
+          "Micahost chưa có chính sách chargeback riêng: chưa công bố phí tranh chấp, thời gian xử lý hay hậu quả cố định. Hệ thống chưa tự khóa tài khoản, dừng dịch vụ hay trừ số dư ví chỉ vì có tranh chấp — sự kiện tranh chấp/hoàn tiền/đảo tiền từ PayPal chỉ được ghi vào hàng đối soát để admin xem thủ công. Chi tiết theo kênh thanh toán ở /#faq-q33."
+        ],
+        "bullets": [
+          "Ghi trong ticket: số hóa đơn, số tiền, ngày thanh toán, kênh thanh toán và lý do bạn cho là sai.",
+          "Đừng dán mật khẩu, mã OTP, mã PIN thẻ cào hay số thẻ đầy đủ vào ticket."
         ]
       }
     ]
@@ -302,7 +311,8 @@ export const legalVi = {
           "Micahost chưa có kho kiến thức, bài hướng dẫn từng bước theo game, video hướng dẫn hay cộng đồng Discord/forum công khai để hỏi đáp; tự tra cứu hiện có mục /#faq và /services/#guide. Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket.",
           "Báo lỗ hổng bảo mật: Micahost chưa có hộp thư security@ riêng, file /.well-known/security.txt hay chương trình thưởng lỗ hổng (bug bounty). Hãy gửi ticket tại /customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20 (link đã điền sẵn phòng Kỹ thuật và thẻ [Bảo mật]; thêm khu vực ngắn gọn sau thẻ), chi tiết để trong nội dung ticket (hoặc email hỗ trợ ở mục dưới nếu đang hiện), ghi đường dẫn bị ảnh hưởng, bước tái hiện trên tài khoản của chính bạn và ảnh hưởng bạn thấy; đừng dán mật khẩu, token hay dữ liệu của khách hàng khác, và đừng công bố chi tiết trước khi Micahost xác nhận đã sửa. Chưa có phòng hay đội bảo mật riêng nên nhân viên hỗ trợ có quyền xử lý ticket đều xem được báo cáo; tài khoản bị khóa không tạo ticket được. Cách báo đầy đủ ở /#faq-q27.",
           "Rào cản trợ năng: Micahost chưa có tuyên bố trợ năng riêng, chưa khẳng định đạt WCAG và chưa có hộp thư trợ năng riêng. Nếu bàn phím, trình đọc màn hình hay công nghệ hỗ trợ khác không dùng được ở trang nào, hãy gửi ticket tại /customer/support/new/?department=Technical&subject=%5BTr%E1%BB%A3%20n%C4%83ng%5D%20 (link đã điền sẵn phòng Kỹ thuật và thẻ [Trợ năng]; thêm trang bị chặn sau thẻ) hoặc email hỗ trợ ở mục dưới nếu đang hiện, ghi trang bị chặn, thiết bị/trình duyệt, công nghệ hỗ trợ bạn dùng, bước đã thử và việc bạn không làm được; đừng dán mật khẩu hay token; chi tiết ở /#faq-q28.",
-          "Bên thứ ba, subprocessor và DPA: Micahost chưa có danh sách subprocessor công khai nêu tên từng nhà cung cấp, chưa có DPA mẫu để ký và chưa có hộp thư hay đội pháp lý riêng. Muốn biết bên nào áp dụng cho dịch vụ của mình, hãy gửi ticket tại /customer/support/new/?department=Technical&subject=%5BD%E1%BB%AF%20li%E1%BB%87u%5D%20 (link đã điền sẵn phòng Kỹ thuật và thẻ [Dữ liệu]; thêm dịch vụ hoặc câu hỏi ngắn sau thẻ) hoặc email hỗ trợ ở mục dưới nếu đang hiện, ghi dịch vụ/gói và khu vực, bạn cần gì (bên nào áp dụng, danh sách nêu tên hay DPA) và loại dữ liệu bạn định đưa lên; đừng dán mật khẩu, token hay dữ liệu của khách hàng khác; chi tiết ở /#faq-q29."
+          "Bên thứ ba, subprocessor và DPA: Micahost chưa có danh sách subprocessor công khai nêu tên từng nhà cung cấp, chưa có DPA mẫu để ký và chưa có hộp thư hay đội pháp lý riêng. Muốn biết bên nào áp dụng cho dịch vụ của mình, hãy gửi ticket tại /customer/support/new/?department=Technical&subject=%5BD%E1%BB%AF%20li%E1%BB%87u%5D%20 (link đã điền sẵn phòng Kỹ thuật và thẻ [Dữ liệu]; thêm dịch vụ hoặc câu hỏi ngắn sau thẻ) hoặc email hỗ trợ ở mục dưới nếu đang hiện, ghi dịch vụ/gói và khu vực, bạn cần gì (bên nào áp dụng, danh sách nêu tên hay DPA) và loại dữ liệu bạn định đưa lên; đừng dán mật khẩu, token hay dữ liệu của khách hàng khác; chi tiết ở /#faq-q29.",
+          "Tranh chấp thanh toán (chargeback): trước khi mở tranh chấp qua ngân hàng hoặc PayPal, hãy gửi ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 (link đã điền sẵn thẻ [Tranh chấp]; ghi số hóa đơn, số tiền, ngày và kênh thanh toán). Đã mở tranh chấp rồi vẫn gửi ticket kèm mã case. Micahost chưa tự khóa tài khoản hay trừ số dư ví chỉ vì có tranh chấp; chi tiết ở /#faq-q33."
         ],
         "bullets": [
           "/customer/support/new/",
