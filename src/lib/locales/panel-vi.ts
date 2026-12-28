@@ -1290,7 +1290,7 @@ export const panelVi = {
     bkPreviewNote: 'Dữ liệu mẫu minh họa giao diện sao lưu.',
     tabAddons: 'Plugin & Mod',
     adTitle: 'Cài plugin / mod / modpack',
-    adDesc: 'Tìm trên Modrinth, đã lọc đúng phiên bản Minecraft của server. Micahost kiểm tra file trước khi cài để tránh file lỗi.',
+    adDesc: 'Tìm trên Modrinth, đã lọc đúng phiên bản Minecraft của server. Trước khi cài, Micahost đối chiếu hash/kích thước tệp với bản ghi trên Modrinth để tránh tệp lỗi hoặc bị tráo — đó không phải kiểm tra giấy phép hay độ an toàn của nội dung; bạn tự chịu trách nhiệm về quyền dùng plugin/mod mình cài.',
     adPreviewNote: 'Dữ liệu mẫu minh họa trình cài plugin/mod. Bản thật lọc theo đúng phiên bản và loader của server bạn.',
     adUnsupported: 'Server này chưa hỗ trợ cài tự động. Tính năng dành cho Minecraft Java Paper/Purpur/Folia và Modded (Fabric/Forge/NeoForge); Bedrock và game khác dùng mục Tệp.',
     adProfileLabel: 'Đang lọc cho',
