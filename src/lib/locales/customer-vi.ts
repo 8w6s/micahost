@@ -830,7 +830,7 @@ export const customerVi = {
     appealSubjectSuspended: 'Kháng cáo tạm ngưng',
     appealSubjectTerminated: 'Kháng cáo chấm dứt dịch vụ',
     appealBodyPrompt: 'Thời điểm bị tạm ngưng/chấm dứt:\nLý do Micahost ghi nhận (nếu bạn biết):\nGiải trình của bạn / phần đã khắc phục:\n',
-    privateNote: 'Ticket chỉ hiển thị trong tài khoản của bạn.',
+    privateNote: 'Ticket chỉ bạn và nhân viên hỗ trợ Micahost có quyền xử lý ticket xem được. Đừng dán mật khẩu hay token vào ticket.',
     submitBtn: 'Gửi yêu cầu',
     replySent: 'Đã gửi phản hồi.',
   },

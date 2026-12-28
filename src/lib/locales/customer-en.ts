@@ -830,7 +830,7 @@ export const customerEn = {
     appealSubjectSuspended: 'Appeal: suspension',
     appealSubjectTerminated: 'Appeal: service termination',
     appealBodyPrompt: 'When the service was suspended/terminated:\nReason Micahost recorded (if you know it):\nYour explanation / what you have fixed:\n',
-    privateNote: 'Tickets are private to your account.',
+    privateNote: 'Only you and Micahost support staff with ticket access can see this ticket. Do not paste passwords or tokens into it.',
     submitBtn: 'Submit Ticket',
     replySent: 'Reply sent.',
   },

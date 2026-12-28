@@ -7,7 +7,7 @@ import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady }
 import { cardTopupAvailability, getCardTopup, listAccountCardTopups, reconcileCardTopup, submitCardTopup } from '../../../server/card-topup';
 import { currentSessionToken } from '../../lib/session';
 import { emailCustomerBilingual } from '../../../server/notifications';
-import { emailSupportTeam } from '../../../server/support-notifications';
+import { emailSafeTicketSubject, emailSupportTeam } from '../../../server/support-notifications';
 import { resolveLang } from '../../lib/i18n';
 import { isVpsEnabled } from '../../lib/features';
 import { workspaceNotFound } from '../../lib/workspace-not-found';
@@ -408,7 +408,11 @@ if (detailId && Astro.request.method === 'POST') {
     replyToSupportTicket(detailId, account, replyBody);
     if (ticket) void emailSupportTeam(
       `Khách hàng đã phản hồi ticket #${detailId}`,
-      `${ticket.email} đã gửi thêm phản hồi cho yêu cầu "${ticket.subject}".`,
+      // Hunt69: never quote a security report's subject (or link it to
+      // the reporter's email) in staff mailbox copies.
+      emailSafeTicketSubject(ticket.subject)
+        ? `${ticket.email} đã gửi thêm phản hồi cho yêu cầu "${ticket.subject}".`
+        : `Ticket #${detailId} là báo cáo bảo mật và vừa có phản hồi mới. Mở trong khu vực quản trị để xem nội dung.`,
       `/admin/support/${detailId}/`,
     );
     return Astro.redirect(`/customer/support/${detailId}/?reply=1`, 303);
@@ -430,7 +434,9 @@ if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
     void emailCustomerBilingual(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Support request #${created.id} received`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `Micahost received your ticket. The support team will reply in the client area.`, `/customer/support/${created.id}/`);
     void emailSupportTeam(
       `Ticket mới #${created.id}`,
-      `${account.email} đã gửi yêu cầu hỗ trợ: ${created.subject}.`,
+      emailSafeTicketSubject(created.subject)
+        ? `${account.email} đã gửi yêu cầu hỗ trợ: ${created.subject}.`
+        : `Ticket #${created.id} là báo cáo bảo mật. Mở trong khu vực quản trị để xem nội dung.`,
       `/admin/support/${created.id}/`,
     );
     return Astro.redirect('/customer/support/?created=1', 303);
