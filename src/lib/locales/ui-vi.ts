@@ -98,5 +98,6 @@ export const uiVi = {
     byKindTitle: 'Phân bổ theo loại dịch vụ',
     scrollHint: 'Vuốt ngang để xem đủ các ngày.',
     emptyLabel: 'Chưa có dữ liệu trong khoảng này.',
+    netAfterRefund: 'ròng sau hoàn tiền',
   },
 } as const;

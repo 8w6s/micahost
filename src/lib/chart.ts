@@ -74,9 +74,12 @@ export function smoothPath(points: ChartPoint[]): string {
 
 /** Area path: smooth line closed down to `baselineY`. */
 export function smoothAreaPath(points: ChartPoint[], baselineY: number): string {
-  if (points.length < 2) return '';
-  const line = smoothPath(points);
-  return `${line} L ${fmt(points[points.length - 1].x)} ${fmt(baselineY)} L ${fmt(points[0].x)} ${fmt(baselineY)} Z`;
+  // Hunt72: filter like smoothPath first — a non-finite first/last
+  // point used to leak NaN into the closing segment and kill the area.
+  const finite = points.filter((pt) => Number.isFinite(pt.x) && Number.isFinite(pt.y));
+  if (finite.length < 2 || !Number.isFinite(baselineY)) return '';
+  const line = smoothPath(finite);
+  return `${line} L ${fmt(finite[finite.length - 1].x)} ${fmt(baselineY)} L ${fmt(finite[0].x)} ${fmt(baselineY)} Z`;
 }
 
 /**

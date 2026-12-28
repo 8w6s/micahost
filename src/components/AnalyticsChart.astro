@@ -31,8 +31,10 @@ const {
 
 const formatVnd = (n: number) => `${Math.round(n).toLocaleString(ac.locale)} ₫`;
 const formatCompact = (n: number) => {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(abs % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}k`;
   return String(Math.round(n));
 };
 
@@ -42,8 +44,15 @@ const safeDays: DailyRevenuePoint[] = days;
 const sumRevenue = safeDays.reduce((acc, d) => acc + d.revenue, 0);
 const sumPaid = safeDays.reduce((acc, d) => acc + d.paidCount, 0);
 const countLabelFor = (count: number) => count === 1 ? countLabelSingular : countLabel;
+const pointTooltip = (p: DailyRevenuePoint) =>
+  `${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}${p.revenue < 0 || p.paidCount < 0 ? ` (${ac.netAfterRefund})` : ''}`;
 const rawMax = Math.max(0, ...safeDays.map((d) => d.revenue));
+const rawMin = Math.min(0, ...safeDays.map((d) => d.revenue));
 const scaleMax = rawMax > 0 ? niceCeil(rawMax * 1.08) : 100_000;
+// Hunt72: a refund-heavy day is negative revenue; it used to clamp
+// onto the zero baseline and look like a no-sale day. The scale now
+// extends below zero and the area closes on the zero line.
+const scaleMin = rawMin < 0 ? -niceCeil(-rawMin * 1.08) : 0;
 
 const width = 760;
 const height = 220;
@@ -54,6 +63,7 @@ const padBottom = 34;
 const plotW = width - padLeft - padRight;
 const plotH = height - padTop - padBottom;
 const baselineY = padTop + plotH;
+const zeroY = baselineY - ((0 - scaleMin) / (scaleMax - scaleMin)) * plotH;
 
 /* Sine-like smooth curve (user preference 2026-12-26): monotone cubic
    interpolation through every data point — no bars, no step/square line,
@@ -64,7 +74,7 @@ const slotW = safeDays.length ? plotW / safeDays.length : plotW;
 const maxIdx = safeDays.reduce((best, d, i) => (d.revenue > (safeDays[best]?.revenue ?? -Infinity) ? i : best), 0);
 const points = safeDays.map((d, idx) => {
   const x = centers[idx];
-  const ratio = Math.max(0, Math.min(1, d.revenue / scaleMax));
+  const ratio = Math.max(0, Math.min(1, (d.revenue - scaleMin) / (scaleMax - scaleMin)));
   const y = baselineY - ratio * plotH;
   return {
     ...d,
@@ -82,17 +92,21 @@ const points = safeDays.map((d, idx) => {
   };
 });
 
-const ticks = [1, 0.5, 0].map((ratio) => ({
-  ratio,
-  val: scaleMax * ratio,
-  dashed: ratio > 0,
-  y: (baselineY - ratio * plotH).toFixed(1),
-  textY: (baselineY - ratio * plotH + 4).toFixed(1),
-  label: formatCompact(scaleMax * ratio),
-}));
+const tickValues = scaleMin < 0 ? [scaleMax, 0, scaleMin] : [scaleMax, scaleMax / 2, 0];
+const ticks = tickValues.map((val) => {
+  const ratio = (val - scaleMin) / (scaleMax - scaleMin);
+  return {
+    ratio,
+    val,
+    dashed: val !== 0,
+    y: (baselineY - ratio * plotH).toFixed(1),
+    textY: (baselineY - ratio * plotH + 4).toFixed(1),
+    label: formatCompact(val),
+  };
+});
 
 const linePath = smoothPath(points);
-const areaPath = smoothAreaPath(points, baselineY);
+const areaPath = smoothAreaPath(points, zeroY);
 
 const methodTotal = byPaymentMethod.reduce((acc, item) => acc + item.amount, 0) || 1;
 const kindTotal = byProductKind.reduce((acc, item) => acc + item.amount, 0) || 1;
@@ -194,12 +208,12 @@ const humanizeMethod = (raw: string) => {
           tabindex={p.isLast ? 0 : -1}
           role="img"
           data-analytics-point
-          data-tooltip={`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}
+          data-tooltip={pointTooltip(p)}
           data-x-pct={((p.x / width) * 100).toFixed(2)}
           data-y-pct={((p.y / height) * 100).toFixed(2)}
-          aria-label={`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}
+          aria-label={pointTooltip(p)}
         >
-          <title>{`${p.label} (${p.day}) · ${formatVnd(p.revenue)} · ${p.paidCount} ${countLabelFor(p.paidCount)}`}</title>
+          <title>{pointTooltip(p)}</title>
           <rect
             x={(p.x - slotW / 2).toFixed(1)}
             y={padTop}
@@ -265,7 +279,7 @@ const humanizeMethod = (raw: string) => {
           <h3><Icon name="card" /> {ac.byMethodTitle}</h3>
           <ul>
             {byPaymentMethod.map((item) => {
-              const pct = (item.amount / methodTotal) * 100;
+              const pct = Math.max(0, Math.min(100, (item.amount / methodTotal) * 100));
               return (
                 <li>
                   <div class="analytics-bar-meta">
@@ -287,7 +301,7 @@ const humanizeMethod = (raw: string) => {
           <h3><Icon name="layers" /> {ac.byKindTitle}</h3>
           <ul>
             {byProductKind.map((item) => {
-              const pct = (item.amount / kindTotal) * 100;
+              const pct = Math.max(0, Math.min(100, (item.amount / kindTotal) * 100));
               return (
                 <li>
                   <div class="analytics-bar-meta">

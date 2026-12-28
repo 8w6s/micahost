@@ -841,6 +841,8 @@ export async function inspectContainerCore(
       || (status.resources ? status.resources.ramMb * 1024 * 1024 : 0),
     netRxBytes: stats?.networkRxBytes ?? 0,
     netTxBytes: stats?.networkTxBytes ?? 0,
+    // Hunt72: running but stats read failed -> zeros are unknown.
+    statsAvailable: !status.running || stats !== null,
     hostPort: primaryPort?.hostPort,
     containerPort: primaryPort?.containerPort,
     // Bughunt46: every published mapping so the panel can list the

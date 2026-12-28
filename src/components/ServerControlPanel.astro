@@ -25,7 +25,7 @@ import type {
   ProxmoxVmConfig,
   ProxmoxVmStatus,
 } from '../../server/proxmox';
-import { VPS_OS_OPTIONS, formatServiceEventNote, getInfraNetworkConfig, resolveServiceConnectionView, type ServerSchedule, type ServiceEvent, type ShopService } from '../../server/shop';
+import { VPS_OS_OPTIONS, formatServiceEventNote, getInfraNetworkConfig, parseSpecCores, resolveServiceConnectionView, type ServerSchedule, type ServiceEvent, type ShopService } from '../../server/shop';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes } from '../lib/ui';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
@@ -249,10 +249,15 @@ const formatUptime = (seconds?: number) => {
   return [days && days + 'd', hours && hours + 'h', minutes && minutes + 'm'].filter(Boolean).join(' ') || '1m';
 };
 
+// Hunt72: Docker CPU is percent-of-one-core (a 4-vCPU container can
+// read 250%); clamping the seed/chart to 100% hid real load and
+// disagreed with the CPU metric beside it. Proxmox fractions stay
+// within 0-100% by construction.
 const cpuPercent =
   typeof proxmoxStatus?.cpu === 'number' && Number.isFinite(proxmoxStatus.cpu) && proxmoxStatus.cpu >= 0
-    ? Math.min(100, Math.max(0, Math.round(proxmoxStatus.cpu * 100)))
+    ? Math.max(0, Math.round(proxmoxStatus.cpu * 100))
     : undefined;
+const dockerCpuMax = Math.max(100, Math.round(parseSpecCores(service.cpu) * 100));
 const cpuUsage = formatPercent(proxmoxStatus?.cpu);
 const memoryUsed = formatBytes(proxmoxStatus?.mem, dateLocale);
 const memoryLimit = formatBytes(proxmoxStatus?.maxmem, dateLocale);
@@ -361,8 +366,24 @@ const diskWriteLine = buildSparkPath(diskWriteSeries, diskMax);
 const hasNetworkRrd = rrdPoints.some((point) => finiteOrNull(point.netin) !== null || finiteOrNull(point.netout) !== null);
 const hasDiskRrd = rrdPoints.some((point) => finiteOrNull(point.diskread) !== null || finiteOrNull(point.diskwrite) !== null);
 const latestRrd = rrdPoints[rrdPoints.length - 1];
-const netInLabel = formatBytes(latestRrd?.netin ?? proxmoxStatus?.netin, dateLocale);
-const netOutLabel = formatBytes(latestRrd?.netout ?? proxmoxStatus?.netout, dateLocale);
+// Hunt72: RRD netin/netout are bytes-per-second rates; the status
+// fallback (and Docker counters) are cumulative totals. Label the
+// rate as a rate instead of mixing both under one bare byte count.
+const netInLabel = latestRrd?.netin !== undefined && Number.isFinite(latestRrd.netin)
+  ? `${formatBytes(latestRrd.netin, dateLocale)}/s`
+  : formatBytes(proxmoxStatus?.netin, dateLocale);
+const netOutLabel = latestRrd?.netout !== undefined && Number.isFinite(latestRrd.netout)
+  ? `${formatBytes(latestRrd.netout, dateLocale)}/s`
+  : formatBytes(proxmoxStatus?.netout, dateLocale);
+// Hunt72: sample counts count real (finite) samples per series, the
+// net/disk scale maximum is printed (a 1 KiB/s peak used to fill the
+// chart exactly like 1 GiB/s), and the axis shows the actual first
+// and last sample times (slice(-36) can span less than the range).
+const finiteCount = (series: Array<number | null>) => series.filter((v) => v !== null).length;
+const rrdAxisStart = rrdPoints.length ? logStamp(rrdPoints[0].time * 1000).slice(0, 11) : '';
+const rrdAxisEnd = rrdPoints.length ? logStamp(rrdPoints[rrdPoints.length - 1].time * 1000).slice(0, 11) : '';
+const networkMaxLabel = `${formatBytes(networkMax, dateLocale)}/s`;
+const diskMaxLabel = `${formatBytes(diskMax, dateLocale)}/s`;
 
 const weekdayLabels = pv.weekdays;
 const scheduleNextRun = (schedule: ServerSchedule, now = Date.now()) => {
@@ -725,7 +746,7 @@ const activityItems = [
                   <div class="panel-resource-grid">
                     <div class="panel-resource-item">
                       {cpuPercent !== undefined ? (
-                        <Progress label="CPU" value={cpuPercent} max={100} displayValue={cpuUsage} />
+                        <Progress label="CPU" value={cpuPercent} max={hasDockerContainer ? dockerCpuMax : 100} displayValue={cpuUsage} />
                       ) : (
                         <div class="panel-resource-top"><span>CPU</span><strong>{service.cpu}</strong></div>
                       )}
@@ -910,7 +931,7 @@ const activityItems = [
                     <h3>{pv.rrdTitle}</h3>
                   </div>
                 </div>
-                {(preview || proxmoxReady) && <div class="panel-timeframe-tabs" role="group" aria-label={pv.timeframeAria}>
+                {(preview || hasProxmoxVm) && <div class="panel-timeframe-tabs" role="group" aria-label={pv.timeframeAria}>
                   <a class:list={{ active: timeframe === 'hour' }} aria-current={timeframe === 'hour' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=hour')}>{pv.tf1h}</a>
                   <a class:list={{ active: timeframe === 'day' }} aria-current={timeframe === 'day' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=day')}>{pv.tf24h}</a>
                   <a class:list={{ active: timeframe === 'week' }} aria-current={timeframe === 'week' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=week')}>{pv.tf7d}</a>
@@ -938,9 +959,9 @@ const activityItems = [
 
               {hasDockerContainer && !preview && <p class="client-alert" role="status">{pv.chartLiveNote}</p>}
               {hasDockerContainer ? (
-                <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent} data-init-mem={memoryPercent} data-no-samples-label={pv.chartNoSamples}>
+                <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent} data-init-mem={memoryPercent} data-cpu-max={dockerCpuMax} data-no-samples-label={pv.chartNoSamples}>
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartCpuRealtime}</strong><small>0–100% · <span data-docker-cpu-samples>{cpuPercent !== undefined ? `1 ${pv.sampleUnit}` : pv.chartNoSamples}</span></small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartCpuRealtime}</strong><small><span data-docker-cpu-range>0–{dockerCpuMax}%</span> · <span data-docker-cpu-samples>{cpuPercent !== undefined ? `1 ${pv.sampleUnit}` : pv.chartNoSamples}</span></small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartCpuAria}>
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
@@ -961,25 +982,27 @@ const activityItems = [
               ) : proxmoxReady && rrdPoints.length > 1 ? (
                 <div class="panel-charts-grid">
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>CPU (%)</strong><small>0–100% · {rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>CPU (%)</strong><small>0–100% · {finiteCount(cpuSeries)}{' '}{pv.sampleUnit}</small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label="CPU (%)">
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
                       <line x1="0" y1="120" x2="640" y2="120" />
                       <path fill="none" stroke="var(--brand-hover)" stroke-width="2.5" stroke-linecap="round" d={cpuLine} />
                     </svg>
+                    <div class="panel-chart-axis" aria-hidden="true"><span>{rrdAxisStart}</span><span>{rrdAxisEnd}</span></div>
                   </div>
                   <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartRamTitle}</strong><small>0–100% · {rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartRamTitle}</strong><small>0–100% · {finiteCount(memSeries)}{' '}{pv.sampleUnit}</small></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartRamTitle}>
                       <line x1="0" y1="40" x2="640" y2="40" />
                       <line x1="0" y1="80" x2="640" y2="80" />
                       <line x1="0" y1="120" x2="640" y2="120" />
                       <path fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linecap="round" d={memLine} />
                     </svg>
+                    <div class="panel-chart-axis" aria-hidden="true"><span>{rrdAxisStart}</span><span>{rrdAxisEnd}</span></div>
                   </div>
                   {hasNetworkRrd && <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartNetTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartNetTitle}</strong><small>0–{networkMaxLabel} · {Math.max(finiteCount(netInSeries), finiteCount(netOutSeries))}{' '}{pv.sampleUnit}</small></div>
                     <div class="panel-chart-legend"><span><i class="rx"></i>{pv.legendRx}</span><span><i class="tx"></i>{pv.legendTx}</span></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartNetTitle}>
                       <line x1="0" y1="40" x2="640" y2="40" />
@@ -988,9 +1011,10 @@ const activityItems = [
                       <path fill="none" stroke="#45d6df" stroke-width="2.5" stroke-linecap="round" d={netInLine} />
                       <path fill="none" stroke="#718bff" stroke-width="2.5" stroke-linecap="round" d={netOutLine} />
                     </svg>
+                    <div class="panel-chart-axis" aria-hidden="true"><span>{rrdAxisStart}</span><span>{rrdAxisEnd}</span></div>
                   </div>}
                   {hasDiskRrd && <div class="panel-chart-card">
-                    <div class="panel-chart-head"><strong>{pv.chartDiskTitle}</strong><small>{rrdPoints.length}{' '}{pv.sampleUnit}</small></div>
+                    <div class="panel-chart-head"><strong>{pv.chartDiskTitle}</strong><small>0–{diskMaxLabel} · {Math.max(finiteCount(diskReadSeries), finiteCount(diskWriteSeries))}{' '}{pv.sampleUnit}</small></div>
                     <div class="panel-chart-legend"><span><i class="disk-read"></i>{pv.legendRead}</span><span><i class="disk-write"></i>{pv.legendWrite}</span></div>
                     <svg class="panel-rrd-svg" viewBox="0 0 640 160" preserveAspectRatio="none" aria-label={pv.chartDiskTitle}>
                       <line x1="0" y1="40" x2="640" y2="40" />
@@ -999,6 +1023,7 @@ const activityItems = [
                       <path fill="none" stroke="#f5b96d" stroke-width="2.5" stroke-linecap="round" d={diskReadLine} />
                       <path fill="none" stroke="#d58cff" stroke-width="2.5" stroke-linecap="round" d={diskWriteLine} />
                     </svg>
+                    <div class="panel-chart-axis" aria-hidden="true"><span>{rrdAxisStart}</span><span>{rrdAxisEnd}</span></div>
                   </div>}
                 </div>
               ) : (
@@ -1777,7 +1802,7 @@ const activityItems = [
 <script>
   import '../lib/custom-select';
   import { copyText } from '../lib/ui-client';
-  import { smoothPath } from '../lib/chart';
+  import { smoothSegmentedPath } from '../lib/chart';
 
   const legacyApiCard = document.querySelector<HTMLElement>('[data-legacy-tab="true"]');
   if (legacyApiCard) window.setTimeout(() => {
@@ -2008,28 +2033,41 @@ const activityItems = [
     type Sample = { t: number; v: number };
     const seed = (raw: string | undefined): Sample[] => {
       const v = raw === undefined ? NaN : Number(raw);
-      return Number.isFinite(v) ? [{ t: Date.now(), v: Math.min(100, Math.max(0, v)) }] : [];
+      return Number.isFinite(v) ? [{ t: Date.now(), v: Math.max(0, v) }] : [];
     };
+    // Hunt72: CPU scale follows the plan (percent of one core), RAM
+    // stays 0-100%. The range label follows the live scale.
+    const cpuMaxBase = Math.max(100, Number(dockerTelemetryEl.dataset.cpuMax) || 100);
+    const cpuRangeEl = dockerTelemetryEl.querySelector<HTMLElement>('[data-docker-cpu-range]');
     const cpuSeries = seed(dockerTelemetryEl.dataset.initCpu);
     const memSeries = seed(dockerTelemetryEl.dataset.initMem);
     const noSamplesLabel = dockerTelemetryEl.dataset.noSamplesLabel || '';
 
-    const buildLine = (samples: Sample[]) => {
+    const buildLine = (samples: Sample[], maxVal: number) => {
       if (!samples.length) return '';
       // Fixed 30-sample window at the 4.5s poll cadence: early samples
       // sit at the right edge instead of stretching across full width.
+      // Hunt72: gaps over ~3 polls break the line instead of being
+      // sine-bridged with invented values.
       const windowMs = 29 * 4500;
       const end = samples[samples.length - 1].t;
-      const pts = samples.map((sample) => ({
-        x: 640 - Math.min(1, Math.max(0, (end - sample.t) / windowMs)) * 640,
-        y: 148 - (Math.min(100, Math.max(0, sample.v)) / 100) * 136,
-      }));
-      if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-      return smoothPath(pts);
+      const pts: Array<{ x: number; y: number } | null> = [];
+      samples.forEach((sample, i) => {
+        if (i > 0 && sample.t - samples[i - 1].t > 13_500) pts.push(null);
+        pts.push({
+          x: 640 - Math.min(1, Math.max(0, (end - sample.t) / windowMs)) * 640,
+          y: 148 - (Math.min(maxVal, Math.max(0, sample.v)) / maxVal) * 136,
+        });
+      });
+      const real = pts.filter((pt) => pt !== null);
+      if (real.length === 1) return `M ${real[0].x.toFixed(1)} ${real[0].y.toFixed(1)} L ${real[0].x.toFixed(1)} ${real[0].y.toFixed(1)}`;
+      return smoothSegmentedPath(pts);
     };
     const renderSeries = () => {
-      if (cpuPath) cpuPath.setAttribute('d', buildLine(cpuSeries));
-      if (memPath) memPath.setAttribute('d', buildLine(memSeries));
+      const cpuScale = Math.max(cpuMaxBase, ...cpuSeries.map((sample) => sample.v));
+      if (cpuRangeEl) cpuRangeEl.textContent = `0–${Math.round(cpuScale)}%`;
+      if (cpuPath) cpuPath.setAttribute('d', buildLine(cpuSeries, cpuScale));
+      if (memPath) memPath.setAttribute('d', buildLine(memSeries, 100));
       if (cpuLabel) cpuLabel.textContent = cpuSeries.length ? `${cpuSeries.length} ${vi18n.sampleUnit || ''}` : noSamplesLabel;
       if (memLabel) memLabel.textContent = memSeries.length ? `${memSeries.length} ${vi18n.sampleUnit || ''}` : noSamplesLabel;
     };
@@ -2040,14 +2078,20 @@ const activityItems = [
       try {
         const res = await fetch(`/api/panel/${encodeURIComponent(id)}/status`, { headers: { Accept: 'application/json' } });
         if (!res.ok) return;
-        const st = (await res.json()) as { cpuPercent?: number; memoryUsedBytes?: number; memoryLimitBytes?: number };
-        if (typeof st.cpuPercent === 'number' && Number.isFinite(st.cpuPercent)) {
-          cpuSeries.push({ t: Date.now(), v: Math.min(100, Math.max(0, st.cpuPercent)) });
-          if (cpuSeries.length > 30) cpuSeries.shift();
+        const st = (await res.json()) as { cpuPercent?: number; memoryUsedBytes?: number; memoryLimitBytes?: number; statsAvailable?: boolean };
+        // Hunt72: a failed stats read is unknown, not a 0% sample;
+        // prune by age so a hidden-tab gap cannot stretch the window.
+        const prune = (series: Sample[]) => {
+          const now = Date.now();
+          while (series.length > 30 || (series.length && now - series[0].t > 29 * 4500)) series.shift();
+        };
+        if (st.statsAvailable !== false && typeof st.cpuPercent === 'number' && Number.isFinite(st.cpuPercent)) {
+          cpuSeries.push({ t: Date.now(), v: Math.max(0, st.cpuPercent) });
+          prune(cpuSeries);
         }
-        if (typeof st.memoryUsedBytes === 'number' && typeof st.memoryLimitBytes === 'number' && st.memoryLimitBytes > 0) {
+        if (st.statsAvailable !== false && typeof st.memoryUsedBytes === 'number' && typeof st.memoryLimitBytes === 'number' && st.memoryLimitBytes > 0) {
           memSeries.push({ t: Date.now(), v: Math.min(100, Math.max(0, (st.memoryUsedBytes / st.memoryLimitBytes) * 100)) });
-          if (memSeries.length > 30) memSeries.shift();
+          prune(memSeries);
         }
         renderSeries();
       } catch {}
