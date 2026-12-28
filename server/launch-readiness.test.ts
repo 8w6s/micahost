@@ -64,6 +64,7 @@ function goodSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     smtpReady: true,
     metricsTokenSet: true,
     turnstileConfigured: true,
+    agePolicy: { registerMinAge: 13, purchaseMinAge: 18, enforcedAck: true, invalid: [] },
     ...overrides,
   };
 }
