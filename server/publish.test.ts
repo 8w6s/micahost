@@ -385,3 +385,26 @@ test('free tier: pool 5% node, một gói/tài khoản, đơn 0đ qua createOrde
   expect(() => shop.createOrder(customer2Id, 'code-discord-bot-node-free', location, 1))
     .toThrow('free pool full');
 });
+
+test('waitlist cùng mili-giây: vị trí FIFO vẫn phân biệt (CI 52284188063)', () => {
+  // Hai lượt vào hàng trong cùng 1ms từng cùng nhận position 1 vì
+  // waitlistPosition chỉ đếm created_at nhỏ hơn hẳn. Ép cùng created_at
+  // để tái hiện xác định, không phụ thuộc tốc độ máy.
+  const a = insertAccount('same-ms-a@publish.test', 'customer');
+  const b = insertAccount('same-ms-b@publish.test', 'customer');
+  const sameMs = Date.now();
+  for (const accountId of [a, b]) {
+    db.query(`INSERT INTO plan_waitlist
+      (id, account_id, product_id, product_name, ram_gb, status, created_at, updated_at)
+      VALUES (?, ?, 'pub-game-4g', 'Gói pub-game-4g', 4, 'waiting', ?, ?)`)
+      .run(randomUUID(), accountId, sameMs, sameMs);
+  }
+  expect(pub.myWaitlist(a)[0].position).toBe(1);
+  expect(pub.myWaitlist(b)[0].position).toBe(2);
+  const queue = pub.listWaitlistQueue()
+    .filter((e) => e.email?.startsWith('same-ms-'));
+  expect(queue.map((e) => e.email))
+    .toEqual(['same-ms-a@publish.test', 'same-ms-b@publish.test']);
+  expect(queue.map((e) => e.position)).toEqual([1, 2]);
+  db.query("DELETE FROM plan_waitlist WHERE account_id IN (?, ?)").run(a, b);
+});
