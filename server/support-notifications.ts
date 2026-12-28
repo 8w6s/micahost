@@ -76,6 +76,19 @@ export function isPerformanceTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(hieu nang|performance|lag)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux40: clone/snapshot-import/template questions follow the
+ * published format (FAQ q31: subject starts [Nhân bản]/[Clone]).
+ * Detection only drives form/thread guidance, like performance. The
+ * generic word "template" needs the bracket tag — a bare "Template
+ * server bị lỗi" is a recipe/template bug report, not necessarily a
+ * clone question; only the published tag words match bare at the
+ * start, and a mid-subject "muốn clone server" does not hijack. */
+export function isCloneTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(nhan ban|clone)\b/.test(flat)
+    || /[[({\u3010]\s*(nhan ban|clone|template)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
