@@ -17,6 +17,14 @@ export interface Account {
   created_at: number;
   banned_at?: number | null;
   ban_reason?: string;
+  /** Set when the account proved mailbox ownership via an emailed OTP
+   *  (or a verified OAuth email). Null = OTP enrollment not done. */
+  email_verified_at?: number | null;
+  /** Only populated by sessionAccount(): when THIS session passed the
+   *  emailed-OTP step. Admin/staff access requires it (launch blocker:
+   *  mandatory admin OTP) — a session minted before promotion, before
+   *  enrollment, or by password alone carries null and is gated. */
+  session_otp_verified_at?: number | null;
 }
 
 const sessionSeconds = 7 * 24 * 60 * 60;
@@ -665,6 +673,7 @@ export function database() {
   addColumn('sessions', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
+  addColumn('sessions', 'otp_verified_at', 'otp_verified_at INTEGER');
   addColumn('accounts', 'full_name', "full_name TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'username', "username TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
@@ -1335,7 +1344,7 @@ export async function purgeExpiredAuthTokensChunked(
   return total;
 }
 
-export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string }) {
+export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean }) {
   const token = randomBytes(32).toString('hex');
   const hash = tokenHash(token);
   const now = Date.now();
@@ -1347,8 +1356,8 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
   store.query(`DELETE FROM sessions WHERE token_hash IN
     (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 500)`).run(now);
   store.query(
-    'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress);
+    'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
   store.query(
     'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
   ).run(accountId, hash, userAgent, ipAddress, now);
@@ -1477,7 +1486,8 @@ export function sessionAccount(token: string | undefined) {
   return database().query<Account, [string, number]>(`
     SELECT accounts.id, accounts.email, COALESCE(accounts.username, '') AS username, accounts.role, COALESCE(accounts.balance, 0) AS balance,
       COALESCE(accounts.full_name, '') AS full_name, COALESCE(accounts.created_at, 0) AS created_at,
-      accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason
+      accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason,
+      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
     WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) = 0
   `).get(tokenHash(token), Date.now());
@@ -1641,6 +1651,11 @@ export async function adminUpdateCustomerAccount(
         'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
       revokeAuthArtifacts(db, targetAccountId, keep);
       if (keep) sessionsRevoked = Math.max(0, sessionsRevoked - 1);
+      if (keep && emailChanged) {
+        // The kept session passed OTP against the OLD mailbox; the new
+        // address is unverified, so admin access must re-enroll first.
+        db.query('UPDATE sessions SET otp_verified_at = NULL WHERE token_hash = ?').run(keep);
+      }
       if (emailChanged) {
         revokeShareArtifactsOnOwnerChange(db, targetAccountId, Date.now());
       }
@@ -1798,6 +1813,7 @@ export interface StaffMemberRow {
   staff_role_name: string | null;
   permissions_mask: string | null;
   created_at: number;
+  email_verified_at: number | null;
 }
 
 export function listStaffRoles(): StaffRoleRow[] {
@@ -1902,7 +1918,7 @@ export function deleteStaffRole(roleId: string, actorAccountId?: number) {
 
 export function listStaffMembers(): StaffMemberRow[] {
   return database().query<StaffMemberRow, []>(`
-    SELECT a.id, a.email, a.full_name, a.role, a.staff_role_id, r.name AS staff_role_name, r.permissions_mask, a.created_at
+    SELECT a.id, a.email, a.full_name, a.role, a.staff_role_id, r.name AS staff_role_name, r.permissions_mask, a.created_at, a.email_verified_at
     FROM accounts a
     LEFT JOIN staff_roles r ON r.id = a.staff_role_id
     WHERE a.role = 'admin'
@@ -2095,7 +2111,7 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
-export function verifyLoginOtpChallenge(challengeId: string, code: string): { accountId: number; role: Role; nextPath: string } | null {
+export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string } | null {
   if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
   const db = database();
   const now = Date.now();
@@ -2104,6 +2120,7 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string): { ac
       'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
     )
     .get(challengeId);
+  if (row && expectedAccountId !== undefined && row.account_id !== expectedAccountId) return null;
   if (!row || row.expires_at <= now || row.attempts >= 5) {
     if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
     return null;
@@ -2122,6 +2139,170 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string): { ac
   // Entering the emailed code proves mailbox ownership (comp22).
   db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
   return { accountId: acc.id, role: acc.role, nextPath: row.next_path };
+}
+
+/**
+ * Launch blocker (2026-12-28): mandatory emailed-OTP for admin/staff.
+ *
+ * "Staff" in this codebase is exactly role='admin' — full admin when
+ * staff_role_id IS NULL, limited staff with a permission mask otherwise.
+ * Every such account must pass the emailed 6-digit OTP at sign-in
+ * (password or OAuth) before touching the admin area, regardless of the
+ * system-wide customer OTP switch; customers keep the switch behaviour.
+ * The proof is bound to the session (sessions.otp_verified_at): a
+ * session minted before promotion/enrollment, or by password alone,
+ * cannot enter /admin or the staff panel API until it completes the
+ * step-up at /admin-otp/. First OTP proof also sets email_verified_at
+ * (forced enrollment). SMTP down = fail closed for admin sign-in.
+ *
+ * Emergency kill-switch: MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 in the
+ * server environment only (never a panel setting a hijacked session
+ * could flip). Default unset = OTP enforced. While set, admin sign-in
+ * and the admin gate bypass OTP and every bypass is audit-logged, so a
+ * broken mailbox/SMTP cannot lock the only admin out forever; remove it
+ * as soon as mail works again (env:check + launch checklist flag it).
+ */
+export function adminOtpEmergencyDisabled(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE ?? '').trim() === '1';
+}
+
+/** Must this sign-in (password/OAuth/register) pass the emailed OTP? */
+export function loginRequiresOtp(
+  role: Role,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (getSecuritySettings().require_customer_login_otp === 1) return true;
+  return role === 'admin' && !adminOtpEmergencyDisabled(env);
+}
+
+/** May this session enter the admin area / staff panel API? */
+export function sessionCanAccessAdmin(
+  account: Pick<Account, 'role' | 'session_otp_verified_at'> | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  if (!account || account.role !== 'admin') return false;
+  if (adminOtpEmergencyDisabled(env)) return true;
+  return Boolean(account.session_otp_verified_at);
+}
+
+/** Admin/staff accounts that have not completed OTP enrollment yet. */
+export function countUnenrolledAdmins(): number {
+  return database().query<{ count: number }, []>(
+    "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND email_verified_at IS NULL AND COALESCE(banned_at, 0) = 0",
+  ).get()?.count ?? 0;
+}
+
+function insertAdminAudit(
+  db: ReturnType<typeof database>,
+  actorId: number,
+  actorEmail: string,
+  action: string,
+  targetId: string,
+  detail: string,
+  now: number,
+) {
+  db.query(`INSERT INTO admin_audit_logs
+    (actor_id, actor_email, action, target_type, target_id, detail, created_at)
+    VALUES (?, ?, ?, 'account', ?, ?, ?)`)
+    .run(actorId, actorEmail, action, targetId, detail.slice(0, 400), now);
+}
+
+/** Audit one emergency-kill-switch bypass (sign-in or gate). */
+export function recordAdminOtpEmergencyBypass(accountId: number, email: string, where: string) {
+  insertAdminAudit(database(), accountId, email,
+    'Bỏ qua OTP admin (kill-switch khẩn cấp)', String(accountId),
+    `where=${where}; MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1`, Date.now());
+}
+
+/**
+ * Recovery for a staff member who lost their mailbox: a DIFFERENT full
+ * admin resets their OTP enrollment — optionally onto a new email —
+ * revoking every session/reset/OTP artifact so the next sign-in must
+ * re-enroll by OTP before admin access. Audit-logged atomically; the
+ * caller emails the notice. Self-reset is refused (a hijacked session
+ * must not re-point its own OTP mailbox; sole-admin recovery is the
+ * server-side break-glass CLI instead).
+ */
+export function resetStaffOtpEnrollment(input: {
+  actorAccountId: number;
+  targetAccountId: number;
+  newEmail?: string;
+}): { email: string; previousEmail: string; emailChanged: boolean } {
+  if (input.actorAccountId === input.targetAccountId) {
+    throw new Error('Không thể tự reset OTP của chính mình. Nhờ quản trị tối cao khác, hoặc dùng break-glass phía máy chủ.');
+  }
+  if (!isFullAdmin(input.actorAccountId)) {
+    throw new Error('Chỉ quản trị tối cao được reset OTP nhân sự.');
+  }
+  const db = database();
+  const run = db.transaction(() => {
+    if (!isFullAdmin(input.actorAccountId)) throw new Error('Quyền quản trị đã thay đổi.');
+    const actor = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(input.actorAccountId);
+    const target = db.query<{ id: number; email: string; role: Role }, [number]>(
+      'SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
+    if (!actor || !target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
+    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : target.email;
+    if (!validEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
+    const emailChanged = nextEmail !== normalizeEmail(target.email);
+    if (emailChanged) {
+      const conflict = db.query<{ id: number }, [string, number]>(
+        'SELECT id FROM accounts WHERE email = ? AND id <> ?').get(nextEmail, target.id);
+      if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
+      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
+    } else {
+      db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
+    }
+    revokeAuthArtifacts(db, target.id);
+    // Mailbox handover: share artifacts minted for the old owner must
+    // not carry over (same rule as adminUpdateCustomerAccount).
+    if (emailChanged) revokeShareArtifactsOnOwnerChange(db, target.id, Date.now());
+    insertAdminAudit(db, input.actorAccountId, actor.email,
+      'Reset OTP nhân sự (khôi phục hộp thư)', String(target.id),
+      `target=${target.email}; new_email=${emailChanged ? nextEmail : '(unchanged)'}; sessions_revoked=1`,
+      Date.now());
+    return { email: nextEmail, previousEmail: target.email, emailChanged };
+  });
+  return run.immediate();
+}
+
+/**
+ * Break-glass for the sole full admin who lost their mailbox: server
+ * shell only (server/reset-admin-otp.ts, `bun run admin:otp-reset`),
+ * never a public endpoint. Same reset as above with a system actor in
+ * the audit log. Requires the operator confirm env in the CLI wrapper.
+ */
+export function breakGlassResetAdminOtp(input: {
+  email: string;
+  newEmail?: string;
+}): { accountId: number; email: string; previousEmail: string; emailChanged: boolean } {
+  const email = normalizeEmail(input.email);
+  if (!validEmail(email)) throw new Error('Email không hợp lệ.');
+  const db = database();
+  const run = db.transaction(() => {
+    const target = db.query<{ id: number; email: string; role: Role }, [string]>(
+      'SELECT id, email, role FROM accounts WHERE email = ?').get(email);
+    if (!target) throw new Error('Không tìm thấy tài khoản với email này.');
+    if (target.role !== 'admin') throw new Error('Tài khoản này không phải quản trị/nhân sự; break-glass chỉ dành cho admin.');
+    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : target.email;
+    if (!validEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
+    const emailChanged = nextEmail !== normalizeEmail(target.email);
+    if (emailChanged) {
+      const conflict = db.query<{ id: number }, [string, number]>(
+        'SELECT id FROM accounts WHERE email = ? AND id <> ?').get(nextEmail, target.id);
+      if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
+      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
+    } else {
+      db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
+    }
+    revokeAuthArtifacts(db, target.id);
+    if (emailChanged) revokeShareArtifactsOnOwnerChange(db, target.id, Date.now());
+    insertAdminAudit(db, target.id, 'system (admin:otp-reset)',
+      'Break-glass reset OTP admin (CLI máy chủ)', String(target.id),
+      `target=${target.email}; new_email=${emailChanged ? nextEmail : '(unchanged)'}; sessions_revoked=1`,
+      Date.now());
+    return { accountId: target.id, email: nextEmail, previousEmail: target.email, emailChanged };
+  });
+  return run.immediate();
 }
 
 export interface EmailLogRow {

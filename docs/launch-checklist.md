@@ -132,6 +132,26 @@ bun -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
   tạo thêm admin sau này cần `MICAHOST_ADMIN_CREATE_CONFIRM=1` có chủ đích.
 - [ ] Đăng nhập thử, đổi mật khẩu trong Admin → Tài khoản nếu mật khẩu
   bootstrap từng nằm trong lịch sử shell.
+- [ ] **OTP quản trị bắt buộc**: admin/nhân sự luôn phải qua mã OTP 6 số
+  gửi qua email trước khi vào khu vực quản trị (kể cả khi công tắc OTP
+  cho khách đang tắt); lần đầu là đăng ký xác thực email (enrollment).
+  SMTP chưa cấu hình thì đăng nhập quản trị bị chặn fail-closed và
+  checklist ra mắt báo **block** — cấu hình SMTP + gửi email test
+  *trước* lần đăng nhập admin đầu tiên, và chắc chắn hộp thư của mọi
+  admin/nhân sự nhận được thư. Phiên cũ từ trước khi được cấp quyền
+  admin/chưa qua OTP sẽ bị đưa tới `/admin-otp/` để xác thực bổ sung.
+- [ ] **Khôi phục khi mất hộp thư** (không cam kết thời gian xử lý):
+  nhân sự mất hộp thư → quản trị tối cao *khác* vào Admin → Nhân sự →
+  Reset OTP (điền email mới nếu cần); hệ thống thu hồi mọi phiên, ghi
+  audit và gửi email thông báo, lần đăng nhập tới phải nhập mã OTP gửi
+  tới hộp thư mới. Chỉ còn một quản trị tối cao duy nhất và mất hộp
+  thư → người giữ máy chủ chạy break-glass trên shell máy chủ:
+  `MICAHOST_ADMIN_OTP_RESET_CONFIRM=1 bun run admin:otp-reset -- <email-admin> [email-moi]`
+  (không có endpoint công khai). SMTP hỏng toàn bộ và cần vào admin
+  gấp → đặt tạm `MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1` trong env máy
+  chủ rồi khởi động lại; mỗi lần bỏ qua OTP đều ghi audit, env:check
+  cảnh báo và checklist ra mắt báo block — gỡ ngay khi SMTP/hộp thư
+  hoạt động lại.
 - [ ] Kiểm chứng demo đã khóa trên domain thật (không đăng nhập):
   `/panel/demo/`, `/panel/servers/demo/`, `/ui-kit/` phải trả **404**
   (chỉ quản trị tối cao đã đăng nhập mới xem được). Catalog seed sẵn
@@ -244,7 +264,9 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   5xx tăng, backup/webhook thất bại (deploy.md mục 6).
 - [ ] Log JSON (`MICAHOST_LOG_FORMAT=json`) + logrotate/journal vacuum.
 - [ ] SMTP: gửi email test trong Admin → Cài đặt mail; thử quên mật
-  khẩu bằng tài khoản khách của mình, nhận được link và đặt lại được.
+  khẩu bằng tài khoản khách của mình, nhận được link và đặt lại được;
+  đăng xuất rồi đăng nhập lại bằng tài khoản admin, nhận mã OTP qua
+  email và vào được khu vực quản trị (mục 3).
 - [ ] **Smoke từ máy ngoài** (không phải localhost):
 
   ```sh

@@ -75,7 +75,7 @@ test('auth form: OTP paste/autofocus/TTL, OTP-on notice, reset new-link, forgot 
 test('admin OTP toggle: confirm only when enabling, SMTP pre-warning, 44px', () => {
   const admin = read('src/components/AdminSecuritySettings.astro');
   expect(admin).toContain('data-otp-smtp-prewarn');
-  expect(admin).toContain('Bật OTP qua email cho mọi tài khoản?');
+  expect(admin).toContain('Bật OTP qua email cho cả khách?');
   expect(admin).toContain("box && !box.checked");
   expect(admin).toContain('min-height: 44px');
   expect(admin).toContain('inputmode="numeric"');

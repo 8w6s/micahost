@@ -1,8 +1,8 @@
 import { defineMiddleware } from 'astro:middleware';
-import { dashboard, hasStaffPermission, isFullAdmin } from '../server/accounts';
+import { adminOtpEmergencyDisabled, dashboard, hasStaffPermission, isFullAdmin, recordAdminOtpEmergencyBypass, sessionCanAccessAdmin } from '../server/accounts';
 import { demoPreviewBlocked } from '../server/demo-guard';
 import { safeCheckoutDestination } from './lib/checkout';
-import { currentAccount } from './lib/session';
+import { currentAccount, currentSessionToken } from './lib/session';
 import { isServerToServerCallbackPath, pathNeedsAccount } from './lib/middleware-account';
 import { legacyRedirect } from './lib/routes';
 import { isNoindexPath } from './lib/seo';
@@ -13,6 +13,7 @@ import { createLogger, resolveRequestId, runWithRequestId } from '../server/logg
 import { normalizeRoute, recordHttpRequest } from '../server/metrics';
 
 const log = createLogger({ component: 'web' });
+const emergencyBypassAudited = new Set<string>();
 
 /* M12: web process asserts production env too (not only the API process /
    systemd ExecStartPre). Skipped during `astro build`, which imports
@@ -146,6 +147,40 @@ const handleRequest = defineMiddleware(async (context, next) => {
 
   const account = currentAccount(context);
   if (account) context.locals.account = account;
+  /* Mandatory admin/staff OTP gate (launch blocker): an admin session
+     that has not passed the emailed OTP — minted before promotion or
+     enrollment, or by password/OAuth under the emergency kill-switch
+     being off again — cannot enter the admin area, the staff panel, or
+     any API (admin-privileged endpoints are scattered across /api/*,
+     so the gate is broad; /api/auth/* stays open for logout + the
+     step-up itself). Pages redirect to the enrollment/step-up page,
+     APIs answer 403. Customers are never gated here. */
+  if (account?.role === 'admin' && !sessionCanAccessAdmin(account)) {
+    const gatedPage = admin || panel;
+    const gatedApi = path.startsWith('/api/') && !path.startsWith('/api/auth/');
+    if (gatedApi) {
+      return applyTokenHeaders(context.url.pathname, new Response(
+        JSON.stringify({ error: 'admin_otp_required' }),
+        { status: 403, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } },
+      ));
+    }
+    if (gatedPage && !publicPanelPreview) {
+      const next = encodeURIComponent(`${context.url.pathname}${context.url.search}`);
+      const response = context.redirect(`/admin-otp/?next=${next}`, 303);
+      response.headers.set('Cache-Control', 'private, no-store');
+      return applyTokenHeaders(context.url.pathname, response);
+    }
+  }
+  if (account?.role === 'admin' && !account.session_otp_verified_at
+    && adminOtpEmergencyDisabled() && (admin || panel || path.startsWith('/api/'))) {
+    // Emergency kill-switch in use: audit once per session per process.
+    const token = currentSessionToken(context) ?? '';
+    if (token && !emergencyBypassAudited.has(token)) {
+      if (emergencyBypassAudited.size > 1000) emergencyBypassAudited.clear();
+      emergencyBypassAudited.add(token);
+      try { recordAdminOtpEmergencyBypass(account.id, account.email, `gate:${path}`); } catch { /* audit must not 500 the gate */ }
+    }
+  }
   // Launch guard: demo panel previews + /ui-kit/ render fabricated data.
   // In production they answer 404 to everyone except a full admin
   // (server/demo-guard.ts); dev/demo hosts keep them open.

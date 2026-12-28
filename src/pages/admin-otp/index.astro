@@ -1,0 +1,120 @@
+---
+import LangToggle from '../../components/LangToggle.astro';
+import Notice from '../../components/ui/Notice.astro';
+import { getMessages, resolveLang } from '../../lib/i18n';
+import { safeAdminDestination } from '../../lib/checkout';
+import { emailDeliveryReady } from '../../../server/notifications';
+import { getSecuritySettings, sessionCanAccessAdmin } from '../../../server/accounts';
+import '../../styles/global.css';
+
+export const prerender = false;
+
+// Forced enrollment / step-up gate for admin & staff sessions that have
+// not passed the emailed OTP yet (mandatory admin OTP launch blocker).
+// The code request + verify POSTs live in /api/auth/[action].ts
+// (admin-otp-request, verify-otp); this page only renders state.
+const account = Astro.locals.account;
+if (!account) return Astro.redirect('/login/?next=%2Fadmin%2F', 303);
+if (account.role !== 'admin') return Astro.redirect('/customer/', 303);
+const next = safeAdminDestination(Astro.url.searchParams.get('next') ?? '');
+if (sessionCanAccessAdmin(account)) return Astro.redirect(next || '/admin/', 303);
+
+const lang = resolveLang(Astro.cookies, Astro.url);
+const isEn = lang === 'en';
+const m = getMessages(lang);
+const enrollment = !account.email_verified_at;
+const smtpReady = emailDeliveryReady();
+const ttl = getSecuritySettings().otp_ttl_minutes;
+const challenge = (Astro.url.searchParams.get('otp_challenge') ?? '').trim();
+const isOtpStep = /^[a-f0-9]{48}$/.test(challenge);
+const sent = Astro.url.searchParams.get('sent') === '1';
+const error = Astro.url.searchParams.get('error') ?? '';
+const errorText = error === 'otp'
+  ? (isEn ? 'That code did not match. Check the 6 digits in your email and enter them again — after 5 wrong tries the code is cancelled. Request a new code below if it expired.' : 'Mã chưa đúng. Kiểm tra lại 6 chữ số trong email rồi nhập lại — nhập sai quá 5 lần mã sẽ bị hủy. Mã hết hạn thì gửi lại mã mới ở dưới.')
+  : error === 'limit'
+    ? (isEn ? 'Too many code requests. Wait a few minutes, then try again.' : 'Bạn đã yêu cầu mã quá nhiều lần. Chờ vài phút rồi thử lại.')
+    : error === 'otp-unavailable'
+      ? (isEn ? 'Email delivery (SMTP) is not configured or just failed, so the code cannot be sent and the admin area stays locked. Configure SMTP on the server, or ask another full admin to reset your OTP enrollment.' : 'Hệ thống email (SMTP) chưa được cấu hình hoặc vừa gửi thất bại nên không gửi được mã, và khu vực quản trị vẫn khóa. Hãy cấu hình SMTP trên máy chủ, hoặc nhờ quản trị tối cao khác reset OTP cho bạn.')
+      : '';
+const title = enrollment
+  ? (isEn ? 'Verify your admin email' : 'Xác minh email quản trị')
+  : (isEn ? 'Admin verification (OTP)' : 'Xác thực quản trị (OTP)');
+const lead = enrollment
+  ? (isEn
+    ? `Admin and staff accounts must prove they control their email before entering the admin area. We will send a 6-digit code to ${account.email}; enter it once to finish enrollment. After that, every admin sign-in asks for a fresh code.`
+    : `Tài khoản quản trị và nhân sự phải chứng minh kiểm soát được email của mình trước khi vào khu vực quản trị. Hệ thống sẽ gửi mã 6 chữ số tới ${account.email}; nhập mã một lần để hoàn tất đăng ký xác thực. Sau đó, mỗi lần đăng nhập quản trị đều cần một mã mới.`)
+  : (isEn
+    ? `This session has not passed the emailed OTP yet, so the admin area is locked. Send a 6-digit code to ${account.email} and enter it to continue.`
+    : `Phiên này chưa qua bước OTP qua email nên khu vực quản trị đang khóa. Gửi mã 6 chữ số tới ${account.email} rồi nhập mã để tiếp tục.`);
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#050507" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/png" href="/micahost-logo-96.png" />
+  <title>{title} — Micahost</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <main class="auth-page" id="main" tabindex="-1">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;">
+      <a class="brand" href="/" style="margin-bottom:0;" aria-label="Micahost">
+        <img class="brand-symbol" src="/micahost-logo-96.png" alt="" width="40" height="40" />micahost
+      </a>
+      <LangToggle lang={lang} />
+    </div>
+    <section class="auth-card" aria-labelledby="auth-title" data-admin-otp-gate data-enrollment={enrollment ? '1' : '0'}>
+      <h1 id="auth-title">{title}</h1>
+      <p>{lead}</p>
+      {!smtpReady && (
+        <Notice tone="warning" title={isEn ? 'Email delivery is not ready' : 'Hệ thống email chưa sẵn sàng'}>
+          {isEn
+            ? 'SMTP is not configured, so no code can be sent and the admin area stays locked (fail closed). Configure SMTP on the server first; if you lost access to this mailbox, another full admin can reset your enrollment, or the server operator can use the break-glass CLI.'
+            : 'SMTP chưa được cấu hình nên không gửi được mã và khu vực quản trị vẫn khóa (fail-closed). Hãy cấu hình SMTP trên máy chủ trước; nếu bạn mất quyền vào hộp thư này, quản trị tối cao khác có thể reset đăng ký OTP cho bạn, hoặc người giữ máy chủ dùng break-glass CLI.'}
+        </Notice>
+      )}
+      {errorText && <p class="auth-error" role="alert">{errorText}</p>}
+      {sent && isOtpStep && <p class="auth-success" role="status">{isEn ? `Code sent to ${account.email}. It expires in ${ttl} minutes — check Spam/Promotions if you do not see it.` : `Đã gửi mã tới ${account.email}. Mã hết hạn sau ${ttl} phút — chưa thấy thư thì kiểm tra mục Spam/Quảng cáo.`}</p>}
+      {isOtpStep && (
+        <form action="/api/auth/verify-otp" method="post">
+          {next && <input type="hidden" name="next" value={next} />}
+          <input type="hidden" name="challenge_id" value={challenge} />
+          <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
+          <input id="otp" name="otp" class="auth-otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required placeholder="123456" />
+          <button class="button button-primary" type="submit">{enrollment ? (isEn ? 'Verify & enter admin' : 'Xác minh & vào quản trị') : (isEn ? 'Verify & continue' : 'Xác nhận & tiếp tục')}</button>
+        </form>
+      )}
+      <form action="/api/auth/admin-otp-request" method="post">
+        <button class="button" type="submit" disabled={!smtpReady}>{isOtpStep ? (isEn ? 'Send a new code' : 'Gửi mã mới') : (isEn ? 'Send code to my email' : 'Gửi mã tới email của tôi')}</button>
+      </form>
+      <p class="auth-hint">{isEn ? 'Lost access to this mailbox? Ask another full admin to reset your OTP enrollment in Admin → Staff, or the server operator to run the break-glass reset. Never share the code with anyone.' : 'Mất quyền vào hộp thư này? Nhờ quản trị tối cao khác reset đăng ký OTP trong Admin → Nhân sự, hoặc người giữ máy chủ chạy break-glass reset. Đừng chia sẻ mã với bất kỳ ai.'}</p>
+      <form action="/api/auth/logout" method="post">
+        <button class="button" type="submit">{isEn ? 'Sign out' : 'Đăng xuất'}</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>
+
+<style>
+  .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(24px, 8vh, 96px) 0 40px; }
+  .auth-card { padding: clamp(20px, 5vw, 28px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  h1 { margin: 0; font-size: 26px; }
+  p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
+  form { display: grid; gap: 8px; margin-top: 12px; }
+  label { color: var(--ink); font-size: 14px; font-weight: 700; }
+  .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  .auth-hint { margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
+  .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }
+  .auth-card :global(.auth-otp-input) { min-height: 60px; font-size: 26px; font-weight: 700; letter-spacing: .35em; text-align: center; }
+  @media (max-width: 560px) {
+    .auth-page { width: min(100% - 24px, 420px); padding-top: 16px; }
+    .auth-card { padding: 18px; }
+    h1 { font-size: 24px; }
+  }
+</style>

@@ -2,12 +2,14 @@ import type { APIRoute } from 'astro';
 import { isIP } from 'node:net';
 import { readTextBody } from '../../../../server/http-body';
 import {
+  adminOtpEmergencyDisabled,
   authenticate,
   createAccount,
   createLoginOtpChallenge,
   createPasswordReset,
   dashboard,
-  getSecuritySettings,
+  loginRequiresOtp,
+  recordAdminOtpEmergencyBypass,
   loginRateKey,
   normalizeEmail,
   normalizeUsername,
@@ -19,7 +21,7 @@ import {
 } from '../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../server/notifications';
 import { RateLimiter } from '../../../../server/rate-limit';
-import { safeCheckoutDestination } from '../../../lib/checkout';
+import { safeAdminDestination, safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
 import { envFlagOn } from '../../../../server/env-validation';
@@ -98,8 +100,13 @@ export const POST: APIRoute = async (context) => {
   }
   const register = params.action === 'register';
   const action = params.action;
-  if (!['register', 'login', 'verify-otp', 'forgot-password', 'reset-password'].includes(action ?? '')) return new Response('Not found', { status: 404 });
-  if (context.locals.account) return redirect(dashboard(context.locals.account.role), 303);
+  if (!['register', 'login', 'verify-otp', 'admin-otp-request', 'forgot-password', 'reset-password'].includes(action ?? '')) return new Response('Not found', { status: 404 });
+  // A signed-in admin whose session has not passed OTP (minted before
+  // promotion/enrollment) uses verify-otp + admin-otp-request as the
+  // step-up at /admin-otp/; every other auth action still bounces a
+  // signed-in account to its dashboard.
+  const stepUp = Boolean(context.locals.account) && (action === 'verify-otp' || action === 'admin-otp-request');
+  if (context.locals.account && !stepUp) return redirect(dashboard(context.locals.account.role), 303);
   const input = await credentials(request);
   if (isTurnstileEnabled() && ['login', 'register', 'forgot-password'].includes(action ?? '')) {
     // L7: rate-limit BEFORE the siteverify fetch so bogus tokens cannot
@@ -115,25 +122,52 @@ export const POST: APIRoute = async (context) => {
       return redirect(errTarget, 303);
     }
   }
+  if (action === 'admin-otp-request') {
+    // Step-up code request for a signed-in admin session that has not
+    // passed OTP yet. Fail closed when mail cannot be delivered.
+    const account = context.locals.account;
+    if (!account || account.role !== 'admin') return redirect('/login/', 303);
+    if (account.session_otp_verified_at || adminOtpEmergencyDisabled()) return redirect('/admin/', 303);
+    const ip = clientIp(context, request);
+    if (!allowAttempt(`admin-otp-ip:${ip}`, 10) || !allowAttempt(`admin-otp-account:${account.id}`, 5)) {
+      return redirect('/admin-otp/?error=limit', 303);
+    }
+    if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
+    const challenge = createLoginOtpChallenge(account.id, '/admin/');
+    const sent = await sendShopEmailBilingual(
+      account.email,
+      'Mã xác thực quản trị (OTP)', 'Admin verification code (OTP)',
+      `Mã OTP vào khu vực quản trị của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này và đổi mật khẩu.`,
+      `Your admin-area OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes. If you did not request this, ignore this email and change your password.`,
+      '/admin-otp/'
+    );
+    if (!sent) return redirect('/admin-otp/?error=otp-unavailable', 303);
+    return redirect(`/admin-otp/?otp_challenge=${encodeURIComponent(challenge.challengeId)}&sent=1`, 303);
+  }
   if (action === 'verify-otp') {
     const next = safeCheckoutDestination(input?.next ?? '');
     const nextQuery = next ? `&next=${encodeURIComponent(next)}` : '';
     const challenge = input?.challengeId ?? '';
+    // Signed-in step-up returns to /admin-otp/ on error; a fresh
+    // sign-in challenge returns to the login OTP step.
+    const errorBase = stepUp ? '/admin-otp/' : '/login/';
     if (!input || !challenge || !/^\d{6}$/.test(input.otp)) {
-      return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
+      return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
     // L8 (bughunt13): route-level OTP attempt limit on top of the
     // per-challenge attempt cap.
     if (!allowAttempt(`otp-ip:${clientIp(context, request)}`, 20)
       || !allowAttempt(`otp-challenge:${challenge}`, 10)) {
-      return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
+      return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
-    const verified = verifyLoginOtpChallenge(challenge, input.otp);
+    const verified = verifyLoginOtpChallenge(
+      challenge, input.otp, stepUp ? context.locals.account!.id : undefined);
     if (!verified) {
-      return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
+      return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
-    setSession(context, verified.accountId);
-    const target = safeCheckoutDestination(verified.nextPath) || next || dashboard(verified.role);
+    setSession(context, verified.accountId, { otpVerified: true });
+    const target = safeAdminDestination(input?.next ?? '')
+      || safeCheckoutDestination(verified.nextPath) || next || dashboard(verified.role);
     return redirect(target, 303);
   }
   if (action === 'forgot-password') {
@@ -205,11 +239,13 @@ export const POST: APIRoute = async (context) => {
       return fail(register ? 'unavailable' : 'invalid', input.next);
     }
     const next = safeCheckoutDestination(input.next) || dashboard(account.role);
-    if (getSecuritySettings().require_customer_login_otp === 1) {
-      // OTP applies to every role (admin included) and to new
-      // registrations, and fails closed: if the code cannot be
-      // delivered, no session is issued without it (comp22: register
-      // previously bypassed OTP and got a session with no mailbox proof).
+    if (loginRequiresOtp(account.role)) {
+      // OTP applies to every role while the system-wide switch is on,
+      // to new registrations, and ALWAYS to admin/staff sign-in even
+      // with the switch off (mandatory admin OTP, forced enrollment on
+      // first proof). Fails closed: if the code cannot be delivered,
+      // no session is issued without it (comp22: register previously
+      // bypassed OTP and got a session with no mailbox proof).
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       const challenge = createLoginOtpChallenge(account.id, next);
       const sent = await sendShopEmailBilingual(
@@ -222,6 +258,9 @@ export const POST: APIRoute = async (context) => {
       if (!sent) return fail('otp-unavailable', input.next);
       const nextParam = input.next ? `&next=${encodeURIComponent(safeCheckoutDestination(input.next))}` : '';
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge.challengeId)}${nextParam}`, 303);
+    }
+    if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
+      recordAdminOtpEmergencyBypass(account.id, account.email, 'password-login');
     }
     setSession(context, account.id);
     return redirect(next, 303);

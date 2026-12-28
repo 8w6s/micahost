@@ -109,3 +109,10 @@ export function safeCheckoutDestination(value: string) {
   const base = isOrder ? '/order/' : '/customer/order/';
   return `${base}${query ? `?${query}` : ''}`;
 }
+
+/** Return destination inside the admin area (OTP step-up `next`).
+ *  Only plain /admin paths — no query/hash, no protocol-relative. */
+export function safeAdminDestination(value: string): string {
+  if (!/^\/admin(?:\/[A-Za-z0-9/_-]*)?\/?$/.test(value)) return '';
+  return value.endsWith('/') ? value : `${value}/`;
+}
