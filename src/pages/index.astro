@@ -109,6 +109,7 @@ const questions = [
   [m.landing.faq.q21, m.landing.faq.a21],
   [m.landing.faq.q22, m.landing.faq.a22],
   [m.landing.faq.q23, m.landing.faq.a23],
+    [m.landing.faq.q24, m.landing.faq.a24],
 ];
 ---
 <!doctype html>
@@ -242,7 +243,7 @@ const questions = [
       <PaymentMethodStrip copy={{ vietqrTitle: m.landing.payVietqrTitle, vietqrDesc: m.landing.payVietqrDesc, walletTitle: m.landing.payWalletTitle, walletDesc: m.landing.payWalletDesc, cryptoTitle: m.landing.payCryptoTitle, cryptoDesc: m.landing.payCryptoDesc, paypalTitle: m.landing.payPaypalTitle, paypalDesc: m.landing.payPaypalDesc }} available={paymentAvailability} />
       <OrderFlowDiagram plans={plans} paymentAvailability={paymentAvailability} lang={lang} />
     </div></section>
-    <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">{m.landing.faqEyebrow}</p><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
+    <section class="faq-section section" id="faq"><div class="container faq-layout"><div><p class="eyebrow">{m.landing.faqEyebrow}</p><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p><nav class="faq-help-links" data-help-entry-points aria-label={m.landing.faqHelpLabel}><a href="/services/#guide">{m.landing.footerGuide}</a><a href="/games/">{m.landing.faqHelpGames}</a><a href="/recipes/">{m.landing.faqHelpRecipes}</a><a href="/status/">{m.landing.footerStatus}</a><a href="/contact/">{m.landing.faqHelpContact}</a><a href="/customer/support/new/">{m.landing.footerTicket}</a></nav></div><div class="faq-list">{questions.map(([question, answer]) => <details><summary>{question}<Icon name="plus" class="faq-icon" /></summary><p>{answer}</p></details>)}</div></div></section>
   </main>
   <footer>
     <div class="container footer-grid">
@@ -284,6 +285,8 @@ const questions = [
           <a href="/sla/">SLA</a>
           <a href="/contact/">{lang === 'en' ? 'Contact' : 'Liên hệ'}</a>
           <a href="#faq">{m.landing.footerFaq}</a>
+          <a href="/services/#guide">{m.landing.footerGuide}</a>
+          <a href="/recipes/">{m.landing.faqHelpRecipes}</a>
         </div>
       </div>
     </div>

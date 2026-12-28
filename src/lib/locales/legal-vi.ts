@@ -5,7 +5,9 @@ export const legalVi = {
     "/customer/support/new/": "trang tạo ticket",
     "/customer/support/": "trang hỗ trợ",
     "/customer/sessions/": "trang buổi chơi",
-    "/status/": "trang trạng thái"
+    "/status/": "trang trạng thái",
+    "/#faq": "câu hỏi thường gặp trên trang chủ",
+    "/services/#guide": "hướng dẫn chọn gói"
   },
   "terms": {
     "title": "Điều khoản dịch vụ — Micahost",
@@ -226,7 +228,7 @@ export const legalVi = {
       {
         "title": "1. Gửi ticket hỗ trợ",
         "paragraphs": [
-          "Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket."
+          "Micahost chưa có kho kiến thức, bài hướng dẫn từng bước theo game, video hướng dẫn hay cộng đồng Discord/forum công khai để hỏi đáp; tự tra cứu hiện có mục /#faq và /services/#guide. Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket."
         ],
         "bullets": [
           "/customer/support/new/",

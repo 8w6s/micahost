@@ -10,7 +10,9 @@ export interface LegalTextPart {
 
 // Ux8: a path must start with a letter — "5/10/20 buổi" linked a
 // broken /10/ page from the terms.
-const LEGAL_LINK_RE = /(\/[a-z][a-z0-9/_-]*\/|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi;
+// Comp33: help entry points live at anchors (/#faq, /services/#guide),
+// so allow a same-site #anchor after the path (or alone after /).
+const LEGAL_LINK_RE = /(\/#[a-z][a-z0-9-]*|\/[a-z][a-z0-9/_-]*\/(?:#[a-z][a-z0-9-]*)?|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi;
 
 export function splitLegalText(text: string): LegalTextPart[] {
   const parts: LegalTextPart[] = [];

@@ -704,6 +704,9 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .faq-section { background: var(--bg); border-top: 1px solid var(--border); }
 .faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; }
 .faq-intro { color: var(--muted); font-size: 15px; }
+.faq-help-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.faq-help-links a { padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
+.faq-help-links a:hover, .faq-help-links a:focus-visible { color: var(--ink); border-color: var(--brand); }
 .faq-list { border-top: 1px solid var(--border); }
 .faq-list details { border-bottom: 1px solid var(--border); }
 .faq-list summary { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 24px; cursor: pointer; list-style: none; font-weight: 700; user-select: none; }
