@@ -11,6 +11,7 @@ import { DEFAULT_PRICING_CONFIG, PRICING_CONFIG_KEY } from './pricing';
 import { DEFAULT_PUBLISH_CONFIG, PUBLISH_CONFIG_KEY, listPublishCandidates, quotaState, type QuotaState } from './publish';
 import { backupConfig } from './service-backups';
 import { cardTopupAvailability } from './card-topup';
+import { agePolicyDecided, readAgeGateConfig, type AgeGateConfig } from './age-gate';
 
 /**
  * First-run launch checklist aggregation (Admin → Ra mắt / Launch).
@@ -101,6 +102,9 @@ export interface LaunchSnapshot {
   lastSuccessfulBackupAt?: number | null;
   /** Collector clock for staleness checks (tests pin it). */
   now?: number;
+  /** Minimum-age policy prep (comp43 gate): optional for hand-built
+   *  snapshots; undefined = undecided. Collector always sets it. */
+  agePolicy?: AgeGateConfig;
   nodeCoverageOk?: boolean;
   nodeCoverageDetail?: string;
   nodeCoverageDetailVi?: string;
@@ -207,6 +211,35 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       `${s.adminCount} admin, biến mật khẩu bootstrap đã xóa.`,
       `${s.adminCount} admin(s), bootstrap password variable removed.`,
       '/admin/account/'));
+  }
+
+  /* ---- Minimum-age policy (comp43 decision gate, docs/launch-checklist.md) ----
+   * Undecided blocks a wide paid launch in production; configuring the
+   * ages alone is only a warning (gate not wired into register/purchase
+   * yet, public copy still says no minimum age). OK requires the
+   * operator ack that enforcement + copy + legal review are done —
+   * never auto-green. */
+  const age = s.agePolicy;
+  if (age && age.invalid.length) {
+    checks.push(check('age-policy', 'core', s.production ? 'block' : 'warn',
+      'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
+      `Cấu hình tuổi không hợp lệ: ${age.invalid.join(', ')}. Sửa env (số nguyên, tuổi mua ≥ tuổi đăng ký, ack thực thi chỉ khi đã chốt cả hai mốc) — cấu hình sai không được coi là đã quyết. Brief phương án: docs/launch-checklist.md mục 0.`,
+      `Invalid age config: ${age.invalid.join(', ')}. Fix the env (integers, purchase age >= register age, enforcement ack only once both thresholds are decided) — a broken config never counts as decided. Options brief: docs/launch-checklist.md section 0.`));
+  } else if (!age || !agePolicyDecided(age)) {
+    checks.push(check('age-policy', 'core', s.production ? 'block' : 'warn',
+      'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
+      'Chưa quyết độ tuổi tối thiểu đăng ký/mua, chưa kiểm tra tuổi/đồng ý phụ huynh (FAQ q34 đang publish đúng sự thật này). Chưa mở bán rộng/beta trả tiền cho tới khi chủ shop + legal review VN chốt phương án (brief 3 phương án + câu hỏi legal: docs/launch-checklist.md mục 0), nối gate vào đăng ký/mua và cập nhật copy công khai.',
+      'No minimum register/purchase age decided yet, and no age or parental-consent check exists (FAQ q34 publishes exactly that). Do not open wide/paid-beta sales until the owner + VN legal review pick an option (3-option brief + legal questions: docs/launch-checklist.md section 0), the gate is wired into register/purchase, and public copy is updated.'));
+  } else if (!age.enforcedAck) {
+    checks.push(check('age-policy', 'core', 'warn',
+      'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
+      `Đã cấu hình mốc đăng ký ${age.registerMinAge}+ / mua ${age.purchaseMinAge}+ nhưng gate CHƯA nối vào đăng ký/mua và copy công khai (FAQ q34/Terms/Privacy) vẫn nói chưa có độ tuổi tối thiểu — cấu hình chưa phải thực thi. Nối gate + cập nhật copy + legal review xong mới đặt MICAHOST_AGE_POLICY_ENFORCED=1.`,
+      `Register ${age.registerMinAge}+ / purchase ${age.purchaseMinAge}+ configured, but the gate is NOT wired into register/purchase yet and public copy (FAQ q34/Terms/Privacy) still says there is no minimum age — configured is not enforced. Wire the gate, update copy and finish legal review before setting MICAHOST_AGE_POLICY_ENFORCED=1.`));
+  } else {
+    checks.push(check('age-policy', 'core', 'ok',
+      'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
+      `Mốc đăng ký ${age.registerMinAge}+ / mua ${age.purchaseMinAge}+ và người vận hành đã xác nhận (MICAHOST_AGE_POLICY_ENFORCED=1) gate đã thực thi + copy công khai đã cập nhật sau legal review. Đây là xác nhận thủ công, checklist không tự kiểm chứng được luồng đồng ý phụ huynh.`,
+      `Register ${age.registerMinAge}+ / purchase ${age.purchaseMinAge}+, and the operator acked (MICAHOST_AGE_POLICY_ENFORCED=1) that the gate is enforced and public copy updated after legal review. This is a manual ack; the checklist cannot verify the parental-consent flow itself.`));
   }
 
   /* ---- Money: payment rails + pricing ---- */
@@ -798,6 +831,7 @@ export function collectLaunchSnapshot(
         ).get()?.t ?? null;
       } catch { return null; }
     })(),
+    agePolicy: readAgeGateConfig(env),
     now: Date.now(),
     ...nodeCoverage(snapshotErrors, publishCandidates),
   };

@@ -90,6 +90,63 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   công khai. *Khuyến nghị:* gửi trước khi mở bán công khai, giữ lại văn
   bản trả lời. *Hoãn:* tính năng Modrinth vẫn chạy; rủi ro là bị giới
   hạn/thu hồi quyền truy cập API sau khi đã có khách phụ thuộc.
+- [ ] 🟡 **Chính sách độ tuổi tối thiểu (minimum-age) — decision brief,
+  chưa phải policy, cần legal review VN trước beta trả tiền/mở bán rộng**:
+  hiện trạng publish thật ở FAQ q34/Terms/Privacy/Contact: chưa mốc tuổi
+  nào, đăng ký chỉ hỏi tên đăng nhập/email/mật khẩu, không hỏi ngày sinh,
+  không kiểm tra tuổi, không xin đồng ý phụ huynh, không nhãn tuổi game/
+  kiểm soát phụ huynh, chưa quy trình đóng/xóa theo yêu cầu phụ huynh.
+  Admin → Checklist ra mắt mục "Chính sách độ tuổi tối thiểu" **block** ở
+  production khi chưa quyết (dev: warn) — chưa quyết = chưa mở bán rộng.
+  Tham khảo thông tin (không phải tư vấn pháp lý, comp43): BLDS 2015
+  Điều 21 (6–<15 giao dịch cần người đại diện đồng ý trừ sinh hoạt hàng
+  ngày phù hợp lứa tuổi; 15–<18 tự giao dịch trừ trường hợp luật quy định
+  khác); Luật BVDL 91/2025 Điều 24 (người đại diện thay trẻ <16 thực hiện
+  quyền chủ thể dữ liệu); PayPal VN yêu cầu chủ tài khoản PayPal 18+.
+  Mẫu thị trường: global 13+ dùng + <18 cần phụ huynh đồng ý (Shockbyte/
+  Bisect) hoặc 18+ mua người lớn mua thay (games-host, skyPC VN); VN
+  hosting 18+ hoặc đồng ý phụ huynh (Net5s/VNGGames), 18+ cứng (BIN).
+
+  | Phương án | Đăng ký/dùng | Mua/thanh toán | Hệ quả vận hành chính |
+  |---|---|---|---|
+  | **A. 13+ dùng, 18+ mua** | 13–17 dùng server được cấp quyền; cần quyết có xin đồng ý phụ huynh khi đăng ký không | Chỉ 18+ đứng tên mua; VietQR/thẻ cào trả hộ vẫn không xác minh được tuổi người trả, PayPal 18+ theo PayPal | Giữ được người chơi trẻ (nhóm khách game chính) mà hợp đồng tiền đứng tên người lớn; nhưng tài khoản đăng ký bởi trẻ 13–17 vẫn là chủ tài khoản chịu trách nhiệm theo Terms — lệch với người trả; hoàn tiền về ví tài khoản con hay người trả hộ phải chốt; phụ huynh đòi đóng tài khoản con vẫn cần quy trình chứng minh quan hệ |
+  | **B. 18+ cả đăng ký lẫn mua** | <18 không tự đăng ký; người lớn đăng ký + cấp quyền trong game cho trẻ | 18+ mua, khớp PayPal/ngân hàng | Đơn giản nhất về hợp đồng/dữ liệu trẻ (<16 gần như không có chủ tài khoản trẻ), ít cơ chế đồng ý phải xây; đổi lại mất khách học sinh tự mua bằng thẻ cào/VietQR (kênh thanh toán hiện có vốn không kiểm tra tuổi), trẻ vẫn chơi qua tài khoản người lớn nên nhãn tuổi game/nội dung vẫn phải quyết; khai gian tuổi khi đăng ký vẫn xảy ra nếu chỉ tự khai |
+  | **C. 16+ đăng ký, 18+ mua** | 16–17 tự đăng ký (ngoài định nghĩa trẻ em <16 của BVDL), <16 không đăng ký | 18+ mua như A | Né phần lớn nghĩa vụ dữ liệu trẻ <16 và khớp mốc 15–<18 tự giao dịch của BLDS gần hơn A; vẫn mất nhóm 13–15 tự đăng ký, vẫn lệch chủ tài khoản 16–17 vs người trả 18+, vẫn cần quy trình phụ huynh đóng/hoàn cho 16–17 |
+
+  Cả ba phương án đều phải chốt kèm, không tách rời: (1) cơ chế xác
+  nhận tuổi/đồng ý (tự khai ô chọn tuổi, ngày sinh, email phụ huynh,
+  giấy tờ — mức nào đủ, lưu bằng chứng gì/bao lâu; code prep chủ trương
+  chỉ lưu cờ đạt mốc + thời điểm xác nhận, không lưu ngày sinh đầy đủ,
+  xem `server/age-gate.ts`); (2) hoàn tiền khi người trả là phụ huynh/
+  trả hộ (về ví tài khoản, về ngân hàng người trả, thẻ cào đã gạch không
+  rút tiền mặt theo /refund/ hiện tại); (3) đóng/xóa tài khoản theo yêu
+  cầu phụ huynh (chứng minh quan hệ, kênh không cần đăng nhập tài khoản
+  con, số phận dữ liệu server/ví còn dư, thời hạn xử lý); (4) nhãn phân
+  loại tuổi theo game + nội dung người dùng tạo (mod/plugin/chat trong
+  server khách tự quản); (5) tài khoản đã đăng ký trước khi policy bật
+  xử lý thế nào (grandfather, xác nhận bổ sung, khóa mua).
+  **Câu hỏi cụ thể cho legal VN**: mốc tuổi nào đủ để hợp đồng hosting
+  trả trước giá trị nhỏ có hiệu lực theo BLDS Điều 21, có rơi vào "giao
+  dịch sinh hoạt hàng ngày" không; tự khai tuổi/checkbox đồng ý phụ
+  huynh có giá trị chứng cứ không, cần lưu gì; nghĩa vụ BVDL 91/2025
+  Điều 24 với dữ liệu trẻ <16 trong từng phương án (đồng ý người đại
+  diện, quyền xóa, đánh giá tác động); giao dịch do trẻ tự mua trái
+  policy thì hoàn/hủy thế nào, ai chịu phí cổng thẻ cào; phụ huynh yêu
+  cầu đóng tài khoản/hoàn tiền cần giấy tờ gì là đủ và tối thiểu; bán
+  cho khách ngoài VN có đổi mốc tuổi đồng ý số không.
+  **Mặc định đề xuất chờ chủ shop + legal duyệt (chưa phải policy, code
+  chưa bật)**: phương án **A (13+ dùng / 18+ mua)** vì khớp mẫu global +
+  mẫu mua VN và không cắt nhóm người chơi chính; nếu legal yêu cầu cơ
+  chế đồng ý phụ huynh thật cho 13–17 mà vận hành không kham nổi, lùi
+  về **C (16+/18+)** thay vì B. Code prep đã sẵn, mặc định tắt:
+  `MICAHOST_MIN_AGE_REGISTER`/`MICAHOST_MIN_AGE_PURCHASE` chưa đặt = hành
+  vi hiện tại không đổi, gate chưa nối vào đăng ký/mua, copy công khai
+  không hứa policy mới; đặt mốc xong checklist chỉ xuống **warn**
+  (cấu hình ≠ thực thi), chỉ **ok** khi đã nối gate + cập nhật FAQ
+  q34/Terms/Privacy/Contact + legal review và đặt
+  `MICAHOST_AGE_POLICY_ENFORCED=1` xác nhận thủ công. *Hoãn quyết:*
+  checklist production block ở mục này; beta kín không thu tiền vẫn
+  chạy được, mở bán rộng thì không.
 - [x] ✅ **Push/merge GitHub (chủ shop chốt 2026-12-26)**: mỗi phần
   việc xong (merge + test xanh trên `fix/password-dos`) là push ngay,
   rồi merge sang `main` + push `main`; không chờ duyệt từng đợt.

@@ -18,6 +18,7 @@
  */
 
 import { isValidEmailAddressSpec } from './email-address';
+import { readAgeGateConfig } from './age-gate';
 
 export interface EnvValidationResult {
   production: boolean;
@@ -145,6 +146,14 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   }
   if (wakeModeRaw === 'panel' && !get(env, 'MICAHOST_WAKE_PROXY_PORT')) {
     errors.push('MICAHOST_WAKE_MODE=panel needs MICAHOST_WAKE_PROXY_PORT (the panel-host wake proxy listen port).');
+  }
+  // Minimum-age policy prep (comp43 gate): unset = undecided (launch
+  // checklist blocks wide sale; no warning here to avoid double-count).
+  // Set-but-invalid fails loud like a bad wake mode — a typo'd age must
+  // never silently read as "policy decided" or "gate off".
+  const ageGate = readAgeGateConfig(env);
+  if (ageGate.invalid.length) {
+    errors.push(`Minimum-age config invalid (${ageGate.invalid.join(', ')}): MICAHOST_MIN_AGE_REGISTER/MICAHOST_MIN_AGE_PURCHASE must be integer ages with purchase >= register, and MICAHOST_AGE_POLICY_ENFORCED=1 only once both are set. See docs/launch-checklist.md section 0.`);
   }
   if (!wakeModeRaw) {
     warnings.push('MICAHOST_WAKE_MODE unset: wake-on-join is OFF (sleeping servers will not wake on player join). Set node/panel, or off to silence.');

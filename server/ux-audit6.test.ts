@@ -41,6 +41,9 @@ function snapshot(overrides: Partial<LaunchSnapshot> = {}): LaunchSnapshot {
     smtpReady: true,
     metricsTokenSet: true,
     turnstileConfigured: true,
+    // Age policy decided+enforced so this snapshot isolates the node
+    // blocker (undecided age policy blocks too — age-prep.test.ts).
+    agePolicy: { registerMinAge: 13, purchaseMinAge: 18, enforcedAck: true, invalid: [] },
     nodeCoverageOk: false,
     nodeCoverageDetail: 'no enabled mica-agent node; no node in: Singapore, SG',
     ...overrides,
