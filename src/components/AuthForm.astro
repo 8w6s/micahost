@@ -196,6 +196,12 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   const identifierInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="email"]');
   const usernameInput = document.querySelector<HTMLInputElement>('.auth-card form input[name="username"]');
   try {
+    // Hunt68 shared-device: after sign-out the remembered identifier
+    // must not prefill for the next person on this tab/browser.
+    if (new URLSearchParams(location.search).get('signed_out') === '1') {
+      sessionStorage.removeItem(AUTH_ID_KEY);
+      sessionStorage.removeItem(AUTH_USER_KEY);
+    }
     const saved = sessionStorage.getItem(AUTH_ID_KEY);
     if (identifierInput && saved && !identifierInput.value) {
       identifierInput.value = saved.slice(0, 254);
