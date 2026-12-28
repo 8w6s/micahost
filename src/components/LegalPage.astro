@@ -11,6 +11,7 @@ export interface LegalSection {
   title: string;
   paragraphs: string[];
   bullets?: string[];
+  table?: { head: string[]; rows: string[][] };
 }
 
 interface Props {
@@ -63,6 +64,12 @@ const legalLinkLabel = (part: { text: string; href?: string }) =>
           <section class="legal-card">
             <h2>{sec.title}</h2>
             {sec.paragraphs.map((p) => <p>{splitLegalText(p).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{legalLinkLabel(part)}</a> : part.text)}</p>)}
+            {sec.table && sec.table.rows.length > 0 && (
+              <div class="legal-table-wrap"><table class="legal-table">
+                <thead><tr>{sec.table.head.map((h) => <th scope="col">{h}</th>)}</tr></thead>
+                <tbody>{sec.table.rows.map((row) => <tr>{row.map((cell, ci) => ci === 0 ? <th scope="row"><code>{cell}</code></th> : <td>{cell}</td>)}</tr>)}</tbody>
+              </table></div>
+            )}
             {sec.bullets && sec.bullets.length > 0 && (
               <ul>
                 {sec.bullets.map((b) => <li>{splitLegalText(b).map((part) => part.href ? <a class="legal-inline-link" href={part.href}>{legalLinkLabel(part)}</a> : part.text)}</li>)}
@@ -98,6 +105,12 @@ const legalLinkLabel = (part: { text: string; href?: string }) =>
     .legal-card h2 { margin: 0; font-size: 18px; color: var(--ink); }
     .legal-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
     .legal-card ul { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); font-size: 14px; line-height: 1.6; }
+    .legal-table-wrap { overflow-x: auto; min-width: 0; }
+    .legal-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .legal-table th, .legal-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    .legal-table thead th { color: var(--ink); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .legal-table tbody th { font-weight: 600; width: 34%; overflow-wrap: anywhere; }
+    .legal-table code { font-size: 12px; overflow-wrap: anywhere; }
     .legal-related { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
     .legal-related a { padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
     .legal-related a:hover { color: var(--ink); border-color: var(--brand); }

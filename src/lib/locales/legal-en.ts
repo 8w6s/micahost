@@ -121,7 +121,7 @@ export const legalEn = {
       {
         "title": "1. Data We Collect",
         "paragraphs": [
-          "We collect the information needed to provision services, verify payments, and provide support: email address, display name, order/invoice records, wallet ledger, SSH public keys you upload, login history (IP address, browser/device, time), the support tickets you send, bank account details you provide in a ticket when requesting a bank refund, the display names and payments of session guests paying through a split-bill link, and device/browser measurement data when you open a page (screen/viewport size, page path, IP address, browser) to check the interface on real devices."
+          "We collect the information needed to provision services, verify payments, and provide support: email address, display name, order/invoice records, wallet ledger, SSH public keys you upload, login history (IP address, browser/device, time), the support tickets you send, bank account details you provide in a ticket when requesting a bank refund, the display names and payments of session guests paying through a split-bill link, and device/browser measurement data in the client/admin area after you sign in (screen/viewport size, page path, IP address, browser, linked to your account) to check the interface on real devices — details in section 5."
         ]
       },
       {
@@ -145,6 +145,29 @@ export const legalEn = {
         "title": "4. Third-Party Sharing",
         "paragraphs": [
           "Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay, the scratch-card gateway, PayPal, or a crypto network when you choose those methods) or hosting nodes strictly to fulfill your order. When bot protection (Cloudflare Turnstile) or an SMTP email provider is enabled, your IP address/check token and recipient email go to those providers to operate the service; plugins/mods installed through the panel are downloaded from Modrinth."
+        ]
+      },
+      {
+        "title": "5. Cookies, browser storage and measurement",
+        "paragraphs": [
+          "Micahost runs no analytics or advertising cookies, no Google Analytics, ad pixels or third-party tracking scripts, so there is no cookie consent banner. The cookies that exist only keep you signed in, remember the language and panel style you chose, and protect sign-in through an external provider. If analytics or advertising is ever added, Micahost will ask for consent before turning it on."
+        ],
+        "table": {
+          "head": ["Cookie name", "What it is for", "Lifetime"],
+          "rows": [
+            ["__Host-micahost_session", "Keeps you signed in (HttpOnly, SameSite=Lax, Secure on https; named micahost_session on plain-http internal runs)", "Up to 7 days"],
+            ["micahost_lang", "The language you chose: Vietnamese or English (SameSite=Lax)", "1 year"],
+            ["micahost_ui_mode", "The panel style you chose (SameSite=Lax)", "1 year"],
+            ["micahost_oauth_state, micahost_oauth_next", "Anti-forgery check and return page when signing in through an external provider (HttpOnly, SameSite=Lax)", "10 minutes"]
+          ]
+        },
+        "bullets": [
+          "Storage on your device (localStorage): order choices, wallet top-up amount, egg recipe and session choices are remembered for 30 days, scoped per account; interface preferences (masked email, collapsed sidebar, seen badges, menu groups) and the split-bill guest key stay until you clear site data. These values stay on your device and are not used for ad tracking.",
+          "Per-tab storage (sessionStorage): the username/email you just typed on the sign-in form (your password is never stored), scroll position and the plugin/mod update-check timestamp; closing the tab clears them.",
+          "Fonts are served from Micahost's own server; plugin/mod artwork from Modrinth is proxied through Micahost, so your browser never calls Modrinth's CDN directly; payment QR codes are generated server-side.",
+          "External exceptions: when bot protection is on, the sign-in/register/forgot-password pages load the Cloudflare Turnstile script; when you choose sign-in through an external provider (such as Discord/Google) or pay via PayPal, you are sent to their pages and they set their own cookies under their own policies.",
+          "Device measurement: only in the client/admin area after sign-in, Micahost records screen/viewport size, pixel density, touch points, orientation, page path, IP address, browser and your account, kept for 90 days to check the interface on real devices. This data is not sent to third parties and not used for advertising; there is no separate off switch yet — blocking it with your browser or a tracker blocker leaves the panel fully usable.",
+          "Deleting cookies: signing out deletes the session cookie; blocking the session cookie means you cannot sign in. Deleting micahost_lang or micahost_ui_mode returns the interface to the Vietnamese and panel-style defaults."
         ]
       }
     ]

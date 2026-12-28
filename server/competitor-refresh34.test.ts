@@ -66,8 +66,8 @@ describe('comp34 language/currency/international truth anchored to code', () => 
     expect(en).toContain('does not block sign-up/sign-in by country or VPN');
     expect(en).toContain('that is not a live market rate');
     // a24 filter count stays truthful after q25 lands.
-    expect(vi).toContain('chỉ lọc 25 câu hiện có');
-    expect(en).toContain('only filters these 25 questions');
+    expect(vi).toContain('chỉ lọc 26 câu hiện có');
+    expect(en).toContain('only filters these 26 questions');
     // Payment heading no longer promises PayPal while it is gated off.
     expect(vi).toContain("paymentHeading: 'Cách thanh toán'");
     expect(en).toContain("paymentHeading: 'Ways to pay'");

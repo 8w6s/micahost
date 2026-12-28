@@ -1249,7 +1249,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         uiModeBtn.addEventListener('click', () => {
           const current = uiModeBtn.getAttribute('data-current-mode') === 'beta' ? 'beta' : 'default';
           const next = current === 'beta' ? 'classic' : 'beta';
-          document.cookie = `micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax`;
+          document.cookie = `micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}`;
           window.location.reload();
         });
       }
