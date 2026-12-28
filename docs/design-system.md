@@ -275,3 +275,50 @@ nhập vẫn được giữ nguyên; thử lại sau ít phút."
   sheet. Button/badge/card class families remain per-surface
   (geometry/tones converged; renaming 35 families is churn without
   visual change — revisit only when a surface is rewritten).
+
+## Design method — combined skills (design1, 2026-12-28)
+
+Six design skills adapted (text only, attribution + license in each
+folder) into `~/workspace/custom-skills/`, alongside the existing
+`adhd` (MIT) and `unslop` (CC BY 4.0): `animate` + `emilkowalski-skills`
+(Emil Kowalski, MIT — upstream `animate` merged into `emil-design-eng`),
+`frontend-design` (Anthropic, Apache-2.0), `taste-skill` (Leonxlnx
+2.6, MIT; scripts/hook not installed), `impeccable` (Paul Bakaus
+4.13.21, Apache-2.0; engine/detector not installed),
+`web-design-guidelines` (Vercel 1.1.0, MIT per repo README).
+
+How they combine on a micahost UI round:
+
+1. **Direction** (`frontend-design` + `taste-skill`): ground in the
+   subject (game/code hosting, panel is the hero visual), one
+   memorable element, rest quiet; anti-default checklist (eyebrow
+   chrome, accent-word headline, SaaS-card kit, `→` everywhere) is a
+   review lens, not a redesign order — incumbent identity is pinned
+   by the brief. Taste's section quotas/scripts yield to freeze/IA.
+2. **Mode** (`impeccable`): Persuade = landing/pricing (bold, demo),
+   Operate = panel/account/invoice (scanability, restraint),
+   Read = legal/FAQ (comprehension, 15px/1.75, ≤72ch). Commands:
+   `critique` heuristic review, `audit` technical scored checks,
+   `polish` final pass; verification is bounded — screenshots at
+   shipped sizes, state what stayed untested.
+3. **Code review** (`web-design-guidelines`): terse `file:line`
+   findings against the 100+ rules (a11y, focus, forms, typography
+   `tabular-nums`/`text-wrap: balance`, touch, CLS, copy).
+4. **Motion** (`animate`): frequency gate → purpose → cheapest tool
+   → `transform`/`opacity` → `--ease-out`/`--ease-in-out` tokens,
+   UI <300ms, never slow-start easing, interruption/exit symmetry,
+   reduced-motion + `(hover: hover) and (pointer: fine)` gating ship
+   with the animation. Library motion (anime.js) only at the
+   rare/explanation tier (landing hero demo sequence), lazy-loaded,
+   reverting to static visible content on pause/reduced-motion.
+5. **Copy** (`unslop` + frontend-design writing): plain VI+EN, active
+   voice, CTA says what happens, errors give the fix, no cringe.
+6. **Divergence** (`adhd`): only for open-ended, high-stakes,
+   open-phrased design questions — never for canonical fixes.
+
+Conflict order (who wins): user brief/identity > feature freeze +
+truth-in-copy > accessibility/readability floors (contrast, target
+size, reduced motion) > `animate` gate (can veto motion outright) >
+impeccable mode restraint (Operate/Read beat Persuade boldness) >
+web-guidelines details > taste/frontend-design direction > adhd
+divergence. Guard tests: `src/lib/design-motion.test.ts`.

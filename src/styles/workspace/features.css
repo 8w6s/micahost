@@ -29,14 +29,14 @@
 .invoice-checkout-summary { display: grid; gap: 12px; position: sticky; top: 18px; }
 .invoice-checkout-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
 .invoice-checkout-rows { display: grid; gap: 10px; }
-.invoice-checkout-rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+.invoice-checkout-rows > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .invoice-checkout-rows > div span { color: var(--muted); flex-shrink: 0; }
 .invoice-checkout-rows > div strong { text-align: right; color: var(--ink); overflow-wrap: anywhere; }
 .invoice-checkout-rows > div.is-total { padding-top: 10px; border-top: 1px dashed var(--border); font-size: 15px; }
 .invoice-checkout-rows > div.is-total strong { color: var(--accent); font-size: 17px; }
 .invoice-countdown-box { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-size: 13px; }
 .invoice-countdown-box span { color: var(--muted); }
-.invoice-countdown-box strong { font-family: var(--font-mono); font-size: 15px; color: var(--warning); }
+.invoice-countdown-box strong { font-family: var(--font-mono); font-size: 15px; color: var(--warning); font-variant-numeric: tabular-nums; }
 .invoice-countdown-box.is-expired strong { color: var(--danger); }
 .invoice-wait-status { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--ink); font-size: 13px; font-weight: 600; }
 .invoice-spinner { width: 15px; height: 15px; border: 2px solid var(--border); border-top-color: var(--brand); border-radius: 50%; animation: mica-spin 0.8s linear infinite; flex-shrink: 0; }

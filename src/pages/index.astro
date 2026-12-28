@@ -349,6 +349,69 @@ const questions = [
       const panels = [...heroDemo.querySelectorAll<HTMLElement>('[data-hero-panel]')];
       const steps = [...heroDemo.querySelectorAll<HTMLButtonElement>('[data-hero-step]')];
       let current = 0;
+      // Design1 + anime.js 4.5.0 (animate skill gate: marketing
+      // explanation, rare/first-time tier — the one place a sequenced
+      // demo earns a library; hover/simple motion stays CSS).
+      // Lazy dynamic import: reduced-motion and no-JS visitors never
+      // download anime, and SSR content is visible before/without it
+      // (transform/opacity only, fixed-height stage = no CLS).
+      // Pausing the cycle (hover/focus/offscreen/hidden) reverts the
+      // running sequence to the static, fully visible state.
+      let animePromise: Promise<{
+        animate: typeof import('animejs/animation').animate;
+        stagger: typeof import('animejs/utils').stagger;
+        createDrawable: typeof import('animejs/svg').createDrawable;
+      }> | undefined;
+      let running: { revert: () => void }[] = [];
+      const stopSequence = () => {
+        running.forEach((a) => a.revert());
+        running = [];
+      };
+      const playSequence = (index: number) => {
+        if (!motionOk) return;
+        stopSequence();
+        animePromise ??= Promise.all([
+          import('animejs/animation'),
+          import('animejs/utils'),
+          import('animejs/svg'),
+        ]).then(([a, u, s]) => ({
+          animate: a.animate, stagger: u.stagger, createDrawable: s.createDrawable,
+        }));
+        void animePromise.then(({ animate, stagger, createDrawable }) => {
+          if (index !== current || document.hidden) return;
+          const panel = panels[index];
+          if (index === 0) {
+            // Console lines arrive like a real boot log.
+            running.push(animate([...panel.querySelectorAll('.hero-demo-log p')], {
+              opacity: [0, 1], translateY: [4, 0],
+              duration: 260, delay: stagger(70), ease: 'outQuart',
+            }));
+          } else if (index === 1) {
+            // Sine chart draws itself; area fades in under it.
+            running.push(animate(createDrawable([...panel.querySelectorAll('.hero-demo-line')]), {
+              draw: ['0 0', '0 1'], duration: 700, delay: stagger(90), ease: 'outQuart',
+            }));
+            const area = panel.querySelector('.hero-demo-area');
+            if (area) running.push(animate(area, {
+              opacity: [0, 1], duration: 500, delay: 180, ease: 'outQuart',
+            }));
+          } else {
+            // Split-bill: people settle one by one, bar fills.
+            running.push(animate([...panel.querySelectorAll('.hero-demo-split-people li')], {
+              opacity: [0, 1], translateY: [4, 0],
+              duration: 240, delay: stagger(60), ease: 'outQuart',
+            }));
+            const bar = panel.querySelector('.hero-demo-bar.is-split b');
+            if (bar) running.push(animate(bar, {
+              scaleX: [0, 1], duration: 520, ease: 'outQuart',
+            }));
+            running.push(animate([...panel.querySelectorAll('.hero-demo-avatars i')], {
+              opacity: [0, 1], scale: [0.8, 1],
+              duration: 240, delay: stagger(50), ease: 'outBack(1.4)',
+            }));
+          }
+        }).catch(() => { /* chunk failed: demo stays static + visible */ });
+      };
       let timer: ReturnType<typeof setInterval> | undefined;
       let manual = false;
       let hovered = false;
@@ -363,6 +426,7 @@ const questions = [
           if (i === index && !manual && motionOk) void step.offsetWidth;
           if (i === index && !manual && motionOk) step.classList.add('is-running');
         });
+        playSequence(index);
       };
       const sync = () => {
         const shouldRun = motionOk && !manual && intersecting && !hovered && !focused && !document.hidden;
@@ -373,6 +437,7 @@ const questions = [
           clearInterval(timer);
           timer = undefined;
           steps[current]?.classList.add('is-paused');
+          stopSequence();
         }
       };
       steps.forEach((step, i) => step.addEventListener('click', () => {
