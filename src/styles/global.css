@@ -1237,6 +1237,7 @@ astro-dev-toolbar { display: none !important; }
 }
 .waitlist-banner > svg { flex: 0 0 auto; width: 24px; height: 24px; color: var(--warning); }
 .waitlist-banner p { margin: 0; line-height: 1.55; }
+.waitlist-banner a { display: inline-flex; align-items: center; min-height: 44px; }
 .waitlist-banner > div { flex: 1 1 320px; }
 .waitlist-btn {
   display: inline-flex; gap: .45rem; align-items: center; cursor: pointer;

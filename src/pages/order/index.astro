@@ -277,6 +277,9 @@ if (Astro.request.method === 'POST') {
                       ? fmt(wl.orderInHoldUntil, { date: new Date(myWaitlistEntry.hold_until).toLocaleString(intlLocale(lang), { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })
                       : wl.orderInHold)
                   : ` ${wl.notifyNote}`}
+                {myWaitlistEntry.status === 'notified' && (
+                  <> <span data-waitlist-email-state={myWaitlistEntry.notify_channel === 'email' ? 'sent' : 'not-sent'}>{myWaitlistEntry.notify_channel === 'email' ? wl.emailSentNote : wl.emailNotSentNote}</span></>
+                )}
               </p>
             )}
             {!waitlistFlash && !myWaitlistEntry && quotaFullForPlan && (
