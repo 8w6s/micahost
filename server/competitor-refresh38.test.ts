@@ -70,8 +70,8 @@ describe('comp38 subprocessor/DPA truth anchored to code', () => {
     expect(en).toContain('that destination is not publicly named today');
     expect(en).toContain('pre-fills the [Data] subject tag');
     // a24 filter count stays truthful after q29 lands.
-    expect(vi).toContain('chỉ lọc 32 câu hiện có');
-    expect(en).toContain('only filters these 32 questions');
+    expect(vi).toContain('chỉ lọc 33 câu hiện có');
+    expect(en).toContain('only filters these 33 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q29, m.landing.faq.a29]');
     expect(index).toContain('href="#faq-q29"');

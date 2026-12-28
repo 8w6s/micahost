@@ -17,6 +17,7 @@ export const legalEn = {
     "/#faq-q30": "the charts and resource-history question on the homepage",
     "/#faq-q31": "the server clone and template question on the homepage",
     "/#faq-q32": "the custom domain and HTTPS question on the homepage",
+    "/#faq-q33": "the payment dispute (chargeback) question on the homepage",
     "/customer/support/new/?department=Technical&subject=%5BNh%C3%A2n%20b%E1%BA%A3n%5D%20": "the [Clone] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BClone%5D%20": "the [Clone] ticket form",
     "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "the [Security] ticket form",
@@ -242,6 +243,12 @@ export const legalEn = {
         "title": "3. Processing Time",
         "paragraphs": [
           "How to request: sign in, open a ticket at /customer/support/new/ and include the invoice number of the order. The 72-hour window and the 7-day window run from that invoice payment time; a ticket sent inside the window counts even if processing finishes after it. Session bundles have no invoice: refund the unused part directly at /customer/sessions/ before the bundle expires, no ticket needed. Wallet refunds are processed after the ticket is confirmed; the refunded invoice period is revoked and the refunded order service stops if no paid time remains — download any data or world you want to keep before sending the ticket. Bank transfer refunds (service-fault cases in section 1): include the receiving bank account in the ticket; Micahost transfers within 1-3 business days from ticket confirmation."
+        ]
+      },
+      {
+        "title": "4. Bank or PayPal disputes (chargebacks)",
+        "paragraphs": [
+          "Micahost does not have a separate chargeback policy yet: no published dispute fee, processing time, or fixed consequence, and the system does not lock accounts, stop services, or deduct wallet balance automatically just because a dispute exists. Before opening a dispute with your bank or PayPal, open a Billing ticket at /customer/support/new/?department=Billing&subject=%5BDispute%5D%20 with the invoice number, amount, date, and payment method so Micahost can reconcile it; cases under section 1 are refunded under this policy. If you have already opened a dispute, still send a ticket with the case ID. Per-method detail is at /#faq-q33."
         ]
       }
     ]

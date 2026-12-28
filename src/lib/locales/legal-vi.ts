@@ -17,6 +17,7 @@ export const legalVi = {
     "/#faq-q30": "câu hỏi biểu đồ và lịch sử tài nguyên trên trang chủ",
     "/#faq-q31": "câu hỏi nhân bản server và template trên trang chủ",
     "/#faq-q32": "câu hỏi tên miền riêng và HTTPS trên trang chủ",
+    "/#faq-q33": "câu hỏi tranh chấp thanh toán (chargeback) trên trang chủ",
     "/customer/support/new/?department=Technical&subject=%5BNh%C3%A2n%20b%E1%BA%A3n%5D%20": "trang tạo ticket [Nhân bản]",
     "/customer/support/new/?department=Technical&subject=%5BClone%5D%20": "trang tạo ticket [Clone]",
     "/customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20": "trang tạo ticket [Bảo mật]",
@@ -242,6 +243,12 @@ export const legalVi = {
         "title": "3. Thời gian xử lý",
         "paragraphs": [
           "Cách yêu cầu: đăng nhập, mở ticket tại /customer/support/new/ và ghi số hóa đơn của đơn cần hoàn. Mốc 72 giờ và mốc 7 ngày tính từ thời điểm thanh toán của hóa đơn đó; ticket gửi trong mốc này vẫn được tính dù xử lý xong sau mốc. Gói buổi không có hóa đơn: hoàn phần chưa dùng ngay tại /customer/sessions/ trước hạn gói, không cần ticket. Hoàn về ví Micahost được xử lý sau khi ticket được xác nhận; kỳ dịch vụ của hóa đơn được hoàn bị thu hồi và dịch vụ của đơn được hoàn sẽ dừng nếu không còn thời gian đã thanh toán — hãy tải dữ liệu/world cần giữ trước khi gửi ticket. Hoàn qua chuyển khoản ngân hàng (trường hợp lỗi hệ thống ở mục 1): ghi thông tin tài khoản nhận trong ticket, Micahost chuyển trong 1–3 ngày làm việc kể từ khi ticket được xác nhận."
+        ]
+      },
+      {
+        "title": "4. Tranh chấp qua ngân hàng hoặc PayPal (chargeback)",
+        "paragraphs": [
+          "Micahost chưa có chính sách chargeback riêng: chưa công bố phí tranh chấp, thời gian xử lý hay hậu quả cố định, và hệ thống chưa tự khóa tài khoản, dừng dịch vụ hay trừ số dư ví chỉ vì có tranh chấp. Trước khi mở tranh chấp qua ngân hàng hoặc PayPal, hãy mở ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 ghi số hóa đơn, số tiền, ngày và kênh thanh toán để Micahost đối soát; trường hợp thuộc mục 1 được xử lý hoàn tiền theo chính sách này. Đã mở tranh chấp rồi vẫn gửi ticket kèm mã case. Chi tiết theo kênh thanh toán ở /#faq-q33."
         ]
       }
     ]
