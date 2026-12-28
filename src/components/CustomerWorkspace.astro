@@ -628,6 +628,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <div>
           <h2>{c.domains.title}</h2>
           <p>{c.domains.sub}</p>
+          <p>{c.domains.faqNote} <a href="/#faq-q32">{c.domains.faqNoteLink}</a></p>
         </div>
       </div>
       {ownActiveServicesForDomain.length === 0 ? (

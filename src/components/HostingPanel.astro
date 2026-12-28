@@ -522,7 +522,7 @@ const deleteConfirmMsg = en
         <div class="hp-card-head">
           <div>
             <h2>{en ? 'Attached Domains' : 'Tên miền đang gắn'} <span class="hp-count">{serviceDomains.length}</span></h2>
-            <p>{en ? 'SSL status updates automatically once DNS verification completes.' : 'Trạng thái SSL sẽ cập nhật sau khi DNS được xác minh.'}</p>
+            <p>{en ? 'HTTPS is configured manually by Micahost after ownership verification; the status changes only once setup is checked. See the domain FAQ.' : 'HTTPS do Micahost cấu hình thủ công sau khi xác minh sở hữu; trạng thái chỉ đổi khi đã cấu hình và kiểm tra xong. Xem câu hỏi tên miền.'} <a class="hp-link" href="/#faq-q32">{en ? 'Domain & HTTPS FAQ' : 'Hỏi đáp tên miền & HTTPS'}</a></p>
           </div>
         </div>
         {serviceDomains.length ? (
