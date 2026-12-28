@@ -54,7 +54,8 @@ const statusLabel: Record<string, string> = {
       <title>{preview ? `${t.joinAnonTitle} · Micahost` : `${t.joinAnonInvalidTitle} · Micahost`}</title>
     </head>
     <body>
-      <main class="join-wrap">
+      <a class="skip-link" href="#main">{lang === 'en' ? 'Skip to main content' : 'Đến nội dung chính'}</a>
+      <main class="join-wrap" id="main" tabindex="-1">
         <header class="join-brand">
           <span class="join-logo"><Icon name="gamepad" /></span>
           <span><strong>Micahost</strong><small>{messages.guest.brandSub}</small></span>

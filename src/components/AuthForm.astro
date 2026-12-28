@@ -94,7 +94,8 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
   <title>{title} — Micahost</title>
 </head>
 <body>
-  <main class="auth-page">
+  <a class="skip-link" href="#main">{m.common.skipToMain}</a>
+  <main class="auth-page" id="main" tabindex="-1">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;">
       <a class="brand" href="/" style="margin-bottom:0;" aria-label={t.brandAria}>
         <img class="brand-symbol" src="/micahost-logo-96.png" alt="" width="40" height="40" />micahost

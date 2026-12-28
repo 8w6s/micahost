@@ -174,7 +174,7 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
                       <form class="ws-inline-form" method="post" action="/admin/abuse/" onsubmit={`return confirm(${JSON.stringify(m.resolveConfirm)});`}>
                         <input type="hidden" name="intent" value="resolve" />
                         <input type="hidden" name="report_id" value={rep.id} />
-                        <input type="text" name="note" required minlength="3" maxlength="300" placeholder={m.resolvePlaceholder} />
+                        <input type="text" name="note" required minlength="3" maxlength="300" placeholder={m.resolvePlaceholder} aria-label={m.resolvePlaceholder} />
                         <button class="ws-primary" type="submit">{m.resolveBtn}</button>
                       </form>
                     )}
