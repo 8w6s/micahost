@@ -73,6 +73,8 @@ export const customerVi = {
     deleteConfirmLabel: 'Xóa yêu cầu',
     faqNote: 'HTTPS do Micahost cấu hình thủ công sau khi bạn xác minh sở hữu bằng bản ghi TXT — chưa tự cấp chứng chỉ. Cách làm, giới hạn và việc giữ bản ghi TXT:',
     faqNoteLink: 'Hỏi đáp tên miền & HTTPS',
+    verified: 'Đã xác minh sở hữu tên miền. Micahost vẫn cần cấu hình proxy và SSL thủ công; trạng thái HTTPS chỉ đổi khi đã kiểm tra xong.',
+    errorFallback: 'Không xử lý được yêu cầu tên miền. Hãy kiểm tra lại tên miền, cổng đích và bản ghi TXT rồi thử lại.',
   },
   overview: {
     title: 'Tổng quan tài khoản',
