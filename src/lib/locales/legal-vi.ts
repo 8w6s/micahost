@@ -248,7 +248,7 @@ export const legalVi = {
       {
         "title": "4. Tranh chấp qua ngân hàng hoặc PayPal (chargeback)",
         "paragraphs": [
-          "Micahost chưa có chính sách chargeback riêng: chưa công bố phí tranh chấp, thời gian xử lý hay hậu quả cố định, và hệ thống chưa tự khóa tài khoản, dừng dịch vụ hay trừ số dư ví chỉ vì có tranh chấp. Trước khi mở tranh chấp qua ngân hàng hoặc PayPal, hãy mở ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 ghi số hóa đơn, số tiền, ngày và kênh thanh toán để Micahost đối soát; trường hợp thuộc mục 1 được xử lý hoàn tiền theo chính sách này. Đã mở tranh chấp rồi vẫn gửi ticket kèm mã case. Chi tiết theo kênh thanh toán ở /#faq-q33."
+          "Micahost chưa có chính sách chargeback riêng: chưa công bố phí tranh chấp, thời gian xử lý hay hậu quả cố định, và hệ thống chưa tự khóa tài khoản, dừng dịch vụ hay trừ số dư ví chỉ vì có tranh chấp (sự kiện tranh chấp/hoàn tiền/đảo tiền từ PayPal chỉ được ghi vào hàng đối soát để admin xem thủ công). Trước khi mở tranh chấp qua ngân hàng hoặc PayPal, hãy mở ticket phòng Thanh toán tại /customer/support/new/?department=Billing&subject=%5BTranh%20ch%E1%BA%A5p%5D%20 ghi số hóa đơn, số tiền, ngày và kênh thanh toán để Micahost đối soát; trường hợp thuộc mục 1 được xử lý hoàn tiền theo chính sách này. Đã mở tranh chấp rồi vẫn gửi ticket kèm mã case. Chi tiết theo kênh thanh toán ở /#faq-q33."
         ]
       }
     ]

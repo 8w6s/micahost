@@ -65,13 +65,21 @@ const holdPayloadDetail = (hold: PaymentReconciliationHold) => {
     const rAmount = (resource.amount && typeof resource.amount === 'object'
       ? resource.amount : {}) as Record<string, unknown>;
     const paypalAmount = rAmount.value ? `${String(rAmount.value).slice(0, 40)} ${String(rAmount.currency_code ?? '').slice(0, 10)}`.trim() : '';
+    // Hunt75: crypto holds carry NOWPayments fields, card holds carry
+    // the safe callback summary, PayPal dispute holds carry event_type.
+    const cryptoDetail = pick('payment_status')
+      ? `${pick('payment_status')} · ${pick('actually_paid') || '0'}/${pick('pay_amount') || '?'} ${pick('pay_currency').toUpperCase()}` : '';
+    const cardDetail = pick('request_id') && !pick('payment_status')
+      ? `${lang === 'en' ? 'card request' : 'yêu cầu thẻ'} ${pick('request_id').slice(0, 8)}… · status ${pick('status')}` : '';
     return {
       content: pick('content') || pick('description') || pick('code')
         || (rPick('custom_id') ? `invoice ${rPick('custom_id')}` : ''),
-      referenceCode: pick('referenceCode') || rPick('id'),
+      referenceCode: pick('referenceCode') || rPick('dispute_id') || rPick('id')
+        || pick('payment_id') || pick('trans_id'),
       transactionDate: pick('transactionDate') || pick('create_time'),
-      accountNumber: pick('accountNumber') || paypalAmount,
-      gateway: pick('gateway') || (rPick('id') ? 'PayPal' : ''),
+      accountNumber: pick('accountNumber') || paypalAmount || cryptoDetail || cardDetail,
+      gateway: pick('gateway') || pick('event_type')
+        || (rPick('id') ? 'PayPal' : ''),
     };
   } catch {
     return { content: '', referenceCode: '', transactionDate: '', accountNumber: '', gateway: '' };
@@ -86,7 +94,7 @@ const holdInvoiceNumbers = (raw: string) => {
     return Array.isArray(parsed) ? parsed.map(String).filter(Boolean).join(', ') : '';
   } catch { return ''; }
 };
-const providerLabel = (provider: string) => provider === 'sepay' ? 'SePay' : provider === 'paypal' ? 'PayPal' : provider;
+const providerLabel = (provider: string) => provider === 'sepay' ? 'SePay' : provider === 'paypal' ? 'PayPal' : provider === 'crypto' ? 'NOWPayments (crypto)' : provider === 'card' ? (lang === 'en' ? 'Scratch card' : 'Thẻ cào') : provider;
 // Ux10: money queues work oldest first — the longest-waiting refund was last.
 const oldestFirst = <T extends { created_at: number }>(rows: T[]) => [...rows].sort((a, b) => a.created_at - b.created_at);
 const guestHoldsOldest = oldestFirst(guestRefundHolds);
@@ -133,7 +141,7 @@ const fmtAge = (ts: number) => {
       <div class="ws-card-head">
         <div>
           <h2>{lang === 'en' ? 'Money holds needing manual refund / reconciliation' : 'Khoản tiền giữ chờ hoàn / đối soát thủ công'} ({holdsCount})</h2>
-          <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet) and gateway transfers that could not be auto-settled. Refund/reconcile manually, then mark resolved.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng) và chuyển khoản cổng thanh toán chưa tự khớp được. Hoàn/đối soát thủ công rồi đánh dấu đã xử lý.'}</p>
+          <p class="admin-subline">{lang === 'en' ? 'Guest session money held in escrow (never credited to the host wallet), gateway money that could not be auto-settled, and PayPal/crypto/card disputes, refunds, or reversals. Nothing here auto-locks accounts or claws back wallet balance — reconcile manually, then mark resolved. Invoice refunds stay blocked while a PayPal dispute hold for that invoice is pending.' : 'Tiền khách thuê theo buổi giữ ký quỹ (không vào ví chủ phòng), tiền cổng thanh toán chưa tự khớp được, và tranh chấp/hoàn tiền/đảo tiền PayPal/crypto/thẻ cào. Hệ thống không tự khóa tài khoản hay tự trừ ví — đối soát thủ công rồi đánh dấu đã xử lý. Hoàn tiền hóa đơn bị chặn khi còn khoản tranh chấp PayPal của hóa đơn đó đang chờ.'}</p>
           {holdsTruncated && <p class="admin-subline">{lang === 'en' ? `Showing the oldest ${shownHolds} of ${holdsCount} holds — resolve these and reload for the rest.` : `Đang hiện ${shownHolds} khoản cũ nhất trong ${holdsCount} khoản — xử lý xong tải lại trang để thấy phần còn lại.`}</p>}
         </div>
       </div>
@@ -164,8 +172,8 @@ const fmtAge = (ts: number) => {
                 <td data-label={lang === 'en' ? 'Source' : 'Nguồn'}>{providerLabel(hold.provider)}<small class="admin-subline"><code>{hold.external_id}</code></small></td>
                 <td data-label={lang === 'en' ? 'Detail' : 'Chi tiết'}>{holdReasonLabel(hold.reason)}<small class="admin-subline"><code>{hold.reason}</code>{holdInvoiceNumbers(hold.invoice_numbers) && <> · {holdInvoiceNumbers(hold.invoice_numbers)}</>}</small>{(() => { const detail = holdPayloadDetail(hold); return <>
                   {detail.content && <small class="admin-subline">{lang === 'en' ? 'Note' : 'Nội dung'}: {detail.content}</small>}
-                  {detail.referenceCode && <small class="admin-subline">{lang === 'en' ? 'Bank reference' : 'Mã giao dịch'}: <code>{detail.referenceCode}</code></small>}
-                  {detail.transactionDate && <small class="admin-subline">{lang === 'en' ? 'Bank time' : 'Thời gian ngân hàng'}: {detail.transactionDate}</small>}
+                  {detail.referenceCode && <small class="admin-subline">{lang === 'en' ? 'Reference' : 'Mã tham chiếu'}: <code>{detail.referenceCode}</code></small>}
+                  {detail.transactionDate && <small class="admin-subline">{lang === 'en' ? 'Reported time' : 'Thời gian báo về'}: {detail.transactionDate}</small>}
                   {(detail.gateway || detail.accountNumber) && <small class="admin-subline">{[detail.gateway, detail.accountNumber].filter(Boolean).join(' · ')}</small>}
                 </>; })()}</td>
                 <td data-label={m.colActions}>
@@ -192,6 +200,9 @@ const fmtAge = (ts: number) => {
         .holds-bulk-form input { flex: 1 1 220px; min-height: 44px; padding: 7px 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }
         .holds-bulk-form .ws-primary { min-height: 44px; }
         #money-holds input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--brand); }
+        /* Hunt75: the head subline is a paragraph, not a table cell —
+           the 260px .admin-subline cap wrapped it into a column. */
+        #money-holds .ws-card-head .admin-subline { max-width: 760px; }
       </style>
     </section>
   )}
