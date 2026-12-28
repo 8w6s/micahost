@@ -115,6 +115,19 @@ export function isDisputeTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(tranh chap|dispute|chargeback)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux43: age/parent tickets follow the published format (FAQ q34 /
+ * contact / terms s1 / privacy s1: subject starts [Tuổi]/[Age],
+ * Billing department). Detection only drives form/thread guidance,
+ * like dispute. The generic word needs the bracket tag — a bare
+ * "Tuổi của server…" or "server age" is about a server's age, not a
+ * child's account, and must not hijack the form; only the specific
+ * parent/minimum-age terms match bare at the start. */
+export function isAgeTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(phu huynh|parent or guardian|parental consent|dong y cua phu huynh|do tuoi toi thieu|minimum age)\b/.test(flat)
+    || /[[({\u3010]\s*(tuoi|age)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
