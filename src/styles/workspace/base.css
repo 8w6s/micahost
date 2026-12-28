@@ -466,7 +466,9 @@ html { scrollbar-gutter: stable; }
 .ticket-thread { max-width: 980px; }
 .ticket-thread .ws-card-head h2 { margin: 9px 0 3px; }
 .ticket-thread .ws-card-head p { overflow-wrap: anywhere; }
-.ticket-back { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 800; }
+.ticket-back { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--muted); font-size: 12px; font-weight: 800; }
+.ticket-service-link { display: inline-flex; align-items: center; min-height: 44px; }
+.ticket-notify-note { margin: 0 0 1rem; line-height: 1.55; }
 .ticket-back .icon { transform: rotate(180deg); }
 .ticket-service-link { display: inline-block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .ticket-open { background: var(--success-soft); color: var(--success); }
