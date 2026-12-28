@@ -786,6 +786,9 @@ export const customerVi = {
   support: {
     listTitle: 'Yêu cầu hỗ trợ',
     listSub: 'Theo dõi trao đổi với Micahost.',
+    helpRowPrefix: 'Xem nhanh đáp án hay gặp: ',
+    helpRowFaq: 'Câu hỏi thường gặp',
+    helpRowHours: '· Giờ hỗ trợ 08:30–22:30 (GMT+7); gửi ticket ngoài giờ thì chờ cửa sổ hỗ trợ tiếp theo.',
     createBtn: 'Tạo ticket',
     filterAria: 'Lọc ticket',
     searchLabel: 'Tìm ticket',
