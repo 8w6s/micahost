@@ -1194,6 +1194,7 @@ export const panelVi = {
     msnapTitle: 'Bản chụp mang đi (.micasnap)',
     msnapDesc: 'Một file chứa world, cấu hình và danh sách plugin/mod để dựng lại server ở nơi khác. File bí mật (.env, token, forwarding.secret) và jar plugin/mod không đóng vào file — plugin/mod được tải lại từ Modrinth khi nhập, jar tải tay bạn tự mang theo.',
     msnapHandover: 'Bàn giao dữ liệu cho người khác: 1) bạn tải file .micasnap ở đây; 2) đưa file cho người nhận — họ tự mua dịch vụ cùng egg trong tài khoản của họ (Minecraft khớp thêm phiên bản/loader); 3) họ nhập file ở tab Sao lưu của dịch vụ đó. Kỳ hạn, ví, địa chỉ, subdomain và link đánh thức không đi theo file.',
+    msnapCloneNote: 'Chưa có nút nhân bản server hay chia gói: muốn có bản sao để thử, hãy mua dịch vụ thứ hai cùng egg rồi nhập file .micasnap vào đó. Server cũ, địa chỉ và kỳ hạn không đổi; dịch vụ mới trả tiền riêng.',
     msnapExportBtn: 'Tải bản chụp .micasnap',
     msnapExporting: 'Đang đóng gói bản chụp…',
     msnapExported: 'Đã tải bản chụp .micasnap.',
