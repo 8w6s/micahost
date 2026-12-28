@@ -149,7 +149,7 @@ export const legalVi = {
       {
         "title": "4. Chia sẻ với bên thứ ba",
         "paragraphs": [
-          "Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay, cổng gạch thẻ cào, PayPal hoặc mạng crypto khi bạn chọn các phương thức đó) và node máy chủ nhằm hoàn tất đơn hàng của bạn. Khi bật chống bot (Cloudflare Turnstile) hoặc gửi email qua nhà cung cấp SMTP, địa chỉ IP/token kiểm tra và địa chỉ email nhận thư được gửi tới các nhà cung cấp đó để vận hành; plugin/mod cài qua panel được tải từ Modrinth."
+          "Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay, cổng gạch thẻ cào, PayPal hoặc mạng crypto khi bạn chọn các phương thức đó) và node máy chủ nhằm hoàn tất đơn hàng của bạn. Khi bật chống bot (Cloudflare Turnstile) hoặc gửi email qua nhà cung cấp SMTP, địa chỉ IP/token kiểm tra và địa chỉ email nhận thư được gửi tới các nhà cung cấp đó để vận hành; plugin/mod cài qua panel được tải từ Modrinth. Khi bạn dùng subdomain của Micahost, bản ghi DNS được tạo qua Cloudflare DNS; khi bạn chọn đăng nhập bằng Discord hoặc Google, nhà cung cấp đó xử lý việc đăng nhập theo chính sách của họ; bản sao lưu chỉ được copy tới đích ngoài đĩa panel khi Micahost cấu hình sao lưu offsite. Micahost chưa công bố danh sách subprocessor nêu tên từng nhà cung cấp kèm mục đích, loại dữ liệu và nơi xử lý, chưa có DPA mẫu để ký và chưa cam kết báo trước khi thêm hoặc thay nhà cung cấp — xem /#faq-q29."
         ]
       },
       {
