@@ -121,7 +121,7 @@ export const legalVi = {
       {
         "title": "1. Dữ liệu thu thập",
         "paragraphs": [
-          "Micahost thu thập thông tin cần để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng, sổ cái ví, khóa SSH công khai bạn tự tải lên, lịch sử đăng nhập (địa chỉ IP, trình duyệt/thiết bị, thời gian), nội dung ticket hỗ trợ bạn gửi, thông tin tài khoản ngân hàng bạn cung cấp trong ticket khi yêu cầu hoàn qua ngân hàng, cùng tên hiển thị và khoản trả của khách mời buổi chơi qua link chia tiền, và dữ liệu đo thiết bị/trình duyệt khi bạn mở trang (kích thước màn hình/khung nhìn, đường dẫn trang, địa chỉ IP, trình duyệt) để kiểm tra giao diện trên thiết bị thật."
+          "Micahost thu thập thông tin cần để cấp phát dịch vụ, đối soát thanh toán và hỗ trợ kỹ thuật: email, tên hiển thị, lịch sử hóa đơn/đơn hàng, sổ cái ví, khóa SSH công khai bạn tự tải lên, lịch sử đăng nhập (địa chỉ IP, trình duyệt/thiết bị, thời gian), nội dung ticket hỗ trợ bạn gửi, thông tin tài khoản ngân hàng bạn cung cấp trong ticket khi yêu cầu hoàn qua ngân hàng, cùng tên hiển thị và khoản trả của khách mời buổi chơi qua link chia tiền, và dữ liệu đo thiết bị/trình duyệt trong khu vực khách hàng/quản trị sau khi đăng nhập (kích thước màn hình/khung nhìn, đường dẫn trang, địa chỉ IP, trình duyệt, gắn với tài khoản của bạn) để kiểm tra giao diện trên thiết bị thật — chi tiết ở mục 5."
         ]
       },
       {
@@ -145,6 +145,29 @@ export const legalVi = {
         "title": "4. Chia sẻ với bên thứ ba",
         "paragraphs": [
           "Micahost không bán dữ liệu khách hàng. Dữ liệu giao dịch chỉ được đối soát với cổng thanh toán đã cấu hình (như SePay, cổng gạch thẻ cào, PayPal hoặc mạng crypto khi bạn chọn các phương thức đó) và node máy chủ nhằm hoàn tất đơn hàng của bạn. Khi bật chống bot (Cloudflare Turnstile) hoặc gửi email qua nhà cung cấp SMTP, địa chỉ IP/token kiểm tra và địa chỉ email nhận thư được gửi tới các nhà cung cấp đó để vận hành; plugin/mod cài qua panel được tải từ Modrinth."
+        ]
+      },
+      {
+        "title": "5. Cookie, bộ nhớ trình duyệt và đo lường",
+        "paragraphs": [
+          "Micahost không chạy cookie phân tích hay quảng cáo, không gắn Google Analytics, pixel quảng cáo hay script theo dõi của bên thứ ba, nên không hiện banner xin phép cookie. Cookie hiện có chỉ để giữ đăng nhập, nhớ ngôn ngữ và kiểu giao diện bạn tự chọn, và bảo vệ đăng nhập qua nhà cung cấp ngoài. Nếu sau này thêm phân tích hay quảng cáo, Micahost sẽ xin phép trước khi bật."
+        ],
+        "table": {
+          "head": ["Tên cookie", "Dùng để", "Thời hạn"],
+          "rows": [
+            ["__Host-micahost_session", "Giữ đăng nhập (HttpOnly, SameSite=Lax, Secure trên https; bản chạy http nội bộ tên micahost_session)", "Tối đa 7 ngày"],
+            ["micahost_lang", "Ngôn ngữ bạn chọn: tiếng Việt hoặc English (SameSite=Lax)", "1 năm"],
+            ["micahost_ui_mode", "Kiểu giao diện panel bạn chọn (SameSite=Lax)", "1 năm"],
+            ["micahost_oauth_state, micahost_oauth_next", "Chống giả mạo và nhớ trang quay lại khi đăng nhập bằng nhà cung cấp ngoài (HttpOnly, SameSite=Lax)", "10 phút"]
+          ]
+        },
+        "bullets": [
+          "Bộ nhớ trên máy bạn (localStorage): lựa chọn đặt hàng, số tiền nạp ví, công thức egg và lựa chọn buổi chơi được nhớ 30 ngày, tách theo tài khoản; tùy chọn giao diện (che email, thu gọn thanh bên, huy hiệu đã xem, nhóm menu) và khóa khách mời chia tiền giữ tới khi bạn xóa dữ liệu trang. Các giá trị này nằm trên máy bạn và không dùng để theo dõi quảng cáo.",
+          "Bộ nhớ theo tab (sessionStorage): tên đăng nhập/email vừa nhập ở form đăng nhập (không bao giờ lưu mật khẩu), vị trí cuộn và mốc kiểm tra cập nhật plugin/mod; đóng tab là mất.",
+          "Font chữ tự lưu trên máy chủ Micahost; ảnh plugin/mod từ Modrinth đi qua máy chủ Micahost, trình duyệt của bạn không gọi thẳng CDN của Modrinth; mã QR thanh toán tạo phía máy chủ.",
+          "Ngoại lệ bên ngoài: khi bật chống bot, trang đăng nhập/đăng ký/quên mật khẩu tải script Cloudflare Turnstile; khi bạn chọn đăng nhập qua nhà cung cấp ngoài (như Discord/Google) hoặc trả qua PayPal, bạn được chuyển sang trang của họ và họ đặt cookie riêng theo chính sách của họ.",
+          "Đo thiết bị: chỉ trong khu vực khách hàng/quản trị sau khi đăng nhập, Micahost ghi kích thước màn hình/khung nhìn, mật độ điểm ảnh, cảm ứng, hướng màn hình, đường dẫn trang, địa chỉ IP, trình duyệt và tài khoản của bạn, giữ 90 ngày để kiểm tra giao diện trên thiết bị thật. Dữ liệu này không gửi cho bên thứ ba và không dùng cho quảng cáo; chưa có nút tắt riêng — chặn bằng trình duyệt hay tiện ích chặn theo dõi thì panel vẫn dùng bình thường.",
+          "Xóa cookie: đăng xuất sẽ xóa cookie đăng nhập; chặn cookie đăng nhập thì không đăng nhập được. Xóa micahost_lang hay micahost_ui_mode thì giao diện về mặc định tiếng Việt và kiểu giao diện mặc định."
         ]
       }
     ]

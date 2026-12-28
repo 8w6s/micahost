@@ -5,7 +5,7 @@ import { getMessages, resolveLang } from '../../lib/i18n';
 export const prerender = false;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const page = getMessages(lang).legal.privacy;
-const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: [...(s.bullets as readonly string[])] } : {}) }));
+const sections = page.sections.map((s) => ({ title: s.title, paragraphs: [...s.paragraphs], ...('bullets' in s && s.bullets ? { bullets: [...(s.bullets as readonly string[])] } : {}), ...('table' in s && s.table ? { table: { head: [...s.table.head], rows: s.table.rows.map((r) => [...r]) } } : {}) }));
 ---
 <LegalPage
   title={page.title}
