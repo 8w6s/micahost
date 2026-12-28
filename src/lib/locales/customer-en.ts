@@ -786,6 +786,9 @@ export const customerEn = {
   support: {
     listTitle: 'Support Tickets',
     listSub: 'Track conversations with the Micahost team.',
+    helpRowPrefix: 'Common answers first: ',
+    helpRowFaq: 'FAQ',
+    helpRowHours: '· Support hours 08:30–22:30 (GMT+7); a ticket sent outside those hours waits for the next support window.',
     createBtn: 'New Ticket',
     filterAria: 'Filter tickets',
     searchLabel: 'Search tickets',

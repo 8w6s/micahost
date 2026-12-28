@@ -705,9 +705,17 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .faq-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; }
 .faq-intro { color: var(--muted); font-size: 15px; }
 .faq-help-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
-.faq-help-links a { padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
+.faq-help-links a { display: inline-flex; align-items: center; min-height: 44px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 600; }
 .faq-help-links a:hover, .faq-help-links a:focus-visible { color: var(--ink); border-color: var(--brand); }
-.faq-list { border-top: 1px solid var(--border); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.faq-filter { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.faq-filter input { flex: 1; min-width: 0; min-height: 48px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: 15px; }
+.faq-filter button { min-height: 44px; white-space: nowrap; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.faq-filter span { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.faq-no-results { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+.faq-no-results a { display: inline-flex; align-items: center; min-height: 44px; }
+.faq-list { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.faq-list details { scroll-margin-top: 96px; }
 .faq-list details { border-bottom: 1px solid var(--border); }
 .faq-list summary { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 24px; cursor: pointer; list-style: none; font-weight: 700; user-select: none; }
 .faq-list summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: var(--radius-sm); }
