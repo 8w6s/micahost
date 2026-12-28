@@ -147,6 +147,14 @@ const sslLabel = (s: ServiceDomainRow['ssl_status']) =>
   s === 'active' ? (en ? 'HTTPS verified' : 'HTTPS đã xác minh') : s === 'error' ? (en ? 'DNS / SSL review needed' : 'Cần kiểm tra DNS / SSL') : (en ? 'Pending setup' : 'Chờ cấu hình');
 const sslClass = (s: ServiceDomainRow['ssl_status']) =>
   s === 'active' ? 'is-ok' : s === 'error' ? 'is-err' : 'is-warn';
+/* Ux41: same steps/state copy as the customer domains page (shared
+   c.domains strings) — pending TXT (48h), verified (keep TXT, 30-day
+   re-check), stale (>30d, verify again), manual HTTPS next step. */
+const domainIsStale = (item: ServiceDomainRow) => item.verification_status === 'verified'
+  && (item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000);
+const domainSslNote = (item: ServiceDomainRow) => item.ssl_status === 'active'
+  ? c.domains.sslActiveNote : item.ssl_status === 'error' ? c.domains.sslErrorNote : c.domains.sslPendingNote;
+const domainSupportHref = `/customer/support/new/?department=Technical&subject=${encodeURIComponent(en ? '[Domain] ' : '[Tên miền] ')}`;
 
 const eventTypeLabel = (ev: ServiceEvent) => {
   if (ev.event_type === 'created') return en ? 'Created' : 'Khởi tạo';
@@ -491,6 +499,19 @@ const deleteConfirmMsg = en
           <div>
             <h2>{en ? 'Request a Domain' : 'Yêu cầu gắn tên miền'}</h2>
             <p>{en ? 'Send the domain and app port, verify ownership with a TXT record, then Micahost configures the reverse proxy and SSL manually. Certificates are not issued automatically.' : 'Gửi tên miền và cổng ứng dụng, xác minh sở hữu bằng bản ghi TXT, rồi Micahost cấu hình reverse proxy và SSL thủ công. Chứng chỉ chưa được cấp tự động.'}</p>
+            <div class="domain-steps" data-domain-steps>
+              <strong>{c.domains.stepsTitle}</strong>
+              <ol>
+                <li>{c.domains.step1}</li>
+                <li>{c.domains.step2}</li>
+                <li>{c.domains.step3}</li>
+                <li>{c.domains.step4}</li>
+              </ol>
+            </div>
+            <p class="domain-help-links">
+              <a href="/#faq-q32">{c.domains.faqNoteLink}</a>
+              <a href={domainSupportHref}>{c.domains.supportLink}</a>
+            </p>
           </div>
         </div>
         <form class="hp-domain-form" action={baseUrl} method="post">
@@ -498,10 +519,12 @@ const deleteConfirmMsg = en
           <label>
             <span>{en ? 'Domain name' : 'Tên miền'}</span>
             <input name="domain" type="text" maxlength="253" required placeholder={en ? 'app.your-domain.com' : 'app.ten-mien-cua-ban.vn'} />
+            <small class="domain-form-hint">{c.domains.domainHint}</small>
           </label>
           <label>
             <span>{en ? 'Target port' : 'Cổng đích (Port)'}</span>
             <input name="target_port" type="number" min="1" max="65535" value="80" required />
+            <small class="domain-form-hint">{c.domains.portHint}</small>
           </label>
           <button class="hp-btn hp-btn-primary" type="submit">
             <Icon name="plus" /> {en ? 'Request setup' : 'Gửi yêu cầu cấu hình'}
@@ -525,12 +548,12 @@ const deleteConfirmMsg = en
         <div class="hp-card-head">
           <div>
             <h2>{en ? 'Domain Requests' : 'Yêu cầu tên miền'} <span class="hp-count">{serviceDomains.length}</span></h2>
-            <p>{en ? 'HTTPS is configured manually by Micahost after ownership verification; the status changes only once setup is checked. See the domain FAQ.' : 'HTTPS do Micahost cấu hình thủ công sau khi xác minh sở hữu; trạng thái chỉ đổi khi đã cấu hình và kiểm tra xong. Xem câu hỏi tên miền.'} <a class="hp-link" href="/#faq-q32">{en ? 'Domain & HTTPS FAQ' : 'Hỏi đáp tên miền & HTTPS'}</a></p>
+            <p>{en ? 'HTTPS is configured manually by Micahost after ownership verification; the status changes only once setup is checked. See the domain FAQ.' : 'HTTPS do Micahost cấu hình thủ công sau khi xác minh sở hữu; trạng thái chỉ đổi khi đã cấu hình và kiểm tra xong. Xem câu hỏi tên miền.'} <a class="hp-link domain-faq-link" href="/#faq-q32">{en ? 'Domain & HTTPS FAQ' : 'Hỏi đáp tên miền & HTTPS'}</a></p>
           </div>
         </div>
         {serviceDomains.length ? (
           <div class="ws-table-wrap">
-            <table class="ws-table hp-table">
+            <table class="ws-table hp-table domain-table">
               <thead>
                 <tr>
                   <th>{en ? 'Domain' : 'Tên miền'}</th>
@@ -543,11 +566,11 @@ const deleteConfirmMsg = en
               <tbody>
                 {serviceDomains.map((item) => (
                   <tr>
-                    <td class="mono"><strong>{item.domain}</strong>{item.verification_status === 'pending' && <div class="ws-cell-sub">{en ? 'Ownership not verified. Add TXT record' : 'Chưa xác minh sở hữu. Thêm bản ghi TXT'} <code>_micahost-verify.{item.domain}</code> = <code>{item.verification_token}</code></div>}</td>
-                    <td class="tabular">{item.target_port}</td>
-                    <td><span class:list={['hp-pill', sslClass(item.ssl_status)]}><span class="hp-pill-dot" aria-hidden="true"></span>{sslLabel(item.ssl_status)}</span></td>
-                    <td>{fmtDate(item.created_at)}</td>
-                    <td style="text-align:right;">
+                    <th scope="row" class="mono"><strong class="domain-name">{item.domain}</strong>{item.verification_status === 'pending' ? <div class="domain-state-note" data-domain-state-note><p>{c.domains.pendingNote}</p><p class="domain-txt" data-domain-txt><span>{c.domains.txtNameLabel}</span> <code>_micahost-verify.{item.domain}</code></p><p class="domain-txt" data-domain-txt><span>{c.domains.txtValueLabel}</span> <code>{item.verification_token}</code></p></div> : <div class="domain-state-note" data-domain-state-note><p>{domainIsStale(item) ? c.domains.staleNote : c.domains.verifiedNote}</p></div>}</th>
+                    <td class="tabular" data-label={c.domains.colServicePort}>{item.target_port}</td>
+                    <td class="domain-ssl-cell" data-label={c.domains.colSsl}><span class:list={['hp-pill', sslClass(item.ssl_status)]}><span class="hp-pill-dot" aria-hidden="true"></span>{sslLabel(item.ssl_status)}</span><div class="domain-state-note" data-domain-ssl-note><p>{domainSslNote(item)}</p></div></td>
+                    <td data-label={en ? 'Added' : 'Ngày thêm'}>{fmtDate(item.created_at)}</td>
+                    <td class="domain-actions" data-label={c.domains.colActions} style="text-align:right;">
                       {(item.verification_status === 'pending' || item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000) && <form action={baseUrl} method="post"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="hp-btn">{en ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
                       <form action={baseUrl} method="post" data-confirm={en ? `Delete the request for ${item.domain}? This only removes the request from Micahost; a proxy route or certificate already configured on the host is not removed automatically.` : `Xóa yêu cầu ${item.domain}? Thao tác này chỉ xóa yêu cầu trong Micahost; proxy hoặc chứng chỉ đã cấu hình trên máy chủ sẽ không tự được gỡ.`}>
                         <input type="hidden" name="intent" value="delete-domain" />
