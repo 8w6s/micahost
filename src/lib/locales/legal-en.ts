@@ -257,7 +257,8 @@ export const legalEn = {
       {
         "title": "1. Support ticket",
         "paragraphs": [
-          "Micahost has no knowledge base, per-game step-by-step guides, tutorial videos or public Discord/forum community for questions yet; self-serve lookup today is /#faq and /services/#guide. Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body."
+          "Micahost has no knowledge base, per-game step-by-step guides, tutorial videos or public Discord/forum community for questions yet; self-serve lookup today is /#faq and /services/#guide. Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body.",
+          "Reporting a security vulnerability: Micahost has no dedicated security@ mailbox, no /.well-known/security.txt file and no bug bounty program yet. Open a Technical ticket with a subject starting [Security] (or use the support email below if one is shown), with the affected path, steps to reproduce on your own account and the impact you saw; do not paste passwords, tokens or other customers' data, and do not publish details before Micahost confirms a fix. Full reporting guidance is at /#faq-q27."
         ],
         "bullets": [
           "/customer/support/new/",

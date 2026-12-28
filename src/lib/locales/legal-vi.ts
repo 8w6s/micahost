@@ -257,7 +257,8 @@ export const legalVi = {
       {
         "title": "1. Gửi ticket hỗ trợ",
         "paragraphs": [
-          "Micahost chưa có kho kiến thức, bài hướng dẫn từng bước theo game, video hướng dẫn hay cộng đồng Discord/forum công khai để hỏi đáp; tự tra cứu hiện có mục /#faq và /services/#guide. Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket."
+          "Micahost chưa có kho kiến thức, bài hướng dẫn từng bước theo game, video hướng dẫn hay cộng đồng Discord/forum công khai để hỏi đáp; tự tra cứu hiện có mục /#faq và /services/#guide. Khách hàng đã đăng nhập có thể tạo ticket trong khu vực khách hàng và chọn dịch vụ liên quan; nếu cần kiểm tra hóa đơn, hãy ghi số hóa đơn trong nội dung ticket.",
+          "Báo lỗ hổng bảo mật: Micahost chưa có hộp thư security@ riêng, file /.well-known/security.txt hay chương trình thưởng lỗ hổng (bug bounty). Hãy gửi ticket phòng Kỹ thuật với tiêu đề bắt đầu bằng [Bảo mật] (hoặc email hỗ trợ ở mục dưới nếu đang hiện), ghi đường dẫn bị ảnh hưởng, bước tái hiện trên tài khoản của chính bạn và ảnh hưởng bạn thấy; đừng dán mật khẩu, token hay dữ liệu của khách hàng khác, và đừng công bố chi tiết trước khi Micahost xác nhận đã sửa. Cách báo đầy đủ ở /#faq-q27."
         ],
         "bullets": [
           "/customer/support/new/",
