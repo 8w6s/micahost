@@ -15,8 +15,8 @@ import { isVersionIdentityKey, resolvedProvisionEnv } from './version-profile';
 import { codeEggById } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import {
-  createAgentBackupArchive, getAgentServerStatus, restoreAgentBackupArchive,
-  runAgentPower, sendAgentConsoleCommand,
+  buildAgentEggProvision, createAgentBackupArchive, getAgentServerStatus,
+  restoreAgentBackupArchive, runAgentPower, sendAgentConsoleCommand,
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
@@ -38,7 +38,8 @@ import { createLogger } from './logger';
 import {
   DEFAULT_SNAP_CAPS, SnapError, buildSnapFile, extractSnapPayload,
   filterTarGz, isAddonJarPath, isForbiddenPayloadPath, isSecretSnapPath,
-  isSessionLockPath, isSnapAllocationVariable,
+  isSessionLockPath, isSnapAllocationVariable, isSparkTmpPath,
+  normalizeSnapServerProperties,
   parseSnapFile, type SnapArtifact, type SnapCaps, type SnapManifest,
 } from './micasnap-format';
 
@@ -456,6 +457,43 @@ function gameInfo(ctx: SnapCtx): SnapManifest['game'] {
   return profile ? { version: profile.mcVersion, loader: profile.loader } : null;
 }
 
+/**
+ * The target service's primary container port, derived exactly the
+ * way provisioning derives it (egg port specs, *_PORT env overrides,
+ * admin cfg.port) so an imported server.properties listens where the
+ * target's published port points. Null when it cannot be derived —
+ * import then strips server-port instead of carrying the old one.
+ */
+function targetPrimaryPort(ctx: SnapCtx): number | null {
+  try {
+    const { egg } = eggForCtx(ctx);
+    if (!egg) return null;
+    let cfg: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(ctx.provision_config ?? '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        cfg = parsed as Record<string, unknown>;
+      }
+    } catch { /* malformed product config: egg defaults only */ }
+    const cfgPort = Number(cfg.port);
+    const provision = buildAgentEggProvision({
+      fullEgg: egg,
+      fallback: {
+        id: `micahost-${ctx.panel_type}`, name: ctx.product_name,
+        image: 'x', startup: '',
+      },
+      image: 'x',
+      env: resolvedEnv(ctx, egg),
+      exposedPort: Number.isInteger(cfgPort) && cfgPort >= 1 && cfgPort <= 65535
+        ? cfgPort : undefined,
+    });
+    const port = provision.ports[0]?.containerPort;
+    return port && port >= 1 && port <= 65535 ? port : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Dependencies (injectable for tests, same pattern as backups)        */
 /* ------------------------------------------------------------------ */
@@ -707,6 +745,9 @@ async function exportSnapshotInner(
         return false;
       }
       if (managedPaths.has(path)) return false;
+      /* Spark profiler scratch is live-process temp data, not server
+         data worth carrying to another allocation. */
+      if (isSparkTmpPath(path)) return false;
       if ((type === 'file' || isSessionLockPath(path))
         && isForbiddenPayloadPath(path)) {
         if (isAddonJarPath(path)) {
@@ -716,7 +757,12 @@ async function exportSnapshotInner(
         return false;
       }
       return true;
-    }, capsFor(cfg, ctx.disk));
+    }, capsFor(cfg, ctx.disk), {
+      /* The portable file carries no allocation: server-port & co.
+         are stripped here and re-derived for the target on import. */
+      rewriteConfigText: (path, text) =>
+        normalizeSnapServerProperties(path, text, null),
+    });
     if (!filtered.entries.some((e) => e.type === 'file')) {
       throw new SnapError('failed',
         'Server chưa có dữ liệu nào trong các đường dẫn sao lưu để xuất.', 409);
@@ -846,6 +892,7 @@ async function importSnapshotInner(
      the parse aborts the import untouched. */
   inFlight.add(serviceId);
   const payloadPath = tmpPath(cfg, '.payload.tar.gz');
+  const cleanedPath = tmpPath(cfg, '.cleaned.tar.gz');
   let safety: ServiceBackup | null = null;
   let wroteFiles = false;
   let restoreLocked = false;
@@ -914,11 +961,32 @@ async function importSnapshotInner(
 
     progress.update({ phase: 'snap-extract' });
     await extractSnapPayload(snapPath, parsed, payloadPath);
+    /* Older snaps may still carry the source allocation in
+       server.properties and spark profiler tmp files. Both are
+       neutralized here instead of refusing the whole file: spark tmp
+       is dropped, server-port is pinned to the TARGET service's
+       primary container port (stripped when that cannot be derived),
+       so the imported server keeps listening on the target's
+       published port. Pending re-rent imports run this same path. */
+    const importPort = support.category === 'minecraft'
+      ? targetPrimaryPort(ctx) : null;
+    const cleaned = await filterTarGz(
+      payloadPath, cleanedPath,
+      ({ path }) => !isSparkTmpPath(path),
+      capsFor(cfg, ctx.disk),
+      {
+        rewriteConfigText: (path, text) =>
+          normalizeSnapServerProperties(path, text, importPort),
+      });
+    if (!cleaned.entries.some((e) => e.type === 'file')) {
+      throw new SnapError('invalid',
+        'File .micasnap không còn dữ liệu nào sau khi loại file tạm; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
+    }
     const maxRestoreBytes = capsFor(cfg, ctx.disk).maxTotalBytes;
     wroteFiles = true;
     const restored = await deps.restore(
       support.node, ctx.docker_container_id!, manifest.paths,
-      fileReadableStream(payloadPath), maxRestoreBytes);
+      fileReadableStream(cleanedPath), maxRestoreBytes);
 
     /* Payload replaced the addon dirs; old rows no longer describe
        disk. Clear them, then re-download the manifest set. */
@@ -1015,6 +1083,7 @@ async function importSnapshotInner(
     throw new SnapError('failed', 'Nhập bản chụp thất bại. Dữ liệu không đổi; thử lại sau hoặc liên hệ hỗ trợ.', 502);
   } finally {
     rmSync(payloadPath, { force: true });
+    rmSync(cleanedPath, { force: true });
     inFlight.delete(serviceId);
     if (restoreLocked) releaseRestoreLock(serviceId);
   }

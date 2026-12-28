@@ -244,6 +244,71 @@ export function isAddonJarPath(path: string): boolean {
   return /^(plugins|mods)\/[^/]+\.jar$/i.test(path);
 }
 
+/** Spark profiler scratch data (plugins/spark/tmp/…, config/spark/tmp/…,
+ *  spark/*.tmp): live-process temp files, not server data. A real Paper
+ *  export carried them along (Sato review caveat); they must neither
+ *  ride in a new snapshot nor come back from an older one. Dropping is
+ *  silent-safe, so import filters them instead of refusing the file. */
+export function isSparkTmpPath(path: string): boolean {
+  const segments = path.toLowerCase().split('/');
+  for (let i = 0; i + 1 < segments.length; i++) {
+    if (segments[i] === 'spark' && segments[i + 1] === 'tmp') return true;
+  }
+  const base = segments[segments.length - 1] ?? '';
+  return base.endsWith('.tmp') && segments.includes('spark');
+}
+
+/* Allocation keys in server.properties belong to the service that
+   wrote the file, not to the snapshot: server-port from the old
+   allocation would move the listen port away from the target
+   service's published container port after import (the agent only
+   re-applies egg configFiles at container create, not at start, so
+   nothing would correct it). Same class as the *_PORT variables
+   hunt37 stopped travelling. query/rcon ports and the bind IP are
+   stripped for the same reason; egg configFiles re-derive them on
+   the next recreate. */
+const SNAP_ALLOCATION_PROPERTY_KEYS = new Set([
+  'server-ip', 'query.port', 'rcon.port',
+]);
+
+/**
+ * Normalize server.properties allocation keys for portability.
+ * Export passes targetPort=null: every allocation key is stripped so
+ * the file carries no allocation at all. Import passes the target
+ * service's primary container port: server-port is set to it
+ * (replaced or appended), the rest are stripped. Other lines —
+ * motd, level-name, gameplay settings — pass through untouched.
+ * Non-server.properties paths return the text unchanged.
+ */
+export function normalizeSnapServerProperties(
+  path: string, text: string, targetPort: number | null,
+): string {
+  const base = (path.split('/').pop() ?? '').toLowerCase();
+  if (base !== 'server.properties') return text;
+  const validPort = targetPort !== null && Number.isInteger(targetPort)
+    && targetPort >= 1 && targetPort <= 65535 ? targetPort : null;
+  let sawServerPort = false;
+  const kept: string[] = [];
+  for (const line of text.split('\n')) {
+    const match = /^\s*([A-Za-z0-9_.-]+)\s*[:=]/.exec(line);
+    const key = match?.[1].toLowerCase();
+    if (key === 'server-port') {
+      if (validPort !== null && !sawServerPort) {
+        kept.push(`server-port=${validPort}`);
+        sawServerPort = true;
+      }
+      continue;
+    }
+    if (key && SNAP_ALLOCATION_PROPERTY_KEYS.has(key)) continue;
+    kept.push(line);
+  }
+  if (validPort !== null && !sawServerPort) {
+    if (kept.length && kept[kept.length - 1] !== '') kept.push('');
+    kept.push(`server-port=${validPort}`, '');
+  }
+  return kept.join('\n');
+}
+
 /* ------------------------------------------------------------------ */
 /* Manifest                                                            */
 /* ------------------------------------------------------------------ */
@@ -853,9 +918,16 @@ export async function filterTarGz(
   outPath: string,
   keep: (entry: { path: string; type: 'file' | 'dir'; size: number }) => boolean,
   caps: SnapCaps,
+  options: {
+    /** Rewrite a buffered text config after secret redaction (export
+     *  strips allocation keys, import pins the target port). Applied
+     *  to every buffered config; return the text unchanged for paths
+     *  that need no rewrite. */
+    rewriteConfigText?: (path: string, text: string) => string;
+  } = {},
 ): Promise<{
   entries: ScannedEntry[]; totalBytes: number; dropped: string[];
-  redactedFiles: number;
+  redactedFiles: number; rewrittenFiles: number;
 }> {
   const reader = gunzipReader(
     inPath, caps.maxTotalBytes * 2 + headerAllowance(caps));
@@ -873,6 +945,7 @@ export async function filterTarGz(
   let totalBytes = 0;
   let droppedBytes = 0;
   let redactedFiles = 0;
+  let rewrittenFiles = 0;
   try {
     for await (const { head, copyData } of tarEntries(reader, caps)) {
       const { path, type, duplicate } = checkEntryShape(
@@ -904,17 +977,31 @@ export async function filterTarGz(
         await write(tarEntryHeader(
           name, entrySize, mode, head.mtimeMs, type === 'dir' ? '5' : '0'));
       };
-      if (type === 'file' && isRedactableSnapConfig(path, size)) {
+      /* server.properties is buffered past the redaction cap (real ones
+         are a few KB; 4 MiB is already pathological) so allocation-key
+         normalization cannot be dodged by padding the file. */
+      const bufferable = type === 'file' && (isRedactableSnapConfig(path, size)
+        || ((path.split('/').pop() ?? '').toLowerCase() === 'server.properties'
+          && size <= 4 * 1024 * 1024));
+      if (bufferable) {
         /* Buffer small text configs so secret values can be blanked
            before they reach the payload; size/hash describe the
            redacted bytes actually written. */
         const parts: Buffer[] = [];
         await copyData(head.size, async (chunk) => { parts.push(chunk); }, null);
         const original = Buffer.concat(parts);
-        const redacted = redactSnapConfigText(path, original.toString('utf8'));
-        const body = redacted && redacted.redactions > 0
-          ? Buffer.from(redacted.text, 'utf8') : original;
+        const originalText = original.toString('utf8');
+        const redacted = redactSnapConfigText(path, originalText);
+        let text = redacted && redacted.redactions > 0
+          ? redacted.text : originalText;
         if (redacted && redacted.redactions > 0) redactedFiles += 1;
+        if (options.rewriteConfigText) {
+          const rewritten = options.rewriteConfigText(path, text);
+          if (rewritten !== text) rewrittenFiles += 1;
+          text = rewritten;
+        }
+        const body = text === originalText
+          ? original : Buffer.from(text, 'utf8');
         totalBytes += body.length;
         if (totalBytes > caps.maxTotalBytes) {
           throw new SnapError('too-large', 'Server vượt quá dung lượng xuất .micasnap.', 413);
@@ -954,7 +1041,7 @@ export async function filterTarGz(
     out.destroy();
     throw error;
   }
-  return { entries, totalBytes, dropped, redactedFiles };
+  return { entries, totalBytes, dropped, redactedFiles, rewrittenFiles };
 }
 
 /** Scan a payload tar.gz (or a slice of a .micasnap) and hash entries. */

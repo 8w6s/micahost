@@ -130,15 +130,15 @@ function fakeDeps(): import('./micasnap').SnapDeps {
 
 function insertService(opts: {
   status?: string; expiresAt?: number; account?: number; statusNote?: string;
-  files?: Record<string, string>; linked?: boolean;
+  files?: Record<string, string>; linked?: boolean; productId?: string;
 } = {}) {
   const db = database();
   const orderId = crypto.randomUUID();
   const serviceId = crypto.randomUUID();
   const containerId = `ctr-${serviceId.slice(0, 8)}`;
   db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
-    VALUES (?, ?, 'snap-test-product', 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, 72000, 72000, 'active', ?)`)
-    .run(orderId, opts.account ?? accountId, T0);
+    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', 1, 72000, 72000, 'active', ?)`)
+    .run(orderId, opts.account ?? accountId, opts.productId ?? 'snap-test-product', T0);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, status_note, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
     VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?, '127.0.0.1')`)
     .run(serviceId, orderId, opts.account ?? accountId,
@@ -420,6 +420,118 @@ test('payload jar in a hand-built snapshot is rejected', async () => {
   })).rejects.toThrow(/jar/);
   expect(readTree(target.dir, 'world/level.dat')).toBe('keep-me');
   expect(readTree(target.dir, 'plugins/Evil.jar')).toBeNull();
+});
+
+test('old snap: server-port của allocation cũ không ghi đè port đích, spark tmp bị loại', async () => {
+  /* Hand-built pre-fix snapshot: payload server.properties still
+     carries the source allocation (28015) and spark profiler tmp
+     files ride along. Import must keep the TARGET port, drop the
+     tmp files, and leave world/config intact — not refuse the file. */
+  const srcDir = join(workDir, 'old-snap-src');
+  seedFiles(srcDir, {
+    'world/level.dat': 'old-snap-level',
+    'server.properties':
+      'level-name=world\nmotd=from-old-snap\nserver-port=28015\n'
+      + 'server-ip=10.0.0.9\nquery.port=28017\nrcon.port=28018\n'
+      + 'rcon.password=old-secret\nmax-players=40\n',
+    'plugins/spark/config.json': '{"enabled":true}',
+    'plugins/spark/tmp/profile.tmp': 'spark-scratch',
+    'plugins/spark/tmp/nested/data.bin': 'spark-scratch-2',
+    'config/spark/tmp/heap.tmp': 'spark-scratch-3',
+  });
+  const paths = ['world', 'plugins', 'config', 'server.properties'];
+  const archive = agent.createBackupArchiveWithin(srcDir, paths, {});
+  const rawPath = join(workDir, 'old-snap-raw.tar.gz');
+  writeFileSync(rawPath, new Uint8Array(
+    await new Response(archive.stream).arrayBuffer()));
+  const caps = { ...format.DEFAULT_SNAP_CAPS };
+  const payloadPath = join(workDir, 'old-snap-payload.tar.gz');
+  const filtered = await format.filterTarGz(rawPath, payloadPath, () => true, caps);
+  expect(filtered.entries.some((e) => e.path.includes('spark/tmp'))).toBe(true);
+  const snapPath = join(workDir, 'old-snap.micasnap');
+  await format.buildSnapFile(payloadPath, {
+    format: 'micasnap', version: 1,
+    createdAt: new Date(T0).toISOString(),
+    egg: { id: 'minecraft-paper', category: 'minecraft' },
+    game: { version: '1.21.4', loader: 'paper' },
+    variables: {}, paths,
+    includedPaths: paths, worldIncluded: true,
+    files: filtered.entries.map(({ mtimeMs: _m, ...e }) => e),
+    artifacts: [], modpack: null,
+    excluded: { secretFiles: 0, redactedFiles: 0, unmanagedJars: [] },
+    payload: {
+      codec: 'tar+gzip', entries: filtered.entries.length,
+      totalBytes: filtered.totalBytes,
+    },
+    service: { panelType: 'game', productName: 'Minecraft Paper' },
+  }, snapPath, caps);
+
+  /* Target allocation listens on 25566 (admin cfg.port), not the
+     egg default and not the snap's 28015. */
+  database().query(`INSERT OR IGNORE INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_backups, provision_config, enabled, is_template, updated_at)
+    VALUES ('snap-test-product-25566', 'hosting', 'game', 'Minecraft Paper', '2 vCPU', '4 GB', '20 GB', 'game', 72000, '[]', 2, ?, 1, 0, ?)`)
+    .run(JSON.stringify({
+      eggId: 'minecraft-paper', port: 25566,
+      environmentJson: JSON.stringify({ MINECRAFT_VERSION: '1.21.4' }),
+    }), T0);
+  const target = insertService({
+    productId: 'snap-test-product-25566',
+    files: {
+      'world/level.dat': 'target-level',
+      'server.properties': 'level-name=world\nserver-port=25566\n',
+    },
+  });
+  running = false;
+  await snap.importSnapshot(target.serviceId, snapPath, {
+    accountId, actorId: accountId, now: T0, deps: fakeDeps(),
+  });
+  const props = readTree(target.dir, 'server.properties')!;
+  expect(props).toContain('server-port=25566');
+  expect(props).not.toContain('28015');
+  expect(props).not.toContain('server-ip');
+  expect(props).not.toContain('query.port');
+  expect(props).not.toContain('rcon.port');
+  expect(props).toContain('motd=from-old-snap');
+  expect(props).toContain('max-players=40');
+  expect(readTree(target.dir, 'world/level.dat')).toBe('old-snap-level');
+  expect(readTree(target.dir, 'plugins/spark/config.json')).toBe('{"enabled":true}');
+  expect(readTree(target.dir, 'plugins/spark/tmp/profile.tmp')).toBeNull();
+  expect(readTree(target.dir, 'plugins/spark/tmp/nested/data.bin')).toBeNull();
+  expect(readTree(target.dir, 'config/spark/tmp/heap.tmp')).toBeNull();
+});
+
+test('export strips allocation keys and spark tmp from the payload', async () => {
+  const source = insertService({
+    files: {
+      'world/level.dat': 'export-level',
+      'server.properties':
+        'level-name=world\nmotd=export-me\nserver-port=28015\nquery.port=28017\n',
+      'plugins/spark/config.json': '{"enabled":true}',
+      'plugins/spark/tmp/profile.tmp': 'spark-scratch',
+    },
+  });
+  running = false;
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(exported.manifest.files.some((f) => f.path.includes('spark/tmp')))
+    .toBe(false);
+  expect(exported.manifest.files.some(
+    (f) => f.path === 'plugins/spark/config.json')).toBe(true);
+  const target = insertService({
+    files: { 'server.properties': 'level-name=world\nserver-port=25565\n' },
+  });
+  await snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, actorId: accountId, now: T0, deps: fakeDeps(),
+  });
+  const props = readTree(target.dir, 'server.properties')!;
+  /* Egg-default target port is re-derived on import even though the
+     exported file carried no server-port at all. */
+  expect(props).toContain('server-port=25565');
+  expect(props).not.toContain('28015');
+  expect(props).toContain('motd=export-me');
+  expect(readTree(target.dir, 'plugins/spark/tmp/profile.tmp')).toBeNull();
+  rmSync(exported.filePath, { force: true });
 });
 
 test('artifact failure after write rolls back to the safety backup', async () => {

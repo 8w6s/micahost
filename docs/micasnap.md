@@ -98,6 +98,21 @@ Loại trừ bắt buộc (đếm số lượng trong `excluded.secretFiles`, kh
 - **jar không được quản lý** trong `plugins/`/`mods/` (tải tay): cũng không
   đóng vào, tên file ghi trong `excluded.unmanagedJars` để khách biết mà
   tự mang theo. Giao diện nói rõ điều này trước khi xuất.
+- **file tạm spark** (`plugins/spark/tmp/`, `config/spark/tmp/`,
+  `spark/*.tmp`): dữ liệu tạm của profiler, không phải dữ liệu server —
+  không đóng vào khi xuất; file `.micasnap` cũ còn chứa chúng thì khi
+  nhập bị bỏ qua an toàn (không từ chối cả file), cấu hình spark thật
+  (`plugins/spark/config.json`) vẫn đi theo.
+- **khóa allocation trong `server.properties`** (`server-port`,
+  `query.port`, `rcon.port`, `server-ip`): thuộc về allocation của
+  server đã viết file, không thuộc bản chụp — bị loại khi xuất. Khi
+  nhập (kể cả file cũ còn `server-port` của allocation cũ),
+  `server-port` được ghim lại theo cổng container chính của dịch vụ
+  đích (suy đúng cách cấp phát suy ra: port của egg, biến `*_PORT`,
+  `cfg.port` của gói), các khóa còn lại bị loại để egg tự suy lại ở
+  lần tạo lại container; không suy được cổng đích thì loại luôn
+  `server-port` thay vì giữ cổng cũ. Các dòng còn lại của
+  `server.properties` (motd, level-name, gameplay) giữ nguyên.
 
 Biến (`variables`): chỉ biến egg `userViewable` mà tên không chứa
 TOKEN/SECRET/PASSWORD/KEY/CREDENTIAL và giá trị không chứa ký tự điều
