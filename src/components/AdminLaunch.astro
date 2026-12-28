@@ -1,11 +1,22 @@
 ---
 import Icon from './Icon.astro';
 import type { LaunchCheck, LaunchGroup, LaunchReadiness, LaunchStatus } from '../../server/launch-readiness';
-import { resolveLang } from '../lib/i18n';
+import type { PrecommitGateState } from '../../server/publish';
+import type { StockWatchState } from '../../server/ovh/stock-watch';
+import { intlLocale, resolveLang } from '../lib/i18n';
 import type { IconName } from '../lib/ui';
 
-interface Props { readiness: LaunchReadiness }
-const { readiness } = Astro.props;
+interface Props {
+  readiness: LaunchReadiness;
+  gate?: PrecommitGateState | null;
+  stock?: StockWatchState | null;
+}
+const { readiness, gate = null, stock = null } = Astro.props;
+const locale = intlLocale(resolveLang(Astro.cookies, Astro.url));
+const num = (v: number) => new Intl.NumberFormat(locale).format(v);
+const fmtTime = (ts: number | null) => ts === null
+  ? '—'
+  : new Date(ts).toLocaleString(locale, { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const lang = resolveLang(Astro.cookies, Astro.url);
 const title = (c: LaunchCheck) => (lang === 'en' ? c.titleEn : c.titleVi);
 const detail = (c: LaunchCheck) => (lang === 'en' ? c.detailEn : c.detailVi);
@@ -85,6 +96,89 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
     </div>
   </section>
 
+  {gate && (
+    <section class="ws-card lnc-gate" aria-labelledby="lnc-gate-title">
+      <div class="ws-card-head">
+        <div>
+          <h2 id="lnc-gate-title"><Icon name="wallet" /> {lang === 'en' ? 'Commitment gate + Singapore stock' : 'Cổng cam kết + stock Singapore'}</h2>
+          <p>{lang === 'en'
+            ? 'Order the first node only when collected cash reaches the threshold AND a watched Singapore plan is actually orderable. Unpaid waitlist/interest never counts toward the hard gate.'
+            : 'Chỉ đặt node đầu khi tiền đã thu chạm ngưỡng VÀ một gói Singapore đang theo dõi thật sự orderable. Waitlist/quan tâm chưa trả không bao giờ tính vào cổng cứng.'}</p>
+        </div>
+        <span class:list={['lnc-badge', gate.hardGate.moneyGateReached && stock?.anyOrderable ? 'ok' : 'warn']}>
+          {gate.hardGate.moneyGateReached && stock?.anyOrderable
+            ? (lang === 'en' ? 'Both conditions met' : 'Đủ cả hai điều kiện')
+            : (lang === 'en' ? 'Not yet' : 'Chưa đủ điều kiện')}
+        </span>
+      </div>
+      <div class="lnc-gate-grid">
+        <div>
+          <small>{lang === 'en' ? 'Collected (paid service/session invoices)' : 'Đã thu (hóa đơn dịch vụ/buổi đã trả)'}</small>
+          <strong>{num(gate.hardGate.collectedVnd)} ₫</strong>
+          <span>{gate.hardGate.collectedInvoiceCount} {lang === 'en' ? 'invoice(s)' : 'hóa đơn'} · {lang === 'en' ? 'wallet balances (reference)' : 'số dư ví (tham khảo)'} {num(gate.hardGate.walletBalanceVnd)} ₫</span>
+        </div>
+        <div>
+          <small>{lang === 'en' ? 'First-month cash incl. setup' : 'Tiền mặt tháng đầu gồm setup'}</small>
+          <strong>{num(gate.hardGate.firstMonthCashVnd)} ₫</strong>
+          <span>{gate.hardGate.config.targetLabel} · (US${gate.hardGate.config.monthlyUsd} + US${gate.hardGate.config.setupUsd}) × {num(gate.hardGate.config.usdVndRate)} ₫{gate.hardGate.taxIncluded ? ` + ${gate.hardGate.config.taxPercent}% ${lang === 'en' ? 'tax' : 'thuế'}` : (lang === 'en' ? ' · tax not included yet' : ' · chưa gồm thuế')}</span>
+        </div>
+        <div>
+          <small>{lang === 'en' ? 'Hard gate' : 'Cổng cứng'}</small>
+          <strong>{gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 1 })}% / {gate.hardGate.config.thresholdPercent}%</strong>
+          <span>{gate.hardGate.moneyGateReached
+            ? (lang === 'en' ? 'money side reached' : 'phần tiền đã đạt')
+            : `${lang === 'en' ? 'short' : 'còn thiếu'} ${num(gate.hardGate.shortfallVnd)} ₫`} · {lang === 'en' ? 'threshold proposed, pending owner approval' : 'ngưỡng đề xuất, chờ chủ shop duyệt'}</span>
+        </div>
+        <div>
+          <small>{lang === 'en' ? 'First-wave monthly cap (physical RAM)' : 'Cap gói tháng đợt đầu (RAM vật lý)'}</small>
+          <strong>{gate.hardGate.firstWaveMonthlyRamCapGb.toLocaleString(locale, { maximumFractionDigits: 1 })} GB</strong>
+          <span>{gate.hardGate.config.nodeRamGb} GB {lang === 'en' ? 'physical' : 'vật lý'} − {gate.hardGate.config.hostReserveRamGb} GB host = {gate.hardGate.sellableRamGb} GB · ≈ {gate.hardGate.firstWaveMonthlySlots4Gb}× 4 GB {lang === 'en' ? 'monthly slots' : 'slot tháng'}</span>
+        </div>
+      </div>
+      <p class="lnc-gate-ref">
+        {lang === 'en' ? 'Reference demand (unpaid, excluded from the hard gate):' : 'Nhu cầu tham khảo (chưa trả, loại khỏi cổng cứng):'}
+        {' '}{lang === 'en' ? 'waitlist' : 'waitlist'} {num(gate.waitlistMonthlyVnd)} ₫/{lang === 'en' ? 'mo' : 'tháng'} ({gate.waitlistEntryCount}) ·
+        {' '}{lang === 'en' ? 'interest' : 'quan tâm'} {num(gate.interestMonthlyVnd)} ₫/{lang === 'en' ? 'mo equiv.' : 'tháng quy đổi'} ({gate.interestEntryCount})
+        {gate.interestExcludedEntryCount > 0 && <> · {lang === 'en' ? 'licensing-excluded' : 'loại vì giấy phép'} {num(gate.interestExcludedMonthlyVnd)} ₫ ({gate.interestExcludedEntryCount})</>}
+      </p>
+      {stock && (
+        <div class="lnc-stock">
+          <h3>{lang === 'en' ? 'Singapore stock watch (OVH public API, no auth)' : 'Theo dõi stock Singapore (API công khai OVH, không cần khóa)'}</h3>
+          <ul>
+            {stock.targets.map((target) => (
+              <li>
+                <strong>{target.label}</strong>
+                <code>{target.planCode}</code>
+                <span class:list={['lnc-badge', target.status === 'orderable' ? 'ok' : target.status === 'unknown' ? 'manual' : 'warn']}>
+                  {target.status === 'orderable'
+                    ? (lang === 'en' ? 'Orderable' : 'Orderable')
+                    : target.status === 'coming-soon'
+                      ? (lang === 'en' ? 'Coming soon' : 'Coming soon')
+                      : target.status === 'out-of-stock'
+                        ? (lang === 'en' ? 'Out of stock' : 'Hết stock')
+                        : (lang === 'en' ? 'Unknown — not verified' : 'Chưa kiểm được')}
+                </span>
+                <span>
+                  @{target.datacenter}
+                  {target.availabilities.length > 0 && <> · {[...new Set(target.availabilities)].join(', ')}</>}
+                  {target.monthlyPrice !== null && <> · {target.monthlyPrice.toLocaleString(locale, { maximumFractionDigits: 2 })} {target.currency}/{lang === 'en' ? 'mo' : 'tháng'} + {target.setupPrice?.toLocaleString(locale, { maximumFractionDigits: 2 })} {target.currency} setup ({lang === 'en' ? 'ex-tax, price checked' : 'chưa thuế, giá kiểm'} {fmtTime(target.priceCheckedAt)})</>}
+                  {' · '}{lang === 'en' ? 'checked' : 'kiểm lúc'} {fmtTime(target.checkedAt)}{target.stale ? (lang === 'en' ? ' (stale)' : ' (cũ)') : ''}
+                  {target.error && <> · {target.error}</>}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p class="lnc-gate-ref">
+            {stock.anyOrderable
+              ? (lang === 'en' ? 'A watched plan is orderable in Singapore right now — ordering still needs owner approval and the OVH order flag.' : 'Có gói đang orderable ở Singapore lúc này — đặt hàng vẫn cần chủ shop duyệt và bật cờ order OVH.')
+              : (lang === 'en' ? 'No watched plan is confirmed orderable in Singapore — do not advertise Singapore ping as available until stock is secured.' : 'Chưa gói nào xác nhận orderable ở Singapore — không quảng cáo ping Singapore như đã có sẵn tới khi giữ được stock.')}
+            {' '}{lang === 'en' ? 'Source:' : 'Nguồn:'} {stock.source}
+          </p>
+        </div>
+      )}
+    </section>
+  )}
+
   {groups.map((group) => {
     const items = readiness.checks.filter((c) => c.group === group.id).sort((a, b) => severity[a.status] - severity[b.status]);
     if (!items.length) return null;
@@ -158,6 +252,19 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
   .lnc-item-head { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
   .lnc-item-body p { margin: 0; opacity: .87; overflow-wrap: anywhere; }
   .lnc-fix { display: inline-flex; align-items: center; gap: .3rem; font-weight: 700; font-size: .86rem; width: fit-content; min-height: 44px; padding: .35rem .2rem; }
+  .lnc-gate { display: grid; gap: .8rem; }
+  .lnc-gate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: .6rem; }
+  .lnc-gate-grid > div { display: grid; gap: .15rem; padding: .7rem .8rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); min-width: 0; }
+  .lnc-gate-grid small { opacity: .75; font-weight: 600; }
+  .lnc-gate-grid strong { font-size: 1.1rem; overflow-wrap: anywhere; }
+  .lnc-gate-grid span, .lnc-gate-ref { font-size: .85rem; opacity: .87; overflow-wrap: anywhere; }
+  .lnc-gate-ref { margin: 0; }
+  .lnc-stock { display: grid; gap: .5rem; }
+  .lnc-stock h3 { margin: 0; font-size: 1rem; }
+  .lnc-stock ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+  .lnc-stock li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem .75rem; border: 1px solid color-mix(in srgb, currentColor 13%, transparent); border-radius: var(--radius-lg); }
+  .lnc-stock code { font-size: .8rem; opacity: .8; overflow-wrap: anywhere; }
+  .lnc-stock li > span:last-child { font-size: .85rem; opacity: .87; overflow-wrap: anywhere; }
   @media (max-width: 640px) {
     .lnc-summary-main { flex-direction: column; }
     .lnc-item { padding: .65rem .7rem; }
