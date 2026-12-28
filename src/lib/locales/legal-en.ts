@@ -5,7 +5,9 @@ export const legalEn = {
     "/customer/support/new/": "the support ticket form",
     "/customer/support/": "the support page",
     "/customer/sessions/": "your sessions page",
-    "/status/": "the status page"
+    "/status/": "the status page",
+    "/#faq": "the homepage FAQ",
+    "/services/#guide": "the choosing guide"
   },
   "terms": {
     "title": "Terms of Service — Micahost",
@@ -226,7 +228,7 @@ export const legalEn = {
       {
         "title": "1. Support ticket",
         "paragraphs": [
-          "Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body."
+          "Micahost has no knowledge base, per-game step-by-step guides, tutorial videos or public Discord/forum community for questions yet; self-serve lookup today is /#faq and /services/#guide. Signed-in customers can open a support ticket in the client area and select the related service; for invoice checks, include the invoice number in the ticket body."
         ],
         "bullets": [
           "/customer/support/new/",
