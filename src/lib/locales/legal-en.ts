@@ -13,7 +13,16 @@ export const legalEn = {
     "/privacy/#sharing": "the third-party sharing section in the Privacy Policy",
     "/#faq-q27": "the vulnerability-reporting question on the homepage",
     "/#faq-q28": "the accessibility question on the homepage",
-    "/#faq-q29": "the third-party and DPA question on the homepage"
+    "/#faq-q29": "the third-party and DPA question on the homepage",
+    "/#faq-q30": "the charts and resource-history question on the homepage",
+    "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "the [Security] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BAccessibility%5D%20": "the [Accessibility] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BData%5D%20": "the [Data] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BPerformance%5D%20": "the [Performance] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20": "the [Security] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BTr%E1%BB%A3%20n%C4%83ng%5D%20": "the [Accessibility] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BD%E1%BB%AF%20li%E1%BB%87u%5D%20": "the [Data] ticket form",
+    "/customer/support/new/?department=Technical&subject=%5BHi%E1%BB%87u%20n%C4%83ng%5D%20": "the [Performance] ticket form"
   },
   "terms": {
     "title": "Terms of Service — Micahost",

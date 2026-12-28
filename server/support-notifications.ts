@@ -64,6 +64,18 @@ export function isDataTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(du lieu|data|subprocessor|dpa)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux39: performance/lag reports follow the published format (FAQ
+ * q30: subject starts [Hiệu năng]/[Performance]). Detection only
+ * drives form/thread guidance, like data. The generic word "lag"
+ * needs the bracket tag — a bare "Server bị lag" is still a normal
+ * support subject and must not hijack the form; only the published
+ * tag words match bare at the start. */
+export function isPerformanceTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(hieu nang|performance)\b/.test(flat)
+    || /[[({\u3010]\s*(hieu nang|performance|lag)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
