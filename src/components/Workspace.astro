@@ -204,7 +204,7 @@ const adminActionItems = [
 const adminActionCount = adminActionItems.reduce((sum, item) => sum + item.count, 0);
 const orderStatusLabel: Record<string, string> = { pending_payment: aw.orderPendingPay, paid: aw.orderPaid, provisioning: aw.orderProv, active: aw.orderActive, failed: aw.orderFailed, cancelled: aw.orderCancelled };
 const adminFormatDate = (ts: number) => new Date(ts).toLocaleDateString(aw.locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
-const initialClockLabel = new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+const initialClockLabel = `${new Intl.DateTimeFormat(dateLocale, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())} (GMT+7)`;
 const paidInvoicesCount = summary.invoicesPaidCount;
 const paidRevenue = summary.invoicesPaidRevenue;
 const pendingVerifyCount = summary.invoicesPendingPaymentCount;
@@ -402,6 +402,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               {!admin && <div><dt>{wt.account.walletBalanceLabel}</dt><dd><a href="/customer/wallet/">{adminFormatVnd(account.balance ?? 0)}</a></dd></div>}
               {!admin && <div><dt>{wt.account.servicesInvoicesLabel}</dt><dd>{customerServiceInvoiceSummary}</dd></div>}
               {admin && <div><dt>{wt.account.activeSessionsLabel}</dt><dd>{accountSessions.length} {wt.account.devicesSuffix}</dd></div>}
+              <div data-account-locale><dt>{wt.account.localeLabel}</dt><dd>{wt.account.localeValue}</dd></div>
             </dl>
             {savedState === 'profile' && <p class="client-alert success" role="status">{wt.account.profileSaved}</p>}
             {shopError === 'profile' && <p class="client-alert error" role="alert">{wt.account.profileError}</p>}
@@ -1128,7 +1129,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         timeZone: 'Asia/Ho_Chi_Minh',
       });
       const renderClock = () => {
-        clockEl.textContent = clockFormatter.format(new Date());
+        clockEl.textContent = `${clockFormatter.format(new Date())} (GMT+7)`;
       };
       renderClock();
       window.setInterval(renderClock, 1000);

@@ -52,6 +52,7 @@ export const surfacesVi = {
     statHot: 'game phổ biến',
     statOpen: 'game đang mở bán',
     statDraft: 'Giá dự kiến theo RAM, đang duyệt trước khi mở bán',
+    priceCurrencyNote: 'Giá tính bằng VNĐ (₫) · mọi mốc giờ GMT+7',
     statSession: 'Buổi 3h từ {price}',
     statPayByPlay: 'Giờ chơi từ {price}/giờ ({games}) · trần 30 ngày · tự ngủ khi trống ở game hỗ trợ',
     filterGenreAria: 'Lọc theo thể loại',
