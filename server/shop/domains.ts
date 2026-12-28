@@ -1,5 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { resolveTxt } from 'node:dns/promises';
+import { domainToASCII } from 'node:url';
+import { gameDomain } from './subdomain';
 import { database } from '../accounts';
 import { recordAdminAudit } from './coupons-audit';
 import { RateLimiter } from '../rate-limit';
@@ -13,9 +15,44 @@ export const DOMAIN_CLAIM_TTL_MS = 48 * 60 * 60 * 1000;
 export const DOMAIN_REVERIFY_AFTER_MS = 30 * 86_400_000;
 
 const RESERVED_DOMAIN_SUFFIXES = [
-  'micahost.vn', 'micahost.local', 'localhost', 'example.com', 'example.net',
-  'example.org', 'invalid', 'test', 'internal', 'local',
+  // Hunt74: micahost.space is the live shop domain (comp41) and the game
+  // subdomain base may live under it — both were claimable as "custom".
+  'micahost.space', 'micahost.vn', 'micahost.local', 'localhost',
+  'example.com', 'example.net', 'example.org', 'invalid', 'test',
+  'internal', 'local',
 ];
+
+/** Reserved suffixes also cover the configured shop origin and game
+ *  subdomain base, whatever domain the operator actually runs on. */
+function reservedDomainSuffixes(): string[] {
+  const suffixes = [...RESERVED_DOMAIN_SUFFIXES];
+  try {
+    const origin = new URL(process.env.MICAHOST_ORIGIN ?? '');
+    if (origin.hostname) suffixes.push(origin.hostname.toLowerCase());
+  } catch { /* unset/invalid origin: static list still applies */ }
+  const game = gameDomain();
+  if (game) suffixes.push(game);
+  return suffixes;
+}
+
+/**
+ * Hunt74 normalization: accept a pasted URL, trailing dot and IDN
+ * (stored as punycode so TXT/unique checks compare one form), but
+ * reject an explicit port/userinfo/wildcard instead of silently
+ * dropping them — the target port is its own field.
+ */
+export function normalizeCustomDomain(raw: string): string {
+  let value = String(raw ?? '').trim().toLowerCase().replace(/^https?:\/\//, '');
+  value = value.replace(/[/?#].*$/, '').replace(/\.$/, '');
+  if (!value || /[:@*\s_]/.test(value)) {
+    throw new Error('Tên miền không hợp lệ: chỉ nhập tên miền (ví dụ app.ten-mien-cua-ban.vn), không kèm cổng, tài khoản hay dấu *. Cổng đích nhập ở ô riêng.');
+  }
+  const ascii = domainToASCII(value);
+  if (!ascii || !/^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(ascii)) {
+    throw new Error('Tên miền không hợp lệ (ví dụ: app.ten-mien-cua-ban.vn).');
+  }
+  return ascii;
+}
 
 let domainColumnsReadyFor: ReturnType<typeof database> | null = null;
 function ensureDomainColumns() {
@@ -84,8 +121,11 @@ function sweepExpiredDomainClaims(db: ReturnType<typeof database>, now = Date.no
 
 /** M10: ports a custom domain must never route to (SSH/Docker/DB/panel/agent…). */
 export const BLOCKED_DOMAIN_TARGET_PORTS = new Set([
-  22, 23, 25, 53, 111, 135, 139, 445, 2375, 2376, 2379, 2380, 3306, 5432,
-  5601, 6379, 6443, 8006, 8200, 8500, 9000, 9200, 9710, 10250, 11211, 27017,
+  22, 23, 25, 53, 111, 135, 139, 445, 1883, 2049, 2181, 2375, 2376, 2377,
+  2379, 2380, 3306, 3389, 4369, 4789, 5060, 5432, 5601, 5672, 5900, 5901,
+  5902, 5903, 5985, 5986, 6379, 6443, 7000, 7001, 7077, 7946, 8006, 8086,
+  8200, 8500, 8883, 9000, 9042, 9090, 9100, 9200, 9300, 9418, 9710, 10000,
+  10250, 10255, 10256, 11211, 11434, 15672, 25575, 27017, 33060,
 ]);
 
 export interface ServiceDomainRow {
@@ -95,6 +135,10 @@ export interface ServiceDomainRow {
   customer_email: string;
   service_label: string;
   ip_address: string;
+  service_status?: string | null;
+  service_expires_at?: number | null;
+  service_account_id?: number | null;
+  service_panel_type?: string | null;
   domain: string;
   target_port: number;
   ssl_status: 'pending' | 'active' | 'error';
@@ -111,35 +155,47 @@ export function listServiceDomains(accountId?: number): ServiceDomainRow[] {
   const baseSql = `
     SELECT d.*, a.email AS customer_email,
            COALESCE(NULLIF(s.display_name, ''), NULLIF(s.hostname, ''), o.product_name, d.service_id) AS service_label,
-           COALESCE(s.ip_address, '') AS ip_address
+           COALESCE(s.ip_address, '') AS ip_address,
+           s.status AS service_status, s.expires_at AS service_expires_at,
+           s.account_id AS service_account_id, s.panel_type AS service_panel_type
     FROM service_domains d
     JOIN accounts a ON a.id = d.account_id
     LEFT JOIN services s ON s.id = d.service_id
     LEFT JOIN orders o ON o.id = s.order_id
   `;
-  if (typeof accountId === 'number') {
-    return db.query<ServiceDomainRow, [number]>(`${baseSql} WHERE d.account_id = ? ORDER BY d.created_at DESC`).all(accountId);
-  }
-  return db.query<ServiceDomainRow, []>(`${baseSql} ORDER BY d.created_at DESC`).all();
+  const rows = typeof accountId === 'number'
+    ? db.query<ServiceDomainRow, [number]>(`${baseSql} WHERE d.account_id = ? ORDER BY d.created_at DESC`).all(accountId)
+    : db.query<ServiceDomainRow, []>(`${baseSql} ORDER BY d.created_at DESC`).all();
+  // Hunt74: d.* carried the verification token to every list consumer.
+  // Only the owning customer with a pending claim needs it (to publish
+  // the TXT); admin lists and verified rows never expose it.
+  return rows.map((row) => ({
+    ...row,
+    verification_token: typeof accountId === 'number' && row.verification_status === 'pending'
+      ? row.verification_token : '',
+  }));
 }
 
-/** Only verified domains may be routed; pending claims are never routable. */
-export function listRoutableServiceDomains(): ServiceDomainRow[] {
-  return listServiceDomains().filter((d) => d.verification_status === 'verified');
+/** Only freshly verified domains on a live, owner-matched service may be
+ *  routed; pending claims, stale verification (past the 30-day recheck),
+ *  suspended/expired services and account-mismatched rows never are. */
+export function listRoutableServiceDomains(now = Date.now()): ServiceDomainRow[] {
+  return listServiceDomains().filter((d) => d.verification_status === 'verified'
+    && d.verified_at != null && now - d.verified_at < DOMAIN_REVERIFY_AFTER_MS
+    && d.service_status === 'active'
+    && (d.service_expires_at ?? 0) > now
+    && d.service_account_id === d.account_id);
 }
 
 export function addServiceDomain(input: { accountId: number; serviceId: string; domain: string; targetPort: number }): ServiceDomainRow {
-  const domain = input.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  if (!/^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) {
-    throw new Error('Tên miền không hợp lệ (ví dụ: app.example.com).');
-  }
-  const port = Math.trunc(Number(input.targetPort) || 0);
+  const domain = normalizeCustomDomain(input.domain);
+  const port = Number(input.targetPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535
     || BLOCKED_DOMAIN_TARGET_PORTS.has(port)
     || (port < 1024 && port !== 80 && port !== 443)) {
     throw new Error('Cổng đích (port) không được phép. Hãy dùng cổng ứng dụng như 80, 443, 3000, 8080 hoặc cổng game của dịch vụ.');
   }
-  if (RESERVED_DOMAIN_SUFFIXES.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`))) {
+  if (reservedDomainSuffixes().some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`))) {
     throw new Error('Tên miền này thuộc danh sách dành riêng của hệ thống.');
   }
   const db = ensureDomainColumns();
@@ -147,14 +203,22 @@ export function addServiceDomain(input: { accountId: number; serviceId: string; 
   // API processes cannot both pass the checks and exceed caps.
   const run = db.transaction((): string => {
     sweepExpiredDomainClaims(db);
-    const svc = db.query<{ id: string; account_id: number; status: string; ssh_port: number | null }, [string]>(
-      'SELECT id, account_id, status, ssh_port FROM services WHERE id = ?'
+    const svc = db.query<{ id: string; account_id: number; status: string; ssh_port: number | null; expires_at: number; panel_type: string }, [string]>(
+      'SELECT id, account_id, status, ssh_port, expires_at, panel_type FROM services WHERE id = ?'
     ).get(input.serviceId.trim());
     if (svc?.ssh_port && svc.ssh_port === port) {
       throw new Error('Cổng đích trùng cổng SSH của dịch vụ, không được phép.');
     }
-    if (!svc || svc.account_id !== input.accountId || !['active', 'suspended'].includes(svc.status)) {
-      throw new Error('Dịch vụ không hợp lệ hoặc chưa hoạt động.');
+    // Hunt74: FAQ q32 promises an active, unexpired web/app service.
+    // Suspended/expired services and game servers (join address is the
+    // host:port / free subdomain, HTTPS does not apply) are refused
+    // here too, not only hidden in the panel dropdown.
+    if (!svc || svc.account_id !== input.accountId || svc.status !== 'active'
+      || svc.expires_at <= Date.now()) {
+      throw new Error('Dịch vụ không hợp lệ, chưa hoạt động hoặc đã hết hạn.');
+    }
+    if (svc.panel_type === 'game') {
+      throw new Error('Tên miền riêng là cho web/ứng dụng HTTP(S). Server game dùng địa chỉ host:cổng hoặc subdomain miễn phí trong panel, không gắn tên miền HTTPS.');
     }
     const accountCount = db.query<{ n: number }, [number]>(
       'SELECT COUNT(*) AS n FROM service_domains WHERE account_id = ?',
@@ -189,25 +253,44 @@ export function addServiceDomain(input: { accountId: number; serviceId: string; 
   return listServiceDomains(input.accountId).find((d) => d.id === id)!;
 }
 
-export function deleteServiceDomain(input: { id: string; accountId: number; isAdmin: boolean }) {
+export function deleteServiceDomain(input: { id: string; accountId: number; isAdmin: boolean; adminEmail?: string }) {
   const db = ensureDomainColumns();
-  const row = db.query<{ id: string; account_id: number; domain: string }, [string]>(
-    'SELECT id, account_id, domain FROM service_domains WHERE id = ?'
+  const row = db.query<{ id: string; account_id: number; domain: string; service_account_id: number | null }, [string]>(
+    `SELECT d.id, d.account_id, d.domain, s.account_id AS service_account_id
+     FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`
   ).get(input.id.trim());
   if (!row) throw new Error('Không tìm thấy tên miền.');
-  if (!input.isAdmin && row.account_id !== input.accountId) throw new Error('Không có quyền xóa tên miền này.');
+  if (!input.isAdmin && row.account_id !== input.accountId && row.service_account_id !== input.accountId) {
+    throw new Error('Không có quyền xóa tên miền này.');
+  }
   db.query('DELETE FROM service_domains WHERE id = ?').run(row.id);
+  if (input.isAdmin) {
+    recordAdminAudit(input.accountId, 'Xóa yêu cầu tên miền khách', 'domain', row.domain, '', input.adminEmail ?? '');
+  }
 }
 
 export function adminUpdateServiceDomainSsl(input: { id: string; sslStatus: 'pending' | 'active' | 'error'; adminId: number; adminEmail: string }) {
   if (!['pending', 'active', 'error'].includes(input.sslStatus)) throw new Error('Trạng thái SSL không hợp lệ.');
   const db = ensureDomainColumns();
-  const row = db.query<{ id: string; domain: string; verification_status: string }, [string]>(
-    'SELECT id, domain, verification_status FROM service_domains WHERE id = ?',
+  const row = db.query<{ id: string; domain: string; verification_status: string; verified_at: number | null; account_id: number; service_status: string | null; service_expires_at: number | null; service_account_id: number | null }, [string]>(
+    `SELECT d.id, d.domain, d.verification_status, d.verified_at, d.account_id,
+            s.status AS service_status, s.expires_at AS service_expires_at,
+            s.account_id AS service_account_id
+     FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`,
   ).get(input.id.trim());
   if (!row) throw new Error('Không tìm thấy tên miền.');
-  if (input.sslStatus === 'active' && row.verification_status !== 'verified') {
-    throw new Error('Tên miền chưa xác minh quyền sở hữu (DNS TXT) nên chưa thể kích hoạt SSL.');
+  // Hunt74: "verified" alone is not enough — a stale (>30d) or legacy
+  // null verified_at, or a suspended/expired/mismatched service, must
+  // not be markable HTTPS-verified.
+  if (input.sslStatus === 'active' && (row.verification_status !== 'verified'
+    || row.verified_at === null
+    || Date.now() - row.verified_at >= DOMAIN_REVERIFY_AFTER_MS)) {
+    throw new Error('Tên miền chưa xác minh quyền sở hữu (DNS TXT) hoặc đã quá 30 ngày chưa kiểm tra lại nên chưa thể kích hoạt SSL. Hãy để khách xác minh lại trước.');
+  }
+  if (input.sslStatus === 'active' && (row.service_status !== 'active'
+    || (row.service_expires_at ?? 0) <= Date.now()
+    || row.service_account_id !== row.account_id)) {
+    throw new Error('Dịch vụ đích không còn hoạt động, đã hết hạn hoặc không khớp tài khoản nên chưa thể kích hoạt SSL.');
   }
   db.query('UPDATE service_domains SET ssl_status = ?, updated_at = ? WHERE id = ?').run(input.sslStatus, Date.now(), row.id);
   recordAdminAudit(input.adminId, 'Cập nhật SSL tên miền khách', 'domain', row.domain, input.sslStatus, input.adminEmail);
@@ -230,40 +313,67 @@ export async function verifyServiceDomain(
   input: { id: string; accountId: number },
   resolveTxtRecords: (hostname: string) => Promise<string[][]> = (hostname) => resolveTxt(hostname),
   now = Date.now(),
+  opts: { internal?: boolean } = {},
 ): Promise<ServiceDomainRow> {
   const db = ensureDomainColumns();
   sweepExpiredDomainClaims(db, now);
-  const row = db.query<{ id: string; account_id: number; domain: string; verification_status: string; verification_token: string; verified_at: number | null }, [string]>(
-    'SELECT id, account_id, domain, verification_status, verification_token, verified_at FROM service_domains WHERE id = ?',
+  const row = db.query<{ id: string; account_id: number; domain: string; verification_status: string; verification_token: string; verified_at: number | null; service_account_id: number | null }, [string]>(
+    `SELECT d.id, d.account_id, d.domain, d.verification_status, d.verification_token, d.verified_at,
+            s.account_id AS service_account_id
+     FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`,
   ).get(input.id.trim());
-  if (!row || row.account_id !== input.accountId) throw new Error('Không tìm thấy tên miền.');
-  if (!verifyLimiter.allow(`domain-verify:${input.accountId}:${row.domain}`, 20, 3_600_000)
-    || !verifyLimiter.allow(`domain-verify-global:${row.domain}`, 60, 3_600_000)) {
-    throw new Error('Xác minh quá nhiều lần, chờ một lúc rồi thử lại.');
+  if (!row || row.account_id !== input.accountId || row.service_account_id !== input.accountId) {
+    throw new Error('Không tìm thấy tên miền.');
   }
   const freshVerified = row.verification_status === 'verified'
     && row.verified_at !== null && now - row.verified_at < DOMAIN_REVERIFY_AFTER_MS;
   if (freshVerified) {
     return listServiceDomains(input.accountId).find((d) => d.id === row.id)!;
   }
+  // Hunt74: no shared/global bucket (rate-limit.ts design rule) — a
+  // squatter with pending claims could exhaust the old per-domain
+  // global counter and lock the real owner (and the reverify
+  // scheduler) out for an hour. The scheduler is internal and does
+  // not consume the customer's quota either.
+  if (!opts.internal
+    && !verifyLimiter.allow(`domain-verify:${input.accountId}:${row.domain}`, 20, 3_600_000)) {
+    throw new Error('Xác minh quá nhiều lần, chờ một lúc rồi thử lại.');
+  }
   let records: string[][] = [];
   try {
     records = await resolveTxtRecords(`_micahost-verify.${row.domain}`);
-  } catch {
+  } catch (error) {
+    // Hunt74: only a definitive NXDOMAIN/no-data answer means the TXT
+    // is gone. A transient resolver failure (SERVFAIL/timeout/refused)
+    // must never downgrade a verified domain or kill its HTTPS state.
+    const code = (error as { code?: string })?.code ?? '';
+    if (code !== 'ENOTFOUND' && code !== 'ENODATA') {
+      if (row.verification_status === 'verified') {
+        // Touch updated_at so the scheduler batch rotates instead of
+        // retrying the same unreachable domains every tick.
+        db.query("UPDATE service_domains SET updated_at = ? WHERE id = ? AND verification_status = 'verified'")
+          .run(now, row.id);
+      }
+      throw new Error('Chưa tra cứu được DNS lúc này (lỗi tạm thời phía máy chủ DNS). Trạng thái tên miền giữ nguyên, hãy thử lại sau ít phút.');
+    }
     records = [];
   }
-  const found = records.some((chunks) => chunks.join('').trim() === row.verification_token);
+  const found = records.some((chunks) => chunks.join('').trim().toLowerCase() === row.verification_token.toLowerCase());
   if (!found) {
     if (row.verification_status === 'verified') {
       // Re-verify failed: release routing, keep the claim pending so the
       // owner can restore the TXT and verify again within the claim TTL.
+      // Hunt74: rotate the token on downgrade so a previously
+      // published/leaked TXT value cannot re-verify the claim by
+      // itself (e.g. after the domain changed hands).
       db.query(
         `UPDATE service_domains
          SET verification_status = 'pending', verified_at = NULL,
-             ssl_status = 'pending', created_at = ?, updated_at = ?
+             ssl_status = 'pending', created_at = ?, updated_at = ?,
+             verification_token = ?
          WHERE id = ? AND verification_status = 'verified'`,
-      ).run(now, now, row.id);
-      throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} không còn chứa mã xác minh nên tên miền đã chuyển về chờ xác minh. Hãy thêm lại bản ghi rồi xác minh lại.`);
+      ).run(now, now, `micahost-verify=${randomBytes(16).toString('hex')}`, row.id);
+      throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} không còn chứa mã xác minh nên tên miền đã chuyển về chờ xác minh và mã đã được đổi mới. Hãy thêm bản ghi TXT với mã mới hiện trong panel rồi xác minh lại.`);
     }
     throw new Error(`Bản ghi TXT _micahost-verify.${row.domain} chưa chứa mã xác minh đúng. Hãy thêm bản ghi rồi thử lại sau vài phút.`);
   }
@@ -312,12 +422,12 @@ export async function reverifyStaleServiceDomains(
     `SELECT id, account_id FROM service_domains
      WHERE verification_status = 'verified'
        AND (verified_at IS NULL OR verified_at < ?)
-     ORDER BY verified_at ASC LIMIT ?`,
+     ORDER BY updated_at ASC, verified_at ASC LIMIT ?`,
   ).all(now - DOMAIN_REVERIFY_AFTER_MS, Math.max(1, Math.min(100, limit)));
   let downgraded = 0;
   for (const row of stale) {
     try {
-      await verifyServiceDomain({ id: row.id, accountId: row.account_id }, resolveTxtRecords, now);
+      await verifyServiceDomain({ id: row.id, accountId: row.account_id }, resolveTxtRecords, now, { internal: true });
     } catch {
       const after = db.query<{ verification_status: string }, [string]>(
         'SELECT verification_status FROM service_domains WHERE id = ?',

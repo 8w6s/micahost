@@ -27,6 +27,16 @@ const sslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   error: 'is-err',
 };
 
+/* Hunt74: admin must see ownership state before touching HTTPS —
+   pending, fresh TXT, or stale (>30d / legacy null) recheck-due. */
+const verificationState = (item: ServiceDomainRow) => {
+  if (item.verification_status !== 'verified') return { label: m.verifyPending, cls: 'is-warn' };
+  if (item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000) {
+    return { label: m.verifyStale, cls: 'is-err' };
+  }
+  return { label: m.verifyFresh, cls: 'is-ok' };
+};
+
 const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', {
   day: '2-digit',
   month: '2-digit',
@@ -60,6 +70,7 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
             <tr>
               <th>{m.colDomainPort}</th>
               <th>{m.colCustomerService}</th>
+              <th>{m.colVerification}</th>
               <th>{m.colSslStatus}</th>
               <th>{m.colUpdatedAt}</th>
               <th>{m.colActions}</th>
@@ -75,6 +86,10 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
                 <td>
                   <div class="ws-cell-main">{item.service_label}</div>
                   <div class="ws-cell-sub">{item.customer_email} · {item.service_id}</div>
+                </td>
+                <td>
+                  <span class={`ws-badge ${verificationState(item).cls}`}>{verificationState(item).label}</span>
+                  {item.verified_at != null && <div class="ws-cell-sub">{fmtTime(item.verified_at)}</div>}
                 </td>
                 <td>
                   <span class={`ws-badge ${sslClass[item.ssl_status]}`}>{sslLabels[item.ssl_status]}</span>

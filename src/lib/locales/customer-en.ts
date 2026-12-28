@@ -73,6 +73,8 @@ export const customerEn = {
     deleteConfirmLabel: 'Delete request',
     faqNote: 'HTTPS is configured manually by Micahost after you verify ownership with a TXT record — certificates are not issued automatically yet. Steps, limits and keeping the TXT record:',
     faqNoteLink: 'Domain & HTTPS FAQ',
+    verified: 'Domain ownership verified. Micahost still configures the proxy and SSL manually; the HTTPS status changes only once setup is checked.',
+    errorFallback: 'Could not process the domain request. Check the domain, target port and TXT record, then try again.',
   },
   overview: {
     title: 'Account Overview',

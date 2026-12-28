@@ -66,8 +66,9 @@ if (section === 'ten-mien' && Astro.request.method === 'POST') {
       return Astro.redirect('/customer/domains/?saved=domain-verified', 303);
     }
   } catch (error) {
-    console.error('domain action failed:', error instanceof Error ? error.message : error);
-    return Astro.redirect('/customer/domains/?error=domain', 303);
+    const message = error instanceof Error ? error.message : '';
+    console.error('domain action failed:', message || error);
+    return Astro.redirect(`/customer/domains/?error=domain&detail=${encodeURIComponent(message)}`, 303);
   }
 }
 const detailId = detailMatch ? Number(detailMatch[1]) : 0;
@@ -141,7 +142,7 @@ if (serviceMatch && Astro.request.method === 'POST') {
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=settings&error=display-name`, 303);
     }
     if (intent === 'add-domain' || intent === 'delete-domain' || intent === 'verify-domain') {
-      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&error=domain`, 303);
+      return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&error=domain&detail=${encodeURIComponent(message)}`, 303);
     }
     if (intent === 'reinstall-os') {
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?error=reinstall`, 303);

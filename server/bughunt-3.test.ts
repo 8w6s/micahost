@@ -615,11 +615,13 @@ test('M13: verify race keeps competitors; stale verified re-checked', async () =
   const serviceB = db.query<{ id: string }, [number]>(
     "SELECT id FROM services WHERE account_id = ? AND status = 'active'",
   ).get(h1Buyers[1])!;
+  // Hunt74: custom HTTPS domains target web/app services, not game.
+  db.query("UPDATE services SET panel_type = 'web' WHERE id IN (?, ?)").run(serviceA.id, serviceB.id);
   const claimA = domains.addServiceDomain({
-    accountId: h1Buyers[0], serviceId: serviceA.id, domain: 'bh3.khachhang.vn', targetPort: 25565,
+    accountId: h1Buyers[0], serviceId: serviceA.id, domain: 'bh3.khachhang.vn', targetPort: 8080,
   });
   const claimB = domains.addServiceDomain({
-    accountId: h1Buyers[1], serviceId: serviceB.id, domain: 'bh3.khachhang.vn', targetPort: 25565,
+    accountId: h1Buyers[1], serviceId: serviceB.id, domain: 'bh3.khachhang.vn', targetPort: 8080,
   });
   // Claim A deleted while DNS resolves: competitor B must survive.
   await expect(domains.verifyServiceDomain(
@@ -647,6 +649,8 @@ test('M13: verify race keeps competitors; stale verified re-checked', async () =
   expect(db.query<{ verification_status: string }, [string]>(
     'SELECT verification_status FROM service_domains WHERE id = ?',
   ).get(claimB.id)!.verification_status).toBe('pending');
+  // Restore fixture panel type for later tests that need a game service.
+  db.query("UPDATE services SET panel_type = 'game' WHERE id IN (?, ?)").run(serviceA.id, serviceB.id);
 });
 
 /* ---------------- L7 wake link ---------------- */
