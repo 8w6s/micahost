@@ -166,8 +166,8 @@ export const legalVi = {
           "Bộ nhớ theo tab (sessionStorage): tên đăng nhập/email vừa nhập ở form đăng nhập (không bao giờ lưu mật khẩu), vị trí cuộn và mốc kiểm tra cập nhật plugin/mod; đóng tab là mất.",
           "Font chữ tự lưu trên máy chủ Micahost; ảnh plugin/mod từ Modrinth đi qua máy chủ Micahost, trình duyệt của bạn không gọi thẳng CDN của Modrinth; mã QR thanh toán tạo phía máy chủ.",
           "Ngoại lệ bên ngoài: khi bật chống bot, trang đăng nhập/đăng ký/quên mật khẩu tải script Cloudflare Turnstile; khi bạn chọn đăng nhập qua nhà cung cấp ngoài (như Discord/Google) hoặc trả qua PayPal, bạn được chuyển sang trang của họ và họ đặt cookie riêng theo chính sách của họ.",
-          "Đo thiết bị: chỉ trong khu vực khách hàng/quản trị sau khi đăng nhập, Micahost ghi kích thước màn hình/khung nhìn, mật độ điểm ảnh, cảm ứng, hướng màn hình, đường dẫn trang, địa chỉ IP, trình duyệt và tài khoản của bạn, giữ 90 ngày để kiểm tra giao diện trên thiết bị thật. Dữ liệu này không gửi cho bên thứ ba và không dùng cho quảng cáo; chưa có nút tắt riêng — chặn bằng trình duyệt hay tiện ích chặn theo dõi thì panel vẫn dùng bình thường.",
-          "Xóa cookie: đăng xuất sẽ xóa cookie đăng nhập; chặn cookie đăng nhập thì không đăng nhập được. Xóa micahost_lang hay micahost_ui_mode thì giao diện về mặc định tiếng Việt và kiểu giao diện mặc định."
+          "Đo thiết bị: chỉ trong khu vực khách hàng/quản trị sau khi đăng nhập, Micahost ghi kích thước màn hình/khung nhìn, mật độ điểm ảnh, cảm ứng, hướng màn hình, đường dẫn trang đã bỏ số id và đoạn giống token, địa chỉ IP, trình duyệt và tài khoản của bạn, giữ 90 ngày để kiểm tra giao diện trên thiết bị thật. Dữ liệu này không gửi cho bên thứ ba và không dùng cho quảng cáo; chưa có nút tắt riêng — chặn bằng trình duyệt hay tiện ích chặn theo dõi thì panel vẫn dùng bình thường.",
+          "Xóa cookie: đăng xuất sẽ xóa cookie đăng nhập và xóa tên đăng nhập đã nhớ trong tab đó; chặn cookie đăng nhập thì không đăng nhập được. Xóa micahost_lang hay micahost_ui_mode thì giao diện về mặc định tiếng Việt và kiểu giao diện mặc định."
         ]
       }
     ]

@@ -1,8 +1,9 @@
 import { database } from './accounts';
 import { RateLimiter } from './rate-limit';
 
-/* Unauthenticated endpoint: bound writes per IP (and per account when
-   signed in) and prune old rows so the table cannot grow unbounded. */
+/* Hunt68: signed-in only (enforced in the route, matching the published
+   privacy text); bound writes per IP/account and prune old rows so the
+   table cannot grow unbounded. */
 const telemetryLimiter = new RateLimiter();
 export const TELEMETRY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 export const TELEMETRY_MAX_ROWS = 100_000;
@@ -64,6 +65,30 @@ function ensureTable() {
   return db;
 }
 
+/** Hunt68: store a route shape, never a raw path. Query/hash, numeric
+ *  ids and token-like segments (guest/join/wake/reset codes, long
+ *  opaque segments, emails) collapse to :id so telemetry cannot become
+ *  a side channel for bearer tokens or account identifiers. */
+export function normalizeTelemetryPath(raw: string): string {
+  const clean = String(raw || '/').split(/[?#]/)[0] ?? '/';
+  if (!clean.startsWith('/')) return '/';
+  const parts = clean.split('/').filter(Boolean).slice(0, 12);
+  const tokenParent = new Set(['guest', 'join', 'wake', 'reset-password']);
+  const out = parts.map((seg, i) => {
+    const prev = parts[i - 1] ?? '';
+    if (tokenParent.has(prev)) return ':id';
+    if (/^\d+$/.test(seg)) return ':id';
+    if (seg.length >= 16 || seg.includes('@') || seg.includes('%')) return ':id';
+    if (!/^[A-Za-z0-9._-]+$/.test(seg)) return ':id';
+    return seg;
+  });
+  return `/${out.join('/')}`.slice(0, 240) || '/';
+}
+
+function purgeExpired(db: ReturnType<typeof database>, now = Date.now()) {
+  db.query('DELETE FROM device_telemetry WHERE created_at < ?').run(now - TELEMETRY_RETENTION_MS);
+}
+
 export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const vw = Math.max(0, Math.min(16384, Math.round(Number(input.viewportW) || 0)));
   const vh = Math.max(0, Math.min(16384, Math.round(Number(input.viewportH) || 0)));
@@ -77,7 +102,7 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const orientation = requestedOrientation === 'landscape' || requestedOrientation === 'portrait'
     ? requestedOrientation
     : vw >= vh ? 'landscape' : 'portrait';
-  const path = String(input.path || '/').slice(0, 240);
+  const path = normalizeTelemetryPath(String(input.path || '/'));
   const ua = String(input.userAgent || '').slice(0, 500);
   const ip = String(input.ip || '').slice(0, 80);
   const now = Date.now();
@@ -87,12 +112,12 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
 
   const db = ensureTable();
   const recent = db
-    .query<{ id: number }, [string, number, number, string, number]>(
+    .query<{ id: number }, [number | null, string, number, number, string, number]>(
       `SELECT id FROM device_telemetry
-       WHERE user_agent = ? AND viewport_w = ? AND viewport_h = ? AND path = ? AND created_at > ?
+       WHERE account_id IS ? AND user_agent = ? AND viewport_w = ? AND viewport_h = ? AND path = ? AND created_at > ?
        ORDER BY id DESC LIMIT 1`,
     )
-    .get(ua, vw, vh, path, now - 30_000);
+    .get(input.accountId ?? null, ua, vw, vh, path, now - 30_000);
 
   if (recent) return;
 
@@ -104,7 +129,7 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   ).run(input.accountId ?? null, vw, vh, sw, sh, dpr, maxTouch, orientation, path, ua, ip, now);
 
   /* Retention: drop rows past the window; hard row cap as backstop. */
-  db.query('DELETE FROM device_telemetry WHERE created_at < ?').run(now - TELEMETRY_RETENTION_MS);
+  purgeExpired(db, now);
   const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM device_telemetry').get()?.n ?? 0;
   if (count > TELEMETRY_MAX_ROWS) {
     db.query(
@@ -117,6 +142,9 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
 
 export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
   const db = ensureTable();
+  // Hunt68: retention must hold even if no new telemetry arrives to
+  // trigger the insert-time purge; expired rows are never listed.
+  purgeExpired(db);
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.round(limit))) : 50;
   return db
     .query<DeviceTelemetryRow, [number]>(

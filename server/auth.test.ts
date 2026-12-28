@@ -195,7 +195,7 @@ test('Đăng ký chỉ tạo khách hàng và đăng xuất thu hồi phiên', a
   expect((await get('/admin/orders/', cookie)).headers.get('location')).toBe('/customer/');
   expect((await post('logout', {}, cookie, 'https://foreign.example')).status).toBe(403);
   expect((await get('/customer/', cookie)).status).toBe(200);
-  expect((await post('logout', {}, cookie)).headers.get('location')).toBe('/login/');
+  expect((await post('logout', {}, cookie)).headers.get('location')).toBe('/login/?signed_out=1');
   expect((await get('/customer/', cookie)).headers.get('location')).toBe('/login/');
   expect((await post('login', { email, password: 'incorrect' })).headers.get('location')).toBe('/login/?error=invalid');
   const login = await post('login', { email, password });
@@ -2356,9 +2356,16 @@ test('Full-page Product Editor, liên kết OVH, chế độ Beta UI và Device 
   expect(updated?.provision_config?.ovhAutoSync).toBe(true);
 
   // 3. Kiểm tra Device Telemetry API (ghi nhận có origin hợp lệ & kiểm soát quyền admin)
+  // Hunt68: anonymous telemetry is refused; signed-in posts still record.
+  const telAnonPost = await fetch(origin + '/api/telemetry/device', {
+    method: 'POST',
+    headers: { origin: publicOrigin, 'content-type': 'application/json' },
+    body: JSON.stringify({ viewportW: 384, viewportH: 781, path: '/admin/services/' }),
+  });
+  expect(telAnonPost.status).toBe(401);
   const telPost = await fetch(origin + '/api/telemetry/device', {
     method: 'POST',
-    headers: { origin: publicOrigin, 'content-type': 'application/json', 'user-agent': 'TestMobileAgent/1.0' },
+    headers: { origin: publicOrigin, cookie: adminCookie, 'content-type': 'application/json', 'user-agent': 'TestMobileAgent/1.0' },
     body: JSON.stringify({
       viewportW: 384,
       viewportH: 781,

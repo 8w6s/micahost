@@ -229,6 +229,27 @@ export const onRequest = defineMiddleware(async (context, next) => {
       throw error;
     }
     try { response.headers.set('x-request-id', requestId); } catch { /* immutable headers */ }
+    // Hunt68: baseline browser policy on every HTML page, not only auth
+    // pages. No script/style-src here (inline UI scripts/styles), but
+    // images/fonts/connections/frames/forms can only reach self plus
+    // the Turnstile exception, so no tracking pixel/font/connect can
+    // be added by injected or future markup without failing closed.
+    // Auth pages keep their stricter CSP set above.
+    try {
+      const type = response.headers.get('content-type') ?? '';
+      if (type.includes('text/html')) {
+        if (!response.headers.has('Content-Security-Policy')) {
+          response.headers.set('Content-Security-Policy',
+            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:; manifest-src 'self'; form-action 'self'");
+        }
+        if (!response.headers.has('X-Content-Type-Options')) response.headers.set('X-Content-Type-Options', 'nosniff');
+        if (!response.headers.has('X-Frame-Options')) response.headers.set('X-Frame-Options', 'DENY');
+        if (!response.headers.has('Referrer-Policy')) response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        if (process.env.MICAHOST_ORIGIN?.startsWith('https://') && !response.headers.has('Strict-Transport-Security')) {
+          response.headers.set('Strict-Transport-Security', 'max-age=86400');
+        }
+      }
+    } catch { /* immutable headers */ }
     // Prod5: admin/panel/customer/auth/demo/ui-kit/token/API answers
     // (incl. redirects and 404s) are never indexable, meta tag or not.
     if (isNoindexPath(context.url.pathname)) {

@@ -94,7 +94,7 @@ export const POST: APIRoute = async (context) => {
   const { request, params, redirect } = context;
   if (params.action === 'logout') {
     clearSession(context);
-    return redirect('/login/', 303);
+    return redirect('/login/?signed_out=1', 303);
   }
   const register = params.action === 'register';
   const action = params.action;
