@@ -5,6 +5,13 @@
  * production. Title/description stay the page's own honest copy.
  */
 import { canonicalUrl, publicOrigin } from '../lib/seo';
+// UX37: preload the two subsets every public page actually paints
+// with (latin always, vietnamese for VI) so font-display:swap does
+// not flash fallback text first — the "font lost" report. Same
+// hashed assets the global.css @font-face rules reference; no extra
+// bytes, just earlier discovery (68KB latin + 15KB vietnamese).
+import latinFont from '@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-rond-normal.woff2?url';
+import vietnameseFont from '@fontsource-variable/google-sans-flex/files/google-sans-flex-vietnamese-rond-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -17,6 +24,8 @@ const origin = publicOrigin(process.env, Astro.url.origin);
 const canonical = canonicalUrl(origin, Astro.url.pathname);
 const image = `${origin}/micahost-logo.png`;
 ---
+<link rel="preload" href={latinFont} as="font" type="font/woff2" crossorigin />
+{lang !== 'en' && <link rel="preload" href={vietnameseFont} as="font" type="font/woff2" crossorigin />}
 <meta name="description" content={description} />
 {noindex
   ? <meta name="robots" content="noindex, nofollow" />
