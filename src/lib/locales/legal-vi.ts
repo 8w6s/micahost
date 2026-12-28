@@ -13,7 +13,16 @@ export const legalVi = {
     "/privacy/#sharing": "mục chia sẻ với bên thứ ba trong Chính sách bảo mật",
     "/#faq-q27": "câu hỏi báo lỗ hổng bảo mật trên trang chủ",
     "/#faq-q28": "câu hỏi trợ năng trên trang chủ",
-    "/#faq-q29": "câu hỏi bên thứ ba và DPA trên trang chủ"
+    "/#faq-q29": "câu hỏi bên thứ ba và DPA trên trang chủ",
+    "/#faq-q30": "câu hỏi biểu đồ và lịch sử tài nguyên trên trang chủ",
+    "/customer/support/new/?department=Technical&subject=%5BB%E1%BA%A3o%20m%E1%BA%ADt%5D%20": "trang tạo ticket [Bảo mật]",
+    "/customer/support/new/?department=Technical&subject=%5BTr%E1%BB%A3%20n%C4%83ng%5D%20": "trang tạo ticket [Trợ năng]",
+    "/customer/support/new/?department=Technical&subject=%5BD%E1%BB%AF%20li%E1%BB%87u%5D%20": "trang tạo ticket [Dữ liệu]",
+    "/customer/support/new/?department=Technical&subject=%5BHi%E1%BB%87u%20n%C4%83ng%5D%20": "trang tạo ticket [Hiệu năng]",
+    "/customer/support/new/?department=Technical&subject=%5BSecurity%5D%20": "trang tạo ticket [Bảo mật]",
+    "/customer/support/new/?department=Technical&subject=%5BAccessibility%5D%20": "trang tạo ticket [Trợ năng]",
+    "/customer/support/new/?department=Technical&subject=%5BData%5D%20": "trang tạo ticket [Dữ liệu]",
+    "/customer/support/new/?department=Technical&subject=%5BPerformance%5D%20": "trang tạo ticket [Hiệu năng]"
   },
   "terms": {
     "title": "Điều khoản dịch vụ — Micahost",

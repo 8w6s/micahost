@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import type { SupportReply, SupportTicketRow } from '../../server/accounts';
-import { isAccessibilityTicketSubject, isDataTicketSubject, isSecurityTicketSubject } from '../../server/support-notifications';
+import { isAccessibilityTicketSubject, isDataTicketSubject, isPerformanceTicketSubject, isSecurityTicketSubject } from '../../server/support-notifications';
 
 interface Props {
   ticket: SupportTicketRow;
@@ -29,12 +29,17 @@ const ticketIsAccessibility = !ticketIsSecurity && isAccessibilityTicketSubject(
 // Ux38: data/subprocessor/DPA thread keeps its checklist at reply time
 // and a closed one reopens pre-tagged, same as security/a11y.
 const ticketIsData = !ticketIsSecurity && !ticketIsAccessibility && isDataTicketSubject(ticket.subject);
+// Ux39: performance/lag thread keeps its checklist at reply time and
+// a closed one reopens pre-tagged, same as security/a11y/data.
+const ticketIsPerformance = !ticketIsSecurity && !ticketIsAccessibility && !ticketIsData && isPerformanceTicketSubject(ticket.subject);
 const newTicketHref = ticketIsSecurity
   ? `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Security] ' : '[Bảo mật] ')}`
   : ticketIsAccessibility
     ? `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Accessibility] ' : '[Trợ năng] ')}`
     : ticketIsData
       ? `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Data] ' : '[Dữ liệu] ')}`
+      : ticketIsPerformance
+        ? `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Performance] ' : '[Hiệu năng] ')}`
       : ticket.service_id ? `/customer/support/new/?service=${encodeURIComponent(ticket.service_id)}` : '/customer/support/new/';
 ---
 <section class="ws-card ticket-thread">
@@ -47,6 +52,6 @@ const newTicketHref = ticketIsSecurity
     <article class="ticket-message customer-message"><div class="ticket-message-head"><strong>{ticket.email}</strong><time>{date(ticket.created_at)}</time></div><p>{ticket.body}</p></article>
     {replies.map((reply) => <article class:list={['ticket-message', reply.author_role === 'admin' ? 'staff-message' : 'customer-message']}><div class="ticket-message-head"><strong>{reply.author_role === 'admin' ? t.staffName : reply.email}</strong><time>{date(reply.created_at)}</time></div><p>{reply.body}</p></article>)}
   </div>
-  {ticket.status === 'closed' && !admin ? <div class="client-alert ticket-closed-notice"><span>{t.closedNotice}</span><a class="ws-secondary" href={newTicketHref}>{t.newTicket} <Icon name="arrow-right" /></a></div> : <form class="ticket-reply-form" action={path} method="post">{ticketIsSecurity && !admin && <p class="ticket-security-reply-hint" data-ticket-security-reply-hint>{t.securityReplyHint}</p>}{ticketIsAccessibility && !admin && <p class="ticket-security-reply-hint" data-ticket-accessibility-reply-hint>{t.accessibilityReplyHint}</p>}{ticketIsData && !admin && <p class="ticket-security-reply-hint" data-ticket-data-reply-hint>{t.dataReplyHint}</p>}<label for="ticket-reply">{admin ? t.replyCustomerLabel : t.replySelfLabel}</label><textarea id="ticket-reply" name="body" rows="5" minlength="10" maxlength="5000" required placeholder={t.replyPlaceholder}>{draft}</textarea><div class="ticket-reply-actions"><button class="ws-primary" type="submit" name="intent" value="reply">{t.sendReply} <Icon name="arrow-right" /></button>{admin && ticket.status !== 'closed' && <button class="ws-secondary" type="submit" name="intent" value="reply-close">{t.sendAndClose}</button>}</div></form>}
+  {ticket.status === 'closed' && !admin ? <div class="client-alert ticket-closed-notice"><span>{t.closedNotice}</span><a class="ws-secondary" href={newTicketHref}>{t.newTicket} <Icon name="arrow-right" /></a></div> : <form class="ticket-reply-form" action={path} method="post">{ticketIsSecurity && !admin && <p class="ticket-security-reply-hint" data-ticket-security-reply-hint>{t.securityReplyHint}</p>}{ticketIsAccessibility && !admin && <p class="ticket-security-reply-hint" data-ticket-accessibility-reply-hint>{t.accessibilityReplyHint}</p>}{ticketIsData && !admin && <p class="ticket-security-reply-hint" data-ticket-data-reply-hint>{t.dataReplyHint}</p>}{ticketIsPerformance && !admin && <p class="ticket-security-reply-hint" data-ticket-performance-reply-hint>{t.performanceReplyHint}</p>}<label for="ticket-reply">{admin ? t.replyCustomerLabel : t.replySelfLabel}</label><textarea id="ticket-reply" name="body" rows="5" minlength="10" maxlength="5000" required placeholder={t.replyPlaceholder}>{draft}</textarea><div class="ticket-reply-actions"><button class="ws-primary" type="submit" name="intent" value="reply">{t.sendReply} <Icon name="arrow-right" /></button>{admin && ticket.status !== 'closed' && <button class="ws-secondary" type="submit" name="intent" value="reply-close">{t.sendAndClose}</button>}</div></form>}
   {admin && <form class="ticket-status-form" action={path} method="post"><label for="ticket-status">{t.statusLabel}</label><select id="ticket-status" name="status"><option value="open" selected={ticket.status === 'open'}>{t.open}</option><option value="closed" selected={ticket.status === 'closed'}>{t.closed}</option></select><input type="hidden" name="intent" value="status" /><button class="ws-secondary" type="submit">{t.updateStatus}</button></form>}
 </section>

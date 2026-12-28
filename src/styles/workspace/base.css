@@ -475,6 +475,10 @@ html { scrollbar-gutter: stable; }
 .ticket-security-guide { margin: 0 0 14px; padding: 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); }
 .ticket-security-guide strong { display: block; margin-bottom: 6px; font-size: 14px; }
 .ticket-security-guide ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink-soft, var(--muted)); font-size: 14px; line-height: 1.65; }
+/* Ux39: four tagged report formats grouped under one heading
+   (ux38 backlog) instead of stacking loose links above the form. */
+.ticket-prefill-group { margin: 0 0 8px; padding: 4px 14px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.ticket-prefill-heading { margin: 10px 0 2px; color: var(--muted); font-size: 13px; font-weight: 600; line-height: 1.5; }
 .ticket-security-link { margin: 0 0 6px; }
 .ticket-security-link a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ticket-security-reply-hint { margin: 18px 0 8px; padding: 12px 14px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); font-size: 14px; line-height: 1.65; }
