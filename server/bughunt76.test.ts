@@ -61,8 +61,8 @@ describe('bughunt76 age/parent truth re-audit', () => {
     const index = read('src/pages/index.astro');
     expect(index).toContain('href="#faq-q34"');
     expect(index).toContain('[m.landing.faq.q34, m.landing.faq.a34]');
-    expect(vi).toContain('chỉ lọc 34 câu hiện có');
-    expect(en).toContain('only filters these 34 questions');
+    expect(vi).toContain('chỉ lọc 35 câu hiện có');
+    expect(en).toContain('only filters these 35 questions');
     expect(vi).toContain('department=Billing&subject=%5BTu%E1%BB%95i%5D%20');
     expect(en).toContain('department=Billing&subject=%5BAge%5D%20');
     // EN tag stays ASCII like [Dispute]; VI tag keeps its diacritic.
