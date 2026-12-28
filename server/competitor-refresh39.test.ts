@@ -64,8 +64,8 @@ describe('comp39 resource graphs/history truth anchored to code', () => {
     expect(en).toContain('draws at most the latest 36 points of the chosen range');
     expect(en).toContain('at most 30 samples, taken about every 4.5 seconds (about 2 minutes)');
     expect(en).toContain('pre-fills the [Performance] subject tag');
-    expect(vi).toContain('chỉ lọc 34 câu hiện có');
-    expect(en).toContain('only filters these 34 questions');
+    expect(vi).toContain('chỉ lọc 35 câu hiện có');
+    expect(en).toContain('only filters these 35 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q30, m.landing.faq.a30]');
     expect(index).toContain('href="#faq-q30"');
