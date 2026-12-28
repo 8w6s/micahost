@@ -38,8 +38,28 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   sách tháng đầu gồm phí cài đặt + thuế. *Khuyến nghị:*
   `docs/ovh-source.md` mục 4 — Rise-Game-1 @ Singapore trả tháng
   (US$72 + US$72 cài đặt, chưa thuế), không cam kết 12 tháng; chỉ đặt
-  khi waitlist/pre-commit đạt ~60–70% chi phí node. *Hoãn:* catalog vẫn
-  nháp, checklist chặn ở mục Node; mọi thứ khác chuẩn bị tiếp được.
+  khi **cổng cứng** đạt đồng thời: tiền đã thu thật ≥ ngưỡng % tiền
+  mặt tháng đầu gồm setup (đề xuất 100% = 3.816.000₫ chưa thuế, xem
+  mục quyết định cổng bên dưới) **và** stock Singapore orderable
+  (Admin → Checklist ra mắt, stock watch KS-GAME-sgp/RISE-GAME-1-sgp).
+  *Hoãn:* catalog vẫn nháp, checklist chặn ở mục Node; mọi thứ khác
+  chuẩn bị tiếp được.
+- [ ] 🟡 **Ngưỡng cổng cứng + fallback khi hết stock Singapore**:
+  chốt (a) ngưỡng % tiền đã thu / tiền mặt tháng đầu (đề xuất 100%,
+  cấu hình `commitment_gate_config_v1` — gồm cả thuế % khi biết thuế
+  thật ở checkout); (b) **fallback ladder** nếu RISE-GAME-1-sgp hết
+  stock lúc đủ tiền (vd KS-GAME-sgp → RISE-GAME-2-sgp → chờ restock →
+  region khác — thứ tự + trần giá từng bậc do chủ shop chốt, code
+  không tự chuyển bậc); (c) **max wait**: chờ stock tối đa bao lâu kể
+  từ khi tiền đã thu chạm ngưỡng trước khi kích hoạt fallback/hoàn;
+  (d) **chính sách hoàn tiền cọc/pre-commit** nếu quá max wait hoặc
+  hủy kế hoạch node (hoàn ví hay hoàn ngân hàng, thời hạn, điều kiện)
+  — chưa có policy nào được bịa trong code/copy; trang refund chỉ ghi
+  khi chủ shop chốt. Trong lúc chưa có stock: **không quảng cáo ping
+  Singapore như đã có sẵn** (copy công khai đã sửa thành có điều kiện
+  theo gói, 2026-12-28) và slot đợt đầu cap theo RAM vật lý node đích
+  (32GB → cap gói tháng 8,4GB). *Hoãn:* cổng hiển thị mặc định đề
+  xuất, chưa nhận cọc/pre-commit có hứa hẹn hoàn tiền.
 - [x] ✅ **Giá bán đã duyệt 2026-12-26** (`docs/pricing.md`): giờ chơi
   thật + trần 30 ngày lăn (4GB 360₫/h trần 95k, 8GB 680₫/h trần 169k,
   16GB 1.240₫/h trần 319k; chạm trần ngừng tính tiền, chơi tiếp),
@@ -217,11 +237,14 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
 - [ ] **Quan tâm trước mở bán (interest)**: khi chưa có node, khách
   đăng ký quan tâm gói nháp/đã xuất bản ngay ở trang game/code/đặt
   hàng (tối đa 3 gói/tài khoản, rút bất cứ lúc nào, không thu tiền,
-  không giữ slot). Admin → Xuất bản & quota hiện readout cổng đặt
-  node hai con số tách riêng: **cam kết** (service còn hạn + waitlist)
-  so với mốc 60–70% chi phí node, và **quan tâm** quy đổi tháng bảo
-  thủ — quan tâm không cộng vào cam kết. Chỉ đặt node khi cam kết
-  thật đủ gần mốc (production-deploy.md mục 3 bước 0).
+  không giữ slot). Admin → Checklist ra mắt + Xuất bản & quota hiện
+  **cổng cứng**: tiền đã thu thật (hóa đơn dịch vụ/buổi đã trả) so với
+  tiền mặt tháng đầu gồm setup + % + còn thiếu, tách riêng khỏi nhu
+  cầu tham khảo (waitlist/quan tâm chưa trả, số dư ví) — số tham khảo
+  không bao giờ cộng vào cổng cứng. Kèm stock watch Singapore
+  (KS-GAME-sgp/RISE-GAME-1-sgp, API công khai OVH, cache 10 phút/giá
+  24 giờ, lỗi = "chưa kiểm được" fail-closed). Chỉ đặt node khi cả
+  tiền lẫn stock đạt (production-deploy.md mục 3 bước 0).
 
 ## 7. Thanh toán: cấu hình + test tiền thật
 

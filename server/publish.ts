@@ -410,13 +410,160 @@ export function quotaState(now = Date.now(), opts: { snapshot?: boolean } = {}):
 
 /**
  * Chi phí node đầu Rise-Game-1 Singapore ~2,07tr ₫/tháng gồm phân bổ
- * phí cài đặt 12 tháng (docs/pricing.md, kiểm chứng 2026-12-26). Chỉ
- * đặt node khi cam kết trước đạt ~60–70% mức này. Đây là mốc quyết
- * định của chủ shop, không phải logic mua tự động.
+ * phí cài đặt 12 tháng (docs/pricing.md, kiểm chứng 2026-12-26).
+ *
+ * ⚠️ Cổng cũ "~60–70% chi phí node" bị rà soát độc lập (2026-12-28) chỉ
+ * ra là quá lạc quan: nó cộng waitlist CHƯA TRẢ vào "cam kết" và so với
+ * chi phí tháng đã phân bổ setup thay vì tiền mặt tháng đầu. Các trường
+ * legacy bên dưới (committedMonthlyVnd/percentOfNodeCost/gateReached)
+ * giữ nguyên để không vỡ readout cũ nhưng chỉ còn là số THAM KHẢO nhu
+ * cầu. Cổng cứng quyết định đặt node là `hardGate`:
+ *   tiền ĐÃ THU thật ≥ ngưỡng% × tiền mặt tháng đầu (gồm setup),
+ *   VÀ node đích thật sự orderable ở Singapore lúc đó (stock watch,
+ *   server/ovh/stock-watch.ts — ghép ở tầng admin, không tự đặt hàng).
+ * Ngưỡng mặc định 100% là ĐỀ XUẤT chờ chủ shop duyệt, chưa phải quyết
+ * định cuối (docs/launch-checklist.md mục 0).
  */
 export const FIRST_NODE_MONTHLY_COST_VND = 2_070_000;
 export const FIRST_NODE_GATE_LOW_PERCENT = 60;
 export const FIRST_NODE_GATE_HIGH_PERCENT = 70;
+
+export const COMMITMENT_GATE_CONFIG_KEY = 'commitment_gate_config_v1';
+
+export interface CommitmentGateConfig {
+  /** Nhãn node đích (hiển thị admin). */
+  targetLabel: string;
+  /** Giá thuê tháng + phí cài đặt của node đích (USD, chưa thuế). */
+  monthlyUsd: number;
+  setupUsd: number;
+  usdVndRate: number;
+  /** Thuế % cộng vào tiền mặt tháng đầu; null = chưa biết, readout ghi rõ chưa gồm thuế. */
+  taxPercent: number | null;
+  /** Ngưỡng cổng cứng: % tiền mặt tháng đầu phải đã thu. Đề xuất 100, chờ chủ shop duyệt. */
+  thresholdPercent: number;
+  /** RAM vật lý node đích (GB) — trần slot đợt đầu tính từ số này. */
+  nodeRamGb: number;
+  hostReserveRamGb: number;
+  /** Quota gói tháng đợt đầu theo % RAM bán được (khớp publish quota). */
+  firstWaveMonthlyQuotaPercent: number;
+}
+
+export const DEFAULT_COMMITMENT_GATE_CONFIG: CommitmentGateConfig = {
+  targetLabel: 'RISE-GAME-1 @ Singapore (sgp)',
+  monthlyUsd: 72,
+  setupUsd: 72,
+  usdVndRate: 26_500,
+  taxPercent: null,
+  thresholdPercent: 100,
+  nodeRamGb: 32,
+  hostReserveRamGb: 4,
+  firstWaveMonthlyQuotaPercent: 30,
+};
+
+export function mergeCommitmentGateConfig(raw: unknown): CommitmentGateConfig {
+  const d = DEFAULT_COMMITMENT_GATE_CONFIG;
+  if (!raw || typeof raw !== 'object') return { ...d };
+  const src = raw as Record<string, unknown>;
+  const num = (v: unknown, fb: number, min: number, max: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min && n <= max ? n : fb;
+  };
+  return {
+    targetLabel: typeof src.targetLabel === 'string' && src.targetLabel.trim()
+      ? src.targetLabel.trim().slice(0, 120)
+      : d.targetLabel,
+    monthlyUsd: num(src.monthlyUsd, d.monthlyUsd, 0, 100_000),
+    setupUsd: num(src.setupUsd, d.setupUsd, 0, 100_000),
+    usdVndRate: num(src.usdVndRate, d.usdVndRate, 1_000, 1_000_000),
+    taxPercent: src.taxPercent === null || src.taxPercent === undefined
+      ? null
+      : num(src.taxPercent, 0, 0, 100),
+    thresholdPercent: num(src.thresholdPercent, d.thresholdPercent, 1, 500),
+    nodeRamGb: num(src.nodeRamGb, d.nodeRamGb, 4, 8192),
+    hostReserveRamGb: num(src.hostReserveRamGb, d.hostReserveRamGb, 0, 512),
+    firstWaveMonthlyQuotaPercent: num(
+      src.firstWaveMonthlyQuotaPercent, d.firstWaveMonthlyQuotaPercent, 1, 100),
+  };
+}
+
+export function getCommitmentGateConfig(): CommitmentGateConfig {
+  try {
+    const row = database().query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(COMMITMENT_GATE_CONFIG_KEY);
+    if (row) return mergeCommitmentGateConfig(JSON.parse(row.value));
+  } catch { /* DB chưa sẵn sàng: dùng mặc định đề xuất */ }
+  return { ...DEFAULT_COMMITMENT_GATE_CONFIG };
+}
+
+export interface HardGateState {
+  config: CommitmentGateConfig;
+  /**
+   * Tiền ĐÃ THU thật cho dịch vụ: tổng hóa đơn status='paid',
+   * invoice_type <> 'topup', chưa hoàn (refunded_at IS NULL), amount > 0.
+   * Nạp ví (topup) không tính ở đây để tránh đếm trùng khi ví trả hóa
+   * đơn dịch vụ; số dư ví hiện riêng ở walletBalanceVnd (tham khảo).
+   * Interest/waitlist chưa trả không bao giờ vào số này.
+   */
+  collectedVnd: number;
+  collectedInvoiceCount: number;
+  /** Số dư ví khách hiện tại (đã nạp chưa tiêu; có thể gồm tặng/hoàn) — tham khảo, không cộng cổng cứng. */
+  walletBalanceVnd: number;
+  /** Tiền mặt tháng đầu: (thuê + setup) × tỷ giá, cộng thuế nếu đã cấu hình. */
+  firstMonthCashVnd: number;
+  firstMonthExTaxVnd: number;
+  taxIncluded: boolean;
+  /** Số tiền đã thu cần đạt theo ngưỡng cấu hình. */
+  thresholdVnd: number;
+  /** % tiền mặt tháng đầu đã thu được. */
+  percentOfFirstMonth: number;
+  shortfallVnd: number;
+  /** Chỉ phần tiền; còn cần stock orderable mới đủ điều kiện đặt node. */
+  moneyGateReached: boolean;
+  /** Trần slot đợt đầu theo RAM vật lý node đích. */
+  sellableRamGb: number;
+  firstWaveMonthlyRamCapGb: number;
+  /** Ví dụ số slot gói tháng 4GB trong cap đợt đầu / trên toàn node. */
+  firstWaveMonthlySlots4Gb: number;
+  physicalSlots4Gb: number;
+}
+
+/** Toán cổng cứng thuần (test được không cần DB). */
+export function computeHardGate(
+  config: CommitmentGateConfig,
+  collectedVnd: number,
+  collectedInvoiceCount: number,
+  walletBalanceVnd: number,
+): HardGateState {
+  const exTax = Math.round((config.monthlyUsd + config.setupUsd) * config.usdVndRate);
+  const taxIncluded = config.taxPercent !== null;
+  const firstMonthCashVnd = taxIncluded
+    ? Math.round(exTax * (1 + (config.taxPercent as number) / 100))
+    : exTax;
+  const thresholdVnd = Math.round((firstMonthCashVnd * config.thresholdPercent) / 100);
+  const sellableRamGb = Math.max(0, config.nodeRamGb - config.hostReserveRamGb);
+  const firstWaveMonthlyRamCapGb = round2(
+    (sellableRamGb * config.firstWaveMonthlyQuotaPercent) / 100);
+  return {
+    config,
+    collectedVnd: Math.round(collectedVnd),
+    collectedInvoiceCount,
+    walletBalanceVnd: Math.round(walletBalanceVnd),
+    firstMonthCashVnd,
+    firstMonthExTaxVnd: exTax,
+    taxIncluded,
+    thresholdVnd,
+    percentOfFirstMonth: firstMonthCashVnd > 0
+      ? round2((collectedVnd / firstMonthCashVnd) * 100)
+      : 0,
+    shortfallVnd: Math.max(0, thresholdVnd - Math.round(collectedVnd)),
+    moneyGateReached: collectedVnd >= thresholdVnd && thresholdVnd > 0,
+    sellableRamGb: round2(sellableRamGb),
+    firstWaveMonthlyRamCapGb,
+    firstWaveMonthlySlots4Gb: Math.floor(firstWaveMonthlyRamCapGb / 4),
+    physicalSlots4Gb: Math.floor(sellableRamGb / 4),
+  };
+}
 
 export interface PrecommitGateState {
   nodeMonthlyCostVnd: number;
@@ -464,6 +611,8 @@ export interface PrecommitGateState {
   committedPlusInterestMonthlyVnd: number;
   percentWithInterestOfNodeCost: number;
   shortfallWithInterestToGateLowVnd: number;
+  /** Cổng cứng tiền đã thu vs tiền mặt tháng đầu (quyết định đặt node). */
+  hardGate: HardGateState;
 }
 
 /**
@@ -584,6 +733,30 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     byPlan.set(key, bucket);
   }
   const committedPlusInterestMonthlyVnd = committedMonthlyVnd + interestMonthlyVnd;
+  // Cổng cứng: chỉ tiền đã thu thật cho dịch vụ. Cột invoice_type/
+  // refunded_at thêm bằng migration nên kiểm tra tồn tại trước khi lọc
+  // (DB test tối thiểu có thể thiếu). Topup loại ra để không đếm trùng
+  // khi số dư ví trả hóa đơn dịch vụ; hóa đơn đã hoàn không tính.
+  const invoiceCols = new Set(
+    db.query<{ name: string }, []>('PRAGMA table_info(invoices)').all().map((c) => c.name));
+  const collected = tableExists(db, 'invoices')
+    ? db.query<{ vnd: number | null; cnt: number }, []>(`
+        SELECT COALESCE(SUM(amount), 0) AS vnd, COUNT(*) AS cnt
+        FROM invoices
+        WHERE status = 'paid' AND amount > 0
+          ${invoiceCols.has('invoice_type') ? "AND invoice_type <> 'topup'" : ''}
+          ${invoiceCols.has('refunded_at') ? 'AND refunded_at IS NULL' : ''}
+      `).get()
+    : null;
+  const wallet = db.query<{ vnd: number | null }, []>(
+    "SELECT COALESCE(SUM(balance), 0) AS vnd FROM accounts WHERE role = 'customer' AND balance > 0",
+  ).get();
+  const hardGate = computeHardGate(
+    getCommitmentGateConfig(),
+    collected?.vnd ?? 0,
+    collected?.cnt ?? 0,
+    wallet?.vnd ?? 0,
+  );
   const gateLowVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_LOW_PERCENT) / 100);
   const gateHighVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_HIGH_PERCENT) / 100);
   return {
@@ -609,6 +782,7 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     percentWithInterestOfNodeCost: round2(
       (committedPlusInterestMonthlyVnd / FIRST_NODE_MONTHLY_COST_VND) * 100),
     shortfallWithInterestToGateLowVnd: Math.max(0, gateLowVnd - committedPlusInterestMonthlyVnd),
+    hardGate,
   };
 }
 

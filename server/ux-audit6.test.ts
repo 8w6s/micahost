@@ -90,7 +90,7 @@ describe('ux-audit6 regressions (admin launch/publish + customer interest/sessio
     // Gate line at the top carries the interest figure (not committed)
     // so the node decision does not need a scroll past every plan row.
     expect(src).toContain('gate.interestMonthlyVnd');
-    expect(src).toContain('chưa phải cam kết');
+    expect(src).toContain('không vào cổng cứng');
     // Confirm dialog summarizes price per plan, not names only.
     expect(src).toContain('data-pub-price');
     expect(src).toContain('priceInput');

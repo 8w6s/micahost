@@ -86,9 +86,38 @@ Nguồn: https://servernewshub.com/ovhcloud-vps-2027-range-december-2026/
   `POST .../reinstall` (cài OS), `POST .../reboot`, `GET .../task/{id}`,
   IP qua `GET /ip?routedTo.serviceName=...`. Không có start/stop kiểu VM —
   máy vật lý chỉ reboot/rescue/reinstall.
-- planCode thật của Rise-Game ở subsidiary SG **chưa kiểm chứng** (cần
-  tra catalog public lúc đặt) nên code bắt admin map qua
-  `MICAHOST_OVH_PLAN_CODES` và chặn đặt hàng khi chưa map.
+- planCode thật ở subsidiary SG **đã kiểm chứng 2026-12-28** từ
+  catalog public (mục Stock watch dưới): KS-GAME `24skgame012-sgp`,
+  RISE-GAME-1 `24risegame012-sgp`. Đặt hàng vẫn bắt map qua
+  `MICAHOST_OVH_PLAN_CODES` (kiểm lại lúc đặt, planCode có thể đổi
+  theo thế hệ) và chặn khi chưa map.
+
+### Stock watch Singapore (kiểm chứng thật 2026-12-28)
+
+API công khai, **không cần credential** (đã gọi thật, không đặt hàng):
+
+- Tồn kho: `GET https://ca.api.ovh.com/v1/dedicated/server/datacenter/availabilities?planCode=<code>`
+  → mảng variant (RAM/storage) với `datacenters[].availability`
+  (`unavailable`/`1H-low`/`1H-high`/`24H`/`72H`/`unknown`/coming-soon).
+- Giá: `GET https://ca.api.ovh.com/v1/order/catalog/public/eco?ovhSubsidiary=SG`
+  (host EU từ chối subsidiary SG; host CA phục vụ APAC). Payload
+  ~12 MB nên code chỉ cache giá trích xuất 24 giờ.
+- Kết quả 2026-12-28 ~20:25 JST: **KS-GAME `24skgame012-sgp`**
+  (i7-7700K, 32/64GB, S$42.99/tháng + S$42.99 setup chưa thuế) và
+  **RISE-GAME-1 `24risegame012-sgp`** (Ryzen 5 5600X, 32/64GB,
+  S$96.24 + S$96.24 chưa thuế) đều có trong catalog SG với
+  datacenter `sgp` nhưng availability **`unavailable`** cả hai variant
+  — có niêm yết ≠ có stock. SYS-GAME-1/2 không có variant `-sgp`
+  trong catalog SG (chỉ fra/gra/lon/sbg/waw/bhs).
+- Code: `server/ovh/stock-watch.ts` — Admin → Checklist ra mắt hiện
+  trạng thái orderable/coming-soon/hết stock/chưa kiểm được + giá/
+  setup + thời điểm kiểm; cache tồn kho 10 phút (persist
+  `shop_settings.ovh_stock_watch_v1`), lỗi fetch = `unknown`
+  fail-closed (không bịa stock), không tự order. Tắt bằng
+  `MICAHOST_OVH_STOCK_WATCH=0`; planCode override qua
+  `MICAHOST_OVH_PLAN_CODES` (`ks-game`/`rise-game-1`).
+- Chưa có stock thì không quảng cáo ping Singapore như đã có sẵn;
+  copy công khai ghi có điều kiện theo gói (sửa 2026-12-28).
 
 ## 2. Kiến trúc trong Micahost
 
@@ -155,8 +184,11 @@ Nguồn: https://servernewshub.com/ovhcloud-vps-2027-range-december-2026/
 2. Tạo API application (createApp) lấy App Key/Secret; tạo Consumer Key
    với quyền tối thiểu: `GET /me`, `POST /order/cart*`, `GET /me/order/*`,
    `GET/POST /dedicated/server*`, `GET /ip*`.
-3. Tra planCode: `GET https://eu.api.ovh.com/1.0/order/catalog/public/eco?ovhSubsidiary=SG`
-   tìm Rise-Game-1 tại SGP, điền `MICAHOST_OVH_PLAN_CODES={"rise-game-1":"<planCode>"}`.
+3. Kiểm lại planCode + stock: catalog public SG ở host CA
+   (`https://ca.api.ovh.com/v1/order/catalog/public/eco?ovhSubsidiary=SG`)
+   và stock watch Admin → Checklist ra mắt; điền
+   `MICAHOST_OVH_PLAN_CODES={"ks-game":"24skgame012-sgp","rise-game-1":"24risegame012-sgp"}`
+   (giá trị kiểm chứng 2026-12-28, xác nhận lại lúc đặt).
 4. Đặt env: `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY`,
    `MICAHOST_OVH_SUBSIDIARY=SG`. Kiểm tra tồn kho SGP + giá cuối ở
    configurator (gồm thuế) trước khi bật `MICAHOST_OVH_ALLOW_ORDER=1`.

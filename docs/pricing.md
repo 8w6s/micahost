@@ -4,8 +4,8 @@
 > game trả theo giờ chơi thật có trần tháng (4GB 350–400₫/h trần
 > 89–99k; 8GB 650–700₫/h trần 159–179k; 16GB 1.200–1.300₫/h trần
 > 299–349k), code 512MB–4GB ở 9/19/39/69k, free tier ~5% RAM node,
-> node OVH đầu tiên chỉ đặt khi waitlist/pre-commit đạt ~60–70% chi
-> phí node. File này chốt **điểm giá cụ thể trong khung** + lý do.
+> node OVH đầu tiên chỉ đặt khi cổng cứng tiền đã thu + stock
+> Singapore đạt (mục Kinh tế node bên dưới; ngưỡng % chờ duyệt). File này chốt **điểm giá cụ thể trong khung** + lý do.
 > Việc còn lại trước khi bán là bước xuất bản (admin lưu cấu hình giá
 > + xuất bản gói), xem `docs/launch-checklist.md` mục 0.
 
@@ -151,11 +151,22 @@ lấp RAM lúc game ngủ, và/hoặc node 64GB rẻ hơn theo GB (Rise-Game-2
 ngày bán thật, đối chiếu doanh thu/GB-tháng và tỉ lệ chạm trần để
 quyết định giữ/tăng giá hoặc đổi cỡ node.
 
-**Cổng pre-commitment**: chỉ đặt node OVH đầu tiên khi waitlist/
-pre-commitment đạt **~60–70% chi phí node** (~1,24–1,45tr ₫/tháng
-cam kết trên node 32GB). Đây là cổng quyết định/copy, không phải
-logic mua tự động: đặt hàng thật vẫn khóa cứng sau cờ duyệt và quyết
-định của chủ shop (`docs/ovh-source.md` mục 3).
+**Cổng pre-commitment (cổng cứng, sửa 2026-12-28)**: cổng cũ
+"waitlist/pre-commitment đạt ~60–70% chi phí node" quá lạc quan (cộng
+waitlist chưa trả, so với chi phí tháng đã phân bổ setup) — nay chỉ là
+số nhu cầu tham khảo ở Admin. Cổng quyết định đặt node đầu tiên là
+đồng thời: **(1) tiền ĐÃ THU thật** (hóa đơn dịch vụ/buổi đã trả, chưa
+hoàn; nạp ví/waitlist/quan tâm chưa trả không tính) đạt **ngưỡng %
+tiền mặt tháng đầu gồm phí cài đặt** — mặc định đề xuất **100%** của
+(US$72 + US$72) × 26.500 = **3.816.000₫ chưa thuế**, ngưỡng cuối chờ
+chủ shop duyệt, cấu hình ở `shop_settings.commitment_gate_config_v1`;
+và **(2) node đích thật sự orderable ở Singapore** lúc đó (stock watch
+Admin → Checklist ra mắt; 2026-12-28 cả KS-GAME-sgp lẫn
+RISE-GAME-1-sgp đều `unavailable`). Slot gói tháng đợt đầu cap theo
+RAM vật lý node đích (32GB → bán được 28GB → cap tháng 8,4GB ≈ 2 slot
+4GB). Đây là cổng quyết định, không phải logic mua tự động: đặt hàng
+thật vẫn khóa cứng sau cờ duyệt và quyết định của chủ shop
+(`docs/ovh-source.md` mục 3).
 
 ## Seed, DB hiện hữu và migration cho operator
 

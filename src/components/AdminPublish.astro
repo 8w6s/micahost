@@ -72,16 +72,18 @@ const reservedPct = quota.quotaRamGb > 0
     </div>
 
     <p class="pub-gate-line" role="status">
-      <strong>{t.gateTitle}:</strong>
-      {gate.gateReached
-        ? (lang === 'en' ? `reached — committed ${num(gate.committedMonthlyVnd)} ₫/month (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% of node cost)` : `đã đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng (${gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% chi phí node)`)
-        : (lang === 'en' ? `not yet — committed ${num(gate.committedMonthlyVnd)} ₫/month, short ${num(gate.shortfallToGateLowVnd)} ₫ to the 60% gate` : `chưa đạt — cam kết ${num(gate.committedMonthlyVnd)} ₫/tháng, còn thiếu ${num(gate.shortfallToGateLowVnd)} ₫ tới cổng 60%`)}
-      {gate.interestMonthlyVnd > 0 && (
-        <span>{lang === 'en'
-          ? `Interest adds ${num(gate.interestMonthlyVnd)} ₫/month equivalent (${gate.interestEntryCount} signup(s)) — not a commitment, not counted toward the gate.`
-          : `Quan tâm quy đổi thêm ${num(gate.interestMonthlyVnd)} ₫/tháng (${gate.interestEntryCount} lượt) — chưa phải cam kết, không tính vào cổng.`}</span>
-      )}
-      <a href="#pub-waitlist">{lang === 'en' ? 'Waitlist & interest detail' : 'Chi tiết waitlist & quan tâm'} <Icon name="mica-arrow-right" size={14} /></a>
+      <strong>{lang === 'en' ? 'Hard gate (collected cash)' : 'Cổng cứng (tiền đã thu)'}:</strong>
+      {gate.hardGate.moneyGateReached
+        ? (lang === 'en'
+          ? `money side reached — collected ${num(gate.hardGate.collectedVnd)} ₫ (${gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 1 })}% of first-month cash ${num(gate.hardGate.firstMonthCashVnd)} ₫ incl. setup${gate.hardGate.taxIncluded ? ' + tax' : ', tax not included yet'}); still needs Singapore stock orderable before ordering.`
+          : `phần tiền đã đạt — đã thu ${num(gate.hardGate.collectedVnd)} ₫ (${gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 1 })}% tiền mặt tháng đầu ${num(gate.hardGate.firstMonthCashVnd)} ₫ gồm setup${gate.hardGate.taxIncluded ? ' + thuế' : ', chưa gồm thuế'}); vẫn cần stock Singapore orderable mới đặt node.`)
+        : (lang === 'en'
+          ? `not yet — collected ${num(gate.hardGate.collectedVnd)} ₫ of ${num(gate.hardGate.thresholdVnd)} ₫ needed (${gate.hardGate.config.thresholdPercent}% of first-month cash ${num(gate.hardGate.firstMonthCashVnd)} ₫ incl. setup${gate.hardGate.taxIncluded ? ' + tax' : ', tax not included yet'}; threshold proposed, pending owner approval), short ${num(gate.hardGate.shortfallVnd)} ₫.`
+          : `chưa đạt — đã thu ${num(gate.hardGate.collectedVnd)} ₫ / cần ${num(gate.hardGate.thresholdVnd)} ₫ (${gate.hardGate.config.thresholdPercent}% tiền mặt tháng đầu ${num(gate.hardGate.firstMonthCashVnd)} ₫ gồm setup${gate.hardGate.taxIncluded ? ' + thuế' : ', chưa gồm thuế'}; ngưỡng đề xuất, chờ chủ shop duyệt), còn thiếu ${num(gate.hardGate.shortfallVnd)} ₫.`)}
+      <span>{lang === 'en'
+        ? `Reference only (unpaid, not in the hard gate): waitlist ${num(gate.waitlistMonthlyVnd)} ₫/month, interest ${num(gate.interestMonthlyVnd)} ₫/month equivalent, wallet balances ${num(gate.hardGate.walletBalanceVnd)} ₫.`
+        : `Chỉ tham khảo (chưa trả, không vào cổng cứng): waitlist ${num(gate.waitlistMonthlyVnd)} ₫/tháng, quan tâm quy đổi ${num(gate.interestMonthlyVnd)} ₫/tháng, số dư ví ${num(gate.hardGate.walletBalanceVnd)} ₫.`}</span>
+      <a href="/admin/launch/">{lang === 'en' ? 'Gate + Singapore stock' : 'Cổng + stock Singapore'} <Icon name="mica-arrow-right" size={14} /></a>
     </p>
     <div class="pub-meter" role="img" aria-label={fmt(t.meterAria, { used: fmtGb(quota.usedRamGb), quota: fmtGb(quota.quotaRamGb) })}>
       <span class="pub-meter-sold" style={`width:${soldPct}%`}></span>
@@ -269,11 +271,12 @@ const reservedPct = quota.quotaRamGb > 0
     </div>
     <div class="pub-gate" role="status">
       <div>
-        <small>{t.gateTitle}</small>
-        <strong>{fmt(t.gateCommitted, { amount: num(gate.committedMonthlyVnd) })} · {fmt(t.gatePercent, { percent: gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 1 }) })}</strong>
-        <span>{fmt(t.gateLead, { cost: num(gate.nodeMonthlyCostVnd), low: num(gate.gateLowVnd), high: num(gate.gateHighVnd) })}</span>
-        <span>{fmt(t.gateSold, { amount: num(gate.soldMonthlyVnd), count: gate.soldServiceCount })} · {fmt(t.gateWaitlist, { amount: num(gate.waitlistMonthlyVnd), count: gate.waitlistEntryCount, accounts: gate.waitlistAccountCount })}</span>
-        <span>{gate.gateReached ? t.gateReached : fmt(t.gateShortfall, { amount: num(gate.shortfallToGateLowVnd) })}</span>
+        <small>{lang === 'en' ? 'Hard gate — collected cash vs first-month cash (incl. setup)' : 'Cổng cứng — tiền đã thu vs tiền mặt tháng đầu (gồm setup)'}</small>
+        <strong>{num(gate.hardGate.collectedVnd)} ₫ / {num(gate.hardGate.firstMonthCashVnd)} ₫ · {gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 1 })}%</strong>
+        <span>{lang === 'en'
+          ? `Target ${gate.hardGate.config.targetLabel}: (US$${gate.hardGate.config.monthlyUsd} rent + US$${gate.hardGate.config.setupUsd} setup) × ${num(gate.hardGate.config.usdVndRate)} ₫/USD${gate.hardGate.taxIncluded ? ` + ${gate.hardGate.config.taxPercent}% tax` : ' — tax not included yet (not configured)'}. Threshold ${gate.hardGate.config.thresholdPercent}% = ${num(gate.hardGate.thresholdVnd)} ₫ (proposed, pending owner approval); ${gate.hardGate.moneyGateReached ? 'money side reached' : `short ${num(gate.hardGate.shortfallVnd)} ₫`}. Collected = paid service/session invoices only (${gate.hardGate.collectedInvoiceCount}); top-ups, unpaid waitlist/interest and wallet balances (${num(gate.hardGate.walletBalanceVnd)} ₫) are reference only. First-wave monthly cap ${fmtGb(gate.hardGate.firstWaveMonthlyRamCapGb)} of ${fmtGb(gate.hardGate.sellableRamGb)} sellable (${gate.hardGate.config.nodeRamGb} GB physical) ≈ ${gate.hardGate.firstWaveMonthlySlots4Gb}× 4 GB monthly slots.`
+          : `Node đích ${gate.hardGate.config.targetLabel}: (US$${gate.hardGate.config.monthlyUsd} thuê + US$${gate.hardGate.config.setupUsd} setup) × ${num(gate.hardGate.config.usdVndRate)} ₫/USD${gate.hardGate.taxIncluded ? ` + thuế ${gate.hardGate.config.taxPercent}%` : ' — chưa gồm thuế (chưa cấu hình)'}. Ngưỡng ${gate.hardGate.config.thresholdPercent}% = ${num(gate.hardGate.thresholdVnd)} ₫ (đề xuất, chờ chủ shop duyệt); ${gate.hardGate.moneyGateReached ? 'phần tiền đã đạt' : `còn thiếu ${num(gate.hardGate.shortfallVnd)} ₫`}. Đã thu = chỉ hóa đơn dịch vụ/buổi đã trả (${gate.hardGate.collectedInvoiceCount}); nạp ví, waitlist/quan tâm chưa trả và số dư ví (${num(gate.hardGate.walletBalanceVnd)} ₫) chỉ tham khảo. Cap gói tháng đợt đầu ${fmtGb(gate.hardGate.firstWaveMonthlyRamCapGb)} trên ${fmtGb(gate.hardGate.sellableRamGb)} bán được (${gate.hardGate.config.nodeRamGb} GB vật lý) ≈ ${gate.hardGate.firstWaveMonthlySlots4Gb} slot tháng 4 GB.`}</span>
+        <span>{lang === 'en' ? 'Reference demand (unpaid — old 60–70% readout, no longer the ordering gate):' : 'Nhu cầu tham khảo (chưa trả — readout 60–70% cũ, không còn là cổng đặt node):'} {fmt(t.gateSold, { amount: num(gate.soldMonthlyVnd), count: gate.soldServiceCount })} · {fmt(t.gateWaitlist, { amount: num(gate.waitlistMonthlyVnd), count: gate.waitlistEntryCount, accounts: gate.waitlistAccountCount })}</span>
         <span>{fmt(t.interestLine, { amount: num(gate.interestMonthlyVnd), count: gate.interestEntryCount, accounts: gate.interestAccountCount })}</span>
         {gate.interestExcludedEntryCount > 0 && (
           <span>{fmt(t.interestExcludedLine, { amount: num(gate.interestExcludedMonthlyVnd), count: gate.interestExcludedEntryCount })}</span>
@@ -283,7 +286,7 @@ const reservedPct = quota.quotaRamGb > 0
           <span>{gate.interestByPlan.map((row) => `${row.productName} (${row.billingType === 'session' ? t.interestBillingSession : row.billingType === 'hourly' ? t.interestBillingHourly : t.interestBillingMonthly}): ${row.count} · ${num(row.monthlyVnd)} ₫`).join(' · ')}</span>
         )}
       </div>
-      <span class:list={['pub-badge', gate.gateReached ? 'ok' : 'warn']}>{gate.percentOfNodeCost.toLocaleString(locale, { maximumFractionDigits: 0 })}% / 60–70%</span>
+      <span class:list={['pub-badge', gate.hardGate.moneyGateReached ? 'ok' : 'warn']}>{gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 0 })}% / {gate.hardGate.config.thresholdPercent}%</span>
     </div>
     {waitlist.length === 0 ? (
       <p class="pub-empty"><Icon name="mica-check" /> {t.waitlistEmpty}</p>

@@ -85,31 +85,32 @@ Việc còn phải làm trên máy có Docker trước khi tin image: mục 3 b�
 
 ## 3. Runbook thực thi (khi chủ shop duyệt — không bước nào tự tiêu tiền)
 
-### Bước 0 — Cổng tiền: chỉ mua node khi pre-commit đạt ~60–70%
+### Bước 0 — Cổng cứng: chỉ mua node khi tiền đã thu + stock Singapore cùng đạt
 
 Node đầu Rise-Game-1 Singapore ~US$72/tháng + US$72 cài đặt (chưa thuế,
-`docs/ovh-source.md` mục 1). Chỉ đặt khi waitlist/cam kết trước đạt
-~60–70% chi phí node tháng đầu (~1,24–1,45tr ₫/tháng trên ~2,07tr);
-chưa đạt thì panel vẫn deploy được, catalog để nháp, chưa hứa ngày mở
-bán. Admin → Xuất bản & quota, thẻ danh sách chờ, hiện readout cổng
-này một glance với **hai con số tách riêng**: (1) đã cam kết — service
-còn hạn + waitlist theo giá tháng, so với mốc 60–70%, còn thiếu bao
-nhiêu; (2) quan tâm trước mở bán — khách đăng ký quan tâm gói
-nháp/đã xuất bản (tháng/buổi/giờ chơi) khi chưa có node, quy đổi
-tháng theo giả định bảo thủ (buổi = 4 buổi 3h/tháng, giờ chơi = 30
-giờ/tháng, trần bằng giá tháng), kèm số lượt/khách và tách theo gói.
-Quan tâm **không phải tiền cam kết** (chưa thu tiền, không giữ slot,
-rút bất cứ lúc nào, tối đa 3 gói/tài khoản) nên không cộng vào cam
-kết; readout chỉ hiện thêm dòng "cam kết + quan tâm" để tham khảo.
-Cách dùng: deploy panel + để catalog nháp trước, khách đăng ký quan
-tâm từ trang game/code/đặt hàng; khi cam kết + quan tâm chạm ~60%
-thì bắt đầu chuẩn bị ngân sách/đàm phán, nhưng chỉ đặt node khi cam
-kết thật (đã bán + waitlist) đủ gần mốc hoặc chủ shop chấp nhận rủi
-ro phần quan tâm chưa chuyển đổi. Danh sách quan tâm chỉ admin thấy,
-không hiện số công khai. Khi node bật và gói được xuất bản, hệ thống
-báo người quan tâm một lần (trong tài khoản + email nếu SMTP sẵn
-sàng, chưa có SMTP thì ghi mock) kèm link đặt hàng thường — không tự
-trừ tiền. Waitlist vẫn là hàng tràn quota khi gói tháng đã mở bán mà
+`docs/ovh-source.md` mục 1). Cổng cũ "~60–70% cam kết gồm waitlist
+chưa trả" đã bỏ (quá lạc quan, rà soát 2026-12-28). Chỉ đặt khi đồng
+thời: **(1) tiền ĐÃ THU thật** (hóa đơn dịch vụ/buổi đã trả, chưa
+hoàn; nạp ví/waitlist/quan tâm không tính) ≥ ngưỡng % tiền mặt tháng
+đầu gồm setup — đề xuất 100% = 3.816.000₫ chưa thuế, ngưỡng cuối +
+thuế % chờ chủ shop duyệt (`commitment_gate_config_v1`); **(2) stock
+Singapore orderable** theo stock watch Admin → Checklist ra mắt
+(KS-GAME-sgp/RISE-GAME-1-sgp, API công khai OVH; 2026-12-28 cả hai
+`unavailable`). Chưa đạt thì panel vẫn deploy được, catalog để nháp,
+chưa hứa ngày mở bán, không quảng cáo ping Singapore như đã có sẵn.
+Readout tách rõ tiền đã thu / tiền mặt tháng đầu / % / còn thiếu khỏi
+nhu cầu tham khảo (waitlist + quan tâm quy đổi tháng bảo thủ: buổi =
+4 buổi 3h/tháng, giờ chơi = 30 giờ/tháng, trần bằng giá tháng; kèm số
+lượt/khách, tách theo gói, loại nhu cầu chặn giấy phép). Quan tâm
+**không phải tiền cam kết** (chưa thu tiền, không giữ slot, rút bất cứ
+lúc nào, tối đa 3 gói/tài khoản). Slot gói tháng đợt đầu cap theo RAM
+vật lý node đích (32GB → cap 8,4GB ≈ 2 slot 4GB). Fallback ladder khi
+hết stock + max wait + hoàn tiền cọc: quyết định 🟡 ở
+`docs/launch-checklist.md` mục 0, chưa chốt thì không nhận cọc có hứa
+hoàn. Danh sách quan tâm chỉ admin thấy, không hiện số công khai. Khi
+node bật và gói được xuất bản, hệ thống báo người quan tâm một lần
+(trong tài khoản + email nếu SMTP sẵn sàng, chưa có SMTP thì ghi
+mock) kèm link đặt hàng thường — không tự trừ tiền. Waitlist vẫn là hàng tràn quota khi gói tháng đã mở bán mà
 hết slot.
 
 ### Bước 1 — Panel host (Oracle free tier hoặc VPS nhỏ gần VN)
