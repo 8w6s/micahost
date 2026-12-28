@@ -18,7 +18,12 @@ export interface LegalTextPart {
 // "/FAQ/" and "/services/#GUIDE" linked dead targets), anchors may
 // carry "_" so "/#faq_1" is not split into a wrong "/#faq" link.
 // Emails keep mixed case.
-const LEGAL_LINK_RE = /(\/#[a-z][a-z0-9_-]*|\/[a-z][a-z0-9/_-]*\/(?:#[a-z][a-z0-9_-]*)?|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+// Ux35: a same-site path may carry a prefill query (security report
+// link: ?department=Technical&subject=%5B...%5D%20) so FAQ/contact
+// land on a form already tagged. Query chars stay in a tight set and
+// the rendered label drops the query — a raw encoded URL is not
+// readable on mobile.
+const LEGAL_LINK_RE = /(\/#[a-z][a-z0-9_-]*|\/[a-z][a-z0-9/_-]*\/(?:#[a-z][a-z0-9_-]*)?(?:\?[A-Za-z0-9=&%._~+-]+)?|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
 
 export function splitLegalText(text: string): LegalTextPart[] {
   const parts: LegalTextPart[] = [];
@@ -38,7 +43,7 @@ export function splitLegalText(text: string): LegalTextPart[] {
     if (index > last) parts.push({ text: text.slice(last, index) });
     parts.push(token.includes('@')
       ? { text: token, href: `mailto:${token}` }
-      : { text: token, href: token });
+      : { text: token.split('?')[0], href: token });
     last = index + token.length;
   }
   if (last < text.length) parts.push({ text: text.slice(last) });
