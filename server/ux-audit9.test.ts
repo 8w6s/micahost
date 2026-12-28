@@ -120,8 +120,8 @@ describe('ux-audit9 regressions (backup/panel/games)', () => {
     expect(panel).toContain('bkRowLabel');
     expect(panel).toContain("replace('{label}'");
     expect(panel).toContain('bkVnYear'); // hunt67: year boundary in GMT+7, not browser tz
-    expect(read('src/lib/locales/panel-vi.ts')).toContain('bkRestoreConfirm: \'Khôi phục bản {label}?');
-    expect(read('src/lib/locales/panel-en.ts')).toContain("bkRestoreConfirm: 'Restore the {label} backup?");
+    expect(read('src/lib/locales/panel-vi.ts')).toContain('bkRestoreConfirm: \'Khôi phục bản {label} vào chính dịch vụ này?');
+    expect(read('src/lib/locales/panel-en.ts')).toContain("bkRestoreConfirm: 'Restore the {label} backup into this same service?");
   });
 
   test('panel backup card: provisioning copy only while provisioning', () => {

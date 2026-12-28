@@ -299,7 +299,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
     tone: connected && liveState === 'running' ? 'ok' : 'warn',
   }}
 >
-<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-can-manage={String(canManageService)} data-public-origin={publicOrigin} data-provisioning={String(isProvisioning)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
+<div class="game-panel-shell" style="display:block;min-height:auto;background:transparent;" data-game-panel data-server-id={serverId} data-server-name={title} data-preview={String(preview)} data-connected={String(connected)} data-active={String(operable)} data-can-manage={String(canManageService)} data-public-origin={publicOrigin} data-provisioning={String(isProvisioning)} data-write-blocked={!active ? g.writeBlockedInactive : ''} data-power-state={liveState} data-tab={tab} data-disk-max={diskMax} data-cpu-max={Number(limits.cpu) || 100} data-memory-max={Number(limits.memory) > 0 ? Number(limits.memory) * 1024 * 1024 : 0} data-game-i18n={JSON.stringify(g)}>
   <div class="game-panel-main" style="padding:0;">
     <div class="game-panel-wrap" style="padding:0;max-width:none;">
       {(tab === 'overview' || tab === 'console') && (
@@ -831,6 +831,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <p class="gp-msnap-desc">{g.msnapDesc}</p>
               <p class="gp-msnap-desc" data-msnap-handover>{g.msnapHandover}</p>
               <p class="gp-msnap-desc" data-msnap-clone-note>{g.msnapCloneNote} <a class="gp-inline-link" href="/#faq-q31">{lang === 'en' ? 'Clone & templates explained' : 'Giải thích nhân bản & template'}</a></p>
+              {service?.panel_type === 'code' && <p class="gp-msnap-desc" data-msnap-code-clone-note>{g.msnapCodeCloneNote}</p>}
               {preview && <p class="gp-msnap-desc" role="note">{lang === 'en' ? 'Preview only — export/import unlock on a real server.' : 'Bản xem trước — xuất/nhập mở trên server thật.'}</p>}
               <p class="gp-msnap-desc" data-msnap-unsupported hidden>{g.msnapUnsupported}</p>
               <p class="gp-msnap-desc" data-msnap-provisioning hidden>{g.msnapProvisioningNote}</p>
@@ -5099,6 +5100,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const msnapSummaryText = (previewData: any) => {
         const sum = previewData.summary;
         const lines = [
+          String(g.msnapPreviewTarget).replace('{name}', root.dataset.serverName || serviceId),
           String(g.msnapPreviewEgg).replace('{egg}', String(sum.eggId)),
         ];
         if (sum.game) lines.push(String(g.msnapPreviewGame)
@@ -5118,6 +5120,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
           .replace('{names}', sum.artifacts.map((a: any) => a.name).join(', ')));
         if (sum.variableKeys?.length) lines.push(String(g.msnapPreviewVars)
           .replace('{count}', String(sum.variableKeys.length)));
+        if (sum.secretFiles || sum.redactedFiles) lines.push(String(g.msnapPreviewSecrets)
+          .replace('{secretFiles}', String(sum.secretFiles ?? 0))
+          .replace('{redactedFiles}', String(sum.redactedFiles ?? 0)));
         if (sum.unmanagedJars?.length) lines.push(String(g.msnapPreviewUnmanaged)
           .replace('{count}', String(sum.unmanagedJars.length))
           .replace('{names}', sum.unmanagedJars.join(', ')));

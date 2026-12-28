@@ -345,13 +345,42 @@ function isAllowedConfigPath(baseEggId: string, path: string): boolean {
 const DANGEROUS_CONFIG_SEGMENTS = new Set([
   'rcon', 'password', 'passwd', 'secret', 'token', 'admin', 'op', 'ops',
   'whitelist', 'banned', 'sudo', 'root',
+  /* Hunt73: a recipe is a shareable install set, not a copy of the
+     author's server — keys that carry a credential or an external
+     connection identity must not ride along, or every install would
+     share the author's bot/database/webhook. */
+  'credential', 'credentials', 'apikey', 'privatekey', 'webhook',
+  'dsn', 'auth', 'license',
+]);
+/** Policy knobs after a secret-ish segment are not secret values. */
+const CONFIG_POLICY_SUFFIXES = new Set([
+  'expiry', 'expiration', 'length', 'required', 'enabled', 'timeout',
+  'format', 'algorithm', 'min', 'max', 'policy', 'strength',
 ]);
 function isDangerousConfigKey(key: string): boolean {
   const lower = key.toLowerCase();
   if (['online-mode', 'server-port', 'query.port', 'publicport', 'enable-rcon',
     'broadcast-rcon-to-ops', 'rcon.port', 'rcon.password'].includes(lower)) return true;
-  return lower.split(/[._\/-]+/).some((seg) => DANGEROUS_CONFIG_SEGMENTS.has(seg));
+  /* Hunt73: split camelCase too — BotToken / mySQLPassword / apiKey /
+     clientSecret / webhookUrl used to slip past the segment test, so a
+     published recipe could carry the author's real token/password. */
+  const parts = key
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .toLowerCase().split(/[._\/-]+/).filter(Boolean);
+  const idx = parts.findIndex((seg, i) => DANGEROUS_CONFIG_SEGMENTS.has(seg)
+    || ((seg === 'api' || seg === 'private') && parts[i + 1] === 'key'));
+  if (idx < 0) return false;
+  const after = parts.slice(idx + 1)
+    .filter((seg) => !(seg === 'key' && (parts[idx] === 'api' || parts[idx] === 'private')));
+  return !after.some((seg) => CONFIG_POLICY_SUFFIXES.has(seg));
 }
+
+/** Hunt73: credential-bearing values under innocuous keys
+ *  (database-url: mysql://user:pass@host/db, a Discord webhook URL
+ *  pasted into a generic url field) are secrets too. */
+const RECIPE_SECRET_VALUE_RE =
+  /[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]+@|discord(?:app)?\.com\/api\/webhooks\/\d+\//i;
 
 
 export function baseEggById(id: string) {
@@ -606,7 +635,9 @@ export function parseRecipe(
         throw new Error(`invalid recipe: config key ${key}`);
       }
       const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
-      if (text.length > 500 || /[\r\n<>]/.test(text)) throw new Error(`invalid recipe: config value ${key}`);
+      if (text.length > 500 || /[\r\n<>]/.test(text) || RECIPE_SECRET_VALUE_RE.test(text)) {
+        throw new Error(`invalid recipe: config value ${key}`);
+      }
       clean[key] = text;
     }
     if (Object.keys(clean).length) configOverrides[path] = clean;
