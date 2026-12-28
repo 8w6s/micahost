@@ -6,6 +6,7 @@ import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings,
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
 import { resolveSupportEmail } from '../../lib/support-email';
+import { emailSafeTicketSubject } from '../../../server/support-notifications';
 import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomerBilingual, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmailBilingual, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
@@ -612,8 +613,13 @@ if (detailId && Astro.request.method === 'POST') {
         ticket.email,
         `Trạng thái ticket #${detailId} đã thay đổi`,
         `Ticket #${detailId} status changed`,
-        `Yêu cầu hỗ trợ "${ticket.subject}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`,
-        `Support request "${ticket.subject}" is now ${status === 'closed' ? 'closed' : 'open'}.`,
+        // Hunt69: a security report's subject stays out of email.
+        emailSafeTicketSubject(ticket.subject)
+          ? `Yêu cầu hỗ trợ "${ticket.subject}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`
+          : `Báo cáo bảo mật trong ticket #${detailId} hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}. Xem nội dung trong tài khoản của bạn.`,
+        emailSafeTicketSubject(ticket.subject)
+          ? `Support request "${ticket.subject}" is now ${status === 'closed' ? 'closed' : 'open'}.`
+          : `The security report in ticket #${detailId} is now ${status === 'closed' ? 'closed' : 'open'}. See the details in your account.`,
         `/customer/support/${detailId}/`,
       );
     } else {
@@ -627,12 +633,20 @@ if (detailId && Astro.request.method === 'POST') {
           ticket.email,
           closing ? `Micahost đã phản hồi và đóng ticket #${detailId}` : `Micahost đã phản hồi ticket #${detailId}`,
           closing ? `Micahost replied to and closed ticket #${detailId}` : `Micahost replied to ticket #${detailId}`,
-          closing
-            ? `Đội ngũ Micahost đã phản hồi "${ticket.subject}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
-            : `Đội ngũ Micahost đã phản hồi "${ticket.subject}". Xem nội dung mới trong tài khoản của bạn.`,
-          closing
-            ? `The Micahost team replied to "${ticket.subject}" and closed the ticket. See the update in your account.`
-            : `The Micahost team replied to "${ticket.subject}". See the update in your account.`,
+          !emailSafeTicketSubject(ticket.subject)
+            ? (closing
+              ? `Đội ngũ Micahost đã phản hồi báo cáo bảo mật trong ticket #${detailId} và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
+              : `Đội ngũ Micahost đã phản hồi báo cáo bảo mật trong ticket #${detailId}. Xem nội dung mới trong tài khoản của bạn.`)
+            : closing
+              ? `Đội ngũ Micahost đã phản hồi "${ticket.subject}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
+              : `Đội ngũ Micahost đã phản hồi "${ticket.subject}". Xem nội dung mới trong tài khoản của bạn.`,
+          !emailSafeTicketSubject(ticket.subject)
+            ? (closing
+              ? `The Micahost team replied to the security report in ticket #${detailId} and closed the ticket. See the update in your account.`
+              : `The Micahost team replied to the security report in ticket #${detailId}. See the update in your account.`)
+            : closing
+              ? `The Micahost team replied to "${ticket.subject}" and closed the ticket. See the update in your account.`
+              : `The Micahost team replied to "${ticket.subject}". See the update in your account.`,
           `/customer/support/${detailId}/`,
         );
       }
