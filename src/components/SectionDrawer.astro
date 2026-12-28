@@ -1,0 +1,39 @@
+---
+/**
+ * UX37 section navigation for long pages (legal + FAQ topics).
+ * Native <details>: the link list is usable with no JS. The script
+ * enhances it — desktop sticky side nav, mobile bottom-sheet drawer
+ * (backdrop, Escape, focus return, inert background, current-section
+ * highlight). Styles: .section-drawer* in global.css.
+ */
+import Icon from './Icon.astro';
+
+interface Props {
+  label: string;
+  closeLabel: string;
+  class?: string;
+}
+const { label, closeLabel, class: className } = Astro.props;
+---
+<details class={`section-drawer ${className ?? ''}`} data-section-drawer>
+  <summary class="section-drawer-trigger" data-sd-trigger>
+    <Icon name="list" />
+    <span>{label}</span>
+    <span class="sd-current" data-sd-current aria-hidden="true"></span>
+    <Icon name="chevron-down" class="sd-chevron" />
+  </summary>
+  <div class="section-drawer-backdrop" data-sd-backdrop aria-hidden="true"></div>
+  {/* JS adds role=dialog/aria-modal only while the mobile sheet is
+      open; desktop/no-JS it stays a plain nav container. */}
+  <div class="section-drawer-panel" data-sd-panel data-sd-label={label}>
+    <div class="sd-head">
+      <span>{label}</span>
+      <button type="button" class="sd-close" data-sd-close aria-label={closeLabel}><Icon name="close" /></button>
+    </div>
+    <slot />
+  </div>
+</details>
+<script>
+  import { initSectionDrawers } from '../lib/section-drawer';
+  initSectionDrawers();
+</script>
