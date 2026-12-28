@@ -910,7 +910,7 @@ const activityItems = [
                     <h3>{pv.rrdTitle}</h3>
                   </div>
                 </div>
-                {(preview || proxmoxReady || hasDockerContainer) && <div class="panel-timeframe-tabs" role="group" aria-label={pv.timeframeAria}>
+                {(preview || proxmoxReady) && <div class="panel-timeframe-tabs" role="group" aria-label={pv.timeframeAria}>
                   <a class:list={{ active: timeframe === 'hour' }} aria-current={timeframe === 'hour' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=hour')}>{pv.tf1h}</a>
                   <a class:list={{ active: timeframe === 'day' }} aria-current={timeframe === 'day' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=day')}>{pv.tf24h}</a>
                   <a class:list={{ active: timeframe === 'week' }} aria-current={timeframe === 'week' ? 'page' : undefined} href={panelUrl('analytics', '&timeframe=week')}>{pv.tf7d}</a>
@@ -936,6 +936,7 @@ const activityItems = [
                 />
               </div>
 
+              {hasDockerContainer && !preview && <p class="client-alert" role="status">{pv.chartLiveNote}</p>}
               {hasDockerContainer ? (
                 <div class="panel-charts-grid" data-docker-telemetry={service.id} data-init-cpu={cpuPercent} data-init-mem={memoryPercent} data-no-samples-label={pv.chartNoSamples}>
                   <div class="panel-chart-card">
