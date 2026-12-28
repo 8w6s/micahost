@@ -67,10 +67,10 @@ describe('comp26 retention/deletion/export truth anchored to code', () => {
     const legalVi = read('src/lib/locales/legal-vi.ts');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('3. Lưu giữ, xóa và xuất dữ liệu');
-    expect(legalVi).toContain('dữ liệu đo thiết bị/trình duyệt khi bạn mở trang');
+    expect(legalVi).toContain('dữ liệu đo thiết bị/trình duyệt trong khu vực khách hàng/quản trị sau khi đăng nhập'); // comp35: scoped, not public pages
     expect(legalVi).toContain('Lưu giữ và xóa dữ liệu sau chấm dứt');
     expect(legalEn).toContain('3. Retention, deletion and data export');
-    expect(legalEn).toContain('device/browser measurement data when you open a page');
+    expect(legalEn).toContain('device/browser measurement data in the client/admin area after you sign in');
     expect(legalEn).toContain('Data retention and deletion after termination');
   });
 
