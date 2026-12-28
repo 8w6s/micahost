@@ -7,6 +7,9 @@ import { envFlagOn } from '../../../../server/env-validation';
 export const prerender = false;
 
 export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
+  // Hunt68: privacy text says measurement happens only after sign-in;
+  // enforce it server-side instead of accepting anonymous rows.
+  if (!locals.account) return new Response(null, { status: 401 });
   try {
     const raw = await readTextBody(request, 8192);
     const body = raw ? JSON.parse(raw) : {};

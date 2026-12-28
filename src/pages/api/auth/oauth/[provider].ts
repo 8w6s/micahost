@@ -24,7 +24,7 @@ export const GET: APIRoute = async ({ params, url, cookies, redirect }) => {
   if (next) {
     cookies.set('micahost_oauth_next', next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   } else {
-    cookies.delete('micahost_oauth_next', { path: '/' });
+    cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
   }
 
   return redirect(authUrl, 302);

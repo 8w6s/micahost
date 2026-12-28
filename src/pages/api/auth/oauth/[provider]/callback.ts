@@ -18,8 +18,8 @@ export const GET: APIRoute = async (context) => {
   const state = url.searchParams.get('state') ?? '';
   const expectedState = cookies.get('micahost_oauth_state')?.value ?? '';
   const nextRaw = cookies.get('micahost_oauth_next')?.value ?? '';
-  cookies.delete('micahost_oauth_state', { path: '/' });
-  cookies.delete('micahost_oauth_next', { path: '/' });
+  cookies.delete('micahost_oauth_state', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
+  cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
 
   if (!code || !state || !expectedState || state !== expectedState) {
     return redirect('/login/?error=oauth-failed', 303);
