@@ -23,10 +23,11 @@ describe('ux34 privacy/cookie comprehension', () => {
     expect(legal).toContain('@media (max-width: 640px)');
     expect(legal).toContain('.legal-table td[data-label]::before');
     expect(legal).toContain('content: attr(data-label)');
-    // Jump chips + related links meet the 44px target.
-    expect(legal).toContain('class="legal-jump"');
+    // UX37: jump chips became the SectionDrawer contents (all
+    // sections, 44px rows in global.css); related links keep 44px.
+    expect(legal).toContain('<SectionDrawer');
     expect(legal).toContain('min-height: 44px');
-    expect(legal).toContain('scroll-margin-top: 84px');
+    expect(legal).toContain('scroll-margin-top: 96px');
   });
 
   test('privacy lead answers no-banner up top; sections are anchored', () => {
@@ -102,7 +103,8 @@ describe('ux34 readability (user feedback: hard to read)', () => {
     expect(css).toContain('.faq-list details p { color: var(--ink-soft); font-size: 15px; line-height: 1.75;');
     expect(read('src/pages/index.astro')).toContain('answer.split(/\\n\\n+/)');
     const legal = read('src/components/LegalPage.astro');
-    expect(legal).toContain('.legal-card p { margin: 0; color: var(--ink-soft); font-size: 15px; line-height: 1.75;');
+    // UX37 loosened legal paragraph line-height 1.75 -> 1.8.
+    expect(legal).toContain('.legal-card p { margin: 0; color: var(--ink-soft); font-size: 15px; line-height: 1.8;');
     const base = read('src/styles/workspace/base.css');
     expect(base).toContain('.service-detail-note { margin: 14px 0 0; color: var(--muted); font-size: 14px;');
     expect(base).toContain('.client-alert { margin: 16px 0; padding: 12px 14px;');

@@ -138,6 +138,7 @@ export type IconName =
   | 'x-circle'
   | 'domain'
   | 'pin'
+  | 'list'
   | 'tag';
 
 export function cx(...classes: Array<string | false | null | undefined>) {

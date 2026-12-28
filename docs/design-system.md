@@ -48,7 +48,11 @@ series (data colors, not chrome). No new CSS custom properties outside
 ## Typography & spacing
 
 - UI font: `'Google Sans Flex Variable', 'Varela Round', system-ui`
-  (body copy currently renders Varela Round — keep, don't add fonts).
+  (UX37: body paints Google Sans Flex latin+vietnamese subsets;
+  Varela Round is fallback-only and never downloads while Flex
+  loads. Rounded look = `'ROND' 100` variation on body — never set
+  body font via the `font:` shorthand, it resets variation settings
+  to normal and the rounded terminals silently disappear.)
 - Scale (px, no half sizes): 10 eyebrow · 11 caption/badge · 12 meta ·
   13 control/body-small (dominant) · 14 body · 15 workspace body ·
   16 lead · 18/20/22 headings · `clamp()` for hero/section titles.
