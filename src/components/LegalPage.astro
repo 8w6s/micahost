@@ -34,7 +34,9 @@ const m = getMessages(lang);
 const legalLinkLabels = m.legal.links as Record<string, string>;
 const legalLinkLabel = (part: { text: string; href?: string }) =>
   // Ux35: prefill links carry a query; label by the bare path.
-  (part.href && legalLinkLabels[part.href.split('?')[0]]) || part.text;
+  // Ux39: a tagged prefill link ([Hiệu năng] etc.) has its own label
+  // keyed by the full href, so the reader sees which form opens.
+  (part.href && (legalLinkLabels[part.href] || legalLinkLabels[part.href.split('?')[0]])) || part.text;
 
 // UX37: every section gets a stable anchor + contents entry (the old
 // jump chips covered only the 2 sections that had navLabel, which

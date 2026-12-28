@@ -2202,6 +2202,14 @@
 }
 
 /* bughunt14 L3: previously used but undefined. */
+/* Ux39: chart comprehension notes — stale/unknown state is a warning
+   tint (design-system tokens), note links are 44px targets, and the
+   disk stat explains its own — instead of reading as empty. */
+.gp-chart-stale-note { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--warning-border); border-radius: var(--radius-sm); background: var(--warning-soft); color: var(--ink); font-size: 13px; line-height: 1.55; }
+.gp-chart-stale-note[hidden] { display: none; }
+.gp-chart-note-link { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 2px; font-weight: 600; }
+.gp-stat-note { color: var(--dim); font-size: 11px; line-height: 1.45; }
+.gp-stat-note[hidden] { display: none; }
 .gp-inline-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .gp-egress-card { min-width: 0; }
 

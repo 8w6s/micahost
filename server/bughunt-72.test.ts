@@ -72,12 +72,12 @@ describe('hunt72 charts/metrics truth', () => {
 
   test('demo curves match their labelled values and the 5-minute truth', () => {
     const game = read('src/components/GameServerPanel.astro');
-    expect(game).toContain("'Avg 120% · Peak 156%'");
+    expect(game).toContain('${chartAvgLabel} 120% · ${chartPeakLabel} 156%'); // ux39: spelled out, no Avg/TB
     expect(game).toContain("{preview ? '148%'");
     // Last CPU point y for 148/400 on the live scale: 46-148/400*44=29.7.
     expect(game).toContain('240 29.7');
     const index = read('src/pages/index.astro');
-    expect(index).toContain('<span>-5m</span><span>-3m</span>');
+    expect(index).toContain("'-5 min' : '-5 phút'"); // ux39: axis carries its unit
     expect(index).not.toContain('<span>23:00</span>');
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain('Đĩa chưa đo dung lượng đang dùng trong panel');
