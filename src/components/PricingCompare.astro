@@ -211,7 +211,7 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
 </section>
 
 <style>
-  .pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .pc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
   .pc-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 18px; display: grid; gap: 10px; align-content: start; }
   .pc-card.is-session { border-color: var(--accent-border); background: var(--surface-raised); }
   .pc-card h3, .pc-notes h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
@@ -222,10 +222,10 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
   .pc-card .plain-link { margin-top: 4px; }
   .pc-ladder { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 0; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .pc-ladder-item { color: var(--muted); }
-  .pc-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
+  .pc-notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
   .pc-notes article { border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; }
   .pc-notes p { margin: 8px 0 0; font-size: 14px; color: var(--muted); }
-  .pc-estimator { display: grid; grid-template-columns: minmax(260px, 5fr) 7fr; gap: 24px; margin-top: 16px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--surface); padding: 18px; }
+  .pc-estimator { display: grid; grid-template-columns: minmax(min(260px, 100%), 5fr) minmax(0, 7fr); gap: 24px; margin-top: 16px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--surface); padding: 18px; }
   .pc-estimator-controls h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
   .pc-estimator-lead { margin: 8px 0 16px; font-size: 13px; color: var(--dim); }
   .pc-estimator-label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
@@ -249,7 +249,7 @@ const estVerdict = est.monthlyMinusHourlyVnd > 0
   .pc-estimator-amount { margin: 0; font-size: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
   .pc-estimator-amount small { display: block; font-size: 11px; font-weight: 600; color: var(--dim); }
   .pc-estimator-verdict { margin: 12px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  @media (max-width: 800px) { .pc-estimator { grid-template-columns: 1fr; gap: 16px; } }
+  @media (max-width: 800px) { .pc-estimator { grid-template-columns: minmax(0, 1fr); gap: 16px; } .pc-estimator > * { min-width: 0; } .pc-estimator-stepper { flex-wrap: wrap; } }
   @media (max-width: 640px) { .pc-grid, .pc-notes { grid-template-columns: 1fr; } .pc-estimator-amount { font-size: 18px; } }
 </style>
 

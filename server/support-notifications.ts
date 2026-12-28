@@ -36,6 +36,22 @@ export function supportEmailRecipients(): string[] {
  * variants a reporter actually types; a false positive only makes
  * one notification generic.
  */
+const flatSubject = (subject: string) => subject
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+  .toLowerCase();
+
+/** Ux36: accessibility barrier reports follow the published format
+ * (FAQ q28: subject starts [Trợ năng]/[Accessibility]). Detection only
+ * drives form/thread guidance, so a false positive just shows the
+ * barrier-report checklist. */
+export function isAccessibilityTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*[[({\u3010]?\s*(tro nang|accessibility|wcag)\b/.test(flat)
+    || /[[({\u3010]\s*(tro nang|accessibility|wcag)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
