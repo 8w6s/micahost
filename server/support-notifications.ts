@@ -128,6 +128,19 @@ export function isAgeTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(tuoi|age)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Hunt77: copyright reports follow the published format (FAQ q35 /
+ * contact / terms s3: subject starts [Bản quyền]/[Copyright],
+ * Other department). Detection only drives form/thread guidance,
+ * like age. The generic words need the bracket tag or the start of
+ * the subject — a mid-subject "plugin vi phạm bản quyền" appeal or
+ * a gameplay argument about copyright must not hijack the form;
+ * only the published tag words and DMCA match bare at the start. */
+export function isCopyrightTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*[[({\u3010]?\s*(ban quyen|copyright|dmca)\b/.test(flat)
+    || /[[({\u3010]\s*(ban quyen|copyright|dmca)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')

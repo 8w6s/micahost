@@ -1290,7 +1290,7 @@ export const panelEn = {
     bkPreviewNote: 'Sample data illustrating the backups UI.',
     tabAddons: 'Plugins & Mods',
     adTitle: 'Install plugin / mod / modpack',
-    adDesc: 'Search Modrinth, pre-filtered to this server Minecraft version. Micahost verifies every file before installing it.',
+    adDesc: 'Search Modrinth, pre-filtered to this server Minecraft version. Before installing, Micahost checks each file hash/size against the Modrinth record so a corrupt or swapped file is rejected — that is not a licence or safety check of the content; you are responsible for your right to use the plugins/mods you install.',
     adPreviewNote: 'Sample data showing the plugin/mod installer. The real one filters by your server version and loader.',
     adUnsupported: 'This server does not support automatic installs. The installer covers Minecraft Java Paper/Purpur/Folia and Modded (Fabric/Forge/NeoForge); Bedrock and other games use the Files tab.',
     adProfileLabel: 'Filtering for',
