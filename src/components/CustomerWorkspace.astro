@@ -27,7 +27,7 @@ import { codeEgressForTierId } from '../../server/code-hosting';
 import { CRYPTO_COINS, SUPPORTED_FIATS, getFxRates, type CryptoQuote, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
 import { myInterests } from '../../server/publish';
 import { isCryptoDirectPaymentReady, isCryptoPaymentReady, isNowPaymentsReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
-import { isAccessibilityTicketSubject, isCloneTicketSubject, isDataTicketSubject, isPerformanceTicketSubject, isSecurityTicketSubject } from '../../server/support-notifications';
+import { isAccessibilityTicketSubject, isCloneTicketSubject, isDataTicketSubject, isDomainTicketSubject, isPerformanceTicketSubject, isSecurityTicketSubject } from '../../server/support-notifications';
 
 interface PaypalQuoteSummary {
   currency: string;
@@ -173,6 +173,13 @@ const ticketPerformanceHref = `/customer/support/new/?department=Technical&subje
 // one guide.
 const ticketIsClone = !ticketIsSecurity && !ticketIsAccessibility && !ticketIsData && !ticketIsPerformance && isCloneTicketSubject(ticketSubjectPrefill);
 const ticketCloneHref = `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Clone] ' : '[Nhân bản] ')}`;
+// Ux41: same treatment for custom-domain/DNS/HTTPS questions (FAQ q32
+// / domains page prefill) — guidance + body template at the point of
+// writing. Priority stays security > accessibility > data >
+// performance > clone > domain, so a subject carrying two tags shows
+// one guide.
+const ticketIsDomain = !ticketIsSecurity && !ticketIsAccessibility && !ticketIsData && !ticketIsPerformance && !ticketIsClone && isDomainTicketSubject(ticketSubjectPrefill);
+const ticketDomainHref = `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Domain] ' : '[Tên miền] ')}`;
 const defaultPlanType = catalog.some((plan) => plan.panel_type === 'web') ? 'hosting' : catalog.some((plan) => plan.panel_type === 'game') ? 'game' : vpsEnabled && catalog.some((plan) => plan.panel_type === 'vps') ? 'vps' : 'hosting';
 const planType = requestedPlanType === 'hosting' || requestedPlanType === 'game' || requestedPlanType === 'code' || (vpsEnabled && requestedPlanType === 'vps') ? requestedPlanType : defaultPlanType;
 const selectedPlan = Astro.url.searchParams.get('plan') ?? Astro.url.searchParams.get('goi') ?? '';
@@ -619,6 +626,16 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
   active: 'is-ok',
   error: 'is-err',
 };
+/* Ux41: each row says what its state means and what happens next —
+   pending TXT (48h), verified (keep TXT, 30-day re-check), stale
+   (>30d, verify again; a lost TXT downgrades with a fresh code),
+   and the manual HTTPS status. Same copy in HostingPanel via
+   c.domains, so the two surfaces cannot drift. */
+const domainIsStale = (item: ServiceDomainRow) => item.verification_status === 'verified'
+  && (item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000);
+const domainSslNote = (item: ServiceDomainRow) => item.ssl_status === 'active'
+  ? c.domains.sslActiveNote : item.ssl_status === 'error' ? c.domains.sslErrorNote : c.domains.sslPendingNote;
+const domainSupportHref = `/customer/support/new/?department=Technical&subject=${encodeURIComponent(lang === 'en' ? '[Domain] ' : '[Tên miền] ')}`;
 ---
 {section === 'ten-mien' && (
   <section class="ws-stack">
@@ -632,7 +649,20 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <div>
           <h2>{c.domains.title}</h2>
           <p>{c.domains.sub}</p>
-          <p>{c.domains.faqNote} <a href="/#faq-q32">{c.domains.faqNoteLink}</a></p>
+          <p>{c.domains.faqNote}</p>
+          <div class="domain-steps" data-domain-steps>
+            <strong>{c.domains.stepsTitle}</strong>
+            <ol>
+              <li>{c.domains.step1}</li>
+              <li>{c.domains.step2}</li>
+              <li>{c.domains.step3}</li>
+              <li>{c.domains.step4}</li>
+            </ol>
+          </div>
+          <p class="domain-help-links">
+            <a href="/#faq-q32">{c.domains.faqNoteLink}</a>
+            <a href={domainSupportHref}>{c.domains.supportLink}</a>
+          </p>
         </div>
       </div>
       {ownActiveServicesForDomain.length === 0 ? (
@@ -661,10 +691,12 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           <label>
             <span>{c.domains.domainLabel}</span>
             <input type="text" name="domain" required placeholder={lang === 'en' ? 'app.your-domain.com' : 'app.ten-mien-cua-ban.vn'} />
+            <small class="domain-form-hint">{c.domains.domainHint}</small>
           </label>
           <label>
             <span>{c.domains.targetPort}</span>
             <input type="number" name="target_port" min="1" max="65535" value="80" required />
+            <small class="domain-form-hint">{c.domains.portHint}</small>
           </label>
           <div class="ws-form-actions">
             <button type="submit" class="ws-primary">{c.domains.saveBtn}</button>
@@ -684,7 +716,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
         <p class="ws-empty-note">{c.domains.empty}</p>
       ) : (
         <div class="ws-table-wrap">
-          <table class="ws-table">
+          <table class="ws-table domain-table">
             <thead>
               <tr>
                 <th>{c.domains.colDomain}</th>
@@ -696,13 +728,13 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
             <tbody>
               {serviceDomains.map((item) => (
                 <tr>
-                  <th scope="row"><code>{item.domain}</code>{item.verification_status === 'pending' && <div class="ws-cell-sub">{lang === 'en' ? 'Ownership not verified. Add TXT record' : 'Chưa xác minh sở hữu. Thêm bản ghi TXT'} <code>_micahost-verify.{item.domain}</code> = <code>{item.verification_token}</code></div>}</th>
+                  <th scope="row"><code class="domain-name">{item.domain}</code>{item.verification_status === 'pending' ? <div class="domain-state-note" data-domain-state-note><p>{c.domains.pendingNote}</p><p class="domain-txt" data-domain-txt><span>{c.domains.txtNameLabel}</span> <code>_micahost-verify.{item.domain}</code></p><p class="domain-txt" data-domain-txt><span>{c.domains.txtValueLabel}</span> <code>{item.verification_token}</code></p></div> : <div class="domain-state-note" data-domain-state-note><p>{domainIsStale(item) ? c.domains.staleNote : c.domains.verifiedNote}</p></div>}</th>
                   <td data-label={c.domains.colServicePort}>
                     <div class="ws-cell-main">{item.service_label}</div>
                     <div class="ws-cell-sub">Port <code>:{item.target_port}</code>{serviceDomainIp(item) ? ` · IP ${serviceDomainIp(item)}` : ''}</div>
                   </td>
-                  <td data-label={c.domains.colSsl}><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span></td>
-                  <td data-label={c.domains.colActions}>
+                  <td class="domain-ssl-cell" data-label={c.domains.colSsl}><span class:list={['ws-badge', domainSslClass[item.ssl_status]]}>{domainSslLabels[item.ssl_status]}</span><div class="domain-state-note" data-domain-ssl-note><p>{domainSslNote(item)}</p></div></td>
+                  <td class="domain-actions" data-label={c.domains.colActions}>
                     {(item.verification_status === 'pending' || item.verified_at == null || Date.now() - item.verified_at >= 30 * 86_400_000) && <form method="post" action="/customer/domains/"><input type="hidden" name="intent" value="verify-domain" /><input type="hidden" name="id" value={item.id} /><button type="submit" class="ws-btn is-sm">{lang === 'en' ? 'Verify DNS' : 'Xác minh DNS'}</button></form>}
                     <form method="post" action="/customer/domains/" data-confirm={c.domains.deleteConfirm} data-confirm-title={c.domains.deleteConfirmTitle} data-confirm-label={c.domains.deleteConfirmLabel}>
                       <input type="hidden" name="intent" value="delete-domain" />
@@ -2793,7 +2825,7 @@ const domainSslClass: Record<ServiceDomainRow['ssl_status'], string> = {
           : <a slot="actions" class="ws-secondary" href="/customer/support/">{c.support.viewAllTickets} <Icon name="arrow-right" /></a>)}
       </EmptyState>}</section>}
 
-{section === 'ho-tro-moi' && <section class="ws-card client-ticket-form"><div class="ws-card-head"><div><h2>{c.support.newTitle}</h2><p>{c.support.newSub}</p></div><a href="/customer/support/">{c.support.backToList}</a></div>{ticketError && <p class="client-alert error" role="alert">{ticketErrorKind === 'rate' ? c.support.rateLimitError : c.support.validationError}</p>}{ticketService && <p class="client-alert" data-ticket-attached-service>{c.support.attachedServicePrefix}{' '}<strong>{ticketService.display_name || ticketService.product_name}</strong> · {ticketService.location} · {statusText(ticketService.status)}{ticketService.status_note && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? ` — ${ticketService.status_note}` : ''}</p>}{ticketIsSecurity ? <div class="ticket-security-guide" data-ticket-security-guide><strong>{c.support.securityGuideTitle}</strong><ul><li>{c.support.securityGuideSubject}</li><li>{c.support.securityGuideBody}</li><li>{c.support.securityGuideSplit}</li></ul></div> : ticketIsAccessibility ? <div class="ticket-security-guide" data-ticket-accessibility-guide><strong>{c.support.accessibilityGuideTitle}</strong><ul><li>{c.support.accessibilityGuideSubject}</li><li>{c.support.accessibilityGuideBody}</li><li>{c.support.accessibilityGuideSplit}</li></ul></div> : ticketIsData ? <div class="ticket-security-guide" data-ticket-data-guide><strong>{c.support.dataGuideTitle}</strong><ul><li>{c.support.dataGuideSubject}</li><li>{c.support.dataGuideBody}</li><li>{c.support.dataGuideSplit}</li></ul></div> : ticketIsPerformance ? <div class="ticket-security-guide" data-ticket-performance-guide><strong>{c.support.performanceGuideTitle}</strong><ul><li>{c.support.performanceGuideSubject}</li><li>{c.support.performanceGuideBody}</li><li>{c.support.performanceGuideSplit}</li></ul></div> : ticketIsClone ? <div class="ticket-security-guide" data-ticket-clone-guide><strong>{c.support.cloneGuideTitle}</strong><ul><li>{c.support.cloneGuideSubject}</li><li>{c.support.cloneGuideBody}</li><li>{c.support.cloneGuideSplit}</li></ul></div> : !ticketDraft && <div class="ticket-prefill-group" data-ticket-prefill-group><p class="ticket-prefill-heading">{c.support.prefillGroupTitle}</p><p class="ticket-security-link"><a href={ticketPerformanceHref}>{c.support.performancePrefillLink}</a></p><p class="ticket-security-link"><a href={ticketSecurityHref}>{c.support.securityPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketAccessibilityHref}>{c.support.accessibilityPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketDataHref}>{c.support.dataPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketCloneHref}>{c.support.clonePrefillLink}</a></p></div>}<form action="/customer/support/new/" method="post">{services.length > 0 && <><label for="ticket-service">{c.support.relatedServiceLabel} <span>{c.common.optional}</span></label><select id="ticket-service" name="service_id"><option value="">{c.support.noSpecificService}</option>{services.map((item) => <option value={item.id} selected={ticketService?.id === item.id}>{item.product_name} · {item.location}{serviceEndpoint(item) ? ` (${serviceEndpoint(item)})` : serviceNeedsInfrastructure(item) ? ` · ${c.services.awaitingInfrastructure}` : ''}</option>)}</select></>}<label for="ticket-subject">{c.support.subjectLabel}</label><input id="ticket-subject" name="subject" minlength="4" maxlength="120" required value={ticketSubjectPrefill || (ticketService && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? `${ticketService.status === 'terminated' ? c.support.appealSubjectTerminated : c.support.appealSubjectSuspended}: ${ticketService.display_name || ticketService.product_name}`.slice(0, 120) : ticketService ? `${c.support.supportPrefix} ${ticketService.product_name}` : undefined)} placeholder={ticketIsSecurity ? c.support.securitySubjectPlaceholder : ticketIsAccessibility ? c.support.accessibilitySubjectPlaceholder : ticketIsData ? c.support.dataSubjectPlaceholder : ticketIsPerformance ? c.support.performanceSubjectPlaceholder : ticketIsClone ? c.support.cloneSubjectPlaceholder : c.support.subjectPlaceholder} /><label for="ticket-department">{c.support.deptLabel}</label><select id="ticket-department" name="department"><option value="Dịch vụ" selected={ticketDepartmentPrefill === 'Dịch vụ' || (!ticketDepartmentPrefill && ticketService !== null && ['suspended', 'terminated'].includes(ticketService.status))}>{c.support.deptService}</option><option value="Thanh toán" selected={ticketDepartmentPrefill === 'Thanh toán'}>{c.support.deptBilling}</option><option value="Kỹ thuật" selected={ticketDepartmentPrefill === 'Kỹ thuật'}>{c.support.deptTech}</option><option value="Khác" selected={ticketDepartmentPrefill === 'Khác'}>{c.support.deptOther}</option></select><label for="ticket-body">{c.support.bodyLabel}</label><textarea id="ticket-body" name="body" minlength="10" maxlength="5000" required rows="7" placeholder={ticketIsSecurity ? c.support.securityBodyPlaceholder : ticketIsAccessibility ? c.support.accessibilityBodyPlaceholder : ticketIsData ? c.support.dataBodyPlaceholder : ticketIsPerformance ? c.support.performanceBodyPlaceholder : ticketIsClone ? c.support.cloneBodyPlaceholder : ticketService ? `${c.support.bodyServiceLabel} ${ticketService.product_name}\n${c.support.bodyLocationLabel} ${ticketService.location}\n${ticketService.is_demo !== 1 && !serviceNeedsInfrastructure(ticketService) && serviceEndpoint(ticketService) ? `${c.services.colAddress}: ${serviceEndpoint(ticketService)}\n` : ''}\n${c.support.bodyIssuePrompt}` : c.support.bodyPlaceholderDefault}>{ticketBodyPrefill || (ticketService && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? `${c.support.bodyServiceLabel} ${ticketService.display_name || ticketService.product_name}\n${c.support.bodyLocationLabel} ${ticketService.location}\n${ticketService.status_note ? `${c.services.detailPrefix} ${ticketService.status_note}\n` : ''}\n${c.support.appealBodyPrompt}` : '')}</textarea><div class="client-form-foot"><small>{c.support.privateNote}</small><button class="ws-primary" type="submit">{c.support.submitBtn} <Icon name="arrow-right" /></button></div></form></section>}
+{section === 'ho-tro-moi' && <section class="ws-card client-ticket-form"><div class="ws-card-head"><div><h2>{c.support.newTitle}</h2><p>{c.support.newSub}</p></div><a href="/customer/support/">{c.support.backToList}</a></div>{ticketError && <p class="client-alert error" role="alert">{ticketErrorKind === 'rate' ? c.support.rateLimitError : c.support.validationError}</p>}{ticketService && <p class="client-alert" data-ticket-attached-service>{c.support.attachedServicePrefix}{' '}<strong>{ticketService.display_name || ticketService.product_name}</strong> · {ticketService.location} · {statusText(ticketService.status)}{ticketService.status_note && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? ` — ${ticketService.status_note}` : ''}</p>}{ticketIsSecurity ? <div class="ticket-security-guide" data-ticket-security-guide><strong>{c.support.securityGuideTitle}</strong><ul><li>{c.support.securityGuideSubject}</li><li>{c.support.securityGuideBody}</li><li>{c.support.securityGuideSplit}</li></ul></div> : ticketIsAccessibility ? <div class="ticket-security-guide" data-ticket-accessibility-guide><strong>{c.support.accessibilityGuideTitle}</strong><ul><li>{c.support.accessibilityGuideSubject}</li><li>{c.support.accessibilityGuideBody}</li><li>{c.support.accessibilityGuideSplit}</li></ul></div> : ticketIsData ? <div class="ticket-security-guide" data-ticket-data-guide><strong>{c.support.dataGuideTitle}</strong><ul><li>{c.support.dataGuideSubject}</li><li>{c.support.dataGuideBody}</li><li>{c.support.dataGuideSplit}</li></ul></div> : ticketIsPerformance ? <div class="ticket-security-guide" data-ticket-performance-guide><strong>{c.support.performanceGuideTitle}</strong><ul><li>{c.support.performanceGuideSubject}</li><li>{c.support.performanceGuideBody}</li><li>{c.support.performanceGuideSplit}</li></ul></div> : ticketIsClone ? <div class="ticket-security-guide" data-ticket-clone-guide><strong>{c.support.cloneGuideTitle}</strong><ul><li>{c.support.cloneGuideSubject}</li><li>{c.support.cloneGuideBody}</li><li>{c.support.cloneGuideSplit}</li></ul></div> : ticketIsDomain ? <div class="ticket-security-guide" data-ticket-domain-guide><strong>{c.support.domainGuideTitle}</strong><ul><li>{c.support.domainGuideSubject}</li><li>{c.support.domainGuideBody}</li><li>{c.support.domainGuideSplit}</li></ul></div> : !ticketDraft && <div class="ticket-prefill-group" data-ticket-prefill-group><p class="ticket-prefill-heading">{c.support.prefillGroupTitle}</p><p class="ticket-security-link"><a href={ticketPerformanceHref}>{c.support.performancePrefillLink}</a></p><p class="ticket-security-link"><a href={ticketSecurityHref}>{c.support.securityPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketAccessibilityHref}>{c.support.accessibilityPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketDataHref}>{c.support.dataPrefillLink}</a></p><p class="ticket-security-link"><a href={ticketCloneHref}>{c.support.clonePrefillLink}</a></p><p class="ticket-security-link"><a href={ticketDomainHref}>{c.support.domainPrefillLink}</a></p></div>}<form action="/customer/support/new/" method="post">{services.length > 0 && <><label for="ticket-service">{c.support.relatedServiceLabel} <span>{c.common.optional}</span></label><select id="ticket-service" name="service_id"><option value="">{c.support.noSpecificService}</option>{services.map((item) => <option value={item.id} selected={ticketService?.id === item.id}>{item.product_name} · {item.location}{serviceEndpoint(item) ? ` (${serviceEndpoint(item)})` : serviceNeedsInfrastructure(item) ? ` · ${c.services.awaitingInfrastructure}` : ''}</option>)}</select></>}<label for="ticket-subject">{c.support.subjectLabel}</label><input id="ticket-subject" name="subject" minlength="4" maxlength="120" required value={ticketSubjectPrefill || (ticketService && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? `${ticketService.status === 'terminated' ? c.support.appealSubjectTerminated : c.support.appealSubjectSuspended}: ${ticketService.display_name || ticketService.product_name}`.slice(0, 120) : ticketService ? `${c.support.supportPrefix} ${ticketService.product_name}` : undefined)} placeholder={ticketIsSecurity ? c.support.securitySubjectPlaceholder : ticketIsAccessibility ? c.support.accessibilitySubjectPlaceholder : ticketIsData ? c.support.dataSubjectPlaceholder : ticketIsPerformance ? c.support.performanceSubjectPlaceholder : ticketIsClone ? c.support.cloneSubjectPlaceholder : ticketIsDomain ? c.support.domainSubjectPlaceholder : c.support.subjectPlaceholder} /><label for="ticket-department">{c.support.deptLabel}</label><select id="ticket-department" name="department"><option value="Dịch vụ" selected={ticketDepartmentPrefill === 'Dịch vụ' || (!ticketDepartmentPrefill && ticketService !== null && ['suspended', 'terminated'].includes(ticketService.status))}>{c.support.deptService}</option><option value="Thanh toán" selected={ticketDepartmentPrefill === 'Thanh toán'}>{c.support.deptBilling}</option><option value="Kỹ thuật" selected={ticketDepartmentPrefill === 'Kỹ thuật'}>{c.support.deptTech}</option><option value="Khác" selected={ticketDepartmentPrefill === 'Khác'}>{c.support.deptOther}</option></select><label for="ticket-body">{c.support.bodyLabel}</label><textarea id="ticket-body" name="body" minlength="10" maxlength="5000" required rows="7" placeholder={ticketIsSecurity ? c.support.securityBodyPlaceholder : ticketIsAccessibility ? c.support.accessibilityBodyPlaceholder : ticketIsData ? c.support.dataBodyPlaceholder : ticketIsPerformance ? c.support.performanceBodyPlaceholder : ticketIsClone ? c.support.cloneBodyPlaceholder : ticketIsDomain ? c.support.domainBodyPlaceholder : ticketService ? `${c.support.bodyServiceLabel} ${ticketService.product_name}\n${c.support.bodyLocationLabel} ${ticketService.location}\n${ticketService.is_demo !== 1 && !serviceNeedsInfrastructure(ticketService) && serviceEndpoint(ticketService) ? `${c.services.colAddress}: ${serviceEndpoint(ticketService)}\n` : ''}\n${c.support.bodyIssuePrompt}` : c.support.bodyPlaceholderDefault}>{ticketBodyPrefill || (ticketService && ['suspended', 'terminated'].includes(ticketService.status) && !isOverdueHold(ticketService) ? `${c.support.bodyServiceLabel} ${ticketService.display_name || ticketService.product_name}\n${c.support.bodyLocationLabel} ${ticketService.location}\n${ticketService.status_note ? `${c.services.detailPrefix} ${ticketService.status_note}\n` : ''}\n${c.support.appealBodyPrompt}` : '')}</textarea><div class="client-form-foot"><small>{c.support.privateNote}</small><button class="ws-primary" type="submit">{c.support.submitBtn} <Icon name="arrow-right" /></button></div></form></section>}
 
 {ticket && section.startsWith('ho-tro/') && <><TicketThread ticket={ticket} replies={replies} error={replyError} draft={replyDraft} />{replySent && <p class="client-alert success" role="status">{c.support.replySent}</p>}</>}
 

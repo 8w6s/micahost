@@ -89,6 +89,19 @@ export function isCloneTicketSubject(subject: string): boolean {
     || /[[({\u3010]\s*(nhan ban|clone|template)\s*[\])}\u3011]/.test(flat);
 }
 
+/** Ux41: custom-domain/DNS/HTTPS questions follow the published
+ * format (FAQ q32: subject starts [Tên miền]/[Domain]). Detection
+ * only drives form/thread guidance, like clone. The generic words
+ * need the bracket tag — a bare "Tên miền của tôi hết hạn" is a
+ * registrar/expiry report, not necessarily a Micahost domain-setup
+ * question; only the specific terms (tên miền riêng/custom domain/
+ * ssl/https) match bare at the start. */
+export function isDomainTicketSubject(subject: string): boolean {
+  const flat = flatSubject(subject);
+  return /^\s*(ten mien rieng|custom domain|ssl|https)\b/.test(flat)
+    || /[[({\u3010]\s*(ten mien|domain|dns|ssl|https)\s*[\])}\u3011]/.test(flat);
+}
+
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
