@@ -98,5 +98,6 @@ export const uiEn = {
     byKindTitle: 'Breakdown by service type',
     scrollHint: 'Swipe sideways to see all days.',
     emptyLabel: 'No data in this period yet.',
+    netAfterRefund: 'net after refunds',
   },
 } as const;

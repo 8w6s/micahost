@@ -120,6 +120,9 @@ export interface DockerContainerStatus {
   memoryLimitBytes: number;
   netRxBytes: number;
   netTxBytes: number;
+  /** Hunt72: false when the stats read failed on a running container —
+   *  the zero fields are then unknown, not a real 0% / 0 B reading. */
+  statsAvailable?: boolean;
   hostPort?: number;
   containerPort?: number;
   /** Every published mapping, primary first when the caller knows it. */
@@ -475,6 +478,7 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
   let memoryLimitBytes = Number(info?.HostConfig?.Memory ?? 0);
   let netRxBytes = 0;
   let netTxBytes = 0;
+  let statsAvailable = true;
 
   if (stateObj.Running) {
     try {
@@ -490,14 +494,25 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
       if (cpuDelta > 0 && sysDelta > 0) {
         cpuPercent = Math.round(((cpuDelta / sysDelta) * cpus * 100) * 100) / 100;
       }
-      memoryUsedBytes = Number(stats?.memory_stats?.usage ?? 0);
+      // Hunt72: same semantics as the Mica Agent (agent/agent.ts
+      // computeStats): usage minus inactive page cache. Raw usage
+      // counts reclaimable cache, so the panel RAM/peak overstated
+      // the working set and disagreed between Docker/agent nodes.
+      const memDetail = stats?.memory_stats?.stats ?? {};
+      const cache = Number(memDetail.inactive_file ?? memDetail.total_inactive_file ?? memDetail.cache ?? 0);
+      memoryUsedBytes = Math.max(0, Number(stats?.memory_stats?.usage ?? 0) - (Number.isFinite(cache) ? cache : 0));
       if (stats?.networks && typeof stats.networks === 'object') {
         for (const iface of Object.values(stats.networks as Record<string, { rx_bytes?: number; tx_bytes?: number }>)) {
           netRxBytes += Number(iface?.rx_bytes ?? 0);
           netTxBytes += Number(iface?.tx_bytes ?? 0);
         }
       }
-    } catch {}
+    } catch {
+      // Hunt72: a failed stats read is unknown, not 0. Callers must
+      // not chart/sample these zeros (a 0 net counter followed by the
+      // real cumulative counter reads as a giant rate spike).
+      statsAvailable = false;
+    }
   }
 
   const portMap = netSettings.Ports && typeof netSettings.Ports === 'object' ? netSettings.Ports : {};
@@ -537,6 +552,7 @@ export async function inspectDockerContainer(node: InfraNode, containerId: strin
     memoryLimitBytes,
     netRxBytes,
     netTxBytes,
+    statsAvailable,
     ports,
     restartCount: Number(info?.RestartCount ?? 0) || 0,
   };

@@ -95,7 +95,10 @@ const diskMax = Number(limits.disk) * 1024 * 1024;
 const liveState = typeof resourceAttrs.current_state === 'string' ? resourceAttrs.current_state : '';
 const operable = active;
 const liveStateLabel = liveState === 'running' ? g.stateRunning : liveState === 'starting' ? g.stateStarting : liveState === 'stopping' ? g.stateStopping : liveState === 'offline' ? g.stateOffline : g.stateNoData;
-const bytesUsed = (bytes: number, max: number) => max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
+// Hunt72: unmeasured disk (null -> NaN) reads "— / cap", never "0 B".
+const bytesUsed = (bytes: number, max: number) => !Number.isFinite(bytes)
+  ? (max > 0 ? `— / ${formatBytes(max)}` : '—')
+  : max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
 /* Hunt60: Minecraft quick commands only where they exist (preview /
@@ -475,7 +478,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="disk" size={16} /></span>
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{g.metricDisk}</span>
-                <strong class="gp-stat-val" data-metric-slot="disk">{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong>
+                <strong class="gp-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong>
               </div>
             </article>
           </aside>
@@ -485,17 +488,17 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <article class="gp-chart-card is-cpu">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="cpu" size={14} /> CPU</span>
-              <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? (lang === 'en' ? 'Avg 22% · Peak 34%' : 'TB 22% · Đỉnh 34%') : `${lang === 'en' ? 'Avg' : 'TB'} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · ${lang === 'en' ? 'Peak' : 'Đỉnh'} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
+              <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? (lang === 'en' ? 'Avg 120% · Peak 156%' : 'TB 120% · Đỉnh 156%') : `${lang === 'en' ? 'Avg' : 'TB'} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'} · ${lang === 'en' ? 'Peak' : 'Đỉnh'} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '0%'}`}</span>
             </div>
-            <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '25%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
+            <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '148%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
               <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '400%' : service?.cpu || '100%'}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
               <span class="gp-chart-line is-base"></span>
               <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
-                <path class="gp-chart-area-path" data-chart-area="cpu" d={preview ? 'M0,48 L0,36 C 8 35, 16 33, 24 33 C 32 33, 40 38, 48 38 C 56 38, 64 26, 72 26 C 80 26, 88 29, 96 29 C 104 29, 112 21, 120 21 C 128 21, 136 24, 144 24 C 152 24, 160 18, 168 18 C 176 18, 184 27, 192 27 C 200 27, 208 22, 216 22 C 224 22, 232 26.7, 240 29 L240,48 Z' : ''} />
-                <path class="gp-chart-line-path" data-chart-line="cpu" d={preview ? 'M 0 36 C 8 35, 16 33, 24 33 C 32 33, 40 38, 48 38 C 56 38, 64 26, 72 26 C 80 26, 88 29, 96 29 C 104 29, 112 21, 120 21 C 128 21, 136 24, 144 24 C 152 24, 160 18, 168 18 C 176 18, 184 27, 192 27 C 200 27, 208 22, 216 22 C 224 22, 232 26.7, 240 29' : ''} />
+                <path class="gp-chart-area-path" data-chart-area="cpu" d={preview ? 'M 0 35.4 C 7.3 35.7, 14.5 36.3, 21.8 36.3 C 29.1 36.3, 36.4 34.6, 43.6 34.6 C 50.9 34.6, 58.2 37, 65.5 37 C 72.7 37, 80 31.9, 87.3 31.9 C 94.5 31.9, 101.8 33.7, 109.1 33.7 C 116.4 33.7, 123.6 30.4, 130.9 30.4 C 138.2 30.4, 145.5 33, 152.7 33 C 160 33, 167.3 28.8, 174.5 28.8 C 181.8 28.8, 189.1 32.4, 196.4 32.4 C 203.6 32.4, 210.9 31.2, 218.2 30.8 C 225.5 30.4, 232.7 30.1, 240 29.7 L240,48 L0,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="cpu" d={preview ? 'M 0 35.4 C 7.3 35.7, 14.5 36.3, 21.8 36.3 C 29.1 36.3, 36.4 34.6, 43.6 34.6 C 50.9 34.6, 58.2 37, 65.5 37 C 72.7 37, 80 31.9, 87.3 31.9 C 94.5 31.9, 101.8 33.7, 109.1 33.7 C 116.4 33.7, 123.6 30.4, 130.9 30.4 C 138.2 30.4, 145.5 33, 152.7 33 C 160 33, 167.3 28.8, 174.5 28.8 C 181.8 28.8, 189.1 32.4, 196.4 32.4 C 203.6 32.4, 210.9 31.2, 218.2 30.8 C 225.5 30.4, 232.7 30.1, 240 29.7' : ''} />
               </svg>
               <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
@@ -504,7 +507,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           <article class="gp-chart-card is-ram">
             <div class="gp-chart-head">
               <span class="gp-chart-title"><Icon name="ram" size={14} /> RAM</span>
-              <span class="gp-chart-meta" data-chart-meta="ram">{preview ? (lang === 'en' ? 'Avg 3.1 GiB · Peak 3.6 GiB' : 'TB 3.1 GiB · Đỉnh 3.6 GiB') : `${lang === 'en' ? 'Avg' : 'TB'} ${connected ? formatBytes(memory) : '0 MB'} · ${lang === 'en' ? 'Peak' : 'Đỉnh'} ${connected ? formatBytes(memory) : '0 MB'}`}</span>
+              <span class="gp-chart-meta" data-chart-meta="ram">{preview ? (lang === 'en' ? 'Avg 3.2 GiB · Peak 3.6 GiB' : 'TB 3.2 GiB · Đỉnh 3.6 GiB') : `${lang === 'en' ? 'Avg' : 'TB'} ${connected ? formatBytes(memory) : '0 MB'} · ${lang === 'en' ? 'Peak' : 'Đỉnh'} ${connected ? formatBytes(memory) : '0 MB'}`}</span>
             </div>
             <strong class="gp-chart-val" data-chart-val="ram">{preview ? '3.4 GiB' : connected ? formatBytes(memory) : '—'} <span data-chart-limit="ram">/ {memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span></strong>
             <div class="gp-chart-plot" aria-hidden="true">
@@ -513,8 +516,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-chart-line is-mid"></span>
               <span class="gp-chart-line is-base"></span>
               <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
-                <path class="gp-chart-area-path" data-chart-area="ram" d={preview ? 'M0,48 L0,20 C 8 19.7, 16 19, 24 19 C 32 19, 40 20, 48 20 C 56 20, 64 18.4, 72 18 C 80 17.6, 88 17, 96 17 C 104 17, 112 18, 120 18 C 128 18, 136 16, 144 16 C 152 16, 160 17, 168 17 C 176 17, 184 16, 192 16 C 200 16, 208 17, 216 17 C 224 17, 232 16.3, 240 16 L240,48 Z' : ''} />
-                <path class="gp-chart-line-path" data-chart-line="ram" d={preview ? 'M 0 20 C 8 19.7, 16 19, 24 19 C 32 19, 40 20, 48 20 C 56 20, 64 18.4, 72 18 C 80 17.6, 88 17, 96 17 C 104 17, 112 18, 120 18 C 128 18, 136 16, 144 16 C 152 16, 160 17, 168 17 C 176 17, 184 16, 192 16 C 200 16, 208 17, 216 17 C 224 17, 232 16.3, 240 16' : ''} />
+                <path class="gp-chart-area-path" data-chart-area="ram" d={preview ? 'M 0 30.1 C 7.3 29.9, 14.5 29.5, 21.8 29.5 C 29.1 29.5, 36.4 29.8, 43.6 29.8 C 50.9 29.8, 58.2 29.2, 65.5 28.9 C 72.7 28.7, 80 28.4, 87.3 28.4 C 94.5 28.4, 101.8 28.7, 109.1 28.7 C 116.4 28.7, 123.6 27.9, 130.9 27.9 C 138.2 27.9, 145.5 28.1, 152.7 28.1 C 160 28.1, 167.3 26.2, 174.5 26.2 C 181.8 26.2, 189.1 27.4, 196.4 27.6 C 203.6 27.7, 210.9 27.9, 218.2 27.9 C 225.5 27.9, 232.7 27.5, 240 27.3 L240,48 L0,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="ram" d={preview ? 'M 0 30.1 C 7.3 29.9, 14.5 29.5, 21.8 29.5 C 29.1 29.5, 36.4 29.8, 43.6 29.8 C 50.9 29.8, 58.2 29.2, 65.5 28.9 C 72.7 28.7, 80 28.4, 87.3 28.4 C 94.5 28.4, 101.8 28.7, 109.1 28.7 C 116.4 28.7, 123.6 27.9, 130.9 27.9 C 138.2 27.9, 145.5 28.1, 152.7 28.1 C 160 28.1, 167.3 26.2, 174.5 26.2 C 181.8 26.2, 189.1 27.4, 196.4 27.6 C 203.6 27.7, 210.9 27.9, 218.2 27.9 C 225.5 27.9, 232.7 27.5, 240 27.3' : ''} />
               </svg>
               <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
@@ -524,21 +527,21 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="gp-chart-head">
               <span class="gp-chart-title"><svg class="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg> {lang === 'en' ? 'Network' : 'Mạng'}</span>
               <span class="gp-chart-meta gp-net-meta" data-chart-meta="net">
-                <span class="gp-net-dir is-rx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg><span data-net-rx>{preview ? '18.4 KB/s' : connected ? formatBytes(usage.network_rx_bytes) : '0 B'}</span></span>
+                <span class="gp-net-dir is-rx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7 7 17"/><path d="M17 17H7V7"/></svg><span data-net-rx>{preview ? '18.4 KiB/s' : '—'}</span></span>
                 <span class="gp-net-sep" aria-hidden="true">·</span>
-                <span class="gp-net-dir is-tx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg><span data-net-tx>{preview ? '9.2 KB/s' : connected ? formatBytes(usage.network_tx_bytes) : '0 B'}</span></span>
+                <span class="gp-net-dir is-tx"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg><span data-net-tx>{preview ? '9.2 KiB/s' : '—'}</span></span>
               </span>
             </div>
-            <strong class="gp-chart-val" data-chart-val="net">{preview ? '27.6 KB/s' : connected ? `${formatBytes(usage.network_rx_bytes)} / ${formatBytes(usage.network_tx_bytes)}` : '—'}</strong>
+            <strong class="gp-chart-val" data-chart-val="net">{preview ? '27.6 KiB/s' : '—'}</strong>
             <div class="gp-chart-plot" aria-hidden="true">
-              <span class="gp-chart-tick" data-chart-tick="net">{preview ? '40 KB/s' : '—'}</span>
+              <span class="gp-chart-tick" data-chart-tick="net">{preview ? '40 KiB/s' : '—'}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
               <span class="gp-chart-line is-base"></span>
               <svg class="gp-chart-svg" viewBox="0 0 240 48" preserveAspectRatio="none">
-                <path class="gp-chart-area-path" data-chart-area="net" d={preview ? 'M0,48 L0,39 C 8 37.7, 16 35, 24 35 C 32 35, 40 37, 48 37 C 56 37, 64 29, 72 29 C 80 29, 88 34, 96 34 C 104 34, 112 25, 120 25 C 128 25, 136 32, 144 32 C 152 32, 160 28, 168 28 C 176 28, 184 35, 192 35 C 200 35, 208 30, 216 30 C 224 30, 232 32, 240 33 L240,48 Z' : ''} />
-                <path class="gp-chart-line-path" data-chart-line="net" d={preview ? 'M 0 39 C 8 37.7, 16 35, 24 35 C 32 35, 40 37, 48 37 C 56 37, 64 29, 72 29 C 80 29, 88 34, 96 34 C 104 34, 112 25, 120 25 C 128 25, 136 32, 144 32 C 152 32, 160 28, 168 28 C 176 28, 184 35, 192 35 C 200 35, 208 30, 216 30 C 224 30, 232 32, 240 33' : ''} />
-                <path class="gp-chart-line-tx" data-chart-line="net-tx" d={preview ? 'M 0 44 C 8 43.3, 16 42, 24 42 C 32 42, 40 43, 48 43 C 56 43, 64 38, 72 38 C 80 38, 88 40, 96 40 C 104 40, 112 37, 120 37 C 128 37, 136 39, 144 39 C 152 39, 160 38, 168 38 C 176 38, 184 41, 192 41 C 200 41, 208 39, 216 39 C 224 39, 232 39.7, 240 40' : ''} />
+                <path class="gp-chart-area-path" data-chart-area="net" d={preview ? 'M 0 32.8 C 7.3 32.1, 14.5 30.6, 21.8 30.6 C 29.1 30.6, 36.4 33.9, 43.6 33.9 C 50.9 33.9, 58.2 25.1, 65.5 25.1 C 72.7 25.1, 80 28.4, 87.3 28.4 C 94.5 28.4, 101.8 21.8, 109.1 21.8 C 116.4 21.8, 123.6 24.9, 130.9 26.2 C 138.2 27.5, 145.5 28.6, 152.7 29.5 C 160 30.4, 167.3 31.7, 174.5 31.7 C 181.8 31.7, 189.1 27.3, 196.4 27.3 C 203.6 27.3, 210.9 28.4, 218.2 28.4, 225.5 28.4, 232.7 26.6, 240 25.8 L240,48 L0,48 Z' : ''} />
+                <path class="gp-chart-line-path" data-chart-line="net" d={preview ? 'M 0 32.8 C 7.3 32.1, 14.5 30.6, 21.8 30.6 C 29.1 30.6, 36.4 33.9, 43.6 33.9 C 50.9 33.9, 58.2 25.1, 65.5 25.1 C 72.7 25.1, 80 28.4, 87.3 28.4 C 94.5 28.4, 101.8 21.8, 109.1 21.8 C 116.4 21.8, 123.6 24.9, 130.9 26.2 C 138.2 27.5, 145.5 28.6, 152.7 29.5 C 160 30.4, 167.3 31.7, 174.5 31.7 C 181.8 31.7, 189.1 27.3, 196.4 27.3 C 203.6 27.3, 210.9 28.4, 218.2 28.4, 225.5 28.4, 232.7 26.6, 240 25.8' : ''} />
+                <path class="gp-chart-line-tx" data-chart-line="net-tx" d={preview ? 'M 0 39.4 C 7.3 39, 14.5 38.3, 21.8 38.3 C 29.1 38.3, 36.4 40, 43.6 40 C 50.9 40, 58.2 36.1, 65.5 36.1 C 72.7 36.1, 80 37.2, 87.3 37.2 C 94.5 37.2, 101.8 34.5, 109.1 34.5 C 116.4 34.5, 123.6 35.1, 130.9 35.5 C 138.2 36, 145.5 36.8, 152.7 37.2 C 160 37.6, 167.3 38.3, 174.5 38.3 C 181.8 38.3, 189.1 36.8, 196.4 36.6 C 203.6 36.5, 210.9 36.4, 218.2 36.3, 225.5 36.2, 232.7 36, 240 35.9' : ''} />
               </svg>
               <span class="gp-chart-axis"><span>-5m</span><span>-4m</span><span>-3m</span><span>-2m</span><span>-1m</span><span>{lang === 'en' ? 'now' : 'nay'}</span></span>
             </div>
@@ -728,7 +731,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         {service?.panel_type === 'code' && <p class="game-file-preview-note" data-code-files-guide>{lang === 'en'
           ? 'Code lives in this service root; data/ is the only folder backups cover. Put your token config file here in the root, outside data/ (for example config.json), make your code read it, and keep your own copy — it is not backed up. After uploading code, restart from the console tab.'
           : 'Code nằm ở thư mục gốc dịch vụ này; data/ là thư mục duy nhất được sao lưu. Để tệp cấu hình chứa token ở gốc này, ngoài data/ (ví dụ config.json), cho code đọc tệp đó và tự giữ một bản riêng — tệp này không vào bản sao lưu. Tải code xong, khởi động lại ở tab Console.'}</p>}
-        <p class="game-file-preview-note" data-files-disk-note>{lang === 'en' ? 'Disk' : 'Đĩa'}: <strong data-files-disk-usage>{preview ? '12.4 GB / 80 GB' : connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong> — {service?.panel_type === 'code'
+        <p class="game-file-preview-note" data-files-disk-note>{lang === 'en' ? 'Disk' : 'Đĩa'}: <strong data-files-disk-usage>{connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong> — {service?.panel_type === 'code'
           ? (lang === 'en' ? 'fixed plan cap; code, data/ and logs count toward it, managed backups (data/ only) do not. Uploads/writes past the cap are refused: delete old logs/files or upgrade.' : 'trần cố định của gói; code, data/ và log cùng tính vào trần, bản sao lưu quản lý (chỉ data/) không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/tệp cũ hoặc nâng gói.')
           : (lang === 'en' ? 'fixed plan cap; world, files, plugins/mods and logs count toward it, managed backups do not. Uploads/writes past the cap are refused: delete old logs/worlds/plugins or upgrade.' : 'trần cố định của gói; world, tệp, plugin/mod và log cùng tính vào trần, bản sao lưu quản lý không tính. Tải lên/ghi vượt trần sẽ bị từ chối: xóa log/world/plugin cũ hoặc nâng gói.')}</p>
         <p class="game-file-preview-note" data-preview-note hidden={!preview}>{g.filesPreviewNote}</p>
@@ -1165,7 +1168,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
   import * as editorTabs from '../lib/editor-tabs';
   import { detectMonacoLanguage } from '../lib/monaco-language';
   import { formatBytes as formatByteSize } from '../lib/ui';
-  import { smoothPath } from '../lib/chart';
+  import { smoothPath, smoothSegmentedPath } from '../lib/chart';
 import { slugifySubdomain } from '../lib/addon-ux';
 
   const root = document.querySelector<HTMLElement>('[data-game-panel]');
@@ -3608,10 +3611,15 @@ import { slugifySubdomain } from '../lib/addon-ux';
       return `${mins}m ${totalSec % 60}s`;
     };
 
+    const CHART_WINDOW_MS = (CHART_POINTS - 1) * 2500;
     const pushSample = (arr: ChartSample[], value: number) => {
       if (!Number.isFinite(value)) return;
-      arr.push({ t: Date.now(), v: Math.max(0, value) });
-      if (arr.length > CHART_POINTS) arr.shift();
+      const now = Date.now();
+      arr.push({ t: now, v: Math.max(0, value) });
+      // Hunt72: prune by age too. Count-only pruning kept pre-gap
+      // samples after a hidden-tab pause: avg/peak then covered far
+      // more than the -5m axis, and old points clamped onto x=0.
+      while (arr.length > CHART_POINTS || (arr.length && now - arr[0].t > CHART_WINDOW_MS)) arr.shift();
     };
     const sampleValues = (arr: ChartSample[]) => arr.map((sample) => sample.v);
 
@@ -3620,14 +3628,23 @@ import { slugifySubdomain } from '../lib/addon-ux';
     const buildLinePath = (arr: ChartSample[], maxVal: number) => {
       if (arr.length < 2) return { line: '', area: '' };
       const safeMax = Math.max(maxVal, 1);
-      const windowMs = (CHART_POINTS - 1) * 2500;
       const end = arr[arr.length - 1].t;
-      const pts = arr.map((sample) => ({
-        x: 240 - Math.min(1, Math.max(0, (end - sample.t) / windowMs)) * 240,
-        y: 46 - Math.min(1, sample.v / safeMax) * 44,
-      }));
-      const line = smoothPath(pts);
-      const area = line ? `${line} L${pts[pts.length - 1].x.toFixed(1)},48 L${pts[0].x.toFixed(1)},48 Z` : '';
+      // Hunt72: a gap over ~3 polls (hidden tab, failed polls) breaks
+      // the line; bridging it with a sine curve invents the values
+      // in between. Area closes per segment for the same reason.
+      const segments: Array<Array<{ x: number; y: number }>> = [[]];
+      arr.forEach((sample, i) => {
+        if (i > 0 && sample.t - arr[i - 1].t > 7500) segments.push([]);
+        segments[segments.length - 1].push({
+          x: 240 - Math.min(1, Math.max(0, (end - sample.t) / CHART_WINDOW_MS)) * 240,
+          y: 46 - Math.min(1, sample.v / safeMax) * 44,
+        });
+      });
+      const line = smoothSegmentedPath(segments.flatMap((seg, i) => (i ? [null, ...seg] : seg)));
+      const area = segments
+        .filter((seg) => seg.length > 1)
+        .map((seg) => `${smoothPath(seg)} L${seg[seg.length - 1].x.toFixed(1)},48 L${seg[0].x.toFixed(1)},48 Z`)
+        .join(' ');
       return { line, area };
     };
 
@@ -3669,7 +3686,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const cpuMax = Number(root.dataset.cpuMax) || 100;
       const memMax = input.memoryMax > 0 ? input.memoryMax : (Number(root.dataset.memoryMax) || 0);
       const bytes = (value: number) => formatByteSize(value, fileLocale) ?? '—';
-      const usageText = (value: number, max: number) => max > 0 ? `${bytes(value)} / ${bytes(max)}` : bytes(value);
+      const usageText = (value: number, max: number) => !Number.isFinite(value)
+        ? (max > 0 ? `— / ${bytes(max)}` : '—')
+        : max > 0 ? `${bytes(value)} / ${bytes(max)}` : bytes(value);
       const setSlot = (slot: string, text: string) => {
         const el = root.querySelector<HTMLElement>(`[data-metric-slot="${slot}"]`);
         if (el) el.textContent = text;
@@ -3680,9 +3699,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
         row.querySelector('strong')!.textContent = label;
         row.querySelector<HTMLElement>('.game-usage-track span')!.style.setProperty('--usage', `${Math.max(0, Math.min(100, percentage))}%`);
       };
-      setRow('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—', Number.isFinite(input.cpu) ? input.cpu : 0);
-      setRow('memory', usageText(input.memory, memMax), memMax > 0 ? input.memory / memMax * 100 : 0);
-      setRow('disk', usageText(input.disk, diskMax), diskMax > 0 ? input.disk / diskMax * 100 : 0);
+      setRow('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—', Number.isFinite(input.cpu) && cpuMax > 0 ? input.cpu / cpuMax * 100 : 0);
+      setRow('memory', usageText(input.memory, memMax), memMax > 0 && Number.isFinite(input.memory) ? input.memory / memMax * 100 : 0);
+      setRow('disk', usageText(input.disk, diskMax), diskMax > 0 && Number.isFinite(input.disk) ? input.disk / diskMax * 100 : 0);
       setSlot('cpu', Number.isFinite(input.cpu) ? `${Math.round(input.cpu)}%` : '—');
       setSlot('memory', usageText(input.memory, memMax));
       setSlot('disk', usageText(input.disk, diskMax));
@@ -3734,7 +3753,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       }
       if (Number.isFinite(input.netRx) && Number.isFinite(input.netTx)) {
         const now = Date.now();
-        if (lastNetSample && now > lastNetSample.at && input.netRx >= lastNetSample.rx && input.netTx >= lastNetSample.tx) {
+        if (lastNetSample && now > lastNetSample.at && now - lastNetSample.at <= 10_000 && input.netRx >= lastNetSample.rx && input.netTx >= lastNetSample.tx) {
           // Real elapsed time, no floor: a 0.5s floor inflated rates on
           // fast polls. Counter reset (restart) skips the sample instead
           // of charting a fake 0 (L7).
@@ -3764,20 +3783,28 @@ import { slugifySubdomain } from '../lib/addon-ux';
       resourcesInFlight = true;
       try {
         const result = await getJson(endpoint('resources'));
+        root.dataset.connected = 'true';
         const attrs = result.data?.attributes ?? result.attributes ?? result.data ?? {};
         const current = attrs.resources ?? {};
+        // Hunt72: null = unknown; Number(null) is 0 and would chart
+        // a fake plunge/spike, so parse null/undefined as NaN.
+        const num = (v: unknown) => (v === null || v === undefined ? Number.NaN : Number(v));
         applyMetrics({
           state: String(attrs.current_state ?? 'unknown'),
-          cpu: Number(current.cpu_absolute),
-          memory: Number(current.memory_bytes),
-          memoryMax: Number(current.memory_limit_bytes),
-          disk: Number(current.disk_bytes),
-          netRx: Number(current.network_rx_bytes),
-          netTx: Number(current.network_tx_bytes),
-          uptime: Number(current.uptime),
+          cpu: num(current.cpu_absolute),
+          memory: num(current.memory_bytes),
+          memoryMax: num(current.memory_limit_bytes),
+          disk: num(current.disk_bytes),
+          netRx: num(current.network_rx_bytes),
+          netTx: num(current.network_tx_bytes),
+          uptime: num(current.uptime),
         });
       } catch (error) {
-        connected = false;
+        // Hunt72: one transient poll failure used to flip connected
+        // off permanently — polling stopped, power/console disabled,
+        // and the frozen chart still claimed "-5m … now" until a
+        // manual reload. Keep polling; the unsynced label marks the
+        // stale values and the next success restores live state.
         root.dataset.connected = 'false';
         const stateNode = root.querySelector<HTMLElement>('[data-live-state]');
         if (stateNode) stateNode.textContent = g.rtUnsynced;
@@ -3789,7 +3816,6 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
         powerPending = false;
         setPowerState(liveState);
-        showFeedback(error instanceof Error ? error.message : g.jsResUpdateErr, true);
       } finally {
         resourcesInFlight = false;
       }
