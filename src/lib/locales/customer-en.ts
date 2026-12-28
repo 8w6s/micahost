@@ -804,7 +804,7 @@ export const customerEn = {
     viewAllTickets: 'View all tickets',
     createTicketBtn: 'Open Support Ticket',
     newTitle: 'Submit a New Ticket',
-    newSub: 'Choose a department and describe your issue. Replies are emailed to the account email and shown in the ticket; if you do not see the email, check spam and do not open a duplicate ticket.',
+    newSub: 'Choose a department and describe your issue. Support hours are 08:30-22:30 (GMT+7) daily — a ticket sent outside those hours waits until the next support window. Replies are emailed to the account email and shown in the ticket; if you do not see the email, check spam and do not open a duplicate ticket.',
     backToList: 'Back to tickets',
     validationError: 'Invalid input. Subject must be 4–120 chars and message 10–5,000 chars. What you typed is kept below.',
     rateLimitError: 'Too many tickets in the last hour. What you typed is kept below — wait a bit and send again; if you are inside a refund window, resend as soon as the limit clears and note when you first tried.',

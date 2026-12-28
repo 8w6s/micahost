@@ -713,6 +713,7 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 .faq-list summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: var(--radius-sm); }
 .faq-list summary::-webkit-details-marker { display: none; }
 .faq-list details p { color: var(--muted); font-size: 14px; line-height: 1.65; margin: 0; padding: 8px 40px 22px 0; white-space: pre-line; }
+.faq-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; }
 .faq-list details[open] p { animation: faq-open .18s ease; }
 @keyframes faq-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 .faq-list summary .faq-icon { color: var(--ink); font-size: 16px; transition: transform .18s ease, color .18s ease; }
