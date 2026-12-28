@@ -6,6 +6,7 @@ import TurnstileWidget from './TurnstileWidget.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { getSecuritySettings } from '../../server/accounts';
 import { getOAuthProviders } from '../../server/oauth';
+import { resolveSupportEmail } from '../lib/support-email';
 import '../styles/global.css';
 
 interface Props { register?: boolean; mode?: 'forgot' | 'reset'; token?: string; emailDeliveryReady?: boolean }
@@ -44,10 +45,10 @@ const errors = {
   unavailable: t.errUnavailable,
   limit: t.errLimit,
   expired: t.errExpired,
-  banned: t.errBanned,
+  banned: resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL) ? t.errBanned : t.errBannedNoEmail,
   // Hunt55: OAuth redirects used error codes with no message in this
   // map, so a failed/banned OAuth sign-in landed on a silent form.
-  suspended: t.errBanned,
+  suspended: resolveSupportEmail(process.env.MICAHOST_SUPPORT_EMAIL) ? t.errBanned : t.errBannedNoEmail,
   'oauth-failed': isEn ? 'Sign-in with the external provider did not finish. Try again, or sign in with email and password.' : 'Đăng nhập bằng nhà cung cấp bên ngoài chưa hoàn tất. Thử lại, hoặc đăng nhập bằng email và mật khẩu.',
   'oauth-unconfigured': isEn ? 'That sign-in provider is not configured on Micahost yet. Sign in with email and password.' : 'Nhà cung cấp đăng nhập đó chưa được cấu hình trên Micahost. Hãy đăng nhập bằng email và mật khẩu.',
   'otp-unavailable': isEn ? 'Email verification is enabled but email delivery is unavailable, so you cannot get into the account yet. If you just registered, the account was created — sign in again later or contact support.' : 'Xác thực qua email đang bật nhưng hệ thống email chưa sẵn sàng nên chưa vào được tài khoản. Nếu vừa đăng ký, tài khoản đã được tạo — hãy đăng nhập lại sau hoặc liên hệ hỗ trợ.',
