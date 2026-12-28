@@ -8,6 +8,7 @@ import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunk
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
+import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
@@ -6858,6 +6859,30 @@ function adminRefundInvoice(
     }
     if (invoice.invoice_type === 'session' || invoice.invoice_type === 'session_share') {
       throw new Error('Hóa đơn buổi chơi hoàn qua luồng buổi chơi (hoàn từng phần chia), không hoàn trực tiếp về ví chủ buổi.');
+    }
+
+    /* Hunt75 double-dip guard: a pending PayPal dispute/refund/reversal
+       hold for this invoice means money may already have left (or be
+       leaving) through PayPal. Refunding again to wallet/bank would
+       pay the customer twice. The admin must reconcile/resolve that
+       hold first (manual decision, note required there) — this is a
+       workflow guard, not a chargeback policy. */
+    ensurePaymentReconciliationSchema(db);
+    const disputeHolds = db.query<{ reason: string; invoice_numbers: string }, [string]>(
+      `SELECT reason, invoice_numbers FROM payment_reconciliation_holds
+       WHERE status = 'pending' AND provider = 'paypal'
+         AND reason IN ('paypal_dispute_created', 'paypal_dispute_updated',
+           'paypal_dispute_resolved', 'paypal_capture_refunded', 'paypal_capture_reversed')
+         AND invoice_numbers LIKE ?`,
+    ).all(`%${invoice.number}%`);
+    const hasPendingDispute = disputeHolds.some((hold) => {
+      try {
+        const numbers = JSON.parse(hold.invoice_numbers) as unknown;
+        return Array.isArray(numbers) && numbers.includes(invoice.number);
+      } catch { return false; }
+    });
+    if (hasPendingDispute) {
+      throw new Error('Hóa đơn này đang có tranh chấp/hoàn tiền/đảo tiền PayPal chờ đối soát trong Hàng cần xử lý. Hãy đối soát và đánh dấu đã xử lý khoản đó trước, tránh hoàn tiền hai lần.');
     }
 
     const currentBal = db.query<{ balance: number }, [number]>(

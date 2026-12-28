@@ -103,6 +103,24 @@ export function listPaymentReconciliationHolds(
   ).all(status, capped);
 }
 
+/** Hunt75: a later webhook can settle/return money an earlier hold was
+ *  parked for (crypto partially_paid -> finished/refunded). Resolve that
+ *  exact hold so the queue never asks an admin to chase settled money. */
+export function resolvePaymentReconciliationHoldByExternal(
+  provider: string,
+  externalId: string,
+  note = '',
+  now = Date.now(),
+): boolean {
+  const db = database();
+  ensurePaymentReconciliationSchema(db);
+  const result = db.query(`UPDATE payment_reconciliation_holds
+    SET status = 'resolved', resolved_at = ?, resolution_note = ?, payload = ''
+    WHERE provider = ? AND external_id = ? AND status = 'pending'`)
+    .run(now, note.slice(0, 500), provider.slice(0, 40), externalId.slice(0, 200));
+  return result.changes === 1;
+}
+
 export function resolvePaymentReconciliationHold(
   id: string,
   adminAccountId: number,

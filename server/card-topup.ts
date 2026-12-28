@@ -7,6 +7,7 @@ import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { recordSchedulerRun } from './metrics';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
+import { recordPaymentReconciliationHold } from './payment-reconciliation';
 
 /**
  * Nạp ví bằng thẻ cào (ghi nhận `cardTopupCreditBps` mệnh giá, mặc định
@@ -790,20 +791,67 @@ export interface CardCallbackPayload {
 /** Callback cổng thẻ: replay-safe nhờ applyCardProviderResult. */
 export function processCardCallback(payload: CardCallbackPayload): {
   ok: boolean; status: number; applied?: boolean; topupStatus?: CardTopupStatus; reason?: string;
+  reconciliationHoldId?: string | null;
 } {
   const requestId = String(payload.request_id ?? '').trim();
   if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
     return { ok: false, status: 400, reason: 'invalid request_id' };
   }
-  const row = getCardTopup(requestId);
-  if (!row) return { ok: false, status: 404, reason: 'unknown request_id' };
   const actual = Number(payload.amount ?? 0);
+  const actualDenominationVnd = Number.isSafeInteger(actual) && actual > 0 ? actual : undefined;
+  const row = getCardTopup(requestId);
+  if (!row) {
+    /* Hunt75: a signed callback for a request we have no record of can
+       mean a card was charged against a lost row. Queue it for admin
+       (safe fields only — never store a raw card callback, it may
+       carry serial/PIN) and keep the 404 so the provider retries. */
+    const holdId = actualDenominationVnd
+      ? recordPaymentReconciliationHold({
+        provider: 'card', externalId: `card-unknown:${requestId}`,
+        amount: actualDenominationVnd, invoiceNumbers: [],
+        reason: 'card_unknown_request',
+        payload: JSON.stringify({
+          request_id: requestId, status: payload.status ?? null,
+          amount: actualDenominationVnd,
+          trans_id: String(payload.trans_id ?? payload.transaction_id ?? '').slice(0, 128),
+        }),
+      })
+      : null;
+    return { ok: false, status: 404, reason: 'unknown request_id', reconciliationHoldId: holdId };
+  }
+  const mapped = mapChargingStatus(payload.status);
   const outcome = applyCardProviderResult(requestId, {
-    status: mapChargingStatus(payload.status),
+    status: mapped,
     providerRef: String(payload.trans_id ?? payload.transaction_id ?? row.provider_ref),
-    actualDenominationVnd: Number.isSafeInteger(actual) && actual > 0 ? actual : undefined,
+    actualDenominationVnd,
     reason: 'invalid_or_used',
   });
+  /* Hunt75: terminal states are immutable, so a contradicting late
+     callback used to vanish: credited-then-rejected is a provider
+     clawback after wallet credit; rejected-then-credited is a card
+     charged with no wallet credit. Queue both for manual handling —
+     no automatic wallet deduction (policy decision, comp42). */
+  const contradiction = row.status === 'credited' && (mapped === 'rejected' || mapped === 'wrong_amount')
+    ? 'card_credited_then_rejected'
+    : row.status === 'rejected' && (mapped === 'credited' || mapped === 'wrong_amount')
+      ? 'card_rejected_then_credited'
+      : null;
+  if (contradiction) {
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'card',
+      externalId: `card:${row.id}:${contradiction}`,
+      amount: Math.max(1, row.credited_vnd ?? actualDenominationVnd ?? row.denomination_vnd),
+      invoiceNumbers: [],
+      reason: contradiction,
+      payload: JSON.stringify({
+        request_id: requestId, status: payload.status ?? null,
+        amount: actualDenominationVnd ?? row.denomination_vnd,
+        trans_id: String(payload.trans_id ?? payload.transaction_id ?? '').slice(0, 128),
+        account_id: row.account_id, credited_vnd: row.credited_vnd ?? 0,
+      }),
+    });
+    return { ok: true, status: 200, applied: outcome.applied, topupStatus: outcome.status, reconciliationHoldId: holdId };
+  }
   return { ok: true, status: 200, applied: outcome.applied, topupStatus: outcome.status };
 }
 
