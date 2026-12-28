@@ -70,8 +70,8 @@ describe('comp37 accessibility truth anchored to code', () => {
     expect(en).toContain('the Turnstile bot check');
     expect(en).toContain('pre-fills the [Accessibility] subject tag');
     // a24 filter count stays truthful after q28 lands.
-    expect(vi).toContain('chỉ lọc 28 câu hiện có');
-    expect(en).toContain('only filters these 28 questions');
+    expect(vi).toContain('chỉ lọc 29 câu hiện có');
+    expect(en).toContain('only filters these 29 questions');
     const index = read('src/pages/index.astro');
     expect(index).toContain('[m.landing.faq.q28, m.landing.faq.a28]');
     expect(index).toContain('href="#faq-q28"');

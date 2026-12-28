@@ -35,8 +35,8 @@ describe('ux32 help findability', () => {
     expect(vi).toContain('08:30–22:30 (GMT+7), gửi ngoài giờ thì chờ cửa sổ hỗ trợ tiếp theo');
     expect(en).toContain('support hours are 08:30–22:30 (GMT+7)');
     // q24 truth: filter != guide library, still no KB.
-    expect(vi).toContain('chỉ lọc 28 câu hiện có, không phải kho bài hướng dẫn');
-    expect(en).toContain('only filters these 28 questions, it is not a guide library');
+    expect(vi).toContain('chỉ lọc 29 câu hiện có, không phải kho bài hướng dẫn');
+    expect(en).toContain('only filters these 29 questions, it is not a guide library');
   });
 
   test('common problems deep-link to the answer, hash opens it', () => {

@@ -149,7 +149,7 @@ export const legalEn = {
       {
         "title": "4. Third-Party Sharing",
         "paragraphs": [
-          "Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay, the scratch-card gateway, PayPal, or a crypto network when you choose those methods) or hosting nodes strictly to fulfill your order. When bot protection (Cloudflare Turnstile) or an SMTP email provider is enabled, your IP address/check token and recipient email go to those providers to operate the service; plugins/mods installed through the panel are downloaded from Modrinth."
+          "Micahost does not sell customer data. Payment references and infrastructure identifiers are shared only with configured payment gateways (e.g., SePay, the scratch-card gateway, PayPal, or a crypto network when you choose those methods) or hosting nodes strictly to fulfill your order. When bot protection (Cloudflare Turnstile) or an SMTP email provider is enabled, your IP address/check token and recipient email go to those providers to operate the service; plugins/mods installed through the panel are downloaded from Modrinth. When you use a Micahost subdomain, the DNS record is created through Cloudflare DNS; when you choose Discord or Google sign-in, that provider handles the sign-in under its own policy; backups are copied to a destination outside the panel disk only if Micahost configures offsite backups. Micahost has not published a subprocessor list naming each provider with its purpose, data types and processing location, has no template DPA to sign, and makes no advance-notice commitment when a provider is added or replaced — see /#faq-q29."
         ]
       },
       {
