@@ -345,7 +345,7 @@ const lastProbeStale = lastProbeAt !== null && Date.now() - lastProbeAt > 4 * 60
     .st-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
     .st-top h1 { margin: 0 0 4px; font-size: clamp(24px, 3vw, 30px); letter-spacing: -0.02em; }
     .st-meta { margin: 0; font-size: 13px; color: var(--dim); }
-    .st-overall { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
+    .st-overall { display: inline-flex; max-width: 100%; box-sizing: border-box; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
     .st-overall.is-ok { border-color: rgba(34, 197, 94, 0.35); color: var(--success); background: rgba(34, 197, 94, 0.08); }
     .st-overall.is-warn { border-color: rgba(245, 158, 11, 0.35); color: #fcd34d; background: rgba(245, 158, 11, 0.08); }
     .st-dot { width: 9px; height: 9px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
@@ -385,7 +385,7 @@ const lastProbeStale = lastProbeAt !== null && Date.now() - lastProbeAt > 4 * 60
 
     @media (max-width: 640px) {
       .st-main { padding-top: 28px; }
-      .st-top { align-items: flex-start; flex-direction: column; gap: 12px; }
+      .st-top { align-items: flex-start; flex-direction: column; flex-wrap: nowrap; gap: 12px; }
       .st-row { align-items: flex-start; flex-direction: column; gap: 8px; }
       .st-state { white-space: normal; }
       .st-loc-grid { grid-template-columns: minmax(0, 1fr); }
@@ -398,8 +398,8 @@ const lastProbeStale = lastProbeAt !== null && Date.now() - lastProbeAt > 4 * 60
       /* UX30: next step stays reachable on a phone without scrolling
          back up; 44px targets, safe-area aware. */
       .st-main { padding-bottom: 96px; }
-      .st-sticky-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
-      .st-sticky-actions a { flex: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; text-align: center; }
+      .st-sticky-actions { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; gap: 8px; padding: 10px 16px; padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--border); }
+      .st-sticky-actions a { flex: 1; min-width: 0; overflow-wrap: anywhere; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; text-align: center; }
       .st-action-link { margin: 0; }
     }
   </style>

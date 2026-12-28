@@ -46,7 +46,8 @@ const statusLabel: Record<string, string> = {
   <title>{view ? t.title : t.titleFallback}</title>
 </head>
 <body>
-  <main class="guest-wrap" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, recoveredHeading: t.recoveredHeading, recoveredBody: t.recoveredBody, checkPaidBtn: t.checkPaidBtn, checkPaidChecking: t.checkPaidChecking, checkPaidNotYet: t.checkPaidNotYet, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
+  <a class="skip-link" href="#main">{allMessages.common.skipToMain}</a>
+  <main class="guest-wrap" id="main" tabindex="-1" data-guest-token={token} data-guest-i18n={JSON.stringify({ genericError: c.genericError, locale: intlLocale(lang), errors: allMessages.errors, copyAccount: t.copyAccount, copyMemo: t.copyMemo, copied: t.copied, copyFailed: t.copyFailed, qrShown: t.qrShown, qrNameLocked: t.qrNameLocked, qrExpiresIn: t.qrExpiresIn, qrExpired: t.qrExpired, collectLeft: t.collectLeft, collectExpired: t.collectExpired, recoveredHeading: t.recoveredHeading, recoveredBody: t.recoveredBody, checkPaidBtn: t.checkPaidBtn, checkPaidChecking: t.checkPaidChecking, checkPaidNotYet: t.checkPaidNotYet, showQr: fmt(t.showQr, { amount: vnd(view?.guest_amount ?? 0) }) })}>
     <header class="guest-brand">
       <span class="guest-logo"><Icon name="gamepad" /></span>
       <span><strong>Micahost</strong><small>{t.brandSub}</small></span>

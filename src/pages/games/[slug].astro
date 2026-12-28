@@ -252,7 +252,7 @@ const heroPrice = ctaState === 'license'
           </p>
         )}
         <table class="game-table game-preset-table">
-          <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th></th></tr></thead>
+          <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>Disk</th><th>{t.colPrice}</th><th><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th></tr></thead>
           <tbody>
             {game.egg.mica.resourcePresets.map((preset) => {
               const product = productForPreset(preset);

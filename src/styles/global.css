@@ -51,7 +51,7 @@
   --radius-pill: 999px;
   --shadow-card: 0 12px 32px rgb(0 0 0 / 45%);
   --shadow-pop: 0 18px 44px rgb(0 0 0 / 55%);
-  --focus-ring: 0 0 0 3px rgb(56 189 248 / 45%); /* L8: >=3:1 non-text vs dark surfaces */
+  --focus-ring: 0 0 0 3px rgb(56 189 248 / 70%); /* L8: >=3:1 non-text vs dark surfaces */
   --font-ui: 'Google Sans Flex Variable', 'Varela Round', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* Design1 (animate skill): strong curves; built-in ease-out is too
@@ -481,7 +481,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid var(--muted); outline-offset: 4px; }
 .container { width: min(var(--content), calc(100% - 64px)); margin-inline: auto; }
-.skip-link { position: absolute; left: 16px; top: -80px; z-index: 20; padding: 12px; background: var(--surface); }
+.skip-link { position: absolute; left: 16px; top: -80px; z-index: 90; padding: 12px; background: var(--surface); }
 .skip-link:focus { top: 8px; }
 main[id]:focus { outline: none; } /* skip-link target takes focus via tabindex=-1 */
 .preview-notice { background: var(--surface-hover); color: var(--muted); text-align: center; padding: 7px 16px; font-size: 12px; font-weight: 600; }
@@ -548,8 +548,8 @@ button, a, summary, input, select, label { touch-action: manipulation; }
    already one panel tall — stacked-then-JS-collapse shifted the
    whole page. No-JS stacks via the <noscript> style on the page;
    reduced motion keeps manual switching, without transitions. */
-.hero-demo-stage { display: grid; margin-top: 12px; }
-.hero-demo-panel { grid-area: 1 / 1; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .24s var(--ease-out), transform .24s var(--ease-out), visibility .24s; }
+.hero-demo-stage { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
+.hero-demo-panel { grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .24s var(--ease-out), transform .24s var(--ease-out), visibility .24s; }
 .hero-demo-panel.is-active { opacity: 1; visibility: visible; transform: none; }
 .hero-demo-log { height: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-family: var(--font-mono); font-size: 12px; line-height: 1.75; color: var(--muted); overflow: hidden; }
 .hero-demo-log p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -750,7 +750,7 @@ footer { border-top: 1px solid var(--border); }
 .footer-grid { display: grid; grid-template-columns: minmax(200px, 1.1fr) 2.9fr; gap: 48px; padding-block: 48px; align-items: start; }
 .footer-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
 .footer-col { display: flex; flex-direction: column; gap: 2px; }
-.footer-col h4 { margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 700; }
+.footer-col h2, .footer-col h4 { margin: 0 0 4px; color: var(--ink); font-size: 13px; font-weight: 700; }
 /* Eval minor: footer links were 21px tall — 44px tap targets at
    every width, not just under the mobile breakpoint. */
 .footer-col a { display: flex; align-items: center; min-height: 44px; color: var(--muted); font-size: 13px; transition: color .14s ease; }
@@ -1293,6 +1293,15 @@ astro-dev-toolbar { display: none !important; }
   }
 }
 @media (max-width: 640px) { .waitlist-btn { width: 100%; justify-content: center; } }
+/* Hunt70 reflow 320px (400% zoom): brand + lang toggle + menu button
+   must fit one row inside the 296px container, not clip off-screen. */
+@media (max-width: 380px) {
+  .product-header-inner { gap: 6px; }
+  .product-header .brand { font-size: 18px; gap: 6px; }
+  .product-header .brand-symbol { width: 26px; height: 26px; }
+  .header-lang-mobile { padding: 0 8px; }
+  .product-menu-button { padding: 6px 8px; }
+}
 
 /* Checkout submit progress (UX audit2 minor 12): spinner shared by the
    public order page and the customer workspace checkout. */
