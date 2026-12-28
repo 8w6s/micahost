@@ -869,7 +869,7 @@ export const surfacesEn = {
     fork: 'Fork / remix recipe',
     report: 'Report recipe',
     reportPrompt: 'Reason for reporting this recipe (e.g. malicious plugin, inappropriate content, suspected copyright infringement). This report only moderates the recipe — it does not remove content from a customer server and is not a DMCA process:',
-    reportHidden: 'Thank you. The recipe reached 3 reports from aged accounts and is temporarily hidden for moderation; hiding it does not remove content from a customer server.',
+    reportHidden: 'Thank you. The recipe reached 3 reports from aged accounts and is temporarily hidden for moderation; hiding it does not remove content from a customer server and is not a finding about any licence.',
     reportRecorded: 'Thank you, your report was recorded for recipe moderation (the auto-hide threshold is not reached yet, or your account is under 7 days old so it does not count toward it yet).',
     manageMine: 'Manage in “My recipes”',
     versionsTitle: 'Version history',

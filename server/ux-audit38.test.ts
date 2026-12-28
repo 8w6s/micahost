@@ -68,8 +68,8 @@ describe('ux38 data-sharing comprehension', () => {
   });
 
   test('contact carries the data paragraph with prefill, like security/a11y', () => {
-    expect(legalVi.contact.sections[0].paragraphs.length).toBe(9); // ux42 dispute + comp43 age (split in two by ux43) + comp44 copyright (two)
-    expect(legalEn.contact.sections[0].paragraphs.length).toBe(9); // ux42 dispute + comp43 age (split in two by ux43) + comp44 copyright (two)
+    expect(legalVi.contact.sections[0].paragraphs.length).toBe(10); // ux42 dispute + comp43 age (split in two by ux43) + comp44 copyright (split in three by ux44)
+    expect(legalEn.contact.sections[0].paragraphs.length).toBe(10); // ux42 dispute + comp43 age (split in two by ux43) + comp44 copyright (split in three by ux44)
     expect(read('src/lib/locales/legal-vi.ts'))
       .toContain('/customer/support/new/?department=Technical&subject=%5BD%E1%BB%AF%20li%E1%BB%87u%5D%20');
     expect(read('src/lib/locales/legal-en.ts'))
