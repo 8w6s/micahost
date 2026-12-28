@@ -93,6 +93,7 @@ const suggestedFor = (eggId: string, ramMb: number) =>
       <span>{sellingCount > 0 ? <><strong>{sellingCount}</strong> {t.statOpen}</> : t.statDraft}</span>
       <span>{liveEntry.minSession3hVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statSession, { price: fmtVnd(heroSessionVnd) })}</span>
       <span>{liveEntry.minHourlyVnd !== null ? '' : t.draftPricePrefix}{fmt(t.statPayByPlay, { price: fmtVnd(heroHourlyVnd), games: heroEntryTitles.join(', ') })}</span>
+      <span data-price-currency-note>{t.priceCurrencyNote}</span>
     </div>
   </div></section>
 

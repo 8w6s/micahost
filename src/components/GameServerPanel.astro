@@ -20,6 +20,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 import { slugifySubdomain } from '../lib/addon-ux';
 import { publicDisplayHost } from '../lib/public-address';
+import { daysUntilStamp } from '../lib/next-action';
 import { getInstallerContext } from '../../server/modpack-installer';
 
 interface Props {
@@ -243,12 +244,14 @@ const portPurpose = (item: Record<string, any>) => {
 const visiblePortRows = allocations.filter((item) =>
   subdomainAddressReady || preview || !gameAddress || !item.is_default);
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
-const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
+// Ux33: same floor semantics as the customer area (daysUntilStamp) so
+// panel and customer never disagree by a day on the same expiry.
+const daysLeft = expiresTimestamp > 0 ? Math.max(0, daysUntilStamp(expiresTimestamp)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
   ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(expiresTimestamp)
   : '—';
 const expiresLabel = expiresTimestamp > 0
-  ? `${formattedExpiresDate} · ${lang === 'en' ? `${daysLeft}d left` : `còn ${daysLeft} ngày`}`
+  ? `${formattedExpiresDate} (GMT+7) · ${lang === 'en' ? (daysLeft === 0 ? 'expires today' : daysLeft === 1 ? '1 day left' : `${daysLeft} days left`) : (daysLeft === 0 ? 'hết hạn hôm nay' : `còn ${daysLeft} ngày`)}`
   : '—';
 const egressPercent = codeUsage ? Math.min(100, Math.max(0, codeUsage.percent)) : 0;
 const egressTone = !codeUsage ? 'ok' : codeUsage.verdict === 'exceeded' ? 'danger' : codeUsage.verdict === 'warn' ? 'warn' : 'ok';
