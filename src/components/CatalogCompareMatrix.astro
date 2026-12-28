@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import { getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
+import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
 import type { CatalogProduct } from '../../server/shop';
 
 interface Props {
@@ -16,7 +16,7 @@ const { plans, orderable = true, title = t.defaultTitle } = Astro.props;
 const hasGame = plans.some((p) => p.panel_type === 'game');
 const hasCode = plans.some((p) => p.panel_type === 'code');
 const hasWeb = plans.some((p) => p.panel_type === 'web');
-const currency = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`;
+const currency = (amount: number) => formatVndLang(amount, lang);
 const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b) => a.localeCompare(b, lang));
 ---
 {plans.length > 0 && (

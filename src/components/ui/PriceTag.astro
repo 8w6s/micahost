@@ -13,4 +13,4 @@ const pt = getMessages(lang).ui.priceTag;
 const { amount, period = pt.defaultPeriod } = Astro.props;
 ---
 
-<span class="mica-ui-price"><strong>{formatVnd(amount)}</strong><small>/{period}</small></span>
+<span class="mica-ui-price"><strong>{formatVnd(amount, lang)}</strong><small>/{period}</small></span>

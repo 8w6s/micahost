@@ -42,7 +42,7 @@ const {
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.ovhPricing;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const fmtTime = (ms: number | null | undefined) =>
   ms
@@ -143,7 +143,7 @@ const roundSteps = [1000, 5000, 10000];
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.statMarginTitle}</span><Icon name="analytics" /></div>
       <strong>+{settings.markupPercent}%</strong>
-      <small>{m.feePrefix} {formatVnd(settings.fixedFeeVnd)} · {m.roundPrefix} {formatVnd(settings.roundStepVnd)}</small>
+      <small>{m.feePrefix} {formatVnd(settings.fixedFeeVnd, lang)} · {m.roundPrefix} {formatVnd(settings.roundStepVnd, lang)}</small>
     </div>
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.statLastSyncTitle}</span><Icon name="clock" /></div>
@@ -217,7 +217,7 @@ const roundSteps = [1000, 5000, 10000];
           <span>{m.roundStepLabel}</span>
           <select name="roundStepVnd" id="ovh-round-step">
             {roundSteps.map((step) => (
-              <option value={step} selected={settings.roundStepVnd === step}>{m.roundStepPrefix} {formatVnd(step)}</option>
+              <option value={step} selected={settings.roundStepVnd === step}>{m.roundStepPrefix} {formatVnd(step, lang)}</option>
             ))}
           </select>
         </label>
@@ -250,8 +250,8 @@ const roundSteps = [1000, 5000, 10000];
           data-sample-name={samplePlan.modelName}
         >
           <span>{m.previewPrefix} <strong>{samplePlan.modelName}</strong> ({samplePlan.sourcePrice} <span data-preview-currency>{settings.sourceCurrency}</span>):</span>
-          <span>{m.previewCost} <strong data-preview-cost>{formatVnd(sampleCalc.baseCostVnd)}</strong></span>
-          <span>{m.previewRetail} <strong data-preview-retail>{formatVnd(sampleCalc.retailVnd)}</strong></span>
+          <span>{m.previewCost} <strong data-preview-cost>{formatVnd(sampleCalc.baseCostVnd, lang)}</strong></span>
+          <span>{m.previewRetail} <strong data-preview-retail>{formatVnd(sampleCalc.retailVnd, lang)}</strong></span>
           <span>{m.previewMargin} <strong data-preview-margin>{sampleCalc.marginPercent}%</strong></span>
         </div>
       )}
@@ -306,8 +306,8 @@ const roundSteps = [1000, 5000, 10000];
                     <td><strong>{item.productName}</strong></td>
                     <td><code>{item.ovhPlanCode}</code></td>
                     <td>{item.sourcePrice} {item.currency}</td>
-                    <td>{item.previousPrice !== null ? formatVnd(item.previousPrice) : '—'}</td>
-                    <td><strong>{formatVnd(item.newPrice)}</strong></td>
+                    <td>{item.previousPrice !== null ? formatVnd(item.previousPrice, lang) : '—'}</td>
+                    <td><strong>{formatVnd(item.newPrice, lang)}</strong></td>
                     <td>
                       <span class:list={['ws-status', item.updated ? 'is-ok' : '']}>
                         {item.updated ? (syncReport.dryRun ? m.willUpdate : m.updated) : m.unchanged}
@@ -330,7 +330,7 @@ const roundSteps = [1000, 5000, 10000];
           <select name="product_id" required>
             {products.map((prod) => (
               <option value={prod.id}>
-                {prod.name} ({prod.monthly_price !== null ? formatVnd(prod.monthly_price) : m.unpriced}){prod.provision_config?.ovhPlanCode ? ` · [${prod.provision_config.ovhPlanCode}]` : ''}
+                {prod.name} ({prod.monthly_price !== null ? formatVnd(prod.monthly_price, lang) : m.unpriced}){prod.provision_config?.ovhPlanCode ? ` · [${prod.provision_config.ovhPlanCode}]` : ''}
               </option>
             ))}
           </select>
@@ -430,10 +430,10 @@ const roundSteps = [1000, 5000, 10000];
                 </td>
                 <td><small>{plan.datacenters.join(', ')}</small></td>
                 <td><strong>{plan.sourcePrice} {plan.currency}</strong></td>
-                <td>{formatVnd(calc.baseCostVnd)}</td>
+                <td>{formatVnd(calc.baseCostVnd, lang)}</td>
                 <td>
-                  <strong>{formatVnd(calc.retailVnd)}</strong>
-                  <small class="u-block u-dim">{m.profitPrefix}{formatVnd(calc.profitVnd)} ({calc.marginPercent}%)</small>
+                  <strong>{formatVnd(calc.retailVnd, lang)}</strong>
+                  <small class="u-block u-dim">{m.profitPrefix}{formatVnd(calc.profitVnd, lang)} ({calc.marginPercent}%)</small>
                 </td>
                 <td>
                   {matched.length > 0 ? (
@@ -470,7 +470,7 @@ const roundSteps = [1000, 5000, 10000];
     const marginEl = preview.querySelector<HTMLElement>('[data-preview-margin]');
     const currencyEl = preview.querySelector<HTMLElement>('[data-preview-currency]');
     const samplePrice = Number(preview.dataset.samplePrice || '0');
-    const fmt = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 0 });
+    const fmt = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN', { maximumFractionDigits: 0 });
 
     const recalc = () => {
       const rate = Math.max(1000, Number(rateInput?.value || 0));

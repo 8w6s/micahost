@@ -102,7 +102,7 @@ const {
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const pv = getMessages(lang).panel.vps;
-const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const dateLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const isAdmin = accountRole === 'admin';
 const hasDockerContainer = !preview && Boolean(service.docker_container_id && service.infra_node_id);

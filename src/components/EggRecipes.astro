@@ -622,7 +622,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
 <script>
     import { rememberedKey, unwrapRemembered, wrapRemembered } from '../lib/flow-defaults';
   const erCopy = JSON.parse(document.querySelector<HTMLElement>('[data-er-i18n]')?.dataset.erI18n || '{}') as Record<string, any>;
-  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && erCopy.errors?.[data.code]) || (erCopy.locale === 'en-US' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
+  const apiErrText = (data: Record<string, any>) => (typeof data.code === 'string' && erCopy.errors?.[data.code]) || (erCopy.locale === 'en-GB' ? erCopy.genericError || 'Error' : String(data.error || erCopy.genericError || 'Error'));
   const showError = (root: Element | null, selector: string, message: string) => {
     const el = root?.querySelector<HTMLElement>(selector);
     if (el) { el.textContent = message; el.hidden = !message; }

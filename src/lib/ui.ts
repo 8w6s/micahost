@@ -144,9 +144,9 @@ export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ');
 }
 
-export function formatVnd(amount: number) {
+export function formatVnd(amount: number, lang: 'vi' | 'en' = 'vi') {
   if (!Number.isFinite(amount)) return '—';
-  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(amount) + ' ₫';
+  return new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN', { maximumFractionDigits: 0 }).format(amount) + ' ₫';
 }
 
 export function formatCustomerId(id: number): string {
@@ -166,6 +166,6 @@ export function clampPercent(value: number, max = 100) {
   return Math.min(100, Math.max(0, (value / max) * 100));
 }
 
-export function formatPercent(value: number, max = 100) {
-  return new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 }).format(clampPercent(value, max)) + '%';
+export function formatPercent(value: number, max = 100, lang: 'vi' | 'en' = 'vi') {
+  return new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN', { maximumFractionDigits: 1 }).format(clampPercent(value, max)) + '%';
 }

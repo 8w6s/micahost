@@ -157,17 +157,17 @@ export function formatGameFileModified(value: string, locale: string): string {
   const date = new Date(`${year}-${month}-${day}T${hour}:${minute}:00+07:00`);
   return date.toLocaleString(locale, {
     day: '2-digit',
-    month: locale === 'en-US' ? 'short' : '2-digit',
+    month: locale === 'en-GB' ? 'short' : '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: locale === 'en-US',
+    hour12: locale === 'en-GB',
     timeZone: 'Asia/Ho_Chi_Minh',
   });
 }
 
 export function formatGameFileSize(value: string, locale: string): string {
-  return locale === 'en-US' ? value.replace(/(\d),(\d)(?=\s*(?:B|KB|MB|GB|TB)$)/, '$1.$2') : value;
+  return locale === 'en-GB' ? value.replace(/(\d),(\d)(?=\s*(?:B|KB|MB|GB|TB)$)/, '$1.$2') : value;
 }
 
 export function getGameFileDemoContent(path: string): string | null {

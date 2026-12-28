@@ -35,13 +35,14 @@ const directTo = Astro.url.searchParams.get('direct_to') ?? '';
 const directErr = Astro.url.searchParams.get('direct_err') ?? '';
 const emailLogs = listEmailLogs(40);
 const formatTime = (ms: number) =>
-  new Date(ms).toLocaleString(isEn ? 'en-US' : 'vi-VN', {
+  new Date(ms).toLocaleString(isEn ? 'en-GB' : 'vi-VN', {
     hour12: false,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
   });
 
 const source = smtpSettings?.source ?? 'none';

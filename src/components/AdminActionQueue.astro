@@ -22,7 +22,7 @@ interface Props {
 const { invoices, services, tickets, abuseReports, guestRefundHolds = [], reconciliationHolds = [], moneyHoldSummary, flash = '', error = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.actionQueue;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 const now = Date.now();
 const nonDemoInvoices = invoices.filter((item) => item.is_demo !== 1);
 const nonDemoServices = services.filter((item) => item.is_demo !== 1);

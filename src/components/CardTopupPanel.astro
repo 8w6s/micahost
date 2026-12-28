@@ -33,7 +33,7 @@ const statusClass = (status: CardTopupRow['status']) => status === 'credited'
   ? 'is-ok' : status === 'rejected' ? 'is-warn' : 'is-info';
 const typeLabel = (id: string) => CARD_TYPES.find((t) => t.id === id)?.label ?? id;
 const dateFmt = (ts: number) => new Intl.DateTimeFormat(intlLocale(lang), {
-  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 }).format(ts);
 const flashParts = flash.split(':');
 const flashText = flashParts[0] === 'credited'
@@ -145,7 +145,7 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
       const opt = denom?.selectedOptions[0];
       if (credit && opt) {
         const value = Number(opt.dataset.credit ?? 0);
-        credit.textContent = `${new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN').format(value)} ₫`;
+        credit.textContent = `${new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN').format(value)} ₫`;
       }
     };
     denom?.addEventListener('change', syncCredit);

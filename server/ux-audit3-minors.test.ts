@@ -30,7 +30,7 @@ describe('ux-audit3 minors + hunt19', () => {
     expect(src).toContain('pubCopy.locale || undefined');
     expect(src).not.toContain('toLocaleString(undefined');
     expect(read('src/pages/admin/[...section].astro'))
-      .toContain("remainingRamGb.toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN'");
+      .toContain("remainingRamGb.toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN'");
     expect(read('src/lib/locales/admin-vi.ts')).toContain('Quota tháng còn {ram} GB.');
   });
 

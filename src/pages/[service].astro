@@ -8,7 +8,7 @@ import PlanCard from '../components/PlanCard.astro';
 import CatalogCompareMatrix from '../components/CatalogCompareMatrix.astro';
 import PricingCompare from '../components/PricingCompare.astro';
 import LangToggle from '../components/LangToggle.astro';
-import { getMessages, resolveLang } from '../lib/i18n';
+import { formatVndLang, getMessages, resolveLang } from '../lib/i18n';
 import { isVpsEnabled } from '../lib/features';
 import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } from '../../server/shop';
 
@@ -42,7 +42,7 @@ const otherPlansAvailable = isGameServer
 const prices = productPlans.filter((plan) => plan.provision_config?.billingType !== 'pay_by_play')
   .map((plan) => plan.monthly_price ?? 0).filter((p) => p > 0);
 const lowestPrice = prices.length ? Math.min(...prices) : 0;
-const formatPrice = (amount: number) => `${new Intl.NumberFormat('vi-VN').format(amount)} ${t.perMonthSuffix}`;
+const formatPrice = (amount: number) => `${formatVndLang(amount, lang)} ${t.perMonthSuffix}`;
 ---
 <!doctype html>
 <html lang={lang}>

@@ -84,7 +84,7 @@ const gameAddress = allocationAddress;
 const limits = record(serverAttrs.limits);
 const formatBytes = (value: unknown) => {
   const bytes = value === null || value === '' ? Number.NaN : Number(value);
-  return formatByteSize(bytes, lang === 'en' ? 'en-US' : 'vi-VN') ?? '—';
+  return formatByteSize(bytes, lang === 'en' ? 'en-GB' : 'vi-VN') ?? '—';
 };
 const cpu = Number(usage.cpu_absolute);
 const memory = Number(usage.memory_bytes);
@@ -245,14 +245,14 @@ const visiblePortRows = allocations.filter((item) =>
 const expiresTimestamp = preview ? (Date.now() + 31 * 86_400_000) : (service?.expires_at ?? 0);
 const daysLeft = expiresTimestamp > 0 ? Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 86_400_000)) : 0;
 const formattedExpiresDate = expiresTimestamp > 0
-  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(expiresTimestamp)
+  ? new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(expiresTimestamp)
   : '—';
 const expiresLabel = expiresTimestamp > 0
   ? `${formattedExpiresDate} · ${lang === 'en' ? `${daysLeft}d left` : `còn ${daysLeft} ngày`}`
   : '—';
 const egressPercent = codeUsage ? Math.min(100, Math.max(0, codeUsage.percent)) : 0;
 const egressTone = !codeUsage ? 'ok' : codeUsage.verdict === 'exceeded' ? 'danger' : codeUsage.verdict === 'warn' ? 'warn' : 'ok';
-const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'vi-VN', {
+const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'vi-VN', {
   day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh',
 }).format(ts);
 ---
@@ -1251,9 +1251,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
         if (!value) return;
         try {
           await navigator.clipboard.writeText(value);
-          showFeedback(fileLocale === 'en-US' ? 'Copied to clipboard.' : 'Đã sao chép vào khay nhớ tạm.');
+          showFeedback(fileLocale === 'en-GB' ? 'Copied to clipboard.' : 'Đã sao chép vào khay nhớ tạm.');
         } catch {
-          showFeedback(fileLocale === 'en-US' ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
+          showFeedback(fileLocale === 'en-GB' ? 'Clipboard unavailable.' : 'Không sao chép được.', true);
         }
       });
     });
@@ -1381,7 +1381,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       const signal = button.dataset.power;
       if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return;
       if (signal !== 'start') {
-        const isEn = fileLocale === 'en-US';
+        const isEn = fileLocale === 'en-GB';
         const message = signal === 'kill'
           ? (isEn ? 'Force kill terminates the server process immediately and may corrupt unsaved data. Continue?' : 'Ép dừng (Kill) sẽ tắt ngay tiến trình server và có thể làm hỏng dữ liệu chưa lưu. Tiếp tục?')
           : signal === 'stop' ? g.jsStopConfirm : g.jsRestartConfirm;
@@ -2490,7 +2490,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         }
       });
     }
-    const fileLocale = document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN';
+    const fileLocale = document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN';
     const sizeText = (value: unknown) => {
       const size = value === null || value === '' ? Number.NaN : Number(value);
       return formatByteSize(size, fileLocale) ?? '—';
@@ -2580,7 +2580,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         nameWrap.append(icon, open);
         const mobileMeta = document.createElement('span');
         mobileMeta.className = 'game-file-mobile-meta';
-        const locale = document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN';
+        const locale = document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN';
         const modified = formatGameFileModified(entry.modified, locale);
         const size = formatGameFileSize(entry.size, locale);
         mobileMeta.textContent = isDirectory ? `${g.jsFolderWord} · ${modified}` : `${size} · ${modified}`;
@@ -2602,12 +2602,12 @@ import { slugifySubdomain } from '../lib/addon-ux';
       fileNameInput.placeholder = mode === 'chmod' ? '644 / 755' : mode === 'file' ? 'index.js' : '';
       root.querySelector<HTMLElement>('[data-file-name-label]')!.textContent =
         mode === 'folder' ? g.jsNewFolderLabel
-          : mode === 'file' ? (fileLocale === 'en-US' ? 'New file name' : 'Tên tệp mới')
-            : mode === 'chmod' ? (fileLocale === 'en-US' ? `Permissions (octal) for “${from}”` : `Quyền octal (vd: 644, 755) cho “${from}”`)
+          : mode === 'file' ? (fileLocale === 'en-GB' ? 'New file name' : 'Tên tệp mới')
+            : mode === 'chmod' ? (fileLocale === 'en-GB' ? `Permissions (octal) for “${from}”` : `Quyền octal (vd: 644, 755) cho “${from}”`)
               : g.jsRenameLabel;
       root.querySelector<HTMLButtonElement>('[data-file-name-submit]')!.textContent =
         mode === 'folder' ? g.newFolderBtn
-          : mode === 'file' ? (fileLocale === 'en-US' ? 'Create file' : 'Tạo tệp')
+          : mode === 'file' ? (fileLocale === 'en-GB' ? 'Create file' : 'Tạo tệp')
             : mode === 'chmod' ? 'Chmod'
               : g.jsRenameBtn;
       fileNameForm.hidden = false;
@@ -2739,7 +2739,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
                   editorTabs.joinEditorPath(parentDir, item),
                 );
               }
-              showFeedback(fileLocale === 'en-US' ? (items.length > 1 ? `Moved ${items.length} items up to “${parentDir}”.` : `Moved “${items[0]}” up to “${parentDir}”.`) : (items.length > 1 ? `Đã di chuyển ${items.length} mục lên “${parentDir}”.` : `Đã di chuyển “${items[0]}” lên “${parentDir}”.`));
+              showFeedback(fileLocale === 'en-GB' ? (items.length > 1 ? `Moved ${items.length} items up to “${parentDir}”.` : `Moved “${items[0]}” up to “${parentDir}”.`) : (items.length > 1 ? `Đã di chuyển ${items.length} mục lên “${parentDir}”.` : `Đã di chuyển “${items[0]}” lên “${parentDir}”.`));
               await loadFiles();
             } catch (error) {
               showFeedback(error instanceof Error ? error.message : g.jsRenameErr, true);
@@ -2769,7 +2769,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         for (const item of entries) { if (item.is_file !== false) totalBytes += Number(item.size) || 0; }
         const summaryEl = root.querySelector<HTMLElement>('[data-file-summary]');
         if (summaryEl) {
-          summaryEl.textContent = `${entries.length} ${fileLocale === 'en-US' ? 'items' : 'mục'} · ${sizeText(totalBytes)}`;
+          summaryEl.textContent = `${entries.length} ${fileLocale === 'en-GB' ? 'items' : 'mục'} · ${sizeText(totalBytes)}`;
         }
         const activeFilter = root.querySelector<HTMLButtonElement>('[data-file-filter].is-active')?.dataset.fileFilter || 'all';
         const filteredByChip = entries.filter((item: any) => {
@@ -2898,7 +2898,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             ).length;
             const previewNames = moving.slice(0, 3).join(', ') + (moving.length > 3 ? ` +${moving.length - 3}` : '');
             const summaryLabel = moving.length > 1
-              ? (fileLocale === 'en-US'
+              ? (fileLocale === 'en-GB'
                 ? (movingDirs > 0 ? `${moving.length} items (${movingDirs} folders)` : `${moving.length} items`)
                 : (movingDirs > 0 ? `${moving.length} mục (${movingDirs} thư mục)` : `${moving.length} mục`))
               : name;
@@ -2976,7 +2976,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
                     editorTabs.joinEditorPath(directory, `${name}/${item}`),
                   );
                 }
-                showFeedback(fileLocale === 'en-US' ? (targets.length > 1 ? `Moved ${targets.length} items into “${name}”.` : `Moved “${targets[0]}” into “${name}”.`) : (targets.length > 1 ? `Đã di chuyển ${targets.length} mục vào “${name}”.` : `Đã di chuyển “${targets[0]}” vào “${name}”.`));
+                showFeedback(fileLocale === 'en-GB' ? (targets.length > 1 ? `Moved ${targets.length} items into “${name}”.` : `Moved “${targets[0]}” into “${name}”.`) : (targets.length > 1 ? `Đã di chuyển ${targets.length} mục vào “${name}”.` : `Đã di chuyển “${targets[0]}” vào “${name}”.`));
                 await loadFiles();
               } catch (error) {
                 showFeedback(error instanceof Error ? error.message : g.jsRenameErr, true);
@@ -3046,7 +3046,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           const moreBtn = document.createElement('button');
           moreBtn.type = 'button';
           moreBtn.className = 'gp-file-icon-btn';
-          moreBtn.title = fileLocale === 'en-US' ? 'More actions' : 'Thao tác khác';
+          moreBtn.title = fileLocale === 'en-GB' ? 'More actions' : 'Thao tác khác';
           moreBtn.setAttribute('aria-label', moreBtn.title);
           moreBtn.setAttribute('aria-haspopup', 'menu');
           moreBtn.setAttribute('aria-expanded', 'false');
@@ -3122,7 +3122,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             root.querySelectorAll<HTMLElement>('.gp-file-more-menu').forEach((m) => { m.hidden = true; });
             ctxMenu.replaceChildren();
             addCtxItem(g.jsRenameBtn, 'rename', () => showFileNameForm('rename', name));
-            addCtxItem(fileLocale === 'en-US' ? 'Permissions' : 'Phân quyền', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
+            addCtxItem(fileLocale === 'en-GB' ? 'Permissions' : 'Phân quyền', 'lock', () => showFileNameForm('chmod', name, isDirectory ? '755' : '644'));
             const sep = document.createElement('hr');
             sep.className = 'gp-ctx-sep';
             ctxMenu.append(sep);
@@ -3513,8 +3513,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
         fileNameForm.hidden = true;
         showFeedback(
           mode === 'folder' ? g.jsFolderCreated
-            : mode === 'file' ? (fileLocale === 'en-US' ? `Created “${name}”.` : `Đã tạo tệp “${name}”.`)
-              : mode === 'chmod' ? (fileLocale === 'en-US' ? 'File permissions updated.' : 'Đã cập nhật quyền tệp.')
+            : mode === 'file' ? (fileLocale === 'en-GB' ? `Created “${name}”.` : `Đã tạo tệp “${name}”.`)
+              : mode === 'chmod' ? (fileLocale === 'en-GB' ? 'File permissions updated.' : 'Đã cập nhật quyền tệp.')
                 : g.jsRenamed,
         );
         await loadFiles();
@@ -3789,13 +3789,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
       window.addEventListener('pagehide', () => window.clearInterval(poll), { once: true });
     }
 
-    const isEn = fileLocale === 'en-US';
+    const isEn = fileLocale === 'en-GB';
 
 
     /* Auto-sleep / pay-by-play-hours card (overview + settings share state) */
     const sleepCards = [...root.querySelectorAll<HTMLElement>('[data-sleep-card]')];
     if (sleepCards.length && !preview) {
-      const fmtVnd = (n: number) => `${new Intl.NumberFormat(isEn ? 'en-US' : 'vi-VN').format(Math.round(n))} \u20ab`;
+      const fmtVnd = (n: number) => `${new Intl.NumberFormat(isEn ? 'en-GB' : 'vi-VN').format(Math.round(n))} \u20ab`;
       const fmtDur = (sec: number) => {
         const h = Math.floor(sec / 3600); const m = Math.floor((sec % 3600) / 60);
         return isEn ? `${h}h ${m}m` : `${h} gi\u1edd ${m} ph\u00fat`;
@@ -3958,8 +3958,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
                 ? (isEn ? 'Friends cannot wake this server by link until Micahost enables wake links.' : 'Bạn bè chưa đánh thức bằng link được cho tới khi Micahost bật tính năng này.')
                 : hasLink
                   ? (isEn
-                    ? `Anyone with this link can wake the server (charges go to your wallet). Expires ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('en-US') : 'in 30 days'}.`
-                    : `Ai có link cũng đánh thức được server (tiền giờ chơi trừ ví của bạn). Link hết hạn ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('vi-VN') : 'sau 30 ngày'}.`)
+                    ? `Anyone with this link can wake the server (charges go to your wallet). Expires ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }) : 'in 30 days'}.`
+                    : `Ai có link cũng đánh thức được server (tiền giờ chơi trừ ví của bạn). Link hết hạn ${st.wakeLinkExpiresAt ? new Date(st.wakeLinkExpiresAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }) : 'sau 30 ngày'}.`)
                   : (isEn ? 'The old link was revoked or expired. Create a new one to share again.' : 'Link cũ đã thu hồi hoặc hết hạn. Tạo link mới để gửi lại cho bạn bè.');
             }
           }
@@ -4200,7 +4200,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           if (cooldown) {
             cooldown.hidden = !v.renameAvailableAt;
             if (v.renameAvailableAt) {
-              cooldown.textContent = `${g.subCooldown} ${new Intl.DateTimeFormat(isEn ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(v.renameAvailableAt)}`;
+              cooldown.textContent = `${g.subCooldown} ${new Intl.DateTimeFormat(isEn ? 'en-GB' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(v.renameAvailableAt)}`;
             }
           }
         }
@@ -4384,20 +4384,21 @@ import { slugifySubdomain } from '../lib/addon-ux';
     /* File backups tab (server/service-backups.ts via game-backup-* actions) */
     const backupCard = root.querySelector<HTMLElement>('[data-backups]');
     if (backupCard) {
-      const bkIsEn = fileLocale === 'en-US';
-      const bkFmtBytes = (n: number) => formatByteSize(n, bkIsEn ? 'en-US' : 'vi-VN') ?? '—';
+      const bkIsEn = fileLocale === 'en-GB';
+      const bkFmtBytes = (n: number) => formatByteSize(n, bkIsEn ? 'en-GB' : 'vi-VN') ?? '—';
       /* Ux9: manual backups are never pruned, so an old copy must not
          read as this year's — include the year outside the current one. */
       const bkFmtTimeVN = (ms: number | null) => ms
-        ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', {
+        ? new Intl.DateTimeFormat(bkIsEn ? 'en-GB' : 'vi-VN', {
             day: '2-digit', month: '2-digit', year: 'numeric',
             hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
           }).format(ms)
         : g.bkNever;
+      const bkVnYear = (ms: number) => Number(new Intl.DateTimeFormat('en-GB', { year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(ms));
       const bkFmtTime = (ms: number | null) => ms
-        ? new Intl.DateTimeFormat(bkIsEn ? 'en-US' : 'vi-VN', {
-            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-            ...(new Date(ms).getFullYear() !== new Date().getFullYear() ? { year: 'numeric' as const } : {}),
+        ? new Intl.DateTimeFormat(bkIsEn ? 'en-GB' : 'vi-VN', {
+            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+            ...(bkVnYear(ms) !== bkVnYear(Date.now()) ? { year: 'numeric' as const } : {}),
           }).format(ms)
         : g.bkNever;
       const bkRowLabel = (row: any) => `${bkKindLabel(row.kind)} · ${bkFmtTime(row.created_at)} · ${bkFmtBytes(row.size_bytes)}`;

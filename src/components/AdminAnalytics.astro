@@ -25,22 +25,22 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
   <div class="ws-stats ws-stats-4">
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.netRevenueTitle}</span><Icon name="analytics" /></div>
-      <strong>{formatVnd(report.totalNetRevenue)}</strong>
+      <strong>{formatVnd(report.totalNetRevenue, lang)}</strong>
       <small>{report.paidOrderCount}/{report.totalOrderCount} {m.paidOrdersSuffix} ({report.conversionRatePercent}%)</small>
     </div>
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.mrrTitle}</span><Icon name="server" /></div>
-      <strong>{formatVnd(report.estimatedMrr)}</strong>
+      <strong>{formatVnd(report.estimatedMrr, lang)}</strong>
       <small>{report.activeServicesCount} {m.activeServicesSuffix}</small>
     </div>
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.aovTitle}</span><Icon name="order" /></div>
-      <strong>{formatVnd(report.averageOrderValue)}</strong>
+      <strong>{formatVnd(report.averageOrderValue, lang)}</strong>
       <small>{report.pendingProvisionCount} {m.pendingProvisionSuffix}</small>
     </div>
     <div class="ws-stat">
       <div class="ws-stat-top"><span>{m.unpaidTitle}</span><Icon name="invoice" /></div>
-      <strong>{formatVnd(report.unpaidAmount)}</strong>
+      <strong>{formatVnd(report.unpaidAmount, lang)}</strong>
       <small>{report.unpaidCount} {m.unpaidInvoicesSuffix} · {report.suspendedServicesCount} {m.suspendedSuffix}</small>
     </div>
   </div>
@@ -48,7 +48,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
   <AnalyticsChart
     days={series30.days}
     title={m.chart30Title}
-    subtitle={`${m.chart30TotalPrefix} ${formatVnd(series30.totalRevenue)} ${m.chart30Via} ${series30.totalPaidInvoices} ${m.chart30Invoices} · ${m.chart30Avg} ${formatVnd(series30.averageOrderValue)}${m.chart30PerOrder}`}
+    subtitle={`${m.chart30TotalPrefix} ${formatVnd(series30.totalRevenue, lang)} ${m.chart30Via} ${series30.totalPaidInvoices} ${m.chart30Invoices} · ${m.chart30Avg} ${formatVnd(series30.averageOrderValue, lang)}${m.chart30PerOrder}`}
     byPaymentMethod={series30.byPaymentMethod}
     byProductKind={series30.byProductKind}
   />
@@ -68,7 +68,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
             <div class="analytics-bar-row">
               <div class="analytics-bar-meta">
                 <span>{item.label} <small>({item.paidCount} {m.invoiceUnit})</small></span>
-                <strong>{formatVnd(item.revenue)}</strong>
+                <strong>{formatVnd(item.revenue, lang)}</strong>
               </div>
               <div class="analytics-bar-track">
                 <span class="analytics-bar-fill is-ok" style={`width:${pct.toFixed(2)}%;${item.revenue > 0 ? ' min-width: 2px;' : ''}`}></span>
@@ -94,7 +94,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
               <div class="analytics-bar-row">
                 <div class="analytics-bar-meta">
                   <span>{cat.label} <small>({cat.paidCount} {m.orderUnit} · {cat.activeCount} {m.runningUnit})</small></span>
-                  <strong>{formatVnd(cat.revenue)}</strong>
+                  <strong>{formatVnd(cat.revenue, lang)}</strong>
                 </div>
                 <div class="analytics-bar-track">
                   <span class="analytics-bar-fill is-brand" style={`width:${pct.toFixed(2)}%;${cat.revenue > 0 ? ' min-width: 2px;' : ''}`}></span>
@@ -144,7 +144,7 @@ const maxCategoryRevenue = Math.max(1, ...report.categoryBreakdown.map((c) => c.
                       {cust.activeServices} {m.runningUnit}
                     </span>
                   </td>
-                  <td><strong>{formatVnd(cust.totalSpent)}</strong></td>
+                  <td><strong>{formatVnd(cust.totalSpent, lang)}</strong></td>
                   <td>{sharePct}%</td>
                 </tr>
               );

@@ -13,7 +13,7 @@ const { logs, query } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.audit;
 const fmtTime = (ts: number) =>
-  new Date(ts).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', {
+  new Date(ts).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

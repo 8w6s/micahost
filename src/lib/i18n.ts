@@ -12,7 +12,11 @@ const dictionaries = { vi, en } as const;
 export function resolveLang(cookies: AstroCookies, url: URL): Lang {
   const queryLang = url.searchParams.get('lang')?.toLowerCase();
   if (queryLang === 'en' || queryLang === 'vi') {
-    cookies.set(LANG_COOKIE, queryLang, { path: '/', maxAge: 31_536_000, sameSite: 'lax' });
+    // Hunt67: a lang cookie set without Secure on the https site can be
+    // overwritten from a plain-http sibling/subdomain; mirror session.ts.
+    const secure = (typeof process !== 'undefined' ? process.env.MICAHOST_ORIGIN : undefined)
+      ?.startsWith('https://') ?? url.protocol === 'https:';
+    cookies.set(LANG_COOKIE, queryLang, { path: '/', maxAge: 31_536_000, sameSite: 'lax', secure });
     return queryLang;
   }
   const cookieLang = cookies.get(LANG_COOKIE)?.value?.toLowerCase();
@@ -51,10 +55,10 @@ export function getMessages(lang: Lang): Messages {
 
 /** Locale BCP-47 cho Intl theo ngôn ngữ giao diện (số/ngày). */
 export function intlLocale(lang: Lang): string {
-  return lang === 'en' ? 'en-US' : 'vi-VN';
+  return lang === 'en' ? 'en-GB' : 'vi-VN'; // hunt67: en-GB = dd/mm/yyyy + comma grouping; en-US printed MM/DD
 }
 
-/** Tiền VND: vi-VN dùng dấu chấm ngăn nghìn, en-US dùng dấu phẩy. */
+/** Tiền VND: vi-VN dùng dấu chấm ngăn nghìn, en-GB dùng dấu phẩy. */
 export function formatVndLang(amount: number, lang: Lang): string {
   if (!Number.isFinite(amount)) return '—';
   return `${new Intl.NumberFormat(intlLocale(lang), { maximumFractionDigits: 0 }).format(amount)} ₫`;
