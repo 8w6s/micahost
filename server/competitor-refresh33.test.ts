@@ -60,10 +60,10 @@ describe('comp33 help/docs truth anchored to code', () => {
     const en = read('src/lib/locales/en.ts');
     expect(vi).toContain('chưa có kho kiến thức (knowledge base/help center)');
     expect(vi).toContain('không phải kênh hỗ trợ');
-    expect(vi).toContain('chỉ lọc 29 câu hiện có, không phải kho bài hướng dẫn');
+    expect(vi).toContain('chỉ lọc 30 câu hiện có, không phải kho bài hướng dẫn');
     expect(en).toContain('there is no knowledge base/help center');
     expect(en).toContain('it is not a support channel');
-    expect(en).toContain('only filters these 29 questions, it is not a guide library');
+    expect(en).toContain('only filters these 30 questions, it is not a guide library');
     for (const copy of [vi, en]) {
       for (const path of ['/services/#guide', '/games/', '/recipes/', '/status/', '/contact/', '/customer/support/new/']) {
         expect(copy).toContain(path);
