@@ -9,7 +9,7 @@ const lang = resolveLang(Astro.cookies, Astro.url);
 const t = getMessages(lang).serviceHistory;
 const panelMessages = getMessages(lang).panel.vps;
 const events = listCustomerServiceEvents(service.id, accountId);
-const date = (stamp: number) => new Date(stamp).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const date = (stamp: number) => new Date(stamp).toLocaleString(lang === 'en' ? 'en-GB' : 'vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 const eventNote = (event: (typeof events)[number]) => formatLocalizedServiceEventNote(formatServiceEventNote(event.note), event.event_type, lang, panelMessages, service.panel_type === 'vps' && service.status === 'active' && (!service.proxmox_node || !service.proxmox_vmid));
 ---
 <section class="ws-card service-history"><div class="ws-card-head"><div><h2>{t.title}</h2><p>{service.product_name} · {service.location}</p></div></div>

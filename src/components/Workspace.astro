@@ -80,7 +80,7 @@ const modularUiCss = renderModularUiCss();
 const wsLang = resolveLang(Astro.cookies, Astro.url);
 const wsMsg = getMessages(wsLang);
 const wt = wsMsg.workspace;
-const dateLocale = wsLang === 'en' ? 'en-US' : 'vi-VN';
+const dateLocale = wsLang === 'en' ? 'en-GB' : 'vi-VN';
 const otherSessionsCount = accountSessions.filter((s) => !s.is_current).length;
 const hasMultipleSessions = otherSessionsCount > 0;
 const fmtSessionTime = (ts: number) => new Date(ts).toLocaleString(dateLocale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -1116,7 +1116,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     });
     const clockEl = document.querySelector<HTMLElement>('[data-live-clock]');
     if (clockEl) {
-      const clockFormatter = new Intl.DateTimeFormat(bodyDs.lang === 'en' ? 'en-US' : 'vi-VN', {
+      const clockFormatter = new Intl.DateTimeFormat(bodyDs.lang === 'en' ? 'en-GB' : 'vi-VN', {
         weekday: 'long',
         day: '2-digit',
         month: '2-digit',

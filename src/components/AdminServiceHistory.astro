@@ -7,7 +7,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 // service in the full admin list + rendering all of them.
 const lang = resolveLang(Astro.cookies, Astro.url);
 const sh = getMessages(lang).admin.serviceHistory;
-const date = (stamp: number) => new Date(stamp).toLocaleString(sh.locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' });
+const date = (stamp: number) => new Date(stamp).toLocaleString(sh.locale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
 const history = listRecentAdminServiceHistory(20);
 ---
 <section class="ws-card service-history"><div class="ws-card-head"><div><h2>{sh.title}</h2><p>{sh.desc}</p></div></div>

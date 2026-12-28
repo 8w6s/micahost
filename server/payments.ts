@@ -192,18 +192,28 @@ export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
   writeSetting('fx_rates', next);
 }
 
+/* Hunt67: ceil with a float-noise epsilon. 27,500 VND at 25,000/USD is
+   exactly $1.10, but raw*100 lands at 110.00000000000001 and plain ceil
+   charged $1.11 — quote and charge agreed, both over the disclosed
+   rate math. Epsilon is far below one minor unit of real money. */
+export function ceilMinor(value: number): number {
+  return Math.ceil(value - 1e-9);
+}
+
 export function convertVndToFiat(amountVnd: number, fiat: FiatCode): number | null {
   if (!Number.isFinite(amountVnd) || amountVnd < 0) return null;
-  if (fiat === 'VND') return amountVnd === 0 ? 0 : Math.max(1, Math.ceil(amountVnd));
+  if (fiat === 'VND') return amountVnd === 0 ? 0 : Math.max(1, ceilMinor(amountVnd));
   const unitVnd = getFxRates()[fiat];
   if (!Number.isFinite(unitVnd) || unitVnd <= 0) return null;
   const raw = amountVnd / unitVnd;
-  if (fiat === 'JPY') return Math.max(1, Math.ceil(raw));
-  return Math.max(0.01, Math.ceil(raw * 100) / 100);
+  if (fiat === 'JPY') return Math.max(1, ceilMinor(raw));
+  return Math.max(0.01, ceilMinor(raw * 100) / 100);
 }
 
-export function formatFiat(amount: number, fiat: FiatCode): string {
-  const locale = fiat === 'VND' ? 'vi-VN' : 'en-US';
+export function formatFiat(amount: number, fiat: FiatCode, lang: 'vi' | 'en' = 'vi'): string {
+  // Hunt67: VND quote on an EN invoice grouped with VI dots (89.000 ₫
+  // reads as eighty-nine point zero); follow the interface language.
+  const locale = fiat === 'VND' ? (lang === 'en' ? 'en-GB' : 'vi-VN') : 'en-GB';
   const decimals = fiat === 'VND' || fiat === 'JPY' ? 0 : 2;
   const formatted = new Intl.NumberFormat(locale, {
     minimumFractionDigits: decimals,
@@ -562,6 +572,7 @@ export async function buildCryptoQuote(
   amountVnd: number,
   requestedCoinId: string,
   requestedFiat: string,
+  lang: 'vi' | 'en' = 'vi',
 ): Promise<CryptoQuote | null> {
   const settings = getCryptoSettings();
   if (!settings.enabled) return null;
@@ -581,12 +592,12 @@ export async function buildCryptoQuote(
 
   const markupMultiplier = 1 + settings.markup_percent / 100;
   const adjustedVnd = amountVnd * markupMultiplier;
-  const usdAmount = Math.max(0.01, Math.ceil((adjustedVnd / rates.USD) * 100) / 100);
+  const usdAmount = Math.max(0.01, ceilMinor((adjustedVnd / rates.USD) * 100) / 100);
   const fiatAmount = convertVndToFiat(adjustedVnd, fiat);
   if (fiatAmount === null) return null;
   const rawCoin = usdAmount / coinUsdRate;
   const factor = 10 ** coin.decimals;
-  const roundedCoin = Math.max(1 / factor, Math.ceil(rawCoin * factor) / factor);
+  const roundedCoin = Math.max(1 / factor, ceilMinor(rawCoin * factor) / factor);
   const coinAmount = roundedCoin.toFixed(coin.decimals);
 
   const qrUri = coin.uriScheme === 'bitcoin' || coin.uriScheme === 'litecoin'
@@ -606,7 +617,7 @@ export async function buildCryptoQuote(
     wallet,
     fiat,
     fiatAmount,
-    fiatFormatted: formatFiat(fiatAmount, fiat),
+    fiatFormatted: formatFiat(fiatAmount, fiat, lang),
     usdAmount,
     coinAmount,
     qrUri,
@@ -835,11 +846,11 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
   });
 }
 
-export function computePaypalQuote(amountVnd: number, settings = getPaypalSettings()) {
+export function computePaypalQuote(amountVnd: number, settings = getPaypalSettings(), lang: 'vi' | 'en' = 'vi') {
   const adjustedVnd = amountVnd * (1 + settings.fee_percent / 100);
   const amount = convertVndToFiat(adjustedVnd, settings.currency);
   if (amount === null) return null;
-  const formatted = formatFiat(amount, settings.currency);
+  const formatted = formatFiat(amount, settings.currency, lang);
   const valueStr = settings.currency === 'JPY' ? String(Math.round(amount)) : amount.toFixed(2);
   return { currency: settings.currency, amount, formatted, valueStr, feePercent: settings.fee_percent };
 }

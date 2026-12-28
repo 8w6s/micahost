@@ -67,7 +67,7 @@ const parseSpecInt = (raw: string, kind: 'cpu' | 'ram' | 'disk'): number | undef
 };
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.commerce;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 const searchLocale = lang === 'en' ? 'en' : 'vi';
 const opsParts = opsSummary ? opsSummary.split(':') : [];
 const opsMessage = opsParts.length === 3
@@ -259,7 +259,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
           {catalog.filter((p) => p.monthly_price && p.monthly_price > 0).map((p) => (
             <tr data-calc-row data-sell={String(p.monthly_price ?? 0)}>
               <th scope="row"><strong>{p.name}</strong><small class="admin-subline">{p.cpu} · {p.ram}</small></th>
-              <td data-label={lang === 'en' ? 'Sell Price' : 'Giá bán'}>{new Intl.NumberFormat('vi-VN').format(p.monthly_price ?? 0)} ₫</td>
+              <td data-label={lang === 'en' ? 'Sell Price' : 'Giá bán'}>{new Intl.NumberFormat(intlLocale).format(p.monthly_price ?? 0)} ₫</td>
               <td data-label={lang === 'en' ? 'Cost Input' : 'Giá vốn'}>
                 <div class="ac-u7">
                   <input type="number" min="0" step="0.1" placeholder="0" data-calc-cost aria-label={`${lang === 'en' ? 'Cost input for' : 'Giá vốn của'} ${p.name}`} class="u-input u-input-cost" />
@@ -285,7 +285,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
       const eurEl = calcRoot.querySelector<HTMLInputElement>('[data-calc-eur]');
       const feeEl = calcRoot.querySelector<HTMLInputElement>('[data-calc-fee]');
       const rows = [...calcRoot.querySelectorAll<HTMLElement>('[data-calc-row]')];
-      const fmt = (n: number) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
+      const fmt = (n: number) => new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN').format(Math.round(n)) + ' ₫';
       const recalc = () => {
         const usd = Math.max(1, Number(usdEl?.value || 25500));
         const eur = Math.max(1, Number(eurEl?.value || 27500));
@@ -325,7 +325,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
         const sell = Number(priceInput.value || 0);
         const net = sell - costVnd;
         const margin = sell > 0 ? ((net / sell) * 100).toFixed(1) : '0.0';
-        profitEl.textContent = `${new Intl.NumberFormat('vi-VN').format(Math.round(net))} ₫ (${margin}%)`;
+        profitEl.textContent = `${new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN').format(Math.round(net))} ₫ (${margin}%)`;
         profitEl.style.color = net >= 0 ? 'var(--success)' : 'var(--danger)';
       });
     });
@@ -525,17 +525,17 @@ const rowCapNote = (shown: number, total: number) => total > shown
               <div class="admin-ovh-kpi-grid" data-ovh-kpi-grid data-per-month={m.perMonthSuffix} data-kpi-suggested-label={m.kpiSuggested} data-kpi-profitable={m.kpiProfitable} data-kpi-below-cost={m.kpiBelowCost} hidden={!initCostVnd}>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'OVH Base Cost' : 'Giá vốn OVH'}</span>
-                  <strong data-kpi-cost>{initSrcPrice > 0 ? `${new Intl.NumberFormat('vi-VN').format(initCostVnd)} ₫` : '—'}</strong>
+                  <strong data-kpi-cost>{initSrcPrice > 0 ? `${new Intl.NumberFormat(intlLocale).format(initCostVnd)} ₫` : '—'}</strong>
                   <small data-kpi-cost-orig>{initSrcPrice > 0 ? `${initSrcPrice} ${initSrcCurr}${m.perMonthSuffix}` : ''}</small>
                 </div>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'Your Selling Price' : 'Giá bán hiện tại'}</span>
-                  <strong data-kpi-sell>{initSellVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initSellVnd)} ₫` : '—'}</strong>
+                  <strong data-kpi-sell>{initSellVnd > 0 ? `${new Intl.NumberFormat(intlLocale).format(initSellVnd)} ₫` : '—'}</strong>
                   <small data-kpi-suggested></small>
                 </div>
                 <div class="admin-ovh-kpi">
                   <span>{lang === 'en' ? 'Est. Net Profit' : 'Lãi ròng dự kiến'}</span>
-                  <strong data-kpi-net style={`color:${initNet >= 0 ? 'var(--success)' : 'var(--danger)'};`}>{initCostVnd > 0 ? `${new Intl.NumberFormat('vi-VN').format(initNet)} ₫` : '—'}</strong>
+                  <strong data-kpi-net style={`color:${initNet >= 0 ? 'var(--success)' : 'var(--danger)'};`}>{initCostVnd > 0 ? `${new Intl.NumberFormat(intlLocale).format(initNet)} ₫` : '—'}</strong>
                   <small data-kpi-net-note>{initNet >= 0 ? (lang === 'en' ? 'Profitable' : 'Có lãi') : (lang === 'en' ? 'Below cost' : 'Thấp hơn giá vốn')}</small>
                 </div>
                 <div class="admin-ovh-kpi">
@@ -848,7 +848,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
           const defaultMarkup = Number(root.getAttribute('data-ovh-default-markup') || '25');
           const roundTo = Math.max(1000, Number(root.getAttribute('data-ovh-round') || '5000'));
           const fixedFee = Math.max(0, Number(root.getAttribute('data-ovh-fixed-fee') || '0')); // hunt57: server retail adds it
-          const fmt = (n) => `${new Intl.NumberFormat('vi-VN').format(Math.round(n))} ₫`;
+          const fmt = (n) => `${new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN').format(Math.round(n))} ₫`;
 
           const planSelect = root.querySelector('[data-ovh-plan-select]');
           const markupInput = root.querySelector('[data-ovh-markup-input]');

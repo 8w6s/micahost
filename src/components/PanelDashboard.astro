@@ -23,7 +23,7 @@ interface Props {
 const { services, accountEmail, accountRole = 'customer', proxmoxConfigured = false, liveStatuses = {} } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const pd = getMessages(lang).panel.dashboard;
-const dateLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const dateLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const isAdmin = accountRole === 'admin';
 const vpsEnabled = isVpsEnabled();

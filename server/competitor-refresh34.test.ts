@@ -31,7 +31,7 @@ describe('comp34 language/currency/international truth anchored to code', () => 
     expect(i18n).toContain("return 'vi';");
     expect(i18n).not.toMatch(/accept-language|navigator\.language/i);
     expect(intlLocale('vi')).toBe('vi-VN');
-    expect(intlLocale('en')).toBe('en-US');
+    expect(intlLocale('en')).toBe('en-GB'); // hunt67: en-US printed MM/DD, FAQ promises dd/mm
   });
 
   test('prices are VND in both languages; EN only regroups thousands', () => {

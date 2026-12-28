@@ -17,7 +17,7 @@ const files = [...getGameFileDemoEntries('/')].sort((a, b) => Number(Boolean(b.d
   const visual = getFileVisual(file.name, Boolean(file.directory), file.mime);
   const path = `/${file.name}`;
   const hasContent = getGameFileDemoContent(path) !== null;
-  const locale = lang === 'en' ? 'en-US' : 'vi-VN';
+  const locale = lang === 'en' ? 'en-GB' : 'vi-VN';
   const modified = formatGameFileModified(file.modified, locale);
   const size = formatGameFileSize(file.size, locale);
   const canOpen = Boolean(file.directory) || hasContent;

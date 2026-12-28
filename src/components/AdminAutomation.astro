@@ -17,7 +17,7 @@ interface Props {
 const { automation, schedules, health, ovhEnabled = false, actionMessage = '', actionError = '' } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.automation;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 const backups = getAdminBackupSummary();
 
 const fmtTime = (ms: number | null | undefined) =>
@@ -128,7 +128,7 @@ const actionLabels: Record<string, string> = {
       </div>
       <div class="health-item">
         <span>{m.sqliteDb}</span>
-        <strong>{formatBytes(health.dbSizeBytes) ?? '0 B'} ({health.journalMode.toUpperCase()})</strong>
+        <strong>{formatBytes(health.dbSizeBytes, lang === 'en' ? 'en-GB' : 'vi-VN') ?? '0 B'} ({health.journalMode.toUpperCase()})</strong>
         <small>{health.dbPath.split(/[\\/]/).pop() || 'micahost.sqlite'}</small>
       </div>
       <div class="health-item">
@@ -245,7 +245,7 @@ const actionLabels: Record<string, string> = {
       </div>
       <div class="health-item">
         <span>{m.bkStorage}</span>
-        <strong>{formatBytes(backups.readyBytes) ?? '0 B'}</strong>
+        <strong>{formatBytes(backups.readyBytes, lang === 'en' ? 'en-GB' : 'vi-VN') ?? '0 B'}</strong>
         <small>{m.bkPolicy}: {m.bkPolicyValue.replace('{hours}', String(backups.intervalHours)).replace('{keep}', String(backups.keepScheduled))}</small>
       </div>
       <div class="health-item">
@@ -286,7 +286,7 @@ const actionLabels: Record<string, string> = {
                 <td><strong>{row.serviceName}</strong><small class="u-block u-dim">{row.serviceId.slice(0, 8)}</small></td>
                 <td><small>{row.email}</small></td>
                 <td>{row.kind}</td>
-                <td>{formatBytes(row.sizeBytes) ?? '0 B'}</td>
+                <td>{formatBytes(row.sizeBytes, lang === 'en' ? 'en-GB' : 'vi-VN') ?? '0 B'}</td>
                 <td>
                   <span class:list={['ws-status', row.status === 'ready' ? 'is-ok' : row.status === 'failed' ? 'is-warn' : '']}>{row.status}</span>
                   {row.offsiteStatus !== 'none' && <small class="u-block u-dim">offsite: {row.offsiteStatus}</small>}

@@ -250,7 +250,7 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
        guessed success. */
     const trayStore = getTaskTrayStore();
     const traySize = (bytes: number) =>
-      formatByteSize(bytes, lang === 'en' ? 'en-US' : 'vi-VN') ?? '—';
+      formatByteSize(bytes, lang === 'en' ? 'en-GB' : 'vi-VN') ?? '—';
     let opTaskSeq = 0;
     let opPollTimer = 0;
     let opPollFailures = 0;
@@ -449,13 +449,13 @@ const { lang, g, preview, operable, canManage, serverId } = Astro.props;
       return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
     };
     const fmtCount = (n: number) =>
-      new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN', { notation: 'compact' }).format(n || 0);
+      new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN', { notation: 'compact' }).format(n || 0);
     const fmtDate = (iso: string | null) => {
       if (!iso) return '';
       const date = new Date(iso);
       return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(
-        lang === 'en' ? 'en-US' : 'vi-VN',
-        { day: '2-digit', month: '2-digit', year: 'numeric' },
+        lang === 'en' ? 'en-GB' : 'vi-VN',
+        { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' },
       ).format(date);
     };
     const kindLabel = (kind: string) => ({

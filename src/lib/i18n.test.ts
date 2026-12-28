@@ -17,7 +17,7 @@ test('query language takes precedence and is saved in a long-lived cookie', () =
   const { store, writes } = cookies('vi');
 
   expect(resolveLang(store, new URL('https://shop.test/?lang=EN'))).toBe('en');
-  expect(writes).toEqual([{ name: LANG_COOKIE, value: 'en', options: { path: '/', maxAge: 31_536_000, sameSite: 'lax' } }]);
+  expect(writes).toEqual([{ name: LANG_COOKIE, value: 'en', options: { path: '/', maxAge: 31_536_000, sameSite: 'lax', secure: true } }]);
 });
 
 test('uses a supported cookie and falls back to Vietnamese', () => {

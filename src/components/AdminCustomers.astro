@@ -47,7 +47,7 @@ const filtered = accounts.filter((item) => {
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const m = getMessages(lang).admin.customers;
-const intlLocale = lang === 'en' ? 'en-US' : 'vi-VN';
+const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const formatVnd = (amount: number) => `${new Intl.NumberFormat(intlLocale).format(amount)} ₫`;
 const isDemoAccount = (item: AdminAccountRow) => item.email.toLowerCase().endsWith('.local');
@@ -386,7 +386,7 @@ const capNote = filtered.length > rendered.length
   const walletIdInput = document.querySelector<HTMLInputElement>('#admin-wallet-account-id');
   const walletDeltaInput = document.querySelector<HTMLInputElement>('#admin-wallet-delta');
   const walletNoteInput = document.querySelector<HTMLInputElement>('#admin-wallet-note');
-  const vndFormatter = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-US' : 'vi-VN');
+  const vndFormatter = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN');
 
   document.querySelectorAll<HTMLButtonElement>('[data-wallet-adjust]').forEach((btn) => {
     btn.addEventListener('click', () => {
