@@ -833,7 +833,7 @@ export const surfacesVi = {
     fieldChangelogPlaceholder: 'Vd: Cập nhật LuckPerms, thêm Dynmap',
     publishSubmit: 'Đăng công thức',
     advancedTitle: 'Tùy chọn nâng cao (plugin/mod, cấu hình, biến) — không bắt buộc',
-    advancedHint: 'Chỉ cần tên + egg gốc là đăng được. Mở mục này khi muốn ghim plugin/mod kèm sha256, ghi đè cấu hình JSON hoặc đặt biến egg.',
+    advancedHint: 'Chỉ cần tên + egg gốc là đăng được. Mở mục này khi muốn ghim plugin/mod kèm sha256, ghi đè cấu hình JSON hoặc đặt biến egg. Đừng dán token, mật khẩu database, webhook hay khóa bí mật của server bạn vào cấu hình — công thức là bộ cài đặt chia sẻ được, không chứa world/dữ liệu/bí mật; khóa bí mật sẽ bị từ chối khi đăng.',
     nameRequiredError: 'Đặt tên công thức trước (ít nhất 3 ký tự) rồi bấm Đăng lại.',
     cancelEdit: 'Hủy sửa',
     importLabel: 'Có mã chia sẻ của bạn bè?',
