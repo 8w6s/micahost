@@ -20,11 +20,12 @@ test('wake address falls back to public host with published port', () => {
     ipAddress: null,
     port: 25577,
   })).toBe('node1.example.net:25577');
+  // Origin-IP rule: raw node IP is never the public wake address.
   expect(selectPublicWakeAddress({
     hostname: 'survival.micahost.local',
     ipAddress: '203.0.113.9',
     port: 25577,
-  })).toBe('203.0.113.9:25577');
+  })).toBeNull();
   expect(selectPublicWakeAddress({
     hostname: 'https://node1.example.net:25565/path',
     port: 25577,

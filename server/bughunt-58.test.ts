@@ -136,9 +136,10 @@ describe('bughunt58 H2/H3: public host truth on surfaces', () => {
   test('provisioning never stores container IP or game-port management URL', () => {
     const shopSrc = read('server/shop.ts');
     expect(shopSrc).not.toContain("|| created.ipAddress || ''");
-    expect(shopSrc).toContain("row.panel_type === 'web' && publicHost && created.hostPort");
+    // Origin-IP rule supersedes: no node host:port management URL at all.
+    expect(shopSrc).not.toContain('http://${publicHost}:${created.hostPort}/');
     expect(read('src/components/GameServerPanel.astro'))
-      .toContain("/^https:\\/\\//i.test(rawExternalPanelUrl)");
+      .toContain('customerPanelUrl(rawExternalPanelUrl)');
   });
 
   test('public-address helper hides private/internal, requires port', async () => {
@@ -154,7 +155,7 @@ describe('bughunt58 H2/H3: public host truth on surfaces', () => {
   test('customer/admin surfaces render host:port for game/code', () => {
     expect(read('src/components/CustomerWorkspace.astro')).toContain('data-allocation-address');
     expect(read('src/components/CustomerWorkspace.astro')).toContain('allocationAddress(item)');
-    expect(read('src/components/PanelDashboard.astro')).toContain('formatHostPort(publicDisplayHost(srv.node_nat_public_host');
+    expect(read('src/components/PanelDashboard.astro')).toContain('formatCustomerHostPort(customerDisplayHost(srv.node_nat_public_host');
     expect(read('src/components/AdminCommerce.astro')).toContain('service.published_host_port');
   });
 
@@ -164,6 +165,7 @@ describe('bughunt58 H2/H3: public host truth on surfaces', () => {
       publicHost: 'node2.example.net', ipAddress: '203.0.113.9', port: 41027,
     })).toBe('node2.example.net:41027');
     expect(selectPublicWakeAddress({ ipAddress: '203.0.113.9', port: null })).toBeNull();
+    expect(selectPublicWakeAddress({ ipAddress: '203.0.113.9', port: 41027 })).toBeNull();
     expect(read('server/session-rental.ts')).toContain('node_nat_public_host');
     expect(read('src/pages/wake/[token].astro')).toContain('node_nat_public_host');
   });

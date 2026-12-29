@@ -20,6 +20,7 @@ import { locationStockFull, parseLocationStock, usedLocationPlacesMap } from './
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
+import { redactOriginText } from '../src/lib/public-address';
 import { PRODUCT_REGIONS, formatProductCode, isLegacyProductCode, nextProductCode, parseProductCode, productRegion } from '../src/lib/id';
 import {
   configureProxmoxVmFromTemplate,
@@ -6378,7 +6379,8 @@ export function reserveContainerNodeForProvision(
 
 export function markServiceProvisionFailed(serviceId: string, actorId: number | null, reason: string) {
   const db = database();
-  const note = reason.trim().slice(0, 240) || 'Không thể tự động cấp phát dịch vụ.';
+  /* status_note is customer-visible: never leak node endpoint/IP. */
+  const note = redactOriginText(reason.trim()).slice(0, 240) || 'Không thể tự động cấp phát dịch vụ.';
   const run = db.transaction(() => {
     const svc = db.query<{ status: string; order_id: string }, [string]>(
       'SELECT status, order_id FROM services WHERE id = ?'
@@ -6808,14 +6810,11 @@ export async function autoProvisionService(
     if (row.panel_type === 'vps') {
       db.query('UPDATE services SET ssh_username = ?, ssh_port = ? WHERE id = ?')
         .run('root', created.hostPort ?? 22, row.id);
-    } else if (row.panel_type === 'web' && publicHost && created.hostPort) {
-      /* Bughunt58: only web containers serve HTTP on the published
-         port. Game/code rows got http://host:gamePort/ as
-         management_url, rendered as an "open external panel" link
-         straight at the Minecraft/code port. */
-      db.query('UPDATE services SET management_url = ? WHERE id = ?')
-        .run(`http://${publicHost}:${created.hostPort}/`, row.id);
     }
+    /* Origin-IP rule: never persist http://<node-host/IP>:<port> as
+       management_url — customer URL must stay on the Micahost side
+       (subdomain/custom domain via reverse proxy), not expose the
+       provider origin. Legacy rows are filtered at display/API. */
     void emailCustomerBilingual(
       row.account_id,
       `${row.product_name} đã sẵn sàng`, `${row.product_name} is ready`,

@@ -314,6 +314,10 @@ function cleanPublicHost(raw: string | null | undefined): string | null {
   if (bare === 'localhost'
     || /\.(local|internal|lan|home|localhost)$/.test(bare)) return null;
   if (isPrivateIpLiteral(bare)) return null;
+  /* Origin-IP rule: public wake page shows Micahost hostname only,
+     never the provider/node IP literal. */
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(bare)) return null;
+  if (bare.includes(':')) return null;
   // Hostname or IP literal only — no free-form DB strings on a public page.
   if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/i.test(host)
     && !/^\[[0-9a-f:]+\](:\d{1,5})?$/i.test(host)) return null;

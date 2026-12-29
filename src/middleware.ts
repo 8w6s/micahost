@@ -264,6 +264,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
       throw error;
     }
     try { response.headers.set('x-request-id', requestId); } catch { /* immutable headers */ }
+    /* Origin-IP rule: never advertise origin server software. */
+    try { response.headers.delete('server'); response.headers.delete('x-powered-by'); } catch { /* immutable headers */ }
     // Hunt68: baseline browser policy on every HTML page, not only auth
     // pages. No script/style-src here (inline UI scripts/styles), but
     // images/fonts/connections/frames/forms can only reach self plus

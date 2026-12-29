@@ -30,6 +30,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes } from '../lib/ui';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { isVpsProvisioned } from '../lib/service-state';
+import { customerPanelUrl } from '../lib/public-address';
 import { smoothSegmentedPath, timeScaledX } from '../lib/chart';
 
 type PanelTab =
@@ -99,6 +100,7 @@ const {
   operationMessage,
   operationTone = 'success',
 } = Astro.props;
+const safeManagementUrl = customerPanelUrl(service.management_url);
 
 const lang = resolveLang(Astro.cookies, Astro.url);
 const pv = getMessages(lang).panel.vps;
@@ -696,11 +698,11 @@ const activityItems = [
 
                   <a
                     class="discord-wide-btn"
-                    href={service.management_url ?? contractHref}
-                    target={service.management_url ? '_blank' : undefined}
-                    rel={service.management_url ? 'noreferrer' : undefined}
+                    href={safeManagementUrl || contractHref}
+                    target={safeManagementUrl ? '_blank' : undefined}
+                    rel={safeManagementUrl ? 'noreferrer' : undefined}
                   >
-                    <Icon name="order" /> {preview ? pv.viewPlans : service.management_url ? pv.openExternalPanel : isAdmin ? pv.manageService : pv.manageContractRenew}
+                    <Icon name="order" /> {preview ? pv.viewPlans : safeManagementUrl ? pv.openExternalPanel : isAdmin ? pv.manageService : pv.manageContractRenew}
                   </a>
                 </section>
               </div>
@@ -1549,7 +1551,7 @@ const activityItems = [
                 ) : hasDockerContainer ? (
                   <dl class="server-panel-spec-list">
                     <div><dt>{lang === 'en' ? 'Mode' : 'Chế độ mạng'}</dt><dd>{lang === 'en' ? 'Isolated Docker Bridge + NAT' : 'Docker Bridge + NAT'}</dd></div>
-                    {service.management_url && <div><dt>{lang === 'en' ? 'Web Endpoint' : 'Địa chỉ truy cập'}</dt><dd><a href={service.management_url} target="_blank" rel="noreferrer">{service.management_url}</a></dd></div>}
+                    {safeManagementUrl && <div><dt>{lang === 'en' ? 'Web Endpoint' : 'Địa chỉ truy cập'}</dt><dd><a href={safeManagementUrl} target="_blank" rel="noreferrer">{safeManagementUrl}</a></dd></div>}
                     {address && <div><dt>{lang === 'en' ? 'Host Node IP' : 'IP Node'}</dt><dd>{address}</dd></div>}
                   </dl>
                 ) : (

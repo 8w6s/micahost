@@ -20,7 +20,7 @@ import type { CodeEgressUsage } from '../../server/code-abuse';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes as formatByteSize } from '../lib/ui';
 import { slugifySubdomain } from '../lib/addon-ux';
-import { publicDisplayHost } from '../lib/public-address';
+import { customerDisplayHost, customerPanelUrl } from '../lib/public-address';
 import { daysUntilStamp } from '../lib/next-action';
 import { getInstallerContext } from '../../server/modpack-installer';
 
@@ -66,12 +66,11 @@ const primaryAllocation = allocations.find((item) => item.is_default) ?? allocat
 const allocationHost = String(primaryAllocation?.ip_alias || primaryAllocation?.ip || '').trim();
 /* Bughunt58: private bridge IPs / internal *.local names are not a
    join address; only a public host may be shown or copied. */
-const connectHost = publicDisplayHost(allocationHost) ?? '';
+const connectHost = customerDisplayHost(allocationHost) ?? '';
 /* Bughunt47: a wildcard allocation host (0.0.0.0) hid the host from
    extra-port rows/copy even when the service address was known. */
-const fallbackHost = publicDisplayHost(
-  service?.node_nat_public_host, service?.nat_public_host,
-  service?.ip_address, service?.hostname,
+const fallbackHost = customerDisplayHost(
+  service?.node_nat_public_host, service?.nat_public_host, service?.hostname,
 ) ?? '';
 const portHost = connectHost || fallbackHost;
 const allocationPort = Number(primaryAllocation?.port ?? service?.published_host_port);
@@ -213,7 +212,7 @@ const infraNetwork = getInfraNetworkConfig();
    panel URL is https (manual entry enforces it); never link the
    "external panel" button at the game/code port. */
 const rawExternalPanelUrl = !preview ? (service?.management_url || infraNetwork.serverPanelUrl || '') : '';
-const externalPanelUrl = /^https:\/\//i.test(rawExternalPanelUrl) ? rawExternalPanelUrl : '';
+const externalPanelUrl = customerPanelUrl(rawExternalPanelUrl);
 const hasProviderUrl = Boolean(externalPanelUrl);
 const candidateHost = (service?.hostname?.trim() || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
 const liveAppUrl = (

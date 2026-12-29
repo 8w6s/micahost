@@ -4,6 +4,7 @@ import CustomDomainGuide from './CustomDomainGuide.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { calculateTermCharge } from '../../server/shop';
+import { customerDisplayHost, customerPanelUrl } from '../lib/public-address';
 import type {
   InvoiceRow,
   ServiceDomainRow,
@@ -88,13 +89,8 @@ const statusMeta = (() => {
   return { label: service.status, cls: 'is-muted' };
 })();
 
-const externalPanelUrl = (() => {
-  const raw = service.management_url?.trim() ?? '';
-  if (!raw || !/^https?:\/\//i.test(raw)) return '';
-  return raw;
-})();
-
-const connectHost = service.ip_address?.trim() || service.hostname?.trim() || '';
+const externalPanelUrl = customerPanelUrl(service.management_url);
+const connectHost = customerDisplayHost(service.hostname) ?? '';
 const displayName = service.display_name?.trim() || service.product_name;
 // Ux22: suspended/terminated web banner was a dead end (no reason, no
 // appeal CTA). Prefill the appeal ticket like the non-web detail.

@@ -1,4 +1,11 @@
 /**
+ * Origin-IP rule (2026-12-29): customer/public surfaces show only a
+ * Micahost-side hostname, never the provider/node IP literal. Admin
+ * surfaces keep publicDisplayHost (support needs the real endpoint).
+ * A hostname still resolves in DNS — truly hiding the endpoint needs
+ * a proxy in front (panel wake proxy / L4 proxy); this rule stops the
+ * raw provider IP appearing in URLs, panel, API and DNS recipes.
+ *
  * Bughunt58: one public-address rule for every surface that shows a
  * game/code allocation. The address customers connect to is the node
  * shared public host plus the assigned published port — never the
@@ -59,4 +66,56 @@ export function formatHostPort(
   if (!port || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
   const bare = clean.replace(/^\[|\]$/g, '');
   return bare.includes(':') ? `[${bare}]:${port}` : `${bare}:${port}`;
+}
+
+/** True for IPv4/IPv6 literals (bracketed or not, optional :port). */
+export function isIpLiteralHost(raw: string | null | undefined): boolean {
+  const host = (raw ?? '').trim().toLowerCase()
+    .replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (/^\[[0-9a-f:]+\](:\d{1,5})?$/.test(host)) return true;
+  const bare = host.replace(/:\d{1,5}$/, '');
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(bare)) return true;
+  return bare.includes(':') && /^[0-9a-f:]+$/.test(bare);
+}
+
+/** Customer/public host: first plausible public *hostname*; IP
+ *  literals (provider origin) are skipped, never displayed. */
+export function customerDisplayHost(
+  ...candidates: Array<string | null | undefined>
+): string | null {
+  for (const candidate of candidates) {
+    const host = publicDisplayHost(candidate);
+    if (host && !isIpLiteralHost(host)) return host;
+  }
+  return null;
+}
+
+/** Customer `hostname:port`, or null when only an IP is known. */
+export function formatCustomerHostPort(
+  host: string | null | undefined,
+  port: number | null | undefined,
+): string | null {
+  const clean = customerDisplayHost(host);
+  return clean ? formatHostPort(clean, port) : null;
+}
+
+/** Customer-visible panel/app URL: https + hostname only. Legacy
+ *  http://<node-IP>:<port> management URLs are origin leaks. */
+export function customerPanelUrl(raw: string | null | undefined): string {
+  const url = (raw ?? '').trim();
+  if (!/^https:\/\//i.test(url)) return '';
+  try {
+    const parsed = new URL(url);
+    if (isIpLiteralHost(parsed.hostname)) return '';
+    if (/\.(local|internal|lan|home|localhost)$/i.test(parsed.hostname)) return '';
+    return url;
+  } catch { return ''; }
+}
+
+/** Redact origin endpoints from customer-visible error text. */
+export function redactOriginText(raw: string): string {
+  return raw
+    .replace(/https?:\/\/[^\s)'"]+/gi, '[micahost]')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?\b/g, '[micahost]')
+    .replace(/\[[0-9a-f:]+\](?::\d{1,5})?/gi, '[micahost]');
 }

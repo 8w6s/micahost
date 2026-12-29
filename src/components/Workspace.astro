@@ -1,6 +1,6 @@
 ---
 import { formatCustomerId } from '../lib/ui';
-import { formatHostPort, publicDisplayHost } from '../lib/public-address';
+import { customerDisplayHost, formatCustomerHostPort } from '../lib/public-address';
 import '../styles/global.css';
 import '../styles/workspace.css';
 import Icon from './Icon.astro';
@@ -868,7 +868,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                     <span class="ws-item-icon"><Icon name="server" /></span>
                     <span class="ws-item-name">
                       <strong>{srv.product_name} · {srv.email ?? srv.id.slice(0, 8)}</strong>
-                      <small>{srv.location}{srv.proxmox_node && srv.proxmox_vmid ? ` · ${srv.proxmox_node} #${srv.proxmox_vmid}` : ['game', 'code'].includes(srv.panel_type) ? (formatHostPort(publicDisplayHost(srv.node_nat_public_host, srv.nat_public_host, srv.ip_address, srv.hostname), srv.published_host_port) ? ` · ${formatHostPort(publicDisplayHost(srv.node_nat_public_host, srv.nat_public_host, srv.ip_address, srv.hostname), srv.published_host_port)}` : ` · ${aw.noVmAttached}`) : srv.ip_address ? ` · ${srv.ip_address}` : ` · ${aw.noVmAttached}`}</small>
+                      <small>{srv.location}{srv.proxmox_node && srv.proxmox_vmid ? ` · ${srv.proxmox_node} #${srv.proxmox_vmid}` : ['game', 'code'].includes(srv.panel_type) ? (formatCustomerHostPort(customerDisplayHost(srv.node_nat_public_host, srv.nat_public_host, srv.hostname), srv.published_host_port) ? ` · ${formatCustomerHostPort(customerDisplayHost(srv.node_nat_public_host, srv.nat_public_host, srv.hostname), srv.published_host_port)}` : ` · ${aw.noVmAttached}`) : customerDisplayHost(srv.hostname) ? ` · ${customerDisplayHost(srv.hostname)}` : ` · ${aw.noVmAttached}`}</small>
                     </span>
                     <span class:list={['ws-status', adminServiceTone(srv)]}>{adminServiceLabel(srv)}</span>
                   </a>

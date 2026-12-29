@@ -1,7 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { formatCustomerId } from '../lib/ui';
-import { formatHostPort, publicDisplayHost } from '../lib/public-address';
+import { customerDisplayHost, formatCustomerHostPort } from '../lib/public-address';
 import EmptyState from './ui/EmptyState.astro';
 import Notice from './ui/Notice.astro';
 import UiSelect from './ui/Select.astro';
@@ -322,8 +322,8 @@ const servicePanelHref = getServicePanelHref;
    port. The list/detail showed the bare shared IP (reads as a
    dedicated IP/default port), the private container IP, or the
    internal *.local hostname. Show host:port or "not assigned". */
-const allocationAddress = (item: ShopService) => formatHostPort(
-  publicDisplayHost(item.node_nat_public_host, item.nat_public_host, item.ip_address, item.hostname),
+const allocationAddress = (item: ShopService) => formatCustomerHostPort(
+  customerDisplayHost(item.node_nat_public_host, item.nat_public_host, item.hostname),
   item.published_host_port,
 );
 /* Ux24: one primary address everywhere. A synced free subdomain is
@@ -342,11 +342,11 @@ for (const item of [...services, ...(service ? [service] : [])]) {
   } catch { /* address falls back to the raw allocation */ }
 }
 const primaryJoinAddress = (item: ShopService) => readySubdomainAddress.get(item.id) ?? allocationAddress(item);
-const serviceAddress = (item: ShopService) => item.is_demo === 1 ? c.services.demoAddress : serviceNeedsInfrastructure(item) ? c.services.notAssigned : ['game', 'code'].includes(item.panel_type) ? primaryJoinAddress(item) ?? c.services.notAssigned : publicDisplayHost(item.ip_address, item.hostname) ?? c.services.notAssigned;
-const serviceEndpoint = (item: ShopService) => item.is_demo === 1 || serviceNeedsInfrastructure(item) ? '' : ['game', 'code'].includes(item.panel_type) ? primaryJoinAddress(item) ?? '' : publicDisplayHost(item.ip_address, item.hostname) ?? '';
+const serviceAddress = (item: ShopService) => item.is_demo === 1 ? c.services.demoAddress : serviceNeedsInfrastructure(item) ? c.services.notAssigned : ['game', 'code'].includes(item.panel_type) ? primaryJoinAddress(item) ?? c.services.notAssigned : customerDisplayHost(item.hostname) ?? c.services.notAssigned;
+const serviceEndpoint = (item: ShopService) => item.is_demo === 1 || serviceNeedsInfrastructure(item) ? '' : ['game', 'code'].includes(item.panel_type) ? primaryJoinAddress(item) ?? '' : customerDisplayHost(item.hostname) ?? '';
 const serviceDomainIp = (row: ServiceDomainRow) => {
   const target = services.find((item) => item.id === row.service_id);
-  return target && target.is_demo !== 1 && target.status === 'active' && target.expires_at > Date.now() && !serviceNeedsInfrastructure(target) ? target.ip_address ?? '' : '';
+  return ''; // origin-IP rule: domain list never shows node IP
 };
 const serviceTypeLabel = (item: ShopService) => item.panel_type === 'vps' ? 'CLOUD VPS' : item.panel_type === 'game' ? 'GAME SERVER' : item.panel_type === 'code' ? 'CODE / BOT' : 'WEB HOSTING';
 const deptEnMap: Record<string, string> = { 'Dịch vụ': 'Services', 'Thanh toán': 'Billing', 'Kỹ thuật': 'Technical', 'Khác': 'General' };

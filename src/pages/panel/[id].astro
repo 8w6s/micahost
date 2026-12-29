@@ -56,7 +56,7 @@ import {
 } from '../../../server/proxmox';
 import { execDockerContainerCommand, syncDockerSshAuthorizedKey } from '../../../server/docker';
 import { inspectContainerCore, runContainerCorePower } from '../../../server/mica-agent';
-import { publicDisplayHost } from '../../lib/public-address';
+import { customerDisplayHost } from '../../lib/public-address';
 import { getCodeEgressUsage, type CodeEgressUsage } from '../../../server/code-abuse';
 
 export const prerender = false;
@@ -408,8 +408,8 @@ if (isGame) {
            then the service's recorded public host/IP. The container
            bridge IP (status.ipAddress / legacy ip_address) is private
            and must never be shown as the join address. */
-        const host = publicDisplayHost(
-          node.nat_public_host, service.nat_public_host, service.ip_address,
+        const host = customerDisplayHost(
+          node.nat_public_host, service.nat_public_host, service.hostname,
         ) ?? '';
         if (status.ports?.length) syncPublishedHostPort(service.id, status.ports[0].hostPort);
         /* Bughunt58: a stopped/sleeping container reports no port

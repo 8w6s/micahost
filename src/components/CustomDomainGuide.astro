@@ -17,7 +17,7 @@ const noteText = (note: string) => note === 'srv'
     ? (en ? 'Alias to your Micahost address; follows node moves.' : 'Trỏ về địa chỉ Micahost của bạn; node đổi vẫn theo.')
     : note === 'verify'
       ? (en ? 'Ownership proof; use the exact code shown in the panel.' : 'Chứng minh sở hữu; dùng đúng mã hiện trong panel.')
-      : (en ? 'Node address of this service.' : 'Địa chỉ node của dịch vụ này.');
+      : (en ? 'Micahost address of this service.' : 'Địa chỉ Micahost của dịch vụ này.');
 ---
 <details class="cdg" data-custom-domain-guide>
   <summary>{en ? 'Use your own domain instead' : 'Dùng tên miền riêng của bạn'}</summary>
@@ -44,14 +44,14 @@ const noteText = (note: string) => note === 'srv'
       </table>
     </div>
   ) : (
-    <p>{en ? 'Your node address is not assigned yet; the records appear once provisioning finishes.' : 'Địa chỉ node chưa được cấp; bản ghi sẽ hiện khi tạo dịch vụ xong.'}</p>
+    <p>{en ? 'Claim your free Micahost subdomain first; the records then point at that address, never at a raw node IP.' : 'Nhận subdomain Micahost miễn phí trước; bản ghi sẽ trỏ về địa chỉ đó, không bao giờ trỏ thẳng IP node.'}</p>
   )}
   <ul class="cdg-warn">
     {mode !== 'web' && <li>{en ? 'Keep the record DNS-only (no Cloudflare proxy): game traffic is not HTTP and the proxy would break joining.' : 'Để bản ghi DNS only (tắt proxy Cloudflare): lưu lượng game không phải HTTP, bật proxy là không vào được.'}</li>}
     {guide.sharedHost && mode === 'minecraft' && <li>{en ? 'This is a shared/NAT node: the A/CNAME alone reaches only the node. The SRV record with the assigned port is what routes players to your server; do not use the default 25565 unless that is your assigned port.' : 'Đây là node dùng chung/NAT: A/CNAME một mình chỉ tới node. Bản ghi SRV kèm cổng được cấp mới đưa người chơi vào đúng server của bạn; đừng dùng cổng mặc định 25565 trừ khi đó là cổng được cấp.'}</li>}
     {guide.sharedHost && mode === 'game' && <li>{en ? 'Shared/NAT node: keep the assigned port in the address. This game has no SRV, so the bare domain alone will not reach your server.' : 'Node dùng chung/NAT: giữ cổng được cấp trong địa chỉ. Game này không có SRV nên tên miền trần không vào được server.'}</li>}
-    {mode === 'web' && <li>{en ? 'A CNAME alone does not verify ownership or issue TLS: add the TXT record, verify in the panel, and HTTPS is configured after that check. The apex/root domain cannot be a CNAME — use a subdomain (app/…) or an A record.' : 'CNAME một mình không xác minh sở hữu và không cấp TLS: thêm bản ghi TXT, xác minh trong panel, HTTPS được cấu hình sau bước đó. Tên miền gốc không đặt CNAME được — dùng subdomain (app/…) hoặc bản ghi A.'}</li>}
-    <li>{en ? 'DNS changes can take a few minutes to a few hours. If the node address changes, update the record or keep the Micahost address as backup.' : 'DNS đổi có thể mất vài phút tới vài giờ. Nếu địa chỉ node thay đổi, cập nhật bản ghi hoặc giữ địa chỉ Micahost làm dự phòng.'}</li>
+    {mode === 'web' && <li>{en ? 'A CNAME alone does not verify ownership or issue TLS: add the TXT record, verify in the panel, and HTTPS is configured after that check. The apex/root domain cannot be a CNAME — use a subdomain (app/…).' : 'CNAME một mình không xác minh sở hữu và không cấp TLS: thêm bản ghi TXT, xác minh trong panel, HTTPS được cấu hình sau bước đó. Tên miền gốc không đặt CNAME được — dùng subdomain (app/…).'}</li>}
+    <li>{en ? 'DNS changes can take a few minutes to a few hours. The record points at your Micahost address, so node changes need no edit.' : 'DNS đổi có thể mất vài phút tới vài giờ. Bản ghi trỏ về địa chỉ Micahost nên node đổi không cần sửa.'}</li>
   </ul>
   <p class="cdg-join">{en ? 'Address to share:' : 'Địa chỉ để gửi:'} <code>{guide.joinAddress}</code></p>
 </details>

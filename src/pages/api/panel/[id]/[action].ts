@@ -1,4 +1,5 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
+import { customerDisplayHost, customerPanelUrl } from '../../../../lib/public-address';
 import type { APIRoute } from 'astro';
 import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
@@ -842,8 +843,8 @@ async function handleWebGet(service: ShopService, action: string | undefined, ur
     return json({
       mode: service.hosting_username ? 'directadmin' : 'manual',
       status: service.status,
-      hostname: service.hostname,
-      managementUrl: service.management_url,
+      hostname: customerDisplayHost(service.hostname),
+      managementUrl: customerPanelUrl(service.management_url) || null,
     });
   }
   return errJson(m, 'dockerUnsupported', 409);
