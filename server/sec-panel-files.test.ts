@@ -37,7 +37,7 @@ describe('agent label identity cannot be spoofed via limits.labels', () => {
       name: 'attacker1',
       egg: {
         schema: 'mica-egg/1', id: 'bun-bot',
-        dockerImages: { Default: 'oven/bun:1' },
+        dockerImages: { Default: 'debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726' },
         startup: 'bun run index.js', variables: [],
       },
       resources: { cpu: 100, ramMb: 512, diskMb: 1024 },
