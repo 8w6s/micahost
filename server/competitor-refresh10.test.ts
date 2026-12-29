@@ -39,7 +39,7 @@ describe('competitor-refresh10 payment recovery paths are public and true', () =
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain('Chuyển thiếu được cộng dồn chờ trả bù, chuyển thừa phần dư vào ví');
     expect(vi).toContain('sai nội dung thì mở ticket ghi mã giao dịch, số tiền và thời gian chuyển để đối soát tay');
-    expect(vi).toContain('tiền không mất im lặng');
+    expect(vi).toContain('khoản chuyển chưa khớp được ghi vào hàng đối soát');
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('khoản đã nhận được cộng dồn cho hóa đơn');
     expect(legal).toContain('được cộng vào ví Micahost');
@@ -51,7 +51,7 @@ describe('competitor-refresh10 payment recovery paths are public and true', () =
     const en = read('src/lib/locales/en.ts');
     expect(en).toContain('Underpayments accumulate toward the invoice');
     expect(en).toContain('overpayment excess goes to your wallet');
-    expect(en).toContain('money does not vanish silently');
+    expect(en).toContain('unmatched transfers are recorded in the reconciliation queue');
     const legal = read('src/lib/locales/legal-en.ts');
     expect(legal).toContain('the amount received accumulates toward the invoice');
     expect(legal).toContain('is credited to your Micahost wallet');

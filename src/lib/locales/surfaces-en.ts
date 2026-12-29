@@ -1225,8 +1225,8 @@ export const surfacesEn = {
     customConfigTitle: 'Custom configuration',
     customConfigDesc: 'Priced by CPU, RAM and Disk',
     codeHeaderSub: 'Discord/Telegram bots, Node/Bun/Python workers, cron tools — clear CPU/RAM/egress caps, no root.',
-    landingCodeDesc: 'Rent Discord/Telegram bots, workers and cron tools with clear per-plan CPU/RAM/egress limits.',
-    landingCodeCta: 'See eggs & limits',
+    landingCodeDesc: 'Discord/Telegram bots, workers and cron jobs. CPU, RAM and egress are capped per plan.',
+    landingCodeCta: 'View code/bot plans',
   },
   pricingAdmin: {
     title: 'Play-hour + cap / session / promo pricing config',

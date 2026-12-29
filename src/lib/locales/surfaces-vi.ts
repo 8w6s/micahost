@@ -1125,8 +1125,8 @@ export const surfacesVi = {
     customConfigTitle: 'Tự chọn cấu hình',
     customConfigDesc: 'Giá tính theo CPU, RAM và Disk',
     codeHeaderSub: 'Bot Discord/Telegram, worker Node/Bun/Python, cron tool — trần CPU/RAM/egress rõ ràng, không root.',
-    landingCodeDesc: 'Chạy thuê bot Discord/Telegram, worker và cron tool với giới hạn CPU/RAM/egress rõ ràng theo gói.',
-    landingCodeCta: 'Xem egg & giới hạn',
+    landingCodeDesc: 'Bot Discord/Telegram, worker và cron. CPU, RAM và egress giới hạn theo gói.',
+    landingCodeCta: 'Xem gói code/bot',
   },
   pricingAdmin: {
     title: 'Cấu hình giá giờ chơi + trần / buổi / promo',
