@@ -619,7 +619,9 @@ button, a, summary, input, select, label { touch-action: manipulation; }
 /* Design1 (animate §7): hover lift only where hover is real — touch fires false hovers on tap. */
 @media (hover: hover) and (pointer: fine) { .plan-card:hover, .service-list article:hover { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .plan-card { transition: none; } }
-.plan-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plan-card-head { display: flex; align-items: center; gap: 10px; }
+.plan-card-head .plan-icon-box { margin-left: auto; }
+.plan-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; font-weight: 800; letter-spacing: .06em; color: var(--accent); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 2px 8px; margin-right: 8px; vertical-align: middle; }
 .plan-category { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .03em; }
 .plan-paybyplay-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid rgba(167,139,250,.5); background: rgba(124,92,255,.14); color: var(--violet); font-size: 11px; font-weight: 700; vertical-align: middle; }
 .plan-icon-box { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--radius-sm); background: rgba(84, 178, 252, 0.1); border: 1px solid rgba(84, 178, 252, 0.2); color: var(--accent); flex-shrink: 0; }

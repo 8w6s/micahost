@@ -20,6 +20,7 @@ import { locationStockFull, parseLocationStock, usedLocationPlacesMap } from './
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
 import { isVpsProvisioned } from '../src/lib/service-state';
+import { nextProductCode, parseProductCode } from '../src/lib/product-codes';
 import {
   configureProxmoxVmFromTemplate,
   createProxmoxBackup,
@@ -185,6 +186,8 @@ export interface CatalogProduct {
   network_spec?: string;
   ram_type?: string;
   storage_spec?: string;
+  /** Mã sản phẩm M*-xX (src/lib/product-codes.ts); null = chưa cấp. */
+  product_code?: string | null;
 }
 export type CatalogRow = Omit<CatalogProduct, 'locations' | 'provision_config' | 'location_stock' | 'location_remaining'> & { locations: string; provision_config?: string | null; location_stock?: string | null };
 
@@ -304,6 +307,8 @@ export interface ShopService {
    *  joined from the ordered product so the panel bandwidth row can
    *  state the same figure the order page showed. */
   network_spec?: string | null;
+  /** Mã sản phẩm M*-xX của gói đã đặt (join catalog_products). */
+  product_code?: string | null;
   ptero_databases?: number;
   ptero_allocations?: number;
   ptero_backups?: number;
@@ -669,7 +674,61 @@ export function seedCatalog() {
     seedPromoCoupons(db);
     markCatalogSeeded(db);
   }
+  backfillProductCodes(db);
   seeded = true;
+}
+
+/**
+ * Cấp mã sản phẩm M*-xX cho mọi dòng catalog chưa có mã (trừ artifact
+ * demo/custom/wallet không phải sản phẩm bán). Thứ tự cấp ổn định theo
+ * dịch vụ -> nhóm -> id để DB mới nào cũng ra cùng một bảng mã; mã đã
+ * cấp không bao giờ bị đổi (chỉ điền vào chỗ NULL).
+ */
+export function backfillProductCodes(db = database()): number {
+  const rows = db.query<{
+    id: string; kind: string; panel_type: string; ram: string; provision_config: string | null; product_code: string | null;
+  }, [string, string]>(
+    `SELECT id, kind, panel_type, ram, provision_config, product_code FROM catalog_products
+      WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %'`,
+  ).all(demoProductId, walletTopupProductId);
+  const taken = rows.map((row) => row.product_code).filter(Boolean) as string[];
+  const missing = rows
+    .filter((row) => !parseProductCode(row.product_code))
+    .map((row) => {
+      let cfg: ProductProvisionConfig | null = null;
+      try { cfg = row.provision_config ? JSON.parse(row.provision_config) : null; } catch { cfg = null; }
+      return { row, cfg };
+    })
+    .sort((a, b) => {
+      const ramGb = (ram: string) => {
+        const match = /([0-9.]+)\s*(GB|MB)/i.exec(ram);
+        if (!match) return 0;
+        const value = Number(match[1]);
+        return match[2].toUpperCase() === 'MB' ? value / 1024 : value;
+      };
+      const key = (item: typeof a) => [
+        item.row.panel_type,
+        item.cfg?.codeTier ?? '',
+        item.cfg?.eggId ?? item.cfg?.codeEggId ?? '',
+        String(ramGb(item.row.ram)).padStart(8, '0'),
+        item.row.id,
+      ].join('\u0000');
+      return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
+    });
+  const update = db.query('UPDATE catalog_products SET product_code = ? WHERE id = ? AND product_code IS NULL');
+  let assigned = 0;
+  for (const { row, cfg } of missing) {
+    const code = nextProductCode(taken, {
+      panelType: row.panel_type,
+      kind: row.kind,
+      eggId: cfg?.eggId ?? null,
+      codeTier: cfg?.codeTier ?? null,
+    });
+    update.run(code, row.id);
+    taken.push(code);
+    assigned += 1;
+  }
+  return assigned;
 }
 
 /**
@@ -937,7 +996,7 @@ export function saveCatalogProduct(input: {
   }
   const id = input.id || `${name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)}-${randomUUID().slice(0, 6)}`;
   if (!/^[a-z0-9-]{1,60}$/.test(id)) throw new Error('invalid product id');
-  const current = input.id ? database().query<{ name: string; monthly_price: number | null; ram: string; enabled: number; locations: string; provision_config: string | null; location_stock: string | null; setup_fee: number; is_preorder: number; preorder_days: number; cpu_group: string; network_spec: string; ram_type: string; storage_spec: string }, [string]>('SELECT name, monthly_price, ram, enabled, locations, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec FROM catalog_products WHERE id = ?').get(id) : null;
+  const current = input.id ? database().query<{ name: string; monthly_price: number | null; ram: string; enabled: number; locations: string; provision_config: string | null; location_stock: string | null; setup_fee: number; is_preorder: number; preorder_days: number; cpu_group: string; network_spec: string; ram_type: string; storage_spec: string; product_code: string | null }, [string]>('SELECT name, monthly_price, ram, enabled, locations, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec, product_code FROM catalog_products WHERE id = ?').get(id) : null;
   if (isLegacyDemoProduct(id, current?.name ?? name)) throw new Error('legacy demo product is read-only');
   const choices = [...new Set(input.selectedLocations)].filter((item) => listLocations().includes(item));
   const visible = input.enabled && input.price > 0 && choices.length > 0;
@@ -1006,15 +1065,28 @@ export function saveCatalogProduct(input: {
     input.quotaOverrideReason?.trim() ? `OVERRIDE quota: ${input.quotaOverrideReason.trim().slice(0, 300)}` : '',
   ].filter(Boolean).join(' · ').slice(0, 500);
   const write = database().transaction(() => {
+    // Mã sản phẩm M*-xX: giữ nguyên mã đã cấp; sản phẩm bán thật mới
+    // được cấp mã trống tiếp theo trong nhóm (artifact hệ thống thì không).
+    let productCode = parseProductCode(current?.product_code) ? current!.product_code : null;
+    if (!productCode && !input.systemGenerated) {
+      let cfg: ProductProvisionConfig | null = null;
+      try { cfg = provisionJson ? JSON.parse(provisionJson) : null; } catch { cfg = null; }
+      const taken = database().query<{ product_code: string }, []>(
+        'SELECT product_code FROM catalog_products WHERE product_code IS NOT NULL').all()
+        .map((row) => row.product_code);
+      productCode = nextProductCode(taken, {
+        panelType, kind, eggId: cfg?.eggId ?? null, codeTier: cfg?.codeTier ?? null,
+      });
+    }
     database().query(`INSERT INTO catalog_products
-      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_databases, ptero_allocations, ptero_backups, enabled, is_template, provision_config, location_stock, setup_fee, is_preorder, preorder_days, cpu_group, network_spec, ram_type, storage_spec, product_code, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, panel_type=excluded.panel_type, name=excluded.name, cpu=excluded.cpu,
         ram=excluded.ram, disk=excluded.disk, use_case=excluded.use_case, monthly_price=excluded.monthly_price,
         locations=excluded.locations, ptero_databases=excluded.ptero_databases, ptero_allocations=excluded.ptero_allocations,
         ptero_backups=excluded.ptero_backups, enabled=excluded.enabled, is_template=0, provision_config=excluded.provision_config, location_stock=excluded.location_stock,
-        setup_fee=excluded.setup_fee, is_preorder=excluded.is_preorder, preorder_days=excluded.preorder_days, cpu_group=excluded.cpu_group, network_spec=excluded.network_spec, ram_type=excluded.ram_type, storage_spec=excluded.storage_spec, updated_at=excluded.updated_at`)
-      .run(id, kind, panelType, name, cpu, ram, disk, useCase, input.price || null, JSON.stringify(choices), pteroDatabases, pteroAllocations, pteroBackups, visible ? 1 : 0, provisionJson, locationStockJson, setupFee, isPreorder, preorderDays, cpuGroup, networkSpec, ramType, storageSpec, Date.now());
+        setup_fee=excluded.setup_fee, is_preorder=excluded.is_preorder, preorder_days=excluded.preorder_days, cpu_group=excluded.cpu_group, network_spec=excluded.network_spec, ram_type=excluded.ram_type, storage_spec=excluded.storage_spec, product_code=COALESCE(catalog_products.product_code, excluded.product_code), updated_at=excluded.updated_at`)
+      .run(id, kind, panelType, name, cpu, ram, disk, useCase, input.price || null, JSON.stringify(choices), pteroDatabases, pteroAllocations, pteroBackups, visible ? 1 : 0, provisionJson, locationStockJson, setupFee, isPreorder, preorderDays, cpuGroup, networkSpec, ramType, storageSpec, productCode, Date.now());
     if (input.actorId) {
       recordAdminAudit(input.actorId, current ? 'Cập nhật gói dịch vụ' : 'Tạo gói dịch vụ', 'product', id, auditDetail);
     }
@@ -4400,7 +4472,7 @@ export function listRecentAdminServiceHistory(limitServices = 20) {
 
 export function listAdminServices(limit = 1000) {
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, cp.product_code AS product_code, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
     (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
     (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
     (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,

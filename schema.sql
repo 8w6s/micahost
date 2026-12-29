@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 74 tables, 85 indexes.
+-- Objects: 74 tables, 86 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.)
@@ -91,7 +91,7 @@ CREATE TABLE catalog_products (
       is_template INTEGER NOT NULL DEFAULT 0 CHECK (is_template IN (0, 1)),
       provision_config TEXT,
       updated_at INTEGER NOT NULL
-    , panel_type TEXT NOT NULL DEFAULT 'web', location_stock TEXT NOT NULL DEFAULT '{}', setup_fee INTEGER NOT NULL DEFAULT 0, is_preorder INTEGER NOT NULL DEFAULT 0, preorder_days INTEGER NOT NULL DEFAULT 7, cpu_group TEXT NOT NULL DEFAULT '', network_spec TEXT NOT NULL DEFAULT '', ram_type TEXT NOT NULL DEFAULT '', storage_spec TEXT NOT NULL DEFAULT '');
+    , panel_type TEXT NOT NULL DEFAULT 'web', location_stock TEXT NOT NULL DEFAULT '{}', setup_fee INTEGER NOT NULL DEFAULT 0, is_preorder INTEGER NOT NULL DEFAULT 0, preorder_days INTEGER NOT NULL DEFAULT 7, cpu_group TEXT NOT NULL DEFAULT '', network_spec TEXT NOT NULL DEFAULT '', ram_type TEXT NOT NULL DEFAULT '', storage_spec TEXT NOT NULL DEFAULT '', product_code TEXT);
 
 CREATE TABLE checkout_submissions (
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -1016,6 +1016,8 @@ CREATE INDEX card_topups_account_created ON card_topups(account_id, created_at D
 CREATE INDEX card_topups_card_hash ON card_topups(serial_hash, pin_hash);
 
 CREATE INDEX card_topups_status_created ON card_topups(status, created_at DESC);
+
+CREATE UNIQUE INDEX catalog_products_product_code ON catalog_products(product_code) WHERE product_code IS NOT NULL;
 
 CREATE INDEX code_cpu_samples_idx ON code_cpu_samples(service_id, at);
 

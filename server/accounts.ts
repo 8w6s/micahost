@@ -509,6 +509,10 @@ export function database() {
   addColumn('catalog_products', 'network_spec', "network_spec TEXT NOT NULL DEFAULT ''");
   addColumn('catalog_products', 'ram_type', "ram_type TEXT NOT NULL DEFAULT ''");
   addColumn('catalog_products', 'storage_spec', "storage_spec TEXT NOT NULL DEFAULT ''");
+  // Mã sản phẩm M*-xX (src/lib/product-codes.ts): cấp một lần, lưu bền,
+  // duy nhất toàn catalog; NULL = chưa cấp (demo/custom/wallet artifact).
+  addColumn('catalog_products', 'product_code', 'product_code TEXT');
+  db!.run('CREATE UNIQUE INDEX IF NOT EXISTS catalog_products_product_code ON catalog_products(product_code) WHERE product_code IS NOT NULL');
   addColumn('orders', 'setup_fee', 'setup_fee INTEGER NOT NULL DEFAULT 0');
   addColumn('accounts', 'staff_role_id', 'staff_role_id TEXT');
   addColumn('orders', 'ptero_databases', 'ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100)');
@@ -877,6 +881,8 @@ export interface SupportTicket {
   service_name?: string | null;
   service_location?: string | null;
   service_ip?: string | null;
+  /** Mã sản phẩm M*-xX của dịch vụ gắn với ticket (nhân viên đọc nhanh). */
+  service_product_code?: string | null;
 }
 
 export interface SupportReply {
@@ -933,9 +939,12 @@ export function listSupportTickets(accountId: number) {
   return database().query<SupportTicket, [number]>(`
     SELECT t.id, t.subject, t.department, t.body, t.status, t.created_at,
       s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+      cp.product_code AS service_product_code,
       (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count
     FROM support_tickets t LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id
-    LEFT JOIN services s ON s.id = ts.service_id WHERE t.account_id = ?
+    LEFT JOIN services s ON s.id = ts.service_id
+    LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE t.account_id = ?
     ORDER BY COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
   `).all(accountId);
 }
@@ -945,18 +954,20 @@ export function listAllSupportTickets(status = 'all', query = '', limit = 200) {
   const search = likeContains(query.trim());
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1000, Math.trunc(limit))) : 200;
   // L1: bounded list, body preview only (full body via getSupportTicket).
-  return database().query<SupportTicketRow, [string, string, string, string, string, string, string, number]>(`
+  return database().query<SupportTicketRow, [string, string, string, string, string, string, string, string, number]>(`
     SELECT t.id, t.account_id, t.subject, t.department, substr(t.body, 1, 1000) AS body, t.status, t.created_at,
       s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+      cp.product_code AS service_product_code,
       a.email, (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
       COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
     FROM support_tickets t JOIN accounts a ON a.id = t.account_id
     LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
-    WHERE (? = 'all' OR t.status = ?) AND (a.email LIKE ? ESCAPE '\\' OR t.subject LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT) LIKE ? ESCAPE '\\' OR COALESCE(s.product_name, '') LIKE ? ESCAPE '\\' OR COALESCE(s.ip_address, '') LIKE ? ESCAPE '\\')
+    LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    WHERE (? = 'all' OR t.status = ?) AND (a.email LIKE ? ESCAPE '\\' OR t.subject LIKE ? ESCAPE '\\' OR CAST(t.id AS TEXT) LIKE ? ESCAPE '\\' OR COALESCE(s.product_name, '') LIKE ? ESCAPE '\\' OR COALESCE(s.ip_address, '') LIKE ? ESCAPE '\\' OR COALESCE(cp.product_code, '') LIKE ? ESCAPE '\\')
     ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END,
       COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
     LIMIT ?
-  `).all(statusFilter, statusFilter, search, search, search, search, search, safeLimit);
+  `).all(statusFilter, statusFilter, search, search, search, search, search, search, safeLimit);
 }
 
 /** Open-ticket count for the admin nav badge (prod5): cheap COUNT so
@@ -974,19 +985,23 @@ export function getSupportTicket(ticketId: number, accountId?: number) {
     ? store.query<SupportTicketRow, [number]>(`
         SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at, a.email,
           s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+          cp.product_code AS service_product_code,
           (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
           COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
         FROM support_tickets t JOIN accounts a ON a.id = t.account_id
         LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
+        LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN catalog_products cp ON cp.id = o.product_id
         WHERE t.id = ?
       `).get(ticketId)
     : store.query<SupportTicketRow, [number, number]>(`
         SELECT t.id, t.account_id, t.subject, t.department, t.body, t.status, t.created_at, a.email,
           s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
+          cp.product_code AS service_product_code,
           (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) AS reply_count,
           COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) AS updated_at
         FROM support_tickets t JOIN accounts a ON a.id = t.account_id
         LEFT JOIN support_ticket_services ts ON ts.ticket_id = t.id LEFT JOIN services s ON s.id = ts.service_id
+        LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN catalog_products cp ON cp.id = o.product_id
         WHERE t.id = ? AND t.account_id = ?
       `).get(ticketId, accountId);
   return ticket ?? null;

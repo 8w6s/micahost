@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
+import { describeProductCode } from '../lib/product-codes';
 import type { SupportReply, SupportTicketRow } from '../../server/accounts';
 import { isAccessibilityTicketSubject, isCloneTicketSubject, isDataTicketSubject, isAgeTicketSubject, isCopyrightTicketSubject, isDisputeTicketSubject, isDomainTicketSubject, isPerformanceTicketSubject, isSecurityTicketSubject } from '../../server/support-notifications';
 
@@ -68,7 +69,7 @@ const newTicketHref = ticketIsSecurity
       : ticket.service_id ? `/customer/support/new/?service=${encodeURIComponent(ticket.service_id)}` : '/customer/support/new/';
 ---
 <section class="ws-card ticket-thread">
-  <div class="ws-card-head"><div><a class="ticket-back" href={admin ? '/admin/support/' : '/customer/support/'}><Icon name="arrow-right" /> {admin ? t.backAdmin : t.backCustomer}</a><h2>#{ticket.id} · {ticket.subject}</h2><p>{deptLabel(ticket.department)} · {admin ? ticket.email : t.yourRequest} · {date(ticket.created_at)}</p>{ticket.service_id && <a class="ticket-service-link" href={admin ? `/admin/services/?q=${encodeURIComponent(ticket.service_name ?? '')}` : `/customer/services/${ticket.service_id}/`}>{t.servicePrefix} {ticket.service_name} · {ticket.service_location}{ticket.service_ip && ` · ${ticket.service_ip}`}</a>}</div><span class:list={['ws-status', { 'ticket-open': ticket.status === 'open' }]}>{ticket.status === 'open' ? t.open : t.closed}</span></div>
+  <div class="ws-card-head"><div><a class="ticket-back" href={admin ? '/admin/support/' : '/customer/support/'}><Icon name="arrow-right" /> {admin ? t.backAdmin : t.backCustomer}</a><h2>#{ticket.id} · {ticket.subject}</h2><p>{deptLabel(ticket.department)} · {admin ? ticket.email : t.yourRequest} · {date(ticket.created_at)}</p>{ticket.service_id && <a class="ticket-service-link" href={admin ? `/admin/services/?q=${encodeURIComponent(ticket.service_name ?? '')}` : `/customer/services/${ticket.service_id}/`}>{t.servicePrefix} {ticket.service_product_code && <span class="plan-code" data-product-code title={describeProductCode(ticket.service_product_code, lang) ?? undefined}>{ticket.service_product_code}</span>} {ticket.service_name} · {ticket.service_location}{ticket.service_ip && ` · ${ticket.service_ip}`}</a>}</div><span class:list={['ws-status', { 'ticket-open': ticket.status === 'open' }]}>{ticket.status === 'open' ? t.open : t.closed}</span></div>
   {!admin && <p class="ticket-notify-note" data-ticket-notify-note>{lang === 'en'
     ? <>Replies and status changes for this ticket are emailed to <strong>{ticket.email}</strong> and shown here. If you do not see the email, check spam/promotions in that mailbox — this thread is the source to check, so do not open a duplicate ticket.</>
     : <>Phản hồi và đổi trạng thái của ticket này báo qua email <strong>{ticket.email}</strong> và hiện ngay tại đây. Chưa thấy email thì kiểm tra thư rác/quảng cáo của đúng hộp thư đó — nội dung tại đây là nơi đối chiếu chính, đừng tạo ticket trùng.</>}</p>}
