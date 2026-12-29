@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database, isFullAdmin } from './accounts';
-import { isProductionEnv } from './env-validation';
+import { envFlagOn, isProductionEnv } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
 import { getPricingConfig } from './pricing';
 import { RateLimiter } from './rate-limit';
@@ -198,6 +198,14 @@ export function saveCardTopupSettings(
   if (next.enabled && next.mode === 'http' && (!next.base_url || !next.partner_id || !next.api_key)) {
     throw new Error('Cổng thẻ HTTP cần đủ URL, partner ID và API key trước khi bật.');
   }
+  // Callback secret là lớp xác thực duy nhất của callback tiền: bắt buộc
+  // có (settings hoặc env) và đủ dài trước khi bật HTTP, thay vì bật xong
+  // mới phát hiện mọi callback bị 401 (fail-closed) hoặc secret yếu dễ dò.
+  const effectiveCallbackSecret = process.env.MICAHOST_CARD_CALLBACK_SECRET?.trim()
+    || next.callback_secret;
+  if (next.enabled && next.mode === 'http' && effectiveCallbackSecret.length < 16) {
+    throw new Error('Cổng thẻ HTTP cần callback secret ít nhất 16 ký tự (Admin hoặc env MICAHOST_CARD_CALLBACK_SECRET) trước khi bật.');
+  }
   const db = database();
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
@@ -319,7 +327,11 @@ const md5 = (value: string) => createHash('md5').update(value).digest('hex');
 
 /** Map status code "charging v2" phổ biến; đối chiếu lại theo cổng thật. */
 export function mapChargingStatus(raw: unknown): CardProviderResult['status'] {
-  const code = Number(raw);
+  // Chỉ số/chuỗi số mới là status code: Number(true) === 1 từng biến
+  // payload ký đúng nhưng méo kiểu thành "credited".
+  const code = typeof raw === 'number' ? raw
+    : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim())
+    : NaN;
   if (code === 1) return 'credited';
   if (code === 2) return 'wrong_amount';
   if (code === 3) return 'rejected';
@@ -327,6 +339,15 @@ export function mapChargingStatus(raw: unknown): CardProviderResult['status'] {
   // them to rejected would make a later genuine success callback a
   // no-op; pending keeps poll/callback/admin rescue paths alive.
   return 'pending';
+}
+
+/** Amount cổng thẻ: chỉ số nguyên dương hoặc chuỗi chữ số thuần
+ *  ("1e5"/true/object không được ép kiểu thành tiền). */
+function parseCardAmount(raw: unknown): number | undefined {
+  const value = typeof raw === 'number' ? raw
+    : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim())
+    : NaN;
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
@@ -383,11 +404,13 @@ export class HttpCardProvider implements CardProvider {
 
   private toResult(data: Record<string, unknown>, fallbackRef: string): CardProviderResult {
     const status = mapChargingStatus(data.status);
-    const actual = Number(data.amount ?? data.value ?? 0);
+    const actual = parseCardAmount(data.amount ?? data.value);
+    const transId = data.trans_id ?? data.transaction_id;
     return {
       status,
-      providerRef: String(data.trans_id ?? data.transaction_id ?? fallbackRef).slice(0, 128),
-      actualDenominationVnd: Number.isSafeInteger(actual) && actual > 0 ? actual : undefined,
+      providerRef: (typeof transId === 'string' || typeof transId === 'number'
+        ? String(transId) : fallbackRef).slice(0, 128),
+      actualDenominationVnd: actual,
       reason: status === 'rejected' ? 'invalid_or_used' : undefined,
     };
   }
@@ -446,9 +469,12 @@ const pepperCache = new WeakMap<object, string>();
  * once), NOT the session secret — rotating MICAHOST_SESSION_SECRET no
  * longer lets a used card be resubmitted as new.
  */
-function cardPepper(env: Env = process.env): string {
+function envCardPepper(env: Env): string {
   const fromEnv = (env.MICAHOST_CARD_HASH_PEPPER ?? '').trim();
-  if (fromEnv.length >= 32) return fromEnv;
+  return fromEnv.length >= 32 ? fromEnv : '';
+}
+
+function dbCardPepper(): string {
   const db = database();
   const cached = pepperCache.get(db);
   if (cached) return cached;
@@ -480,11 +506,40 @@ function legacyCardHash(kind: 'serial' | 'pin', cardType: string, value: string,
   return createHmac('sha256', pepper).update(`card-topup:${kind}:${cardType}:${value}`).digest('hex');
 }
 
-/** HMAC một chiều; plaintext PIN/serial không bao giờ chạm DB/log. */
-export function hashCardSecret(kind: 'serial' | 'pin', cardType: string, value: string, env: Env = process.env): string {
-  return createHmac('sha256', cardPepper(env))
+function cardPepper(env: Env = process.env): string {
+  return envCardPepper(env) || dbCardPepper();
+}
+
+function hashWithPepper(pepper: string, kind: 'serial' | 'pin', cardType: string, value: string): string {
+  return createHmac('sha256', pepper)
     .update(`card-topup:${kind}:${cardType}:${value}`)
     .digest('hex');
+}
+
+/** HMAC một chiều; plaintext PIN/serial không bao giờ chạm DB/log. */
+export function hashCardSecret(kind: 'serial' | 'pin', cardType: string, value: string, env: Env = process.env): string {
+  return hashWithPepper(cardPepper(env), kind, cardType, value);
+}
+
+/**
+ * Mọi biến thể hash một thẻ có thể đã lưu: pepper hiện tại, pepper DB
+ * (khi env pepper được thêm sau khi đã có dữ liệu — trước đây dedupe
+ * mất tác dụng và thẻ đã dùng gửi lại được như thẻ mới) và legacy
+ * session-secret. Duplicate check khớp bất kỳ cặp nào.
+ */
+function cardHashPairs(
+  cardType: string, serial: string, pin: string, env: Env,
+): { serialHash: string; pinHash: string }[] {
+  const peppers = [...new Set([cardPepper(env), dbCardPepper()].filter(Boolean))];
+  const pairs = peppers.map((pepper) => ({
+    serialHash: hashWithPepper(pepper, 'serial', cardType, serial),
+    pinHash: hashWithPepper(pepper, 'pin', cardType, pin),
+  }));
+  pairs.push({
+    serialHash: legacyCardHash('serial', cardType, serial, env),
+    pinHash: legacyCardHash('pin', cardType, pin, env),
+  });
+  return pairs;
 }
 
 const normalizeSecret = (value: string) => value.replace(/[\s-]/g, '').toUpperCase();
@@ -548,6 +603,18 @@ export function applyCardProviderResult(
       return { applied: true, status: row.status, creditedVnd: 0 };
     }
     if (result.status === 'rejected') {
+      // Thẻ đã vào needs_review nghĩa là có dấu hiệu đã bị gạch phía cổng
+      // (sai mệnh giá/thiếu amount): một callback/poll rejected sau đó
+      // không được đẩy thành terminal và biến mất khỏi hàng admin, vì
+      // tiền có thể đã bị trừ. Giữ needs_review cho người duyệt quyết.
+      if (row.status === 'needs_review') {
+        db.query(`UPDATE card_topups
+          SET provider_ref = ?, reject_reason = 'provider_rejected_after_review',
+              attempts = attempts + 1, updated_at = ?
+          WHERE id = ? AND status = 'needs_review'`)
+          .run(providerRef, now, topupId);
+        return { applied: true, status: 'needs_review', creditedVnd: 0 };
+      }
       const changed = db.query(`UPDATE card_topups
         SET status = 'rejected', provider_ref = ?, reject_reason = ?, attempts = attempts + 1, updated_at = ?
         WHERE id = ? AND status IN ('pending', 'needs_review')`)
@@ -560,6 +627,13 @@ export function applyCardProviderResult(
       || (result.actualDenominationVnd !== undefined
         && result.actualDenominationVnd !== row.denomination_vnd
         && opts.creditVndOverride === undefined)
+      // Mệnh giá thực tế đã ghi nhận trước đó (sai mệnh giá) mà callback
+      // sau báo amount khác — kể cả bằng mệnh giá khai báo — là mâu thuẫn
+      // phía cổng, không tự credit đủ theo khai báo.
+      || (row.actual_denomination_vnd !== null
+        && result.actualDenominationVnd !== undefined
+        && result.actualDenominationVnd !== row.actual_denomination_vnd
+        && opts.creditVndOverride === undefined)
       // L1: success without an amount must not credit the declared
       // share blind — park in needs_review for a human / later poll.
       || (result.status === 'credited'
@@ -570,7 +644,7 @@ export function applyCardProviderResult(
         ? 'amount_missing' : 'wrong_amount';
       db.query(`UPDATE card_topups
         SET status = 'needs_review', provider_ref = ?,
-            actual_denomination_vnd = COALESCE(?, actual_denomination_vnd),
+            actual_denomination_vnd = COALESCE(actual_denomination_vnd, ?),
             reject_reason = ?, attempts = attempts + 1, updated_at = ?
         WHERE id = ? AND status IN ('pending', 'needs_review')`)
         .run(providerRef, result.actualDenominationVnd ?? null, reason, now, topupId);
@@ -582,7 +656,7 @@ export function applyCardProviderResult(
     }
     const changed = db.query(`UPDATE card_topups
       SET status = 'credited', provider_ref = ?, credited_vnd = ?,
-          actual_denomination_vnd = COALESCE(?, actual_denomination_vnd),
+          actual_denomination_vnd = COALESCE(actual_denomination_vnd, ?),
           attempts = attempts + 1, updated_at = ?
       WHERE id = ? AND status IN ('pending', 'needs_review')`)
       .run(providerRef, creditVnd, result.actualDenominationVnd ?? null, now, topupId).changes;
@@ -682,13 +756,12 @@ export async function submitCardTopup(
         // Cùng một thẻ (serial+PIN) đã từng gửi ở bất kỳ tài khoản/trạng
         // thái nào thì không gửi lại cổng: thẻ đã bị gạch phía cổng, và
         // admin vẫn có thể duyệt tay bản ghi cũ (chống double-credit).
-        const duplicate = db.query<{ id: string; status: string }, [string, string, string, string]>(
+        const pairs = cardHashPairs(cardType.id, serial, pin, env);
+        const duplicate = db.query<{ id: string; status: string }, string[]>(
           `SELECT id, status FROM card_topups
-           WHERE (serial_hash = ? AND pin_hash = ?) OR (serial_hash = ? AND pin_hash = ?)
+           WHERE ${pairs.map(() => '(serial_hash = ? AND pin_hash = ?)').join(' OR ')}
            LIMIT 1`,
-        ).get(serialHash, pinHash,
-          legacyCardHash('serial', cardType.id, serial, env),
-          legacyCardHash('pin', cardType.id, pin, env));
+        ).get(...pairs.flatMap((pair) => [pair.serialHash, pair.pinHash]));
         if (duplicate) throw new Error('card already submitted');
         db.query(`INSERT INTO card_topups
           (id, account_id, provider, card_type, denomination_vnd, credit_bps, credit_vnd,
@@ -770,8 +843,13 @@ export function verifyCardCallbackSignature(
 ): boolean {
   const secret = env.MICAHOST_CARD_CALLBACK_SECRET?.trim() || settings.callback_secret;
   if (!secret) {
-    // Fail closed ở production; dev/mock không secret thì cho qua để test.
-    return !isProductionEnv(env);
+    // Fail closed trừ khi dev/test tường minh hoặc mock bật tường minh:
+    // "không phải production" (thiếu NODE_ENV, chạy tay sau proxy) từng
+    // cho mọi callback không chữ ký qua và mint số dư cho thẻ pending.
+    const norm = (v: string | undefined) => (v ?? '').trim().toLowerCase();
+    const explicitDev = ['development', 'dev', 'test'].includes(norm(env.NODE_ENV))
+      || ['development', 'dev', 'test'].includes(norm(env.MICAHOST_ENV));
+    return !isProductionEnv(env) && (explicitDev || envFlagOn(env, 'MICAHOST_CARD_MOCK'));
   }
   if (!signatureHeader) return false;
   const provided = signatureHeader.trim().toLowerCase().replace(/^sha256=/, '');
@@ -793,12 +871,16 @@ export function processCardCallback(payload: CardCallbackPayload): {
   ok: boolean; status: number; applied?: boolean; topupStatus?: CardTopupStatus; reason?: string;
   reconciliationHoldId?: string | null;
 } {
-  const requestId = String(payload.request_id ?? '').trim();
-  if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
+  // Cổng có thể echo request_id viết hoa: chuẩn hoá trước khi tra DB,
+  // nếu không callback đúng chữ ký vẫn 404 và không bao giờ credit.
+  const requestId = String(payload.request_id ?? '').trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(requestId)) {
     return { ok: false, status: 400, reason: 'invalid request_id' };
   }
-  const actual = Number(payload.amount ?? 0);
-  const actualDenominationVnd = Number.isSafeInteger(actual) && actual > 0 ? actual : undefined;
+  const actualDenominationVnd = parseCardAmount(payload.amount);
+  const transRaw = payload.trans_id ?? payload.transaction_id;
+  const transId = typeof transRaw === 'string' || typeof transRaw === 'number'
+    ? String(transRaw).slice(0, 128) : '';
   const row = getCardTopup(requestId);
   if (!row) {
     /* Hunt75: a signed callback for a request we have no record of can
@@ -813,7 +895,7 @@ export function processCardCallback(payload: CardCallbackPayload): {
         payload: JSON.stringify({
           request_id: requestId, status: payload.status ?? null,
           amount: actualDenominationVnd,
-          trans_id: String(payload.trans_id ?? payload.transaction_id ?? '').slice(0, 128),
+          trans_id: transId,
         }),
       })
       : null;
@@ -822,7 +904,7 @@ export function processCardCallback(payload: CardCallbackPayload): {
   const mapped = mapChargingStatus(payload.status);
   const outcome = applyCardProviderResult(requestId, {
     status: mapped,
-    providerRef: String(payload.trans_id ?? payload.transaction_id ?? row.provider_ref),
+    providerRef: transId || row.provider_ref,
     actualDenominationVnd,
     reason: 'invalid_or_used',
   });
@@ -830,24 +912,29 @@ export function processCardCallback(payload: CardCallbackPayload): {
      callback used to vanish: credited-then-rejected is a provider
      clawback after wallet credit; rejected-then-credited is a card
      charged with no wallet credit. Queue both for manual handling —
-     no automatic wallet deduction (policy decision, comp42). */
-  const contradiction = row.status === 'credited' && (mapped === 'rejected' || mapped === 'wrong_amount')
+     no automatic wallet deduction (policy decision, comp42).
+     Re-read the row AFTER apply: a poll/admin credit landing between
+     the first read and apply must not hide the contradiction. */
+  const fresh = getCardTopup(requestId) ?? row;
+  const contradiction = !outcome.applied
+    && fresh.status === 'credited' && (mapped === 'rejected' || mapped === 'wrong_amount')
     ? 'card_credited_then_rejected'
-    : row.status === 'rejected' && (mapped === 'credited' || mapped === 'wrong_amount')
+    : !outcome.applied
+      && fresh.status === 'rejected' && (mapped === 'credited' || mapped === 'wrong_amount')
       ? 'card_rejected_then_credited'
       : null;
   if (contradiction) {
     const holdId = recordPaymentReconciliationHold({
       provider: 'card',
-      externalId: `card:${row.id}:${contradiction}`,
-      amount: Math.max(1, row.credited_vnd ?? actualDenominationVnd ?? row.denomination_vnd),
+      externalId: `card:${fresh.id}:${contradiction}`,
+      amount: Math.max(1, fresh.credited_vnd ?? actualDenominationVnd ?? fresh.denomination_vnd),
       invoiceNumbers: [],
       reason: contradiction,
       payload: JSON.stringify({
         request_id: requestId, status: payload.status ?? null,
-        amount: actualDenominationVnd ?? row.denomination_vnd,
-        trans_id: String(payload.trans_id ?? payload.transaction_id ?? '').slice(0, 128),
-        account_id: row.account_id, credited_vnd: row.credited_vnd ?? 0,
+        amount: actualDenominationVnd ?? fresh.denomination_vnd,
+        trans_id: transId,
+        account_id: fresh.account_id, credited_vnd: fresh.credited_vnd ?? 0,
       }),
     });
     return { ok: true, status: 200, applied: outcome.applied, topupStatus: outcome.status, reconciliationHoldId: holdId };

@@ -208,7 +208,12 @@ test('callback signature: HMAC đúng qua, sai/thiếu secret ở prod bị ch�
   expect(card.verifyCardCallbackSignature(body, null, {}, settings)).toBe(false);
   const noSecret = { ...settings, callback_secret: '' };
   expect(card.verifyCardCallbackSignature(body, null, { NODE_ENV: 'production' }, noSecret)).toBe(false);
-  expect(card.verifyCardCallbackSignature(body, null, {}, noSecret)).toBe(true);
+  // Thiếu NODE_ENV không còn là "dev": fail-closed trừ dev/test tường minh.
+  expect(card.verifyCardCallbackSignature(body, null, {}, noSecret)).toBe(false);
+  expect(card.verifyCardCallbackSignature(body, null, { NODE_ENV: 'test' }, noSecret)).toBe(true);
+  expect(card.verifyCardCallbackSignature(body, null, { MICAHOST_CARD_MOCK: '1' }, noSecret)).toBe(true);
+  expect(card.verifyCardCallbackSignature(body, null,
+    { NODE_ENV: 'production', MICAHOST_CARD_MOCK: '1' }, noSecret)).toBe(false);
 });
 
 test('settings cổng thẻ mã hoá key at-rest, chỉ full admin sửa', () => {
@@ -216,13 +221,13 @@ test('settings cổng thẻ mã hoá key at-rest, chỉ full admin sửa', () =>
     .toThrow('quản trị tối cao');
   card.saveCardTopupSettings({
     enabled: true, mode: 'http', base_url: 'https://gw.example.test',
-    partner_id: 'partner-1', api_key: 'super-secret-api-key', callback_secret: 'cb-secret-123',
+    partner_id: 'partner-1', api_key: 'super-secret-api-key', callback_secret: 'cb-secret-1234567890',
   }, adminId);
   const raw = database().query<{ value: string }, []>(
     "SELECT value FROM shop_settings WHERE key = 'card_topup_settings_v1'",
   ).get()!.value;
   expect(raw).not.toContain('super-secret-api-key');
-  expect(raw).not.toContain('cb-secret-123');
+  expect(raw).not.toContain('cb-secret-1234567890');
   expect(card.getCardTopupSettings().api_key).toBe('super-secret-api-key');
   // Tắt lại để không ảnh hưởng test khác / trạng thái mặc định.
   card.saveCardTopupSettings({ enabled: false, mode: 'mock', base_url: '', partner_id: '' }, adminId);
@@ -284,4 +289,75 @@ test('bulk credit: thẻ rõ mệnh giá ghi nhận một lượt, thẻ sai m�
     topupIds: [wrong.id], adminId: staffId, note: 'staff thử bulk duyệt thẻ',
   });
   expect(staffResult).toMatchObject({ credited: 0, failed: 1, creditedVnd: 0, alreadyCredited: 0, truncated: 0 });
+});
+
+test('needs_review + callback rejected vẫn ở hàng admin, không thành terminal', async () => {
+  card.resetCardTopupRateLimits();
+  const mock = new card.MockCardProvider();
+  const pending = await card.submitCardTopup(customerId,
+    { cardType: 'viettel', denominationVnd: 100_000, serial: 'SERREV001', pin: '121234349999' },
+    { idempotencyKey: key(), provider: mock });
+  card.applyCardProviderResult(pending.id,
+    { status: 'wrong_amount', providerRef: 'tx-rev', actualDenominationVnd: 50_000 });
+  const before = balance(customerId);
+  const cb = card.processCardCallback(
+    { request_id: pending.id, status: 3, amount: 50_000, trans_id: 'tx-rev-2' });
+  expect(cb.topupStatus).toBe('needs_review');
+  expect(card.getCardTopup(pending.id)?.status).toBe('needs_review');
+  expect(card.listAdminCardTopups('open', 100).some((r) => r.id === pending.id)).toBe(true);
+  expect(balance(customerId)).toBe(before);
+  // Callback sau báo đúng mệnh giá khai báo nhưng trái actual đã ghi:
+  // không tự credit đủ, vẫn needs_review và actual cũ không bị ghi đè.
+  const cb2 = card.processCardCallback(
+    { request_id: pending.id, status: 1, amount: 100_000, trans_id: 'tx-rev-3' });
+  expect(cb2.topupStatus).toBe('needs_review');
+  expect(card.getCardTopup(pending.id)?.actual_denomination_vnd).toBe(50_000);
+  expect(balance(customerId)).toBe(before);
+});
+
+test('callback request_id viết hoa vẫn khớp; status/amount méo kiểu không thành tiền', async () => {
+  card.resetCardTopupRateLimits();
+  const mock = new card.MockCardProvider();
+  const pending = await card.submitCardTopup(customerId,
+    { cardType: 'mobifone', denominationVnd: 20_000, serial: 'SERUPPER01', pin: '565678789999' },
+    { idempotencyKey: key(), provider: mock });
+  const before = balance(customerId);
+  // status=true / amount="2e4" không được ép kiểu thành credited.
+  const forged = card.processCardCallback(
+    { request_id: pending.id, status: true, amount: '2e4' } as never);
+  expect(forged.topupStatus).toBe('pending');
+  expect(balance(customerId)).toBe(before);
+  const cb = card.processCardCallback(
+    { request_id: pending.id.toUpperCase(), status: 1, amount: 20_000, trans_id: 'tx-upper' });
+  expect(cb).toMatchObject({ ok: true, applied: true, topupStatus: 'credited' });
+  expect(balance(customerId)).toBe(before + 16_400);
+});
+
+test('thêm env pepper sau khi có dữ liệu vẫn chặn thẻ trùng', async () => {
+  card.resetCardTopupRateLimits();
+  const mock = new card.MockCardProvider();
+  await card.submitCardTopup(customerId,
+    { cardType: 'vinaphone', denominationVnd: 10_000, serial: 'SERPEPPER1', pin: '909090901234' },
+    { idempotencyKey: key(), provider: mock });
+  await expect(card.submitCardTopup(customerId,
+    { cardType: 'vinaphone', denominationVnd: 10_000, serial: 'SERPEPPER1', pin: '909090901234' },
+    {
+      idempotencyKey: key(), provider: mock,
+      env: { MICAHOST_CARD_HASH_PEPPER: 'env-pepper-added-later-0123456789abcdef' },
+    })).rejects.toThrow('card already submitted');
+});
+
+test('bật HTTP thiếu callback secret đủ dài bị chặn', () => {
+  const prevEnvSecret = process.env.MICAHOST_CARD_CALLBACK_SECRET;
+  delete process.env.MICAHOST_CARD_CALLBACK_SECRET;
+  try {
+    expect(() => card.saveCardTopupSettings({
+      enabled: true, mode: 'http', base_url: 'https://gw.example.test',
+      partner_id: 'partner-1', api_key: 'super-secret-api-key', callback_secret: 'short',
+    }, adminId)).toThrow('callback secret');
+  } finally {
+    if (prevEnvSecret === undefined) delete process.env.MICAHOST_CARD_CALLBACK_SECRET;
+    else process.env.MICAHOST_CARD_CALLBACK_SECRET = prevEnvSecret;
+    card.saveCardTopupSettings({ enabled: false, mode: 'mock', base_url: '', partner_id: '' }, adminId);
+  }
 });
