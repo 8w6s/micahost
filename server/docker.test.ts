@@ -16,6 +16,10 @@ import {
   SYMLINK_GUARD_SCRIPT,
   SSH_KEY_SYNC_SCRIPT,
   DockerEngineError,
+  validateDockerLimits,
+  execDockerArgv,
+  readDockerFile,
+  scanDockerPullStream,
 } from './docker';
 import type { InfraNode } from './shop';
 
@@ -161,7 +165,7 @@ describe('provision idempotency + isolation (medium #16/#29)', () => {
         if (url.pathname.endsWith('/json')) {
           return Response.json({
             Id: 'c-new', Name: '/mica-srv1', State: { Status: 'running', Running: true },
-            Config: { Image: 'alpine', Labels: { 'mica.managed': 'true' } },
+            Config: { Image: 'alpine', Labels: { 'mica.managed': 'true', 'mica.name': 'mica-srv1' } },
             HostConfig: { Memory: 0 }, NetworkSettings: { IPAddress: '172.20.0.2', Ports: {}, Networks: {} },
           });
         }
@@ -182,6 +186,7 @@ describe('provision idempotency + isolation (medium #16/#29)', () => {
     let createAttempts = 0;
     const { server, node, calls } = mockDaemon({
       'POST /networks/create': () => Response.json({ message: 'already exists' }, { status: 409 }),
+      'GET /networks/mica-mica-srv1': () => Response.json({ Driver: 'bridge', Labels: { 'mica.managed': 'true' } }),
       'POST /containers/create': () => {
         createAttempts++;
         return createAttempts === 1
@@ -317,6 +322,62 @@ describe('^C interrupt stop (bughunt14 M3)', () => {
       await sendDockerConsoleCommand(node, 'c1', '^C');
       expect(calls).toContain('POST /containers/c1/kill?signal=SIGINT');
       expect(calls.some((c) => c.includes('/attach'))).toBe(false);
+    } finally { server.stop(true); }
+  });
+});
+
+describe('docker bughunt đợt 6', () => {
+  test('validateDockerLimits rejects NaN/Infinity (would serialize to null = unlimited)', () => {
+    expect(() => validateDockerLimits(Number.NaN, 1e9)).toThrow(DockerEngineError);
+    expect(() => validateDockerLimits(512, Number.POSITIVE_INFINITY)).toThrow(DockerEngineError);
+    expect(() => validateDockerLimits(-1, 1e9)).toThrow(DockerEngineError);
+    expect(validateDockerLimits(512, 1e9)).toEqual({ memoryBytes: 512 * 1024 * 1024, nanoCpus: 1e9 });
+  });
+
+  test('scanDockerPullStream catches errorDetail-only lines', async () => {
+    const body = new Response('{"errorDetail":{"message":"manifest unknown"}}\n').body;
+    expect(await scanDockerPullStream(body)).toBe('manifest unknown');
+  });
+
+  test('exec requireSuccess throws on non-zero exit; exitCode surfaced otherwise', async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname.endsWith('/exec')) return Response.json({ Id: 'e1' }, { status: 201 });
+        if (url.pathname === '/exec/e1/start') return new Response('boom');
+        if (url.pathname === '/exec/e1/json') return Response.json({ ExitCode: 3, Pid: 99999 });
+        return Response.json({ message: 'x' }, { status: 404 });
+      },
+    });
+    try {
+      const node = { id: 'n1', name: 't', driver: 'docker', endpoint: `http://127.0.0.1:${server.port}`, auth_token: '' } as unknown as InfraNode;
+      const res = await execDockerArgv(node, 'c1', ['false']);
+      expect(res.exitCode).toBe(3);
+      await expect(execDockerArgv(node, 'c1', ['false'], { requireSuccess: true })).rejects.toThrow(DockerEngineError);
+    } finally { server.stop(true); }
+  });
+
+  test('readDockerFile refuses directory paths', async () => {
+    const node = { id: 'n1', name: 't', driver: 'docker', endpoint: 'http://127.0.0.1:1', auth_token: '' } as unknown as InfraNode;
+    await expect(readDockerFile(node, 'c1', '/app')).rejects.toMatchObject({ status: 400 });
+    await expect(readDockerFile(node, 'c1', '')).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('update limits reports diskPending when no quota exists at all', async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname.endsWith('/json')) return Response.json({ Id: 'c1', HostConfig: {} });
+        return Response.json({ Warnings: [] });
+      },
+    });
+    try {
+      const node = { id: 'n1', name: 't', driver: 'docker', endpoint: `http://127.0.0.1:${server.port}`, auth_token: '' } as unknown as InfraNode;
+      const res = await updateDockerContainerLimits(node, 'c1', { memoryMb: 1024, nanoCpus: 1e9, diskMb: 10240 });
+      expect(res.diskPending).toBe(true);
+      expect(res.currentDiskMb).toBeNull();
     } finally { server.stop(true); }
   });
 });

@@ -472,7 +472,7 @@ test('M6: docker listing truncation propagates', async () => {
     }
     if (String(url).includes('/exec/') && String(url).endsWith('/start')) {
       const id = String(url).split('/exec/')[1].split('/')[0];
-      const script = execCmds.get(id)?.[2] ?? '';
+      const script = (execCmds.get(id) ?? []).join(' ');
       const output = script.includes('__SYMLINK__')
         ? '__OK__\n'
         : lsLine.repeat(4000); // > 256KB
