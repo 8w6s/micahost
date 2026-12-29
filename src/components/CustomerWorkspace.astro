@@ -68,6 +68,8 @@ interface Props {
   shopError: string;
   paymentPending: boolean;
   sepaySettings?: SepaySettings;
+  /* Server-computed on unmasked settings; see customer page. */
+  paymentReadiness?: { sepay: boolean; crypto: boolean; paypal: boolean };
   sepayCode?: string;
   sepayQr?: string | null;
   cryptoSettings?: CryptoSettings;
@@ -89,7 +91,7 @@ interface Props {
   serviceEvents?: ServiceEvent[];
   cardTopup?: { available: boolean; kind: 'mock' | 'http' | null; creditBps: number; history: import('../../server/card-topup').CardTopupRow[]; flash: string; error: string };
 }
-const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticketDraft = null, ticketErrorKind = '', replyDraft = '', ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [], serviceEvents = [], cardTopup = undefined } = Astro.props;
+const { section, tickets, ticketStatus, ticketQuery, ticketCreated, ticketError, ticketDraft = null, ticketErrorKind = '', replyDraft = '', ticket, replies, account, replyError, replySent, catalog, gameUnavailable = false, invoices, orders, services, service, ticketService, invoice, paymentAttempts, paymentSettings, paymentQr, paymentMemo, shopError, paymentPending, sepaySettings, paymentReadiness = undefined, sepayCode = '', sepayQr = null, cryptoSettings, cryptoQuote = null, paypalSettings, paypalQuote = null, selectedFiat = 'USD', sshKeys = [], savedState = '', walletTransactions = [], spendingSeries = [], recentActivity = [], upgradeOptions = [], walletError = '', paidBalance = false, serviceErrorDetail = '', serviceDomains = [], serviceEvents = [], cardTopup = undefined } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 const c = getMessages(lang).customer;
 const promoCopy = getMessages(lang).surfaces.promo;
@@ -219,11 +221,11 @@ const walletErrorText = walletError === 'topup-amount' ? c.wallet.topupAmountErr
   : walletError === 'topup' ? c.wallet.topupGenericError
   : walletError.startsWith('card') ? ''
   : walletError;
-const sepayMethodReady = isSepayPaymentReady(sepaySettings);
+const sepayMethodReady = paymentReadiness?.sepay ?? isSepayPaymentReady(sepaySettings);
 const manualBankMethodReady = Boolean(paymentSettings.bank_name && paymentSettings.account_number && paymentSettings.account_name);
 const bankMethodReady = sepayMethodReady || manualBankMethodReady;
-const cryptoMethodReady = isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fxRates });
-const paypalConfigured = isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates });
+const cryptoMethodReady = paymentReadiness?.crypto ?? isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fxRates });
+const paypalConfigured = paymentReadiness?.paypal ?? isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates });
 const paypalMethodReady = Boolean(paypalConfigured && paypalQuote);
 const invoicePaymentAvailable = bankMethodReady || cryptoMethodReady || paypalMethodReady;
 // Bughunt22: with a single ready method no tablist renders, so the
@@ -573,7 +575,7 @@ const dashStatusItems = [
   { label: 'Hosting', ok: catalog.some((p) => p.panel_type === 'web') },
   ...(vpsEnabled ? [{ label: 'Cloud VPS', ok: catalog.some((p) => p.panel_type === 'vps') }] : []),
   { label: c.order.gameCardTitle, ok: catalog.some((p) => p.panel_type === 'game') },
-  { label: lang === 'en' ? 'Payment gateways' : 'Thanh toán', ok: isSepayPaymentReady(sepaySettings) || Boolean(paymentSettings.bank_bin && paymentSettings.account_number) || isCryptoPaymentReady(cryptoSettings) || isPaypalPaymentReady(paypalSettings) },
+  { label: lang === 'en' ? 'Payment gateways' : 'Thanh toán', ok: sepayMethodReady || Boolean(paymentSettings.bank_bin && paymentSettings.account_number) || cryptoMethodReady || paypalConfigured },
 ];
 const dashStatusReadyCount = dashStatusItems.filter((item) => item.ok).length;
 const myInterestEntries = section === '' ? myInterests(account.id) : [];
