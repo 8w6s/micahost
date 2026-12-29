@@ -61,7 +61,7 @@ export interface OvhProvisioning {
   updatedAt: number;
 }
 
-function ensureTable(): void {
+export function ensureOvhProvisioningSchema(): void {
   database().run(`CREATE TABLE IF NOT EXISTS ovh_provisioning (
     id TEXT PRIMARY KEY,
     plan_id TEXT NOT NULL,
@@ -171,7 +171,7 @@ export function createProvisioning(input: {
   planId: string; region: OvhRegion | string; nodeName: string; mock: boolean;
   providerId?: string;
 }): OvhProvisioning {
-  ensureTable();
+  ensureOvhProvisioningSchema();
   const providerId = input.providerId ?? 'ovh';
   if (!['ovh', 'mock', 'manual'].includes(providerId)) {
     throw new Error(`Provider không hợp lệ: ${providerId}. Chỉ chấp nhận ovh, mock hoặc manual.`);
@@ -253,7 +253,7 @@ function createManualProvisioning(input: {
 }
 
 export function getProvisioningByNodeId(infraNodeId: string): OvhProvisioning | null {
-  ensureTable();
+  ensureOvhProvisioningSchema();
   const row = database().query<Row, [string]>(
     'SELECT * FROM ovh_provisioning WHERE infra_node_id = ? ORDER BY created_at DESC LIMIT 1',
   ).get(infraNodeId);
@@ -261,13 +261,13 @@ export function getProvisioningByNodeId(infraNodeId: string): OvhProvisioning | 
 }
 
 export function getProvisioning(id: string): OvhProvisioning | null {
-  ensureTable();
+  ensureOvhProvisioningSchema();
   const row = database().query<Row, [string]>('SELECT * FROM ovh_provisioning WHERE id = ?').get(id);
   return row ? toProvisioning(row) : null;
 }
 
 export function listProvisionings(limit = 50): OvhProvisioning[] {
-  ensureTable();
+  ensureOvhProvisioningSchema();
   return database().query<Row, [number]>('SELECT * FROM ovh_provisioning ORDER BY created_at DESC LIMIT ?')
     .all(limit).map(toProvisioning);
 }
@@ -318,7 +318,7 @@ function patchFromState(id: string, fromState: ProvisionState, fields: Partial<R
 /** M3: cancel/retry/mutating node-ops refuse while an advance claim is
  *  live, instead of racing the in-flight provider call. */
 export function assertNoActiveAdvanceClaim(id: string, now = Date.now()): void {
-  ensureTable();
+  ensureOvhProvisioningSchema();
   const row = database().query<{ claim_expires_at: number }, [string]>(
     'SELECT claim_expires_at FROM ovh_provisioning WHERE id = ?',
   ).get(id);

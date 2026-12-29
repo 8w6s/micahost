@@ -55,7 +55,7 @@ interface RotationRow {
   grace_expires_at: number | null;
 }
 
-function ensureTable(): void {
+export function ensureNodeTokenRotationSchema(): void {
   database().run(`CREATE TABLE IF NOT EXISTS node_token_rotations (
     node_id TEXT PRIMARY KEY,
     pending_token TEXT NOT NULL DEFAULT '',
@@ -68,7 +68,7 @@ function ensureTable(): void {
 }
 
 function getRow(nodeId: string): RotationRow | null {
-  ensureTable();
+  ensureNodeTokenRotationSchema();
   return database().query<RotationRow, [string]>(
     'SELECT * FROM node_token_rotations WHERE node_id = ?',
   ).get(nodeId) ?? null;
@@ -153,7 +153,7 @@ export function beginTokenRotation(
     ).run(nodeId, existing.created_at);
   }
   const newToken = randomBytes(32).toString('hex');
-  ensureTable();
+  ensureNodeTokenRotationSchema();
   const inserted = database().query(`INSERT INTO node_token_rotations
       (node_id, pending_token, previous_token, state, created_at, updated_at, grace_expires_at)
     VALUES (?, ?, '', 'pending', ?, ?, NULL)

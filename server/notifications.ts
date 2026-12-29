@@ -538,7 +538,7 @@ let emailOutboxBlockedUntil = 0;
 let emailOutboxCapWarned = false;
 const emailOutboxEnsured = new WeakSet<object>();
 
-function ensureEmailOutbox() {
+export function ensureEmailOutboxSchema() {
   const db = database();
   if (!emailOutboxEnsured.has(db)) {
     db.run(`CREATE TABLE IF NOT EXISTS pending_customer_emails (
@@ -584,7 +584,7 @@ function flushEmailOutboxBuffer(): boolean {
   if (Date.now() < emailOutboxBlockedUntil) return false;
   const rows = emailOutboxBuffer.slice();
   try {
-    const db = ensureEmailOutbox();
+    const db = ensureEmailOutboxSchema();
     const insert = db.query(`INSERT OR IGNORE INTO pending_customer_emails
       (id, account_id, vi_subject, en_subject, vi_body, en_body, path, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -613,7 +613,7 @@ function flushEmailOutboxBuffer(): boolean {
 
 function pendingEmailCount(): number {
   try {
-    return ensureEmailOutbox().query<{ n: number }, []>(
+    return ensureEmailOutboxSchema().query<{ n: number }, []>(
       'SELECT COUNT(*) AS n FROM pending_customer_emails').get()?.n ?? 0;
   } catch {
     return -1; // unknown (locked DB): treat as not drained
@@ -710,7 +710,7 @@ function pumpEmailQueue() {
     try {
       // Atomic claim-by-delete: another process pumping the same
       // outbox can never claim the same row.
-      item = ensureEmailOutbox().query<typeof item, []>(`DELETE FROM pending_customer_emails
+      item = ensureEmailOutboxSchema().query<typeof item, []>(`DELETE FROM pending_customer_emails
         WHERE id = (SELECT id FROM pending_customer_emails ORDER BY created_at, rowid LIMIT 1)
         RETURNING account_id, vi_subject, en_subject, vi_body, en_body, path`).get() ?? null;
     } catch (error) {

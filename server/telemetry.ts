@@ -40,7 +40,7 @@ export interface DeviceTelemetryRow {
 
 let initialized = false;
 
-function ensureTable() {
+export function ensureTelemetrySchema() {
   const db = database();
   if (initialized) return db;
   db.run(`
@@ -110,7 +110,7 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   if (!telemetryLimiter.allow(`telemetry:ip:${ip || 'unknown'}`, 60, 60_000, now)) return;
   if (input.accountId && !telemetryLimiter.allow(`telemetry:account:${input.accountId}`, 120, 60_000, now)) return;
 
-  const db = ensureTable();
+  const db = ensureTelemetrySchema();
   const recent = db
     .query<{ id: number }, [number | null, string, number, number, string, number]>(
       `SELECT id FROM device_telemetry
@@ -141,7 +141,7 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
 }
 
 export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
-  const db = ensureTable();
+  const db = ensureTelemetrySchema();
   // Hunt68: retention must hold even if no new telemetry arrives to
   // trigger the insert-time purge; expired rows are never listed.
   purgeExpired(db);

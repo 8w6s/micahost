@@ -25,7 +25,8 @@
     "check": "bun run check:api && bun run check:web",
     "test": "bun test --timeout 30000",
     "overnight": "bun run scripts/overnight.ts",
-    "secrets:rotate": "bun run scripts/rotate-secrets.ts"
+    "secrets:rotate": "bun run scripts/rotate-secrets.ts",
+    "db:schema": "bun run scripts/generate-schema.ts"
   },
   "dependencies": {
     "@astrojs/node": "^11.2.2",

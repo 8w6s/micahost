@@ -196,7 +196,7 @@ let tableReadyFor: ReturnType<typeof database> | null = null;
    SUM(LENGTH(bytes)) full-table scan per store is gone. */
 let cacheStats: { db: ReturnType<typeof database>; bytes: number; rows: number } | null = null;
 
-function ensureImageCacheTable() {
+export function ensureModrinthImageCacheSchema() {
   const db = database();
   if (tableReadyFor === db) return;
   db.run(`
@@ -419,7 +419,7 @@ function serveRow(row: CacheRow, url: URL, stale = false): ModrinthImageResult {
 
 function storeRow(row: CacheRow, prior: CacheRow | null) {
   const db = database();
-  ensureImageCacheTable();
+  ensureModrinthImageCacheSchema();
   const stats = cacheStats!;
   db.query(`INSERT INTO modrinth_image_cache
       (url_hash, url, content_type, bytes, etag, fetched_at, expires_at, negative, accessed_at)
@@ -606,7 +606,7 @@ export async function getModrinthImage(rawUrl: string): Promise<ModrinthImageRes
   if (!url) {
     return { ...fallbackResult(0), status: 400, cacheControl: 'private, no-store' };
   }
-  ensureImageCacheTable();
+  ensureModrinthImageCacheSchema();
   const urlText = url.toString();
   const urlHash = createHash('sha256').update(urlText).digest('hex');
   const row = database().query<CacheRow, [string]>(
