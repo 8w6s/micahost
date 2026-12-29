@@ -225,7 +225,9 @@ export function conversionCreditVnd(monthlyPriceVnd: number, expiresAt: number, 
  * period — not list price. A discounted annual term or coupon purchase
  * credits only the paid share of the remaining overlap; session-rental
  * services (paid by the hour, monthly_price is just the plan reference)
- * get no conversion credit at all. Capped at total paid and 12x monthly.
+ * get no conversion credit at all. Refunded and admin-comped
+ * (paid_free) invoices never credit — that money was returned or
+ * never paid. Capped at total paid and 12x monthly.
  */
 export function paidConversionCreditVnd(
   db: ReturnType<typeof database>,
@@ -246,9 +248,11 @@ export function paidConversionCreditVnd(
     amount: number; period_start: number; period_end: number;
   }, [string]>(`
     SELECT amount, period_start, period_end FROM invoices
-    WHERE order_id = ? AND status = 'paid'
+    WHERE order_id = ? AND status = 'paid' AND refunded_at IS NULL
       AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
-      AND period_end > period_start`).all(ctx.order_id);
+      AND period_end > period_start
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = invoices.id
+        AND p.method = 'admin_direct' AND p.status = 'confirmed')`).all(ctx.order_id);
   let credit = 0;
   let paidTotal = 0;
   for (const inv of invoices) {

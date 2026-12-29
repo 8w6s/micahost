@@ -1086,6 +1086,31 @@ function settlePaypalCapture(order: PaypalCheckoutOrder, capture: PaypalCapture,
   });
 }
 
+/* Money bughunt: the return-capture path must park unsettled captured
+   money in the reconciliation queue exactly like the webhook path —
+   previously a capture that no longer matched its invoice (repriced
+   below the quote, stale snapshot) vanished with only the checkout
+   row as a trace. */
+function holdUnsettledPaypalCapture(
+  order: PaypalCheckoutOrder, capture: PaypalCapture, rawPayload: string,
+  outcome: { settled?: boolean; reason?: string },
+) {
+  if (outcome.settled || outcome.reason === 'duplicate' || outcome.reason === 'underpaid'
+    || outcome.reason === 'credited_to_wallet' || outcome.reason === 'guest_refund_hold') {
+    return outcome;
+  }
+  const invoice = getAdminInvoiceById(order.invoice_id);
+  const holdId = recordPaymentReconciliationHold({
+    provider: 'paypal',
+    externalId: `paypal-capture:${capture.id}`,
+    amount: Math.max(1, order.invoice_amount),
+    invoiceNumbers: invoice ? [invoice.number] : [],
+    reason: 'paypal_capture_unsettled',
+    payload: rawPayload,
+  });
+  return { ...outcome, reconciliationHoldId: holdId };
+}
+
 function paypalBaseUrl(mode: 'sandbox' | 'live') {
   return mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
 }
@@ -1188,6 +1213,18 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
 
   const invoice = getAdminInvoiceById(expectedInvoiceId);
   if (!invoice || invoice.is_demo || invoice.account_id !== order.account_id || order.invoice_amount <= 0 || order.invoice_amount > invoice.amount) {
+    // Money already captured at PayPal but the invoice no longer
+    // matches it: park it for admin reconciliation before failing.
+    if (order.status === 'captured' && order.capture_id) {
+      recordPaymentReconciliationHold({
+        provider: 'paypal',
+        externalId: `paypal-capture:${order.capture_id}`,
+        amount: Math.max(1, order.invoice_amount),
+        invoiceNumbers: invoice ? [invoice.number] : [],
+        reason: 'paypal_capture_invoice_changed',
+        payload: order.capture_payload ?? JSON.stringify({ paypalOrderId: order.paypal_order_id, captureId: order.capture_id }),
+      });
+    }
     throw new Error('invoice unavailable');
   }
   if (order.status === 'captured') {
@@ -1200,11 +1237,13 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
       id: order.capture_id, status: 'COMPLETED',
       amount: { currency_code: order.currency, value: order.capture_value },
     }, order)) throw new Error('PayPal amount mismatch');
-    return settlePaypalCapture(order, {
+    const capture = {
       id: order.capture_id,
       status: 'COMPLETED',
       amount: { currency_code: order.currency, value: order.capture_value },
-    }, order.capture_payload, 'return');
+    };
+    return holdUnsettledPaypalCapture(order, capture, order.capture_payload,
+      settlePaypalCapture(order, capture, order.capture_payload, 'return'));
   }
   if (invoice.status !== 'unpaid') throw new Error('invoice unavailable');
 
@@ -1247,7 +1286,8 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
 
   const rawPayload = JSON.stringify(data);
   savePaypalCapture(order, capture, rawPayload);
-  return settlePaypalCapture(order, capture, rawPayload, 'return');
+  return holdUnsettledPaypalCapture(order, capture, rawPayload,
+    settlePaypalCapture(order, capture, rawPayload, 'return'));
 }
 
 export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: string): Promise<boolean> {
@@ -1419,8 +1459,19 @@ export function processPaypalWebhook(event: PaypalWebhookEvent): GatewayWebhookO
 
   const order = getPaypalCheckoutOrder(paypalOrderId);
   if (!order) {
+    // Completed capture with no local checkout row is still money at
+    // PayPal; park it (amount unknown in VND, payload carries the
+    // capture value) instead of ack-dropping it.
     log.warn('paypal.capture_order_not_found', { captureId });
-    return { ok: true, status: 200, ignored: 'paypal_order_not_found' };
+    const holdId = recordPaymentReconciliationHold({
+      provider: 'paypal',
+      externalId: `paypal-capture:${captureId}`,
+      amount: 1,
+      invoiceNumbers: [],
+      reason: 'paypal_capture_order_not_found',
+      payload: JSON.stringify(event),
+    });
+    return { ok: true, status: 200, ignored: 'paypal_order_not_found', reconciliationHoldId: holdId };
   }
   /* Hunt75: a completed capture is money received at PayPal. Every
      branch below that cannot settle it must park it in the admin
