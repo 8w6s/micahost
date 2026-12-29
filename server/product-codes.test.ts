@@ -15,7 +15,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('seed catalog: mọi sản phẩm có mã M*-xX duy nhất, đúng chữ dịch vụ', () => {
+test('seed catalog: mọi sản phẩm có mã M*-xRRX duy nhất, đúng chữ dịch vụ', () => {
   const products = shop.listCatalogProducts(false);
   expect(products.length).toBeGreaterThan(50);
   const codes = products.map((p) => p.product_code);
@@ -27,8 +27,8 @@ test('seed catalog: mọi sản phẩm có mã M*-xX duy nhất, đúng chữ d�
         : product.panel_type === 'vps' || product.kind === 'vps' ? 'V' : 'H';
     expect(product.product_code?.startsWith(`M${letter}-`)).toBe(true);
   }
-  // Nhóm 0 game là Minecraft: MG-00 và MG-01 đều thuộc họ Minecraft.
-  const mg01 = products.find((p) => p.product_code === 'MG-01');
+  // Nhóm 0 game là Minecraft, vùng mặc định 81 Singapore.
+  const mg01 = products.find((p) => p.product_code === 'MG-0811');
   expect(mg01?.provision_config?.eggId).toContain('minecraft');
 });
 
@@ -37,6 +37,15 @@ test('backfill lại không đổi mã đã cấp', () => {
   expect(shop.backfillProductCodes()).toBe(0);
   const after = shop.listCatalogProducts(false).map((p) => [p.id, p.product_code]);
   expect(after).toEqual(before);
+});
+
+test('mã cũ M*-xX được migrate sang M*-xRRX giữ nhóm + thứ tự', () => {
+  const db = accounts.database();
+  const target = shop.listCatalogProducts(false).find((p) => p.product_code === 'MG-0811')!;
+  db.query('UPDATE catalog_products SET product_code = ? WHERE id = ?').run('MG-01', target.id);
+  shop.backfillProductCodes();
+  const migrated = shop.listCatalogProducts(false).find((p) => p.id === target.id);
+  expect(migrated?.product_code).toBe('MG-0811');
 });
 
 test('sản phẩm admin tạo mới được cấp mã, sửa tên giữ nguyên mã', () => {
@@ -56,4 +65,26 @@ test('sản phẩm admin tạo mới được cấp mã, sửa tên giữ nguyê
   });
   const renamed = shop.listCatalogProducts(false).find((p) => p.id === created.id);
   expect(renamed?.product_code).toBe(first?.product_code);
+});
+
+test('admin đổi vùng thì tái mã giữ nhóm + thứ tự, xóa gói chưa có đơn', () => {
+  const created = shop.saveCatalogProduct({
+    kind: 'hosting', panelType: 'code', name: 'Gói đổi vùng',
+    cpu: '1 vCPU', ram: '1 GB', disk: '5 GB', useCase: 'Kiểm tra đổi vùng sản phẩm',
+    price: 0, enabled: false, selectedLocations: [], region: '81',
+  });
+  const before = shop.listCatalogProducts(false).find((p) => p.id === created.id)!;
+  expect(before.product_code).toMatch(/^MC-[0-9]81[0-9]$/);
+
+  shop.saveCatalogProduct({
+    id: created.id, kind: 'hosting', panelType: 'code', name: 'Gói đổi vùng',
+    cpu: '1 vCPU', ram: '1 GB', disk: '5 GB', useCase: 'Kiểm tra đổi vùng sản phẩm',
+    price: 0, enabled: false, selectedLocations: [], region: '82',
+  });
+  const moved = shop.listCatalogProducts(false).find((p) => p.id === created.id)!;
+  expect(moved.product_code).toBe(before.product_code!.replace('81', '82'));
+
+  shop.deleteCatalogProduct(created.id);
+  expect(shop.listCatalogProducts(false).some((p) => p.id === created.id)).toBe(false);
+  expect(() => shop.deleteCatalogProduct(created.id)).toThrow('product not found');
 });

@@ -509,7 +509,7 @@ export function database() {
   addColumn('catalog_products', 'network_spec', "network_spec TEXT NOT NULL DEFAULT ''");
   addColumn('catalog_products', 'ram_type', "ram_type TEXT NOT NULL DEFAULT ''");
   addColumn('catalog_products', 'storage_spec', "storage_spec TEXT NOT NULL DEFAULT ''");
-  // Mã sản phẩm M*-xX (src/lib/product-codes.ts): cấp một lần, lưu bền,
+  // Mã sản phẩm M*-xRRX (src/lib/id.ts): cấp một lần, lưu bền,
   // duy nhất toàn catalog; NULL = chưa cấp (demo/custom/wallet artifact).
   addColumn('catalog_products', 'product_code', 'product_code TEXT');
   db!.run('CREATE UNIQUE INDEX IF NOT EXISTS catalog_products_product_code ON catalog_products(product_code) WHERE product_code IS NOT NULL');
@@ -881,7 +881,7 @@ export interface SupportTicket {
   service_name?: string | null;
   service_location?: string | null;
   service_ip?: string | null;
-  /** Mã sản phẩm M*-xX của dịch vụ gắn với ticket (nhân viên đọc nhanh). */
+  /** Mã sản phẩm M*-xRRX của dịch vụ gắn với ticket (nhân viên đọc nhanh). */
   service_product_code?: string | null;
 }
 
