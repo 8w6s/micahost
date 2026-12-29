@@ -141,6 +141,9 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   if (get(env, 'MICAHOST_DB') === ':memory:') {
     errors.push('MICAHOST_DB=:memory: would lose all data on restart; point it at a persistent file.');
   }
+  if ('MICAHOST_DB' in env && !get(env, 'MICAHOST_DB').trim()) {
+    errors.push('MICAHOST_DB is set but empty; unset it or point it at a persistent file (an empty value must never select a throwaway database).');
+  }
   checkPort(env, 'MICAHOST_API_PORT', errors);
   checkPort(env, 'PORT', errors);
   checkPort(env, 'MICAHOST_WAKE_PROXY_PORT', errors);
@@ -236,6 +239,14 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   }
   if (get(env, 'MICAHOST_ADMIN_PASSWORD')) {
     warnings.push('MICAHOST_ADMIN_PASSWORD is set — only needed while running `bun run admin:create`; remove it afterwards.');
+  }
+  // Đợt 17: leftover one-shot confirm flags in .env silently arm the
+  // next stray admin:create / otp-reset run (Bun auto-loads .env).
+  if (get(env, 'MICAHOST_ADMIN_CREATE_CONFIRM').trim() === '1') {
+    warnings.push('MICAHOST_ADMIN_CREATE_CONFIRM=1 is set — it bypasses the confirm gate for minting another full admin; remove it after bootstrap.');
+  }
+  if (get(env, 'MICAHOST_ADMIN_OTP_RESET_CONFIRM').trim() === '1') {
+    warnings.push('MICAHOST_ADMIN_OTP_RESET_CONFIRM=1 is set — it arms the break-glass admin OTP reset CLI; remove it after recovery.');
   }
 
   /* ---- Secrets that silently disable a feature when too short ---- */

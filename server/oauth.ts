@@ -153,7 +153,14 @@ export async function findOrCreateOAuthAccount(email: string, fullName: string):
   const linkExisting = async (existing: OAuthAccountRow) => {
     if (existing.banned_at !== null && existing.banned_at > 0) throw new Error('suspended');
     let passwordInvalidated = false;
-    if (!existing.email_verified_at && existing.password_set) {
+    // Đợt 17: admin/staff rows are operator-created (admin:create /
+    // break-glass OTP reset set email_verified_at NULL to force OTP
+    // enrollment, not because the mailbox is unproven). Invalidating
+    // their password on first OAuth sign-in silently locks the
+    // operator out of the credential they just set; the mandatory
+    // admin OTP still gates access. Pre-hijack guard is for
+    // self-registered customers only.
+    if (!existing.email_verified_at && existing.password_set && existing.role !== 'admin') {
       // Pre-hijacking guard: the account was registered with a password but
       // the mailbox was never proven, so the password may belong to someone
       // who pre-registered the victim's email. The OAuth login proves mailbox

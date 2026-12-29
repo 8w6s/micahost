@@ -73,11 +73,21 @@ let db: Database | undefined;
 let dbOpenedPath: string | undefined;
 let dummyHash: Promise<string> | undefined;
 
+/** Resolved DB file path (exported so operator CLIs can print/refuse). */
+export function databasePath(): string {
+  // B10 + đợt 17: anchor relative paths to the project root (this file
+  // is server/accounts.ts), not the process cwd — running admin/rotate
+  // CLIs from another directory must not silently open a fresh empty
+  // database and report success against it. An empty/blank
+  // MICAHOST_DB is unset ('' would open a throwaway temp DB in SQLite).
+  const configured = (process.env.MICAHOST_DB ?? '').trim();
+  if (!configured) return resolve(import.meta.dir, '..', 'data', 'micahost.sqlite');
+  if (configured === ':memory:') return configured;
+  return resolve(import.meta.dir, '..', configured);
+}
+
 export function database() {
-  // B10: anchor the default DB to the project root (this file is
-  // server/accounts.ts), not the process cwd — running from another
-  // directory must not silently open a fresh empty database.
-  const path = process.env.MICAHOST_DB ?? resolve(import.meta.dir, '..', 'data', 'micahost.sqlite');
+  const path = databasePath();
   if (db && dbOpenedPath === path) return db;
   if (db) {
     // Bughunt51 (CI 52107489231): the singleton stuck to whichever
@@ -93,7 +103,7 @@ export function database() {
     dbOpenedPath = undefined;
   }
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  if (!process.env.MICAHOST_DB) console.info(`[micahost] database: ${path}`);
+  console.info(`[micahost] database: ${path}`);
   db = new Database(path, { create: true, strict: true });
   // Rollback guard (prod3 drill): restore already refuses backups
   // stamped newer than this build, but boot did not — rolling code
@@ -834,6 +844,18 @@ export function database() {
       : -1;
     if (mainCount <= 0 && v2Count > 0) {
       db!.run('DROP TABLE IF EXISTS abuse_reports; ALTER TABLE abuse_reports_v2 RENAME TO abuse_reports;');
+    } else if (mainCount > 0 && v2Count > 0) {
+      // Đợt 17: both tables hold rows (crash leftover + new reports
+      // since) — merge the stranded rows instead of dropping history.
+      const mainCols = db!.query<{ name: string }, []>('PRAGMA table_info(abuse_reports)').all().map((c) => c.name);
+      const v2Cols = db!.query<{ name: string }, []>('PRAGMA table_info(abuse_reports_v2)').all().map((c) => c.name);
+      const common = mainCols.filter((c) => v2Cols.includes(c));
+      if (common.length) {
+        db!.run(`INSERT OR IGNORE INTO abuse_reports (${common.join(', ')})
+                 SELECT ${common.join(', ')} FROM abuse_reports_v2`);
+      }
+      console.warn(`[micahost] merged ${v2Count} stranded abuse_reports_v2 row(s) into abuse_reports`);
+      db!.run('DROP TABLE abuse_reports_v2;');
     } else {
       db!.run('DROP TABLE abuse_reports_v2;');
     }

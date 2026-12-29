@@ -442,9 +442,8 @@ function plainBackendHost(value: string | null | undefined): string | null {
 }
 
 let hostnameIndexReadyFor: ReturnType<typeof database> | null = null;
-function ensureHostnameIndex(db: ReturnType<typeof database>): void {
+export function ensureHostnameIndex(db: ReturnType<typeof database>): void {
   if (hostnameIndexReadyFor === db) return;
-  hostnameIndexReadyFor = db;
   // Best-effort uniqueness for live services; existing duplicates keep the
   // resolver fail-closed (below) until an admin resolves them.
   try {
@@ -458,6 +457,12 @@ function ensureHostnameIndex(db: ReturnType<typeof database>): void {
       db.run('ALTER TABLE services ADD COLUMN published_host_port INTEGER');
     }
   } catch { /* migration in accounts.ts also adds it */ }
+  // Đợt 17: only cache success — if duplicates blocked the unique
+  // index, retry on a later call so resolving them actually heals.
+  const index = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'services_hostname_live_unique'",
+  ).get();
+  if (index) hostnameIndexReadyFor = db;
 }
 
 /** Resolve a handshake hostname to a service + its container host port. */

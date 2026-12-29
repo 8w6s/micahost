@@ -17,7 +17,10 @@ import { ensureVncTokenUses } from './proxmox';
 import { ensurePublishSchema } from './publish';
 import { ensureBackupSchema } from './service-backups';
 import { ensureSessionRentalTables } from './session-rental';
+import { ensureServiceLockSchema } from './service-locks';
 import { getCustomPlanPricing, listAdminInvoices } from './shop';
+import { ensureAbuseColumns } from './shop/abuse';
+import { ensureHostnameIndex } from './shop/wake-proxy';
 import { listServiceDomains } from './shop/domains';
 import { ensureSleepSchema } from './shop/sleep';
 import { ensureSubdomainSchema } from './shop/subdomain';
@@ -56,6 +59,9 @@ export function ensureAllSchema() {
   ensureUpdatesSchema();
   ensureEmailOutboxSchema();
   ensureTelemetrySchema();
+  ensureServiceLockSchema(db);
+  ensureAbuseColumns();
+  ensureHostnameIndex(db);
   // Tables whose ensure step is private to a feature flow: trigger them
   // through their public read paths (no writes on an empty database).
   listServiceDomains();
@@ -84,7 +90,9 @@ export function buildSchemaSql(db = ensureAllSchema()): string {
     `-- Objects: ${tables} tables, ${indexes} indexes.`,
     '-- Usage: sqlite3 micahost.sqlite < schema.sql',
     '--        (or point MICAHOST_DB at the file and boot; migrations are',
-    '--        idempotent, so applying this first is optional but supported.)',
+    '--        idempotent, so applying this first is optional but supported.',
+    '--        DDL uses IF NOT EXISTS, so re-applying is a no-op — it does',
+    '--        NOT upgrade an existing older schema; boot migrations do.)',
     '',
     'PRAGMA foreign_keys = ON;',
     'PRAGMA journal_mode = WAL;',
@@ -93,7 +101,14 @@ export function buildSchemaSql(db = ensureAllSchema()): string {
     'BEGIN TRANSACTION;',
     '',
   ].join('\n');
-  const body = rows.map((r) => `${r.sql.trim().replace(/;$/, '')};`).join('\n\n');
+  // Đợt 17: IF NOT EXISTS so re-applying schema.sql (deploy retry)
+  // is a no-op instead of failing mid-transaction on the first table.
+  const body = rows.map((r) => `${r.sql.trim().replace(/;$/, '')
+    .replace(/^CREATE TABLE /, 'CREATE TABLE IF NOT EXISTS ')
+    .replace(/^CREATE UNIQUE INDEX /, 'CREATE UNIQUE INDEX IF NOT EXISTS ')
+    .replace(/^CREATE INDEX /, 'CREATE INDEX IF NOT EXISTS ')
+    .replace(/^CREATE TRIGGER /, 'CREATE TRIGGER IF NOT EXISTS ')
+    .replace(/^CREATE VIEW /, 'CREATE VIEW IF NOT EXISTS ')};`).join('\n\n');
   const footer = `\n\nPRAGMA user_version = ${DB_SCHEMA_VERSION};\n\nCOMMIT;\n`;
   return header + body + footer;
 }
