@@ -229,42 +229,86 @@ export function conversionCreditVnd(monthlyPriceVnd: number, expiresAt: number, 
  * (paid_free) invoices never credit — that money was returned or
  * never paid. Capped at total paid and 12x monthly.
  */
+function isSessionService(db: ReturnType<typeof database>, serviceId: string): boolean {
+  const hasSessions = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
+  ).get();
+  if (!hasSessions) return false;
+  return Boolean(db.query<{ id: string }, [string]>(
+    'SELECT id FROM rental_sessions WHERE service_id = ?',
+  ).get(serviceId));
+}
+
+/** Per-invoice conversion credit shares (round6). The base of each
+ *  invoice excludes money already returned as upgrade diff-credit and
+ *  the one-time setup fee carried by the first service invoice, so
+ *  converting never re-credits either. Shares are stamped onto
+ *  diff_credited_amount at conversion, which is exactly what a later
+ *  admin refund subtracts — conversion + refund can never pay the
+ *  same dong twice. */
+function conversionCreditShares(
+  db: ReturnType<typeof database>,
+  ctx: { service_id: string; order_id: string; monthly_price: number; expires_at: number },
+  now: number,
+): { total: number; shares: Array<{ invoiceId: string; credit: number }> } {
+  if (ctx.expires_at <= now || isSessionService(db, ctx.service_id)) {
+    return { total: 0, shares: [] };
+  }
+  const setupFee = Math.max(0, db.query<{ setup_fee: number | null }, [string]>(
+    'SELECT setup_fee FROM orders WHERE id = ?',
+  ).get(ctx.order_id)?.setup_fee ?? 0);
+  const invoices = db.query<{
+    id: string; amount: number; period_start: number; period_end: number;
+    invoice_type: string | null; diff_credited_amount: number | null;
+  }, [string]>(`
+    SELECT id, amount, period_start, period_end, invoice_type, diff_credited_amount
+    FROM invoices
+    WHERE order_id = ? AND status = 'paid' AND refunded_at IS NULL
+      AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
+      AND period_end > period_start
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = invoices.id
+        AND p.method = 'admin_direct' AND p.status = 'confirmed')
+    ORDER BY period_start ASC, rowid ASC`).all(ctx.order_id);
+  let setupRemaining = setupFee;
+  let paidTotal = 0;
+  const shares: Array<{ invoiceId: string; credit: number }> = [];
+  for (const inv of invoices) {
+    let base = Math.max(0, inv.amount - Math.max(0, inv.diff_credited_amount ?? 0));
+    if (setupRemaining > 0 && (inv.invoice_type ?? 'service') === 'service') {
+      const setupShare = Math.min(base, setupRemaining);
+      base -= setupShare;
+      setupRemaining -= setupShare;
+    }
+    paidTotal += base;
+    const overlapStart = Math.max(now, inv.period_start);
+    const overlapEnd = Math.min(ctx.expires_at, inv.period_end);
+    if (overlapEnd <= overlapStart || base <= 0) continue;
+    const credit = Math.floor(
+      (base * (overlapEnd - overlapStart)) / (inv.period_end - inv.period_start),
+    );
+    if (credit > 0) shares.push({ invoiceId: inv.id, credit });
+  }
+  let total = shares.reduce((sum, share) => sum + share.credit, 0);
+  const cap = Math.min(paidTotal, Math.max(0, ctx.monthly_price) * 12);
+  if (total > cap) {
+    // Trim from the last share so stamped shares sum to the credit paid.
+    let excess = total - cap;
+    for (let i = shares.length - 1; i >= 0 && excess > 0; i--) {
+      const cut = Math.min(shares[i].credit, excess);
+      shares[i].credit -= cut;
+      excess -= cut;
+    }
+    total = cap;
+  }
+  return { total, shares: shares.filter((share) => share.credit > 0) };
+}
+
 export function paidConversionCreditVnd(
   db: ReturnType<typeof database>,
   ctx: { service_id: string; order_id: string; monthly_price: number; expires_at: number },
   now: number,
 ): number {
-  if (ctx.expires_at <= now) return 0;
-  const hasSessions = db.query<{ name: string }, []>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_sessions'",
-  ).get();
-  if (hasSessions) {
-    const session = db.query<{ id: string }, [string]>(
-      'SELECT id FROM rental_sessions WHERE service_id = ?',
-    ).get(ctx.service_id);
-    if (session) return 0;
-  }
-  const invoices = db.query<{
-    amount: number; period_start: number; period_end: number;
-  }, [string]>(`
-    SELECT amount, period_start, period_end FROM invoices
-    WHERE order_id = ? AND status = 'paid' AND refunded_at IS NULL
-      AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
-      AND period_end > period_start
-      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = invoices.id
-        AND p.method = 'admin_direct' AND p.status = 'confirmed')`).all(ctx.order_id);
-  let credit = 0;
-  let paidTotal = 0;
-  for (const inv of invoices) {
-    paidTotal += Math.max(0, inv.amount);
-    const overlapStart = Math.max(now, inv.period_start);
-    const overlapEnd = Math.min(ctx.expires_at, inv.period_end);
-    if (overlapEnd <= overlapStart) continue;
-    credit += Math.floor(
-      (Math.max(0, inv.amount) * (overlapEnd - overlapStart)) / (inv.period_end - inv.period_start),
-    );
-  }
-  return Math.min(credit, paidTotal, Math.max(0, ctx.monthly_price) * 12);
+  return conversionCreditShares(db, ctx, now).total;
 }
 
 export function warningWindowMs(idleMinutes: number): number {
@@ -1182,6 +1226,18 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   if (ctx.billing_type === 'pay_by_play') {
     throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
   }
+  // Round6: a session service already bills by the session — converting
+  // it would stack play-hour charges on the split-bill shares and
+  // desync the session sweep's expiry/retention lifecycle.
+  if (isSessionService(db, ctx.service_id)) {
+    throw new Error('Dịch vụ buổi chơi không chuyển sang trả theo giờ chơi được; buổi chơi đã tính tiền theo buổi.');
+  }
+  // Round6: a free tier (monthly 0, hourly 0, no disk fee) converted to
+  // pay-by-play would never expire and never charge — infinite free
+  // containers, one more free-tier order after each original expiry.
+  if (ctx.monthly_price <= 0 || (hourlyPrice(ctx) <= 0 && diskFeeMonthly(ctx) <= 0)) {
+    throw new Error('Gói Free không chuyển sang trả theo giờ chơi được; nâng lên gói trả tiền để giữ dữ liệu lâu dài.');
+  }
   // L12: an overdue unpaid renewal or one with a pending payment must
   // settle first — converting now would double-bill (monthly invoice
   // later paid on top of play charges) or forgive a consumed period.
@@ -1194,7 +1250,7 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   if (blocking > 0) {
     throw new Error('Đang có hóa đơn gia hạn chưa thanh toán (quá hạn hoặc đang chờ xác nhận thanh toán). Hãy thanh toán/hủy hóa đơn đó trước khi chuyển sang trả theo giờ chơi.');
   }
-  const credit = paidConversionCreditVnd(db, ctx, now);
+  const { total: credit, shares: creditShares } = conversionCreditShares(db, ctx, now);
   const product = productBilling(ctx);
   const run = db.transaction(() => {
     // Claim the conversion first so a concurrent double-submit cannot
@@ -1206,6 +1262,12 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
         : (product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram)),
       product.meteringMinutes ?? meteringMinutes(ctx), now, ctx.service_id);
     if (claimed.changes !== 1) throw new Error('Dịch vụ đã ở gói trả theo giờ chơi rồi.');
+    // Round6: stamp the credited share per invoice so a later admin
+    // refund subtracts it (diff_credited_amount is the refund base).
+    for (const share of creditShares) {
+      db.query('UPDATE invoices SET diff_credited_amount = COALESCE(diff_credited_amount, 0) + ? WHERE id = ?')
+        .run(share.credit, share.invoiceId);
+    }
     if (credit > 0) {
       db.query('UPDATE accounts SET balance = COALESCE(balance, 0) + ? WHERE id = ?').run(credit, ctx.account_id);
       const balanceAfter = db.query<{ balance: number }, [number]>(
