@@ -272,6 +272,13 @@ test('email budget: queued bulk mail waits instead of dropping when budget is sp
     mail.ensureEmailOutboxSchema().query(
       'DELETE FROM pending_customer_emails WHERE account_id = ?').run(cust.id);
   }
+  // Regression (CI main 52609400802): the budget pause must not stay
+  // sticky after the budget frees — the next enqueue persists and
+  // drains immediately, not after the >=60s budget retry timer, and
+  // must not poison later test files sharing this process.
+  mail.enqueueCustomerEmailBilingual(cust.id, 'Hóa đơn 2', 'Invoice 2', 'nội dung', 'body', '/customer/');
+  await mail.customerEmailQueueDrained();
+  expect(mail.customerEmailQueueDepth()).toBe(0);
 });
 
 test('launch checklist: spent email budget blocks, near-cap warns; env typo errors', () => {

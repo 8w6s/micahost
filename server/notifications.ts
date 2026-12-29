@@ -848,7 +848,17 @@ let emailOutboxRetryTimer: ReturnType<typeof setTimeout> | undefined;
 // event loop for the full busy_timeout (5s in prod), so a sweep
 // enqueueing past the batch size stalled ~5s per mail and flooded
 // the log. One attempt per retry window; rows stay buffered.
+// This block is DB-lock ONLY. Round12 originally reused it for the
+// email-budget/provider-quota pause (>=60s), which also stopped
+// flushEmailOutboxBuffer persisting new mail to the durable outbox
+// and kept the queue (and every drain waiter) stuck for the full
+// window even after the budget freed — CI main 52609400802 timed
+// out three queue tests that ran after the budget test in-process.
 let emailOutboxBlockedUntil = 0;
+// Provider-quota pause (pump only, never flush): the provider said
+// wait, so rechecking the local budget cannot clear it early.
+let emailQuotaBlockedUntil = 0;
+let emailOutboxRetryDeadline = 0;
 let emailOutboxCapWarned = false;
 const emailOutboxEnsured = new WeakSet<object>();
 
@@ -878,13 +888,27 @@ function scheduleEmailOutboxFlush(ms: number) {
 }
 
 function scheduleEmailOutboxRetry(ms = EMAIL_OUTBOX_RETRY_MS) {
-  if (emailOutboxRetryTimer) return;
+  const deadline = Date.now() + ms;
+  // Keep the earliest deadline: a 1s DB-lock retry must not wait
+  // behind a 60s budget timer scheduled before it (and vice versa
+  // the budget recheck still happens when the early timer fires).
+  if (emailOutboxRetryTimer && emailOutboxRetryDeadline <= deadline) return;
+  if (emailOutboxRetryTimer) clearTimeout(emailOutboxRetryTimer);
+  emailOutboxRetryDeadline = deadline;
   emailOutboxRetryTimer = setTimeout(() => {
     emailOutboxRetryTimer = undefined;
-    emailOutboxBlockedUntil = 0;
+    emailOutboxRetryDeadline = 0;
+    const now = Date.now();
+    // Only clear blocks whose window actually elapsed; a block set
+    // after this timer was scheduled keeps its own deadline and
+    // gets a fresh timer for the remainder.
+    if (now >= emailOutboxBlockedUntil) emailOutboxBlockedUntil = 0;
+    if (now >= emailQuotaBlockedUntil) emailQuotaBlockedUntil = 0;
     flushEmailOutboxBuffer();
     pumpEmailQueue();
     maybeResolveEmailDrain();
+    const remaining = Math.max(emailOutboxBlockedUntil, emailQuotaBlockedUntil) - Date.now();
+    if (remaining > 0) scheduleEmailOutboxRetry(remaining);
   }, ms);
   emailOutboxRetryTimer.unref?.();
 }
@@ -1024,15 +1048,18 @@ const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMes
 
 function pumpEmailQueue() {
   if (Date.now() < emailOutboxBlockedUntil) return;
+  if (Date.now() < emailQuotaBlockedUntil) return;
   while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY) {
     // Round12 Resend cap: bulk sweep mail must not be claim-deleted
     // (then dropped on a quota error) while its budget is spent, and
     // must never eat the critical reserve. Leave rows pending and
-    // retry when the rolling window frees budget.
+    // retry when the rolling window frees budget. No sticky block
+    // here: the budget is DB-counted and rechecked on every pump
+    // (enqueue/flush/drain/send-complete), so a freed budget —
+    // window roll, refund, operator raising the limit — resumes
+    // immediately instead of after the >=60s retry timer.
     if (!emailBudgetAvailable('bulk')) {
-      const waitMs = emailBudgetRetryMs();
-      emailOutboxBlockedUntil = Date.now() + waitMs;
-      scheduleEmailOutboxRetry(waitMs);
+      scheduleEmailOutboxRetry(emailBudgetRetryMs());
       return;
     }
     let item: {
@@ -1076,8 +1103,10 @@ function pumpEmailQueue() {
                 .run(claimed.id, claimed.account_id, claimed.vi_subject, claimed.en_subject,
                   claimed.vi_body, claimed.en_body, claimed.path, claimed.created_at);
             } catch { /* row loss only if DB itself is failing; log already written */ }
+            // Pump-only pause: flushing new mail into the durable
+            // outbox must continue while the provider quota waits.
             const waitMs = emailBudgetRetryMs();
-            emailOutboxBlockedUntil = Date.now() + waitMs;
+            emailQuotaBlockedUntil = Date.now() + waitMs;
             scheduleEmailOutboxRetry(waitMs);
           }
         }

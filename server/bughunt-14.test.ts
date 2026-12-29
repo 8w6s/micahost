@@ -39,16 +39,20 @@ test('demo-guard sees through URL-encoded demo paths', () => {
 });
 
 test('age-gate fails closed on invalid config and NaN attestation', () => {
+  const now = Date.now();
   const invalid = readAgeGateConfig({
     MICAHOST_MIN_AGE_REGISTER: '18', MICAHOST_MIN_AGE_PURCHASE: '13',
   });
-  expect(evaluateAgeGate(invalid, 'purchase', { attestedMinAge: 13, attestedAt: 1 }).allowed).toBe(false);
+  expect(evaluateAgeGate(invalid, 'purchase', { attestedMinAge: 13, attestedAt: now }).allowed).toBe(false);
   const config = readAgeGateConfig({
     MICAHOST_MIN_AGE_REGISTER: '13', MICAHOST_MIN_AGE_PURCHASE: '18',
   });
-  expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: Number.NaN, attestedAt: 1 }).allowed).toBe(false);
+  expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: Number.NaN, attestedAt: now }).allowed).toBe(false);
   expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: 18, attestedAt: Number.NaN }).allowed).toBe(false);
-  expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: 18, attestedAt: 1 }).allowed).toBe(true);
+  // Round12: a planted epoch attestation (attestedAt=1) is refused;
+  // a real current attestation at the decided age passes.
+  expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: 18, attestedAt: 1 }).allowed).toBe(false);
+  expect(evaluateAgeGate(config, 'purchase', { attestedMinAge: 18, attestedAt: now }).allowed).toBe(true);
 });
 
 const recipe = (over: Record<string, unknown>) => ({
