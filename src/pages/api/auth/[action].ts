@@ -21,7 +21,7 @@ import {
   validUsername,
   verifyLoginOtpChallenge,
 } from '../../../../server/accounts';
-import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../server/notifications';
+import { emailBudgetAvailable, emailDeliveryReady, sendShopEmailBilingual } from '../../../../server/notifications';
 import { SqliteRateLimiter } from '../../../../server/rate-limit';
 import { database } from '../../../../server/accounts';
 import { safeAdminDestination, safeCheckoutDestination } from '../../../lib/checkout';
@@ -136,7 +136,7 @@ export const POST: APIRoute = async (context) => {
     if (!allowAttempt(`admin-otp-ip:${ip}`, 10) || !allowAttempt(`admin-otp-account:${account.id}`, 5)) {
       return redirect('/admin-otp/?error=limit', 303);
     }
-    if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
+    if (!emailDeliveryReady() || !emailBudgetAvailable('critical')) return redirect('/admin-otp/?error=otp-unavailable', 303);
     let challenge: ReturnType<typeof createLoginOtpChallenge>;
     try {
       challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch, account.authBinding);
@@ -155,7 +155,7 @@ export const POST: APIRoute = async (context) => {
       'Mã xác thực quản trị (OTP)', 'Admin verification code (OTP)',
       `Mã OTP vào khu vực quản trị của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này và đổi mật khẩu.`,
       `Your admin-area OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes. If you did not request this, ignore this email and change your password.`,
-      '/admin-otp/'
+      '/admin-otp/', { priority: 'critical' }
     );
     if (!sent) return redirect('/admin-otp/?error=otp-unavailable', 303);
     return redirect(`/admin-otp/?otp_challenge=${encodeURIComponent(challenge.challengeId)}&sent=1`, 303);
@@ -203,13 +203,13 @@ export const POST: APIRoute = async (context) => {
     if (!allowAttempt(`forgot-ip:${ip}`, 8) || !allowAttempt(`forgot-email:${input.email}`, 4)) {
       return redirect(forgotRedirect, 303);
     }
-    if (emailDeliveryReady()) {
+    if (emailDeliveryReady() && emailBudgetAvailable('reset')) {
       const reset = createPasswordReset(input.email);
       if (reset) {
         const path = `/reset-password/?token=${encodeURIComponent(reset.token)}${nextQuery}`;
         // L7: do not await SMTP — response timing must not reveal whether
         // the email exists.
-        void sendShopEmailBilingual(input.email, 'Đặt lại mật khẩu', 'Reset your password', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', 'The password reset link is valid for 30 minutes. If you did not request this, ignore this email.', path).catch(() => {});
+        void sendShopEmailBilingual(input.email, 'Đặt lại mật khẩu', 'Reset your password', 'Liên kết đặt lại mật khẩu có hiệu lực trong 30 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.', 'The password reset link is valid for 30 minutes. If you did not request this, ignore this email.', path, { priority: 'reset' }).catch(() => {});
       }
     }
     return redirect(forgotRedirect, 303);
@@ -270,7 +270,7 @@ export const POST: APIRoute = async (context) => {
       // first proof). Fails closed: if the code cannot be delivered,
       // no session is issued without it (comp22: register previously
       // bypassed OTP and got a session with no mailbox proof).
-      if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
+      if (!emailDeliveryReady() || !emailBudgetAvailable(register ? 'reset' : 'critical')) return fail('otp-unavailable', input.next);
       let challenge: ReturnType<typeof createLoginOtpChallenge>;
       try {
         challenge = createLoginOtpChallenge(account.id, next, account.credential_epoch, account.authBinding);
@@ -289,7 +289,10 @@ export const POST: APIRoute = async (context) => {
         'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',
         `Mã OTP đăng nhập của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút.`,
         `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`,
-        '/login/'
+        // Register OTP is unauthenticated-triggerable (Sybil signups
+        // must not drain the admin OTP reserve); login OTP already
+        // proved the password, so it is critical.
+        '/login/', { priority: register ? 'reset' : 'critical' }
       );
       if (!sent) return fail('otp-unavailable', input.next);
       const nextParam = input.next ? `&next=${encodeURIComponent(safeCheckoutDestination(input.next))}` : '';

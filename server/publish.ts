@@ -486,9 +486,13 @@ export function mergeCommitmentGateConfig(raw: unknown): CommitmentGateConfig {
     monthlyUsd: num(src.monthlyUsd, d.monthlyUsd, 0, 100_000),
     setupUsd: num(src.setupUsd, d.setupUsd, 0, 100_000),
     usdVndRate: num(src.usdVndRate, d.usdVndRate, 1_000, 1_000_000),
+    // Round12: an unparseable tax must read "unknown" (null), never
+    // 0%-included — 0% silently lowered the first-month cash target.
     taxPercent: src.taxPercent === null || src.taxPercent === undefined
+      || !Number.isFinite(Number(src.taxPercent))
+      || Number(src.taxPercent) < 0 || Number(src.taxPercent) > 100
       ? null
-      : num(src.taxPercent, 0, 0, 100),
+      : Number(src.taxPercent),
     thresholdPercent: num(src.thresholdPercent, d.thresholdPercent, 1, 500),
     nodeRamGb: num(src.nodeRamGb, d.nodeRamGb, 4, 8192),
     hostReserveRamGb: num(src.hostReserveRamGb, d.hostReserveRamGb, 0, 512),
@@ -498,23 +502,93 @@ export function mergeCommitmentGateConfig(raw: unknown): CommitmentGateConfig {
 }
 
 export function getCommitmentGateConfig(): CommitmentGateConfig {
+  return readCommitmentGateConfig().config;
+}
+
+/** Round12: a present-but-corrupt config row must not resurrect the
+ *  proposed defaults as if decided (round11 corrupt-settings rule) —
+ *  defaults are shown for display, but configCorrupt blocks the money
+ *  gate until an admin re-saves the config. A missing row is the
+ *  normal undecided/proposed state, not corruption. */
+export function readCommitmentGateConfig(): { config: CommitmentGateConfig; configCorrupt: boolean } {
+  let row: { value: string } | null;
   try {
-    const row = database().query<{ value: string }, [string]>(
+    row = database().query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?',
     ).get(COMMITMENT_GATE_CONFIG_KEY);
-    if (row) return mergeCommitmentGateConfig(JSON.parse(row.value));
-  } catch { /* DB chưa sẵn sàng: dùng mặc định đề xuất */ }
-  return { ...DEFAULT_COMMITMENT_GATE_CONFIG };
+  } catch {
+    return { config: { ...DEFAULT_COMMITMENT_GATE_CONFIG }, configCorrupt: true };
+  }
+  if (!row) return { config: { ...DEFAULT_COMMITMENT_GATE_CONFIG }, configCorrupt: false };
+  try {
+    const parsed = JSON.parse(row.value) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { config: { ...DEFAULT_COMMITMENT_GATE_CONFIG }, configCorrupt: true };
+    }
+    return { config: mergeCommitmentGateConfig(parsed), configCorrupt: false };
+  } catch {
+    return { config: { ...DEFAULT_COMMITMENT_GATE_CONFIG }, configCorrupt: true };
+  }
+}
+
+/** Lưu cấu hình cổng cứng (chỉ quản trị tối cao, audit). Trước round12
+ *  không có đường lưu nào ngoài sửa DB tay, nên thuế %/ngưỡng không
+ *  bao giờ cấu hình được qua panel. Giá trị sai bị từ chối rõ ràng. */
+export function saveCommitmentGateConfig(
+  actorId: number,
+  input: Partial<CommitmentGateConfig>,
+): CommitmentGateConfig {
+  if (!isFullAdmin(actorId)) {
+    throw new PublishError('forbidden', 'Chỉ quản trị tối cao mới được sửa cấu hình cổng cam kết.');
+  }
+  const before = getCommitmentGateConfig();
+  const cfg: CommitmentGateConfig = { ...before, ...input };
+  const ranges: Array<[keyof CommitmentGateConfig, number, number]> = [
+    ['monthlyUsd', 0, 100_000], ['setupUsd', 0, 100_000],
+    ['usdVndRate', 1_000, 1_000_000], ['thresholdPercent', 1, 500],
+    ['nodeRamGb', 4, 8192], ['hostReserveRamGb', 0, 512],
+    ['firstWaveMonthlyQuotaPercent', 1, 100],
+  ];
+  for (const [key, min, max] of ranges) {
+    const v = cfg[key];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+      throw new PublishError('invalid-config', `Giá trị ${key} không hợp lệ (${min}–${max}).`);
+    }
+  }
+  if (cfg.monthlyUsd + cfg.setupUsd <= 0) {
+    throw new PublishError('invalid-config', 'Giá thuê + phí cài đặt phải lớn hơn 0.');
+  }
+  if (cfg.taxPercent !== null
+    && (!Number.isFinite(cfg.taxPercent) || cfg.taxPercent < 0 || cfg.taxPercent > 100)) {
+    throw new PublishError('invalid-config', 'Thuế % không hợp lệ (0–100, hoặc để trống khi chưa biết).');
+  }
+  if (cfg.hostReserveRamGb >= cfg.nodeRamGb) {
+    throw new PublishError('invalid-config', 'RAM dự phòng host phải nhỏ hơn tổng RAM node.');
+  }
+  cfg.targetLabel = String(cfg.targetLabel ?? '').trim().slice(0, 120) || before.targetLabel;
+  database().query(
+    `INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(COMMITMENT_GATE_CONFIG_KEY, JSON.stringify(cfg), Date.now());
+  recordAdminAudit(actorId, 'Cập nhật cổng cam kết node đầu', 'quota', 'commitment_gate_config',
+    `${cfg.targetLabel} · thuê US$${before.monthlyUsd}→${cfg.monthlyUsd} + setup US$${before.setupUsd}→${cfg.setupUsd} · ` +
+    `tỷ giá ${before.usdVndRate}→${cfg.usdVndRate} · thuế ${before.taxPercent ?? 'chưa biết'}→${cfg.taxPercent ?? 'chưa biết'}% · ` +
+    `ngưỡng ${before.thresholdPercent}→${cfg.thresholdPercent}% · node ${cfg.nodeRamGb}GB`);
+  return cfg;
 }
 
 export interface HardGateState {
   config: CommitmentGateConfig;
   /**
-   * Tiền ĐÃ THU thật cho dịch vụ: tổng hóa đơn status='paid',
-   * invoice_type <> 'topup', chưa hoàn (refunded_at IS NULL), amount > 0.
-   * Nạp ví (topup) không tính ở đây để tránh đếm trùng khi ví trả hóa
-   * đơn dịch vụ; số dư ví hiện riêng ở walletBalanceVnd (tham khảo).
-   * Interest/waitlist chưa trả không bao giờ vào số này.
+   * Tiền ĐÃ THU thật cho dịch vụ (round12 định nghĩa chặt): hóa đơn
+   * paid, chưa hoàn, trừ phần diff-credit đã trả lại ví; LOẠI nạp ví
+   * (topup — tránh đếm trùng khi ví trả hóa đơn), hóa đơn DEMO, hóa
+   * đơn admin tạo trực tiếp miễn phí (admin_direct — không tiền mặt),
+   * và session_share không còn là tiền buổi thật (guest refund-hold /
+   * extend hoàn ví / guest đã tính trong hóa đơn session lúc kích
+   * hoạt — đếm cả hai là đếm trùng). Số dư ví hiện riêng ở
+   * walletBalanceVnd (tham khảo). Interest/waitlist chưa trả không
+   * bao giờ vào số này.
    */
   collectedVnd: number;
   collectedInvoiceCount: number;
@@ -529,8 +603,15 @@ export interface HardGateState {
   /** % tiền mặt tháng đầu đã thu được. */
   percentOfFirstMonth: number;
   shortfallVnd: number;
-  /** Chỉ phần tiền; còn cần stock orderable mới đủ điều kiện đặt node. */
+  /** Chỉ phần tiền; còn cần stock orderable mới đủ điều kiện đặt node.
+   *  Round12: false khi thuế chưa biết hoặc cấu hình hỏng, kể cả khi
+   *  tiền đã thu chạm ngưỡng chưa thuế — đặt node theo số chưa thuế
+   *  là thiếu đúng phần thuế lúc checkout. */
   moneyGateReached: boolean;
+  /** Tiền đã chạm ngưỡng chưa thuế nhưng thuế % chưa cấu hình. */
+  taxUnknownBlocksGate: boolean;
+  /** Hàng cấu hình cổng trong DB hỏng/không đọc được. */
+  configCorrupt: boolean;
   /** Trần slot đợt đầu theo RAM vật lý node đích. */
   sellableRamGb: number;
   firstWaveMonthlyRamCapGb: number;
@@ -545,6 +626,7 @@ export function computeHardGate(
   collectedVnd: number,
   collectedInvoiceCount: number,
   walletBalanceVnd: number,
+  configCorrupt = false,
 ): HardGateState {
   const exTax = Math.round((config.monthlyUsd + config.setupUsd) * config.usdVndRate);
   const taxIncluded = config.taxPercent !== null;
@@ -568,7 +650,10 @@ export function computeHardGate(
       ? round2((collectedVnd / firstMonthCashVnd) * 100)
       : 0,
     shortfallVnd: Math.max(0, thresholdVnd - Math.round(collectedVnd)),
-    moneyGateReached: collectedVnd >= thresholdVnd && thresholdVnd > 0,
+    moneyGateReached: collectedVnd >= thresholdVnd && thresholdVnd > 0
+      && taxIncluded && !configCorrupt,
+    taxUnknownBlocksGate: collectedVnd >= thresholdVnd && thresholdVnd > 0 && !taxIncluded,
+    configCorrupt,
     sellableRamGb: round2(sellableRamGb),
     firstWaveMonthlyRamCapGb,
     firstWaveMonthlySlots4Gb: Math.floor(firstWaveMonthlyRamCapGb / 4),
@@ -744,29 +829,66 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     byPlan.set(key, bucket);
   }
   const committedPlusInterestMonthlyVnd = committedMonthlyVnd + interestMonthlyVnd;
-  // Cổng cứng: chỉ tiền đã thu thật cho dịch vụ. Cột invoice_type/
-  // refunded_at thêm bằng migration nên kiểm tra tồn tại trước khi lọc
-  // (DB test tối thiểu có thể thiếu). Topup loại ra để không đếm trùng
-  // khi số dư ví trả hóa đơn dịch vụ; hóa đơn đã hoàn không tính.
+  // Cổng cứng: chỉ tiền đã thu thật cho dịch vụ (round12). Cột
+  // invoice_type/refunded_at/diff_credited_amount thêm bằng migration
+  // nên kiểm tra tồn tại trước khi lọc (DB test tối thiểu có thể
+  // thiếu). Loại: topup (đếm trùng khi ví trả hóa đơn), DEMO (tiền
+  // giả), admin_direct (admin tạo miễn phí, không tiền mặt — báo cáo
+  // tài chính đã loại từ trước, cổng cứng thì chưa), session_share
+  // không còn là tiền buổi thật: payment refunded/wallet_credited
+  // (escrow chờ hoàn khách / đã hoàn vào ví host — tiêu ví sau này
+  // sẽ tính lại ở hóa đơn dịch vụ) và guest_share đã gộp trong hóa
+  // đơn 'session' lúc kích hoạt (credited_at <= paid_at của hóa đơn
+  // session; guest trả sau kích hoạt + QR gia hạn vẫn tính một lần
+  // qua chính session_share). Trừ diff-credit đã trả lại ví.
   const invoiceCols = new Set(
     db.query<{ name: string }, []>('PRAGMA table_info(invoices)').all().map((c) => c.name));
+  const hasOrders = tableExists(db, 'orders');
+  const hasPayments = tableExists(db, 'payments');
+  const hasSessionPayments = tableExists(db, 'rental_session_payments');
+  const netAmount = invoiceCols.has('diff_credited_amount')
+    ? 'MAX(i.amount - MAX(COALESCE(i.diff_credited_amount, 0), 0), 0)'
+    : 'i.amount';
   const collected = tableExists(db, 'invoices')
     ? db.query<{ vnd: number | null; cnt: number }, []>(`
-        SELECT COALESCE(SUM(amount), 0) AS vnd, COUNT(*) AS cnt
-        FROM invoices
-        WHERE status = 'paid' AND amount > 0
-          ${invoiceCols.has('invoice_type') ? "AND invoice_type <> 'topup'" : ''}
-          ${invoiceCols.has('refunded_at') ? 'AND refunded_at IS NULL' : ''}
+        SELECT COALESCE(SUM(${netAmount}), 0) AS vnd,
+               COALESCE(SUM(CASE WHEN ${netAmount} > 0 THEN 1 ELSE 0 END), 0) AS cnt
+        FROM invoices i
+        ${hasOrders ? 'LEFT JOIN orders o ON o.id = i.order_id' : ''}
+        WHERE i.status = 'paid' AND i.amount > 0
+          ${invoiceCols.has('invoice_type') ? "AND COALESCE(i.invoice_type, 'service') <> 'topup'" : ''}
+          ${invoiceCols.has('refunded_at') ? 'AND i.refunded_at IS NULL' : ''}
+          ${hasOrders ? `AND COALESCE(o.product_id, '') NOT IN ('micahost-demo-vps', '__wallet_topup__')
+            AND COALESCE(o.product_name, '') NOT LIKE 'DEMO %'
+            AND COALESCE(o.panel_type, '') <> 'wallet'` : ''}
+          ${hasPayments ? `AND NOT EXISTS (SELECT 1 FROM payments p
+            WHERE p.invoice_id = i.id AND p.method = 'admin_direct'
+              AND p.status = 'confirmed')` : ''}
+          ${hasSessionPayments && hasSessions && invoiceCols.has('invoice_type') ? `AND NOT EXISTS (
+            SELECT 1 FROM rental_session_payments rsp
+            WHERE rsp.invoice_id = i.id
+              AND COALESCE(i.invoice_type, 'service') = 'session_share'
+              AND (rsp.status <> 'credited'
+                OR (rsp.kind = 'guest_share' AND EXISTS (
+                  SELECT 1 FROM rental_sessions rs
+                  JOIN invoices si ON si.order_id = rs.order_id
+                    AND COALESCE(si.invoice_type, 'service') = 'session'
+                  WHERE rs.id = rsp.session_id
+                    AND COALESCE(si.paid_at, 0) >= COALESCE(rsp.credited_at, 0)
+                )))
+          )` : ''}
       `).get()
     : null;
   const wallet = db.query<{ vnd: number | null }, []>(
     "SELECT COALESCE(SUM(balance), 0) AS vnd FROM accounts WHERE role = 'customer' AND balance > 0",
   ).get();
+  const gateConfig = readCommitmentGateConfig();
   const hardGate = computeHardGate(
-    getCommitmentGateConfig(),
+    gateConfig.config,
     collected?.vnd ?? 0,
     collected?.cnt ?? 0,
     wallet?.vnd ?? 0,
+    gateConfig.configCorrupt,
   );
   const gateLowVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_LOW_PERCENT) / 100);
   const gateHighVnd = Math.round((FIRST_NODE_MONTHLY_COST_VND * FIRST_NODE_GATE_HIGH_PERCENT) / 100);

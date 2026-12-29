@@ -23,7 +23,7 @@ if (sessionCanAccessAdmin(account)) return Astro.redirect(next || '/admin/', 303
 const lang = resolveLang(Astro.cookies, Astro.url);
 const isEn = lang === 'en';
 const m = getMessages(lang);
-const enrollment = !account.email_verified_at;
+const enrollment = !account.otp_enrolled_at;
 const smtpReady = emailDeliveryReady();
 const ttl = getSecuritySettings().otp_ttl_minutes;
 const challenge = (Astro.url.searchParams.get('otp_challenge') ?? '').trim();

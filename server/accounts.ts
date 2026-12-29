@@ -26,9 +26,16 @@ export interface Account {
   created_at: number;
   banned_at?: number | null;
   ban_reason?: string;
-  /** Set when the account proved mailbox ownership via an emailed OTP
-   *  (or a verified OAuth email). Null = OTP enrollment not done. */
+  /** Set when the account proved mailbox ownership via an emailed OTP,
+   *  a verified OAuth email, or a password-reset link. Mailbox proof
+   *  only — it is NOT admin OTP enrollment (round12: OAuth/reset set
+   *  this without any OTP proof, so enrollment readouts lied). */
   email_verified_at?: number | null;
+  /** Set ONLY when the account entered an emailed OTP code while
+   *  holding the admin/staff role (verifyLoginOtpChallenge), cleared
+   *  on OTP reset, email change and promotion. Null on an admin =
+   *  OTP enrollment not done. */
+  otp_enrolled_at?: number | null;
   /** Only populated by sessionAccount(): when THIS session passed the
    *  emailed-OTP step. Admin/staff access requires it (launch blocker:
    *  mandatory admin OTP) — a session minted before promotion, before
@@ -813,6 +820,7 @@ export function database() {
   addColumn('accounts', 'banned_at', 'banned_at INTEGER');
   addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'email_verified_at', 'email_verified_at INTEGER');
+  addColumn('accounts', 'otp_enrolled_at', 'otp_enrolled_at INTEGER');
   addColumn('accounts', 'password_set', 'password_set INTEGER NOT NULL DEFAULT 1');
   /* Money backlog đợt 21: diff-credit already paid out against a
      renewal invoice (upgrade refund), so refunding that renewal later
@@ -2309,7 +2317,7 @@ export function sessionAccount(token: string | undefined) {
     SELECT accounts.id, accounts.email, COALESCE(accounts.username, '') AS username, accounts.role, COALESCE(accounts.balance, 0) AS balance,
       COALESCE(accounts.full_name, '') AS full_name, COALESCE(accounts.created_at, 0) AS created_at,
       accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason,
-      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at,
+      accounts.email_verified_at, accounts.otp_enrolled_at, sessions.otp_verified_at AS session_otp_verified_at,
       COALESCE(accounts.credential_epoch, 0) AS credential_epoch
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
     WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) <= 0
@@ -2564,11 +2572,11 @@ export async function adminUpdateCustomerAccount(
     if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
 
     if (nextHash) {
-      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ?, password_set = 1, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
-        .run(nextEmail, cleanName, nextHash, nextEmail, targetAccountId);
+      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ?, password_set = 1, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END, otp_enrolled_at = CASE WHEN LOWER(email) = ? THEN otp_enrolled_at ELSE NULL END WHERE id = ?')
+        .run(nextEmail, cleanName, nextHash, nextEmail, nextEmail, targetAccountId);
     } else {
-      db.query('UPDATE accounts SET email = ?, full_name = ?, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
-        .run(nextEmail, cleanName, nextEmail, targetAccountId);
+      db.query('UPDATE accounts SET email = ?, full_name = ?, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END, otp_enrolled_at = CASE WHEN LOWER(email) = ? THEN otp_enrolled_at ELSE NULL END WHERE id = ?')
+        .run(nextEmail, cleanName, nextEmail, nextEmail, targetAccountId);
     }
 
     let sessionsRevoked = 0;
@@ -2630,7 +2638,7 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
       if (adminCount <= 1) throw new Error('Không thể hạ quyền quản trị viên cuối cùng.');
     }
 
-    const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
+    const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL, otp_enrolled_at = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
     if (changed) {
       revokeAuthArtifacts(db, targetAccountId);
       // Sec round3: customer-role flips (promotion to full admin /
@@ -2771,6 +2779,7 @@ export interface StaffMemberRow {
   permissions_mask: string | null;
   created_at: number;
   email_verified_at: number | null;
+  otp_enrolled_at: number | null;
 }
 
 export function listStaffRoles(): StaffRoleRow[] {
@@ -2957,7 +2966,7 @@ export function deleteStaffRole(roleId: string, actorAccountId: number) {
 
 export function listStaffMembers(): StaffMemberRow[] {
   return database().query<StaffMemberRow, []>(`
-    SELECT a.id, a.email, a.full_name, a.role, a.staff_role_id, r.name AS staff_role_name, r.permissions_mask, a.created_at, a.email_verified_at
+    SELECT a.id, a.email, a.full_name, a.role, a.staff_role_id, r.name AS staff_role_name, r.permissions_mask, a.created_at, a.email_verified_at, a.otp_enrolled_at
     FROM accounts a
     LEFT JOIN staff_roles r ON r.id = a.staff_role_id
     WHERE a.role = 'admin'
@@ -3019,7 +3028,7 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
   assertAssignAllowed();
   const run = db.transaction(() => {
     assertAssignAllowed();
-    db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
+    db.query("UPDATE accounts SET role = 'admin', staff_role_id = ?, otp_enrolled_at = CASE WHEN role = 'admin' THEN otp_enrolled_at ELSE NULL END WHERE id = ?").run(cleanRoleId, target.id);
     // M9: a pre-existing (or hijacked) customer session must not silently
     // gain staff powers — force re-login after promotion/role change.
     if (target.id !== input.actorAccountId) revokeAuthArtifacts(db, target.id);
@@ -3052,7 +3061,7 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
   if (!target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
   const run = db.transaction(() => {
     assertRevokeAllowed();
-    db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
+    db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL, otp_enrolled_at = NULL WHERE id = ?").run(target.id);
     revokeAuthArtifacts(db, target.id);
   });
   run.immediate();
@@ -3383,7 +3392,11 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
     // a mutation between verify and mint is refused there too.
     if (row.credential_epoch !== acc.credential_epoch) return null;
     // Entering the emailed code proves mailbox ownership (comp22).
-    db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
+    // Round12: for admin/staff it is also the enrollment proof, kept
+    // in its own column so OAuth/reset mailbox proof cannot fake it.
+    db.query(`UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?),
+      otp_enrolled_at = CASE WHEN role = 'admin' THEN COALESCE(otp_enrolled_at, ?) ELSE otp_enrolled_at END
+      WHERE id = ?`).run(now, now, acc.id);
     // Legitimate success resets the cumulative failure budget.
     db.query('DELETE FROM login_otp_failures WHERE account_id = ?').run(acc.id);
     return {
@@ -3405,8 +3418,8 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
  * The proof is bound to the session (sessions.otp_verified_at): a
  * session minted before promotion/enrollment, or by password alone,
  * cannot enter /admin or the staff panel API until it completes the
- * step-up at /admin-otp/. First OTP proof also sets email_verified_at
- * (forced enrollment). SMTP down = fail closed for admin sign-in.
+ * step-up at /admin-otp/. First OTP proof sets otp_enrolled_at
+ * (forced enrollment; email_verified_at alone is only mailbox proof). SMTP down = fail closed for admin sign-in.
  *
  * Emergency kill-switch: MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE=1 in the
  * server environment only (never a panel setting a hijacked session
@@ -3441,7 +3454,7 @@ export function sessionCanAccessAdmin(
 /** Admin/staff accounts that have not completed OTP enrollment yet. */
 export function countUnenrolledAdmins(): number {
   return database().query<{ count: number }, []>(
-    "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND email_verified_at IS NULL AND COALESCE(banned_at, 0) <= 0",
+    "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND otp_enrolled_at IS NULL AND COALESCE(banned_at, 0) <= 0",
   ).get()?.count ?? 0;
 }
 
@@ -3504,9 +3517,9 @@ export function resetStaffOtpEnrollment(input: {
       const conflict = db.query<{ id: number }, [string, number]>(
         'SELECT id FROM accounts WHERE LOWER(email) = ? AND id <> ?').get(nextEmail, target.id);
       if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
-      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
+      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL, otp_enrolled_at = NULL WHERE id = ?').run(nextEmail, target.id);
     } else {
-      db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
+      db.query('UPDATE accounts SET email_verified_at = NULL, otp_enrolled_at = NULL WHERE id = ?').run(target.id);
     }
     revokeAuthArtifacts(db, target.id);
     // Mailbox handover: share artifacts minted for the old owner must
@@ -3546,9 +3559,9 @@ export function breakGlassResetAdminOtp(input: {
       const conflict = db.query<{ id: number }, [string, number]>(
         'SELECT id FROM accounts WHERE LOWER(email) = ? AND id <> ?').get(nextEmail, target.id);
       if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
-      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
+      db.query('UPDATE accounts SET email = ?, email_verified_at = NULL, otp_enrolled_at = NULL WHERE id = ?').run(nextEmail, target.id);
     } else {
-      db.query('UPDATE accounts SET email_verified_at = NULL WHERE id = ?').run(target.id);
+      db.query('UPDATE accounts SET email_verified_at = NULL, otp_enrolled_at = NULL WHERE id = ?').run(target.id);
     }
     revokeAuthArtifacts(db, target.id);
     if (emailChanged) revokeShareArtifactsOnOwnerChange(db, target.id, Date.now());

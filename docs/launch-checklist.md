@@ -76,10 +76,17 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   duy nhất đợt đầu; thẻ cào chỉ khi có hợp đồng và đã tính phí cổng ở
   thẻ nhỏ. *Hoãn SePay:* checklist chặn ở Cổng thanh toán — không nhận
   tiền tự động được. *Hoãn thẻ cào:* không chặn gì, tính năng đóng sẵn.
-- [ ] 🟡 **SMTP**: nhà cung cấp + địa chỉ From (SPF/DKIM trên domain).
-  *Khuyến nghị:* SMTP theo domain chính ngay từ đầu. *Hoãn:* mở bán
-  được nhưng khách quên mật khẩu không tự đặt lại được, email
-  hóa đơn/waitlist không gửi — checklist cảnh báo, không chặn.
+- [x] ✅ **SMTP — Resend Free đã duyệt cho beta giới hạn (2026-12-29)**:
+  3.000/tháng, **100/ngày cứng cho mọi email** (OTP, đặt lại mật khẩu,
+  hóa đơn, waitlist, ticket). Code giữ ngân sách chung: mail thường/
+  quét hàng loạt dừng ở trần trừ phần dự trữ OTP (mặc định 20/ngày),
+  mail hàng đợi chờ cửa sổ tiếp theo thay vì bị bỏ, checklist ra mắt
+  cảnh báo từ 80% trần ngày và **block** khi phần dự trữ OTP cũng hết.
+  Nâng gói email (hoặc đặt `MICAHOST_EMAIL_DAILY_LIMIT`/
+  `MICAHOST_EMAIL_MONTHLY_LIMIT` khớp gói thật) trước khi mở bán rộng.
+  SPF/DKIM trên domain đã xác thực (Resend + Cloudflare, 2026-12-29).
+  Còn lại: tạo API key qua secure entry, nối vào panel, gửi test tới
+  hộp thư admin thật trước khi bắt enrollment.
 - [ ] 🟡 **Backup offsite**: đích rclone/restic nào, giữ bao lâu.
   *Khuyến nghị:* object storage rẻ + giữ 14 ngày/8 tuần/6 tháng
   (deploy.md mục 5). *Hoãn:* backup chỉ nằm trên đĩa panel — mất panel
@@ -142,9 +149,11 @@ thuật làm được ngay khi quyết định tương ứng đã chốt.
   `MICAHOST_MIN_AGE_REGISTER`/`MICAHOST_MIN_AGE_PURCHASE` chưa đặt = hành
   vi hiện tại không đổi, gate chưa nối vào đăng ký/mua, copy công khai
   không hứa policy mới; đặt mốc xong checklist chỉ xuống **warn**
-  (cấu hình ≠ thực thi), chỉ **ok** khi đã nối gate + cập nhật FAQ
+  (cấu hình ≠ thực thi), chỉ **ok** khi đã nối gate trong code + cập nhật FAQ
   q34/Terms/Privacy/Contact + legal review và đặt
-  `MICAHOST_AGE_POLICY_ENFORCED=1` xác nhận thủ công. *Hoãn quyết:*
+  `MICAHOST_AGE_POLICY_ENFORCED=1` xác nhận thủ công — đặt ack khi
+  code chưa nối gate là cấu hình không hợp lệ (env:check lỗi,
+  checklist block), ack một mình không bao giờ làm checklist xanh. *Hoãn quyết:*
   checklist production block ở mục này; beta kín không thu tiền vẫn
   chạy được, mở bán rộng thì không.
 - [x] ✅ **Push/merge GitHub (chủ shop chốt 2026-12-26)**: mỗi phần
@@ -301,7 +310,12 @@ Theo `docs/ovh-source.md` mục 3. Tóm tắt cổng kiểm tra:
   không bao giờ cộng vào cổng cứng. Kèm stock watch Singapore
   (KS-GAME-sgp/RISE-GAME-1-sgp, API công khai OVH, cache 10 phút/giá
   24 giờ, lỗi = "chưa kiểm được" fail-closed). Chỉ đặt node khi cả
-  tiền lẫn stock đạt (production-deploy.md mục 3 bước 0).
+  tiền lẫn stock đạt (production-deploy.md mục 3 bước 0). Tiền đã thu
+  chạm ngưỡng **chưa thuế** mà chưa cấu hình thuế % (Admin → Ra mắt →
+  Cấu hình cổng) thì cổng vẫn **chưa đạt** — không đặt node theo số
+  chưa thuế. Tiền đã thu loại hóa đơn DEMO, admin tạo miễn phí
+  (admin_direct), escrow hoàn khách/hoàn ví của buổi chơi và phần
+  guest đã gộp trong hóa đơn session (không đếm trùng).
 
 ## 7. Thanh toán: cấu hình + test tiền thật
 

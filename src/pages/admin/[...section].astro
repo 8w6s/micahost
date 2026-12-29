@@ -22,7 +22,7 @@ import { ManualProvider, MockProvider, OvhProvider, type InfraProvider } from '.
 import { probeAgentHealth } from '../../../server/mica-agent';
 import { beginTokenRotation, cancelTokenRotation, completeTokenRotation, confirmTokenRotation } from '../../../server/agent-rotation';
 import { getPricingConfig, savePricingConfig } from '../../../server/pricing';
-import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listInterestQueue, listPublishCandidates, listWaitlistQueue, notifyInterestIfSalesOpen, notifyWaitlistIfSlotFree, precommitGateState, quotaState, savePublishConfig } from '../../../server/publish';
+import { PublishError, bulkPublish, bulkUnpublish, bulkUpdatePrices, listInterestQueue, listPublishCandidates, listWaitlistQueue, notifyInterestIfSalesOpen, notifyWaitlistIfSlotFree, precommitGateState, quotaState, saveCommitmentGateConfig, savePublishConfig } from '../../../server/publish';
 import { guestRefundHoldSummary, listGuestRefundHolds, resolveGuestRefundHold } from '../../../server/guest-refund-holds';
 import { listPaymentReconciliationHolds, paymentReconciliationHoldSummary, resolvePaymentReconciliationHold } from '../../../server/payment-reconciliation';
 import { resolveHoldsBulk } from '../../../server/payment-holds-bulk';
@@ -676,6 +676,31 @@ if (detailId && Astro.request.method === 'POST') {
   }
 }
 
+if (Astro.request.method === 'POST' && section === 'ra-mat') {
+  // Round12: commitment-gate config (tax/threshold/node target) finally
+  // has a panel save path; full-admin only (section already gated),
+  // strict validation + audit in saveCommitmentGateConfig.
+  const form = await Astro.request.formData();
+  try {
+    if (String(form.get('intent') ?? '') !== 'save-commitment-gate') throw new Error('invalid intent');
+    const taxRaw = String(form.get('tax_percent') ?? '').trim();
+    saveCommitmentGateConfig(account.id, {
+      targetLabel: String(form.get('target_label') ?? ''),
+      monthlyUsd: Number(form.get('monthly_usd')),
+      setupUsd: Number(form.get('setup_usd')),
+      usdVndRate: Number(form.get('usd_vnd_rate')),
+      taxPercent: taxRaw === '' ? null : Number(taxRaw),
+      thresholdPercent: Number(form.get('threshold_percent')),
+      nodeRamGb: Number(form.get('node_ram_gb')),
+      hostReserveRamGb: Number(form.get('host_reserve_gb')),
+      firstWaveMonthlyQuotaPercent: Number(form.get('quota_percent')),
+    });
+    return Astro.redirect('/admin/launch/?gate_saved=1', 303);
+  } catch (error) {
+    console.warn('admin: commitment gate config save failed', error instanceof Error ? error.message : 'unknown');
+    return Astro.redirect('/admin/launch/?gate_error=1', 303);
+  }
+}
 if (Astro.request.method === 'POST' && section === 'xuat-ban') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
@@ -1678,7 +1703,7 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       if (updated.prevEmail !== updated.email || updated.passwordChanged) {
         await sendShopEmailBilingual(updated.prevEmail, 'Thông tin đăng nhập đã thay đổi', 'Your sign-in details changed',
           `Quản trị viên vừa ${updated.prevEmail !== updated.email ? `đổi email đăng nhập của bạn thành ${updated.email}` : 'đặt lại mật khẩu tài khoản của bạn'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' và đặt lại mật khẩu' : ''}. Mọi phiên đăng nhập cũ và link đánh thức đã bị thu hồi. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ ngay.`,
-          `An admin just ${updated.prevEmail !== updated.email ? `changed your sign-in email to ${updated.email}` : 'reset your account password'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' and reset your password' : ''}. All old sign-in sessions and wake links were revoked. If you did not request this change, contact support immediately.`, '/login/');
+          `An admin just ${updated.prevEmail !== updated.email ? `changed your sign-in email to ${updated.email}` : 'reset your account password'}${updated.passwordChanged && updated.prevEmail !== updated.email ? ' and reset your password' : ''}. All old sign-in sessions and wake links were revoked. If you did not request this change, contact support immediately.`, '/login/', { priority: 'critical' });
       }
       if (updated.prevEmail !== updated.email) {
         // Hunt63: the new mailbox owner also learns the account now
@@ -1686,7 +1711,7 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
         // owning an account). No old address or password is included.
         await sendShopEmailBilingual(updated.email, 'Email này vừa được gắn với tài khoản Micahost', 'This email was just linked to a Micahost account',
           'Quản trị viên vừa đổi email đăng nhập của một tài khoản Micahost thành địa chỉ này. Email này chưa được coi là đã xác minh. Nếu bạn không yêu cầu thay đổi này, hãy liên hệ hỗ trợ và đừng đăng nhập vào tài khoản không phải của bạn.',
-          'An admin just changed a Micahost account sign-in email to this address. This email is not treated as verified yet. If you did not request this change, contact support and do not sign in to an account that is not yours.', '/login/');
+          'An admin just changed a Micahost account sign-in email to this address. This email is not treated as verified yet. If you did not request this change, contact support and do not sign in to an account that is not yours.', '/login/', { priority: 'critical' });
       }
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
@@ -1991,9 +2016,9 @@ if (Astro.request.method === 'POST' && section === 'nhan-su') {
       });
       const noticeVi = `Quản trị tối cao ${account.email} vừa reset đăng ký OTP cho tài khoản nhân sự của bạn${res.emailChanged ? ` và chuyển email đăng nhập sang ${res.email}` : ''}. Mọi phiên cũ đã bị đăng xuất. Đăng nhập lại và nhập mã OTP gửi tới ${res.email} để vào khu vực quản trị. Nếu bạn không yêu cầu việc này, hãy liên hệ quản trị ngay.`;
       const noticeEn = `Full admin ${account.email} just reset the OTP enrollment for your staff account${res.emailChanged ? ` and moved the sign-in email to ${res.email}` : ''}. All old sessions were signed out. Sign in again and enter the OTP sent to ${res.email} to enter the admin area. If you did not ask for this, contact an admin immediately.`;
-      const sentNew = await sendShopEmailBilingual(res.email, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/');
+      const sentNew = await sendShopEmailBilingual(res.email, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/', { priority: 'critical' });
       if (res.emailChanged) {
-        await sendShopEmailBilingual(res.previousEmail, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/');
+        await sendShopEmailBilingual(res.previousEmail, 'Đăng ký OTP nhân sự đã được reset', 'Your staff OTP enrollment was reset', noticeVi, noticeEn, '/login/', { priority: 'critical' });
       }
       const flash = lang === 'en'
         ? `OTP enrollment reset for ${res.email}; their sessions were revoked.${sentNew ? ' Notice email sent.' : ' Notice email could not be sent (check SMTP).'}`

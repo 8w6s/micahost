@@ -127,9 +127,13 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
         <div>
           <small>{lang === 'en' ? 'Hard gate' : 'Cổng cứng'}</small>
           <strong>{gate.hardGate.percentOfFirstMonth.toLocaleString(locale, { maximumFractionDigits: 1 })}% / {gate.hardGate.config.thresholdPercent}%</strong>
-          <span>{gate.hardGate.moneyGateReached
-            ? (lang === 'en' ? 'money side reached' : 'phần tiền đã đạt')
-            : `${lang === 'en' ? 'short' : 'còn thiếu'} ${num(gate.hardGate.shortfallVnd)} ₫`} · {lang === 'en' ? 'threshold proposed, pending owner approval' : 'ngưỡng đề xuất, chờ chủ shop duyệt'}</span>
+          <span>{gate.hardGate.configCorrupt
+            ? (lang === 'en' ? 'gate config in DB is corrupt — re-save it below; money gate blocked until then' : 'cấu hình cổng trong DB hỏng — lưu lại ở dưới; cổng tiền bị chặn tới lúc đó')
+            : gate.hardGate.moneyGateReached
+              ? (lang === 'en' ? 'money side reached' : 'phần tiền đã đạt')
+              : gate.hardGate.taxUnknownBlocksGate
+                ? (lang === 'en' ? 'collected reaches the ex-tax threshold, but tax % is not configured yet — gate not reached until tax is known' : 'tiền đã chạm ngưỡng chưa thuế, nhưng chưa cấu hình thuế % — chưa đạt cổng tới khi biết thuế')
+                : `${lang === 'en' ? 'short' : 'còn thiếu'} ${num(gate.hardGate.shortfallVnd)} ₫`} · {lang === 'en' ? 'threshold proposed, pending owner approval' : 'ngưỡng đề xuất, chờ chủ shop duyệt'}</span>
         </div>
         <div>
           <small>{lang === 'en' ? 'First-wave monthly cap (physical RAM)' : 'Cap gói tháng đợt đầu (RAM vật lý)'}</small>
@@ -143,6 +147,24 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
         {' '}{lang === 'en' ? 'interest' : 'quan tâm'} {num(gate.interestMonthlyVnd)} ₫/{lang === 'en' ? 'mo equiv.' : 'tháng quy đổi'} ({gate.interestEntryCount})
         {gate.interestExcludedEntryCount > 0 && <> · {lang === 'en' ? 'licensing-excluded' : 'loại vì giấy phép'} {num(gate.interestExcludedMonthlyVnd)} ₫ ({gate.interestExcludedEntryCount})</>}
       </p>
+      {Astro.url.searchParams.get('gate_saved') === '1' && <p class="lnc-gate-ref" role="status">{lang === 'en' ? 'Commitment-gate config saved.' : 'Đã lưu cấu hình cổng cam kết.'}</p>}
+      {Astro.url.searchParams.get('gate_error') === '1' && <p class="lnc-gate-ref" role="alert">{lang === 'en' ? 'Could not save gate config — check the values (tax blank = unknown, threshold 1–500%, host reserve smaller than node RAM).' : 'Chưa lưu được cấu hình cổng — kiểm tra giá trị (thuế để trống = chưa biết, ngưỡng 1–500%, RAM dự phòng nhỏ hơn RAM node).'}</p>}
+      <details class="lnc-gate-config">
+        <summary>{lang === 'en' ? 'Gate config (target node, tax, threshold)' : 'Cấu hình cổng (node đích, thuế, ngưỡng)'}</summary>
+        <form method="post" action="/admin/launch/">
+          <input type="hidden" name="intent" value="save-commitment-gate" />
+          <label>{lang === 'en' ? 'Target label' : 'Nhãn node đích'}<input name="target_label" value={gate.hardGate.config.targetLabel} maxlength="120" required /></label>
+          <label>{lang === 'en' ? 'Rent US$/month' : 'Thuê US$/tháng'}<input name="monthly_usd" type="number" step="0.01" min="0" value={gate.hardGate.config.monthlyUsd} required /></label>
+          <label>{lang === 'en' ? 'Setup US$' : 'Phí cài đặt US$'}<input name="setup_usd" type="number" step="0.01" min="0" value={gate.hardGate.config.setupUsd} required /></label>
+          <label>USD→VND<input name="usd_vnd_rate" type="number" step="1" min="1000" value={gate.hardGate.config.usdVndRate} required /></label>
+          <label>{lang === 'en' ? 'Tax % (blank = unknown, gate cannot pass)' : 'Thuế % (trống = chưa biết, cổng không qua được)'}<input name="tax_percent" type="number" step="0.01" min="0" max="100" value={gate.hardGate.config.taxPercent ?? ''} /></label>
+          <label>{lang === 'en' ? 'Threshold % of first-month cash' : 'Ngưỡng % tiền mặt tháng đầu'}<input name="threshold_percent" type="number" step="1" min="1" max="500" value={gate.hardGate.config.thresholdPercent} required /></label>
+          <label>{lang === 'en' ? 'Node RAM GB' : 'RAM node GB'}<input name="node_ram_gb" type="number" step="1" min="4" value={gate.hardGate.config.nodeRamGb} required /></label>
+          <label>{lang === 'en' ? 'Host reserve GB' : 'RAM dự phòng host GB'}<input name="host_reserve_gb" type="number" step="0.5" min="0" value={gate.hardGate.config.hostReserveRamGb} required /></label>
+          <label>{lang === 'en' ? 'First-wave monthly quota %' : 'Quota gói tháng đợt đầu %'}<input name="quota_percent" type="number" step="1" min="1" max="100" value={gate.hardGate.config.firstWaveMonthlyQuotaPercent} required /></label>
+          <button class="ws-primary" type="submit">{lang === 'en' ? 'Save gate config' : 'Lưu cấu hình cổng'}</button>
+        </form>
+      </details>
       {stock && (
         <div class="lnc-stock">
           <h3>{lang === 'en' ? 'Singapore stock watch (OVH public API, no auth)' : 'Theo dõi stock Singapore (API công khai OVH, không cần khóa)'}</h3>
@@ -262,6 +284,10 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
   .lnc-gate-grid strong { font-size: 1.1rem; overflow-wrap: anywhere; }
   .lnc-gate-grid span, .lnc-gate-ref { font-size: .85rem; opacity: .87; overflow-wrap: anywhere; }
   .lnc-gate-ref { margin: 0; }
+  .lnc-gate-config form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: .6rem; margin-top: .6rem; }
+  .lnc-gate-config label { display: grid; gap: .25rem; font-size: .85rem; font-weight: 600; }
+  .lnc-gate-config input { min-height: 44px; padding: .45rem .6rem; border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; }
+  .lnc-gate-config button { min-height: 44px; align-self: end; }
   .lnc-stock { display: grid; gap: .5rem; }
   .lnc-stock h3 { margin: 0; font-size: 1rem; }
   .lnc-stock ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }

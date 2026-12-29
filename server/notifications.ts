@@ -322,6 +322,246 @@ export function clearSmtpPanelSettings(): SmtpPanelSettings {
   return getSmtpPanelSettings();
 }
 
+/* --- Email budget / Resend cap (round12 launch blocker) -------------------
+   Resend Free (the approved limited-beta provider) allows 100 emails/day
+   and 3,000/month for ALL mail. Before round12 only ticket mail had a
+   budget: a billing/renewal sweep backlog, waitlist/interest notices or
+   Sybil forgot-password requests could drain the whole cap, after which
+   admin OTP enrollment/sign-in (fail-closed) and password resets simply
+   stopped working, and queued mail was claim-deleted then dropped on
+   the provider's quota error instead of waiting for the window.
+   Now every send claims from one DB-counted rolling budget (atomic
+   across web/API processes, survives restarts):
+   - critical mail (login/admin OTP after a password/OAuth proof,
+     security notices) may use the full cap;
+   - 'reset' mail (password reset, register OTP) is triggerable
+     without any proof, so it stops halfway into the reserve — a
+     Sybil forgot-password fleet cannot drain the admin OTP room;
+   - normal/bulk mail stops at cap minus a critical reserve, so a
+     sweep can never starve OTP/reset;
+   - queued bulk mail is not claimed from the outbox while its budget
+     is spent, and a provider quota error requeues it instead of
+     dropping it;
+   - a failed send refunds its claim (the provider did not count it).
+   Defaults apply only to a Resend host (smtp.resend.com); other SMTP
+   is unlimited unless the operator sets MICAHOST_EMAIL_DAILY_LIMIT /
+   MICAHOST_EMAIL_MONTHLY_LIMIT (0 = unlimited). Windows are rolling
+   24h/30d — conservative against the provider's calendar reset. */
+export type EmailPriority = 'critical' | 'reset' | 'normal' | 'bulk';
+export const EMAIL_BUDGET_EXHAUSTED = 'email-budget-exhausted';
+export const RESEND_FREE_DAILY_LIMIT = 100;
+export const RESEND_FREE_MONTHLY_LIMIT = 3_000;
+const EMAIL_BUDGET_DAY_MS = 24 * 60 * 60 * 1000;
+const EMAIL_BUDGET_MONTH_MS = 30 * EMAIL_BUDGET_DAY_MS;
+
+export interface EmailBudgetConfig {
+  dailyLimit: number;
+  monthlyLimit: number;
+  criticalReserveDaily: number;
+  criticalReserveMonthly: number;
+  /** Where the limits came from, for the launch checklist readout. */
+  source: 'resend-free-default' | 'env' | 'unlimited';
+}
+
+function parseEmailLimit(raw: string | undefined, fallback: number, invalidFallback: number): number {
+  const clean = (raw ?? '').trim();
+  if (!clean) return fallback;
+  // Typo: cap conservatively at the provider default for this window;
+  // env:check names the bad variable so it gets fixed, not lived with.
+  if (!/^\d{1,7}$/.test(clean)) return invalidFallback;
+  return Number(clean);
+}
+
+export function readEmailBudgetConfig(
+  env: Record<string, string | undefined> = process.env,
+  host?: string,
+): EmailBudgetConfig {
+  const effectiveHost = (host ?? getEffectiveSmtpConfig()?.host ?? '').trim().toLowerCase();
+  const isResend = effectiveHost === 'smtp.resend.com' || effectiveHost.endsWith('.resend.com');
+  const envSet = Boolean((env.MICAHOST_EMAIL_DAILY_LIMIT ?? '').trim()
+    || (env.MICAHOST_EMAIL_MONTHLY_LIMIT ?? '').trim());
+  const dailyLimit = parseEmailLimit(env.MICAHOST_EMAIL_DAILY_LIMIT,
+    isResend ? RESEND_FREE_DAILY_LIMIT : 0, RESEND_FREE_DAILY_LIMIT);
+  const monthlyLimit = parseEmailLimit(env.MICAHOST_EMAIL_MONTHLY_LIMIT,
+    isResend ? RESEND_FREE_MONTHLY_LIMIT : 0, RESEND_FREE_MONTHLY_LIMIT);
+  const reserve = (raw: string | undefined, limit: number, fraction: number) => {
+    if (limit <= 0) return 0;
+    const clean = (raw ?? '').trim();
+    const wanted = /^\d{1,7}$/.test(clean) ? Number(clean) : Math.round(limit * fraction);
+    return Math.max(0, Math.min(limit, wanted));
+  };
+  return {
+    dailyLimit,
+    monthlyLimit,
+    criticalReserveDaily: reserve(env.MICAHOST_EMAIL_CRITICAL_RESERVE_DAILY, dailyLimit, 0.2),
+    criticalReserveMonthly: reserve(env.MICAHOST_EMAIL_CRITICAL_RESERVE_MONTHLY, monthlyLimit, 0.1),
+    source: envSet ? 'env' : isResend ? 'resend-free-default' : 'unlimited',
+  };
+}
+
+const emailBudgetEnsured = new WeakSet<object>();
+export function ensureEmailBudgetSchema() {
+  const db = database();
+  if (!emailBudgetEnsured.has(db)) {
+    db.run(`CREATE TABLE IF NOT EXISTS email_budget_claims (
+      id INTEGER PRIMARY KEY,
+      priority TEXT NOT NULL CHECK (priority IN ('critical', 'reset', 'normal', 'bulk')),
+      created_at INTEGER NOT NULL
+    )`);
+    db.run('CREATE INDEX IF NOT EXISTS email_budget_claims_created ON email_budget_claims(created_at)');
+    emailBudgetEnsured.add(db);
+  }
+  return db;
+}
+
+export interface EmailBudgetUsage {
+  config: EmailBudgetConfig;
+  sentToday: number;
+  sentThisMonth: number;
+  /** Remaining before non-critical mail must stop (reserve held back). */
+  nonCriticalRemainingToday: number;
+  criticalRemainingToday: number;
+  criticalExhausted: boolean;
+  resetExhausted: boolean;
+  nonCriticalExhausted: boolean;
+}
+
+function budgetCaps(config: EmailBudgetConfig, priority: EmailPriority) {
+  // Reserve held back from this priority: critical none, reset half
+  // (unauthenticated-triggerable, must not drain admin OTP room),
+  // normal/bulk the full critical reserve.
+  const heldDaily = priority === 'critical' ? 0
+    : priority === 'reset' ? Math.ceil(config.criticalReserveDaily / 2)
+      : config.criticalReserveDaily;
+  const heldMonthly = priority === 'critical' ? 0
+    : priority === 'reset' ? Math.ceil(config.criticalReserveMonthly / 2)
+      : config.criticalReserveMonthly;
+  return {
+    daily: config.dailyLimit <= 0 ? Infinity
+      : Math.max(0, config.dailyLimit - heldDaily),
+    monthly: config.monthlyLimit <= 0 ? Infinity
+      : Math.max(0, config.monthlyLimit - heldMonthly),
+  };
+}
+
+export function emailBudgetUsage(
+  now = Date.now(),
+  config: EmailBudgetConfig = readEmailBudgetConfig(),
+): EmailBudgetUsage {
+  let sentToday = 0;
+  let sentThisMonth = 0;
+  if (config.dailyLimit > 0 || config.monthlyLimit > 0) {
+    const db = ensureEmailBudgetSchema();
+    sentToday = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM email_budget_claims WHERE created_at > ?',
+    ).get(now - EMAIL_BUDGET_DAY_MS)?.n ?? 0;
+    sentThisMonth = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM email_budget_claims WHERE created_at > ?',
+    ).get(now - EMAIL_BUDGET_MONTH_MS)?.n ?? 0;
+  }
+  const nonCritical = budgetCaps(config, 'normal');
+  const reset = budgetCaps(config, 'reset');
+  const critical = budgetCaps(config, 'critical');
+  return {
+    config,
+    sentToday,
+    sentThisMonth,
+    nonCriticalRemainingToday: nonCritical.daily === Infinity
+      ? Infinity : Math.max(0, nonCritical.daily - sentToday),
+    criticalRemainingToday: critical.daily === Infinity
+      ? Infinity : Math.max(0, critical.daily - sentToday),
+    criticalExhausted: sentToday >= critical.daily || sentThisMonth >= critical.monthly,
+    resetExhausted: sentToday >= reset.daily || sentThisMonth >= reset.monthly,
+    nonCriticalExhausted: sentToday >= nonCritical.daily || sentThisMonth >= nonCritical.monthly,
+  };
+}
+
+/** Precheck for callers that must not mint artifacts (OTP challenges)
+ *  or burn rate limits when the cap is already spent. The claim in
+ *  sendShopEmailDetailed remains the atomic authority. */
+export function emailBudgetAvailable(priority: EmailPriority, now = Date.now()): boolean {
+  try {
+    const usage = emailBudgetUsage(now);
+    return priority === 'critical' ? !usage.criticalExhausted
+      : priority === 'reset' ? !usage.resetExhausted
+        : !usage.nonCriticalExhausted;
+  } catch {
+    return priority === 'critical'; // DB trouble must not lock admin OTP out
+  }
+}
+
+/** Claim one send from the budget. Returns the claim id (refund it if
+ *  the provider rejects the send), 0 when no cap applies, or null when
+ *  the budget for this priority is spent. Throws only on DB failure —
+ *  the caller decides (critical proceeds, bulk defers). */
+export function claimEmailBudget(
+  priority: EmailPriority,
+  now = Date.now(),
+  config: EmailBudgetConfig = readEmailBudgetConfig(),
+): number | null {
+  if (config.dailyLimit <= 0 && config.monthlyLimit <= 0) return 0;
+  const caps = budgetCaps(config, priority);
+  const db = ensureEmailBudgetSchema();
+  const run = db.transaction((): number | null => {
+    db.query('DELETE FROM email_budget_claims WHERE created_at <= ?')
+      .run(now - EMAIL_BUDGET_MONTH_MS - EMAIL_BUDGET_DAY_MS);
+    const today = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM email_budget_claims WHERE created_at > ?',
+    ).get(now - EMAIL_BUDGET_DAY_MS)?.n ?? 0;
+    const month = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM email_budget_claims WHERE created_at > ?',
+    ).get(now - EMAIL_BUDGET_MONTH_MS)?.n ?? 0;
+    if (today >= caps.daily || month >= caps.monthly) return null;
+    const inserted = db.query(
+      'INSERT INTO email_budget_claims (priority, created_at) VALUES (?, ?)',
+    ).run(priority, now);
+    return Number(inserted.lastInsertRowid);
+  });
+  return run.immediate();
+}
+
+export function refundEmailBudgetClaim(claimId: number | null): void {
+  if (!claimId) return;
+  try {
+    ensureEmailBudgetSchema().query('DELETE FROM email_budget_claims WHERE id = ?').run(claimId);
+  } catch { /* a stale claim only makes the budget conservative */ }
+}
+
+/** Provider-side quota/rate rejection (Resend SMTP answers 429 /
+ *  "daily limit" style errors once the cap is spent, e.g. when another
+ *  sender shares the account). Queued mail requeues on this instead
+ *  of being dropped. */
+export function isEmailQuotaError(message: string): boolean {
+  return /\b429\b|quota|rate.?limit|daily limit|monthly limit|too many (emails|messages|requests)|limit exceeded|sending limit/i
+    .test(message);
+}
+
+/** How long bulk mail should wait before retrying the budget: until
+ *  the oldest claim in the binding window ages out, clamped so the
+ *  queue rechecks at least hourly. */
+export function emailBudgetRetryMs(now = Date.now()): number {
+  try {
+    const config = readEmailBudgetConfig();
+    const db = ensureEmailBudgetSchema();
+    const oldest = (windowMs: number) => db.query<{ t: number | null }, [number]>(
+      'SELECT MIN(created_at) AS t FROM email_budget_claims WHERE created_at > ?',
+    ).get(now - windowMs)?.t ?? null;
+    const waits: number[] = [];
+    if (config.dailyLimit > 0) {
+      const t = oldest(EMAIL_BUDGET_DAY_MS);
+      if (t !== null) waits.push(t + EMAIL_BUDGET_DAY_MS - now);
+    }
+    if (config.monthlyLimit > 0) {
+      const t = oldest(EMAIL_BUDGET_MONTH_MS);
+      if (t !== null) waits.push(t + EMAIL_BUDGET_MONTH_MS - now);
+    }
+    const wait = waits.length ? Math.min(...waits) : 60_000;
+    return Math.max(60_000, Math.min(60 * 60_000, wait));
+  } catch {
+    return 60_000;
+  }
+}
+
 export function emailDeliveryReady() {
   return Boolean(getEffectiveSmtpConfig());
 }
@@ -412,9 +652,14 @@ export function cleanMailSubject(value: string): string {
 
 export type EmailLogSink = (recipient: string, subject: string, status: 'sent' | 'failed', errorMessage?: string) => void;
 
+export interface SendEmailOptions { priority?: EmailPriority }
+
 export async function sendShopEmailDetailed(
-  to: string, subject: string, body: string, path?: string, logSink: EmailLogSink = recordEmailLog,
-): Promise<{ ok: boolean; error?: string }> {
+  to: string, subject: string, body: string, path?: string,
+  logSink: EmailLogSink = recordEmailLog, opts: SendEmailOptions = {},
+): Promise<{ ok: boolean; error?: string; quota?: boolean }> {
+  const priority = opts.priority ?? 'normal';
+  let budgetClaim: number | null = 0;
   const cleanTo = to.trim();
   subject = cleanMailSubject(subject);
   if (!isValidEmailAddressSpec(cleanTo)) {
@@ -428,6 +673,24 @@ export async function sendShopEmailDetailed(
       const err = 'Chưa cấu hình SMTP.';
       logSink(cleanTo, subject, 'failed', err);
       return { ok: false, error: err };
+    }
+    // Round12 Resend cap: claim from the shared budget before sending.
+    // Non-critical mail stops at cap-minus-reserve so OTP/reset always
+    // have room; a spent budget is a quota result, not a silent drop
+    // (queued bulk requeues, direct callers surface otp-unavailable).
+    try {
+      budgetClaim = claimEmailBudget(priority, Date.now(),
+        readEmailBudgetConfig(process.env, active.config.host));
+    } catch (error) {
+      if (priority !== 'critical') throw error;
+      console.warn('shop: email budget claim failed, critical mail proceeding',
+        error instanceof Error ? error.name : 'unknown error');
+      budgetClaim = 0;
+    }
+    if (budgetClaim === null) {
+      const err = `${EMAIL_BUDGET_EXHAUSTED}: ngân sách email (${priority}) đã hết trong cửa sổ hiện tại (giới hạn nhà cung cấp, vd Resend Free 100/ngày).`;
+      logSink(cleanTo, subject, 'failed', err);
+      return { ok: false, error: err, quota: true };
     }
     const origin = process.env.MICAHOST_ORIGIN ?? 'http://localhost:4321';
     let link = '';
@@ -455,6 +718,8 @@ export async function sendShopEmailDetailed(
     logSink(cleanTo, subject, 'sent');
     return { ok: true };
   } catch (error) {
+    // Provider rejected it: the send did not consume provider quota.
+    refundEmailBudgetClaim(budgetClaim);
     resetMailTransport();
     console.warn('shop: email delivery failed', error instanceof Error ? error.name : 'unknown error');
     const err = error instanceof Error ? error.message.slice(0, 220) : 'Gửi email thất bại.';
@@ -462,6 +727,7 @@ export async function sendShopEmailDetailed(
     return {
       ok: false,
       error: err,
+      quota: isEmailQuotaError(err),
     };
   }
 }
@@ -478,18 +744,18 @@ export async function sendTestShopEmail(to: string, actorId?: number): Promise<{
   );
 }
 
-export async function sendShopEmail(to: string, subject: string, body: string, path?: string, logSink?: EmailLogSink) {
-  const result = await sendShopEmailDetailed(to, subject, body, path, logSink);
+export async function sendShopEmail(to: string, subject: string, body: string, path?: string, logSink?: EmailLogSink, opts: SendEmailOptions = {}) {
+  const result = await sendShopEmailDetailed(to, subject, body, path, logSink, opts);
   return result.ok;
 }
 
-export async function emailCustomer(accountId: number, subject: string, body: string, path?: string, logSink?: EmailLogSink) {
+export async function emailCustomer(accountId: number, subject: string, body: string, path?: string, logSink?: EmailLogSink, opts: SendEmailOptions = {}) {
   try {
     const account = database().query<{ email: string }, [number]>(
       'SELECT email FROM accounts WHERE id = ?',
     ).get(accountId);
     if (!account) return false;
-    return await sendShopEmail(account.email, subject, body, path, logSink);
+    return await sendShopEmail(account.email, subject, body, path, logSink, opts);
   } catch (error) {
     console.warn('shop: customer email lookup failed', error instanceof Error ? error.name : 'unknown error');
     return false;
@@ -513,17 +779,18 @@ export function bilingualEmail(
 
 export async function sendShopEmailBilingual(
   to: string, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
+  opts: SendEmailOptions = {},
 ) {
   const { subject, body } = bilingualEmail(viSubject, enSubject, viBody, enBody);
-  return sendShopEmail(to, subject, body, path);
+  return sendShopEmail(to, subject, body, path, undefined, opts);
 }
 
 export async function emailCustomerBilingual(
   accountId: number, viSubject: string, enSubject: string, viBody: string, enBody: string, path?: string,
-  logSink?: EmailLogSink,
+  logSink?: EmailLogSink, opts: SendEmailOptions = {},
 ) {
   const { subject, body } = bilingualEmail(viSubject, enSubject, viBody, enBody);
-  return emailCustomer(accountId, subject, body, path, logSink);
+  return emailCustomer(accountId, subject, body, path, logSink, opts);
 }
 
 /**
@@ -610,7 +877,7 @@ function scheduleEmailOutboxFlush(ms: number) {
   emailOutboxFlushTimer.unref?.();
 }
 
-function scheduleEmailOutboxRetry() {
+function scheduleEmailOutboxRetry(ms = EMAIL_OUTBOX_RETRY_MS) {
   if (emailOutboxRetryTimer) return;
   emailOutboxRetryTimer = setTimeout(() => {
     emailOutboxRetryTimer = undefined;
@@ -618,7 +885,7 @@ function scheduleEmailOutboxRetry() {
     flushEmailOutboxBuffer();
     pumpEmailQueue();
     maybeResolveEmailDrain();
-  }, EMAIL_OUTBOX_RETRY_MS);
+  }, ms);
   emailOutboxRetryTimer.unref?.();
 }
 
@@ -758,16 +1025,26 @@ const bufferedEmailLogSink: EmailLogSink = (recipient, subject, status, errorMes
 function pumpEmailQueue() {
   if (Date.now() < emailOutboxBlockedUntil) return;
   while (emailQueueActive < EMAIL_QUEUE_CONCURRENCY) {
+    // Round12 Resend cap: bulk sweep mail must not be claim-deleted
+    // (then dropped on a quota error) while its budget is spent, and
+    // must never eat the critical reserve. Leave rows pending and
+    // retry when the rolling window frees budget.
+    if (!emailBudgetAvailable('bulk')) {
+      const waitMs = emailBudgetRetryMs();
+      emailOutboxBlockedUntil = Date.now() + waitMs;
+      scheduleEmailOutboxRetry(waitMs);
+      return;
+    }
     let item: {
-      account_id: number; vi_subject: string; en_subject: string;
-      vi_body: string; en_body: string; path: string | null;
+      id: string; account_id: number; vi_subject: string; en_subject: string;
+      vi_body: string; en_body: string; path: string | null; created_at: number;
     } | null;
     try {
       // Atomic claim-by-delete: another process pumping the same
       // outbox can never claim the same row.
       item = ensureEmailOutboxSchema().query<typeof item, []>(`DELETE FROM pending_customer_emails
         WHERE id = (SELECT id FROM pending_customer_emails ORDER BY created_at, rowid LIMIT 1)
-        RETURNING account_id, vi_subject, en_subject, vi_body, en_body, path`).get() ?? null;
+        RETURNING id, account_id, vi_subject, en_subject, vi_body, en_body, path, created_at`).get() ?? null;
     } catch (error) {
       console.warn('shop: email outbox claim failed', error instanceof Error ? error.name : 'unknown error');
       emailOutboxBlockedUntil = Date.now() + EMAIL_OUTBOX_RETRY_MS;
@@ -779,10 +1056,32 @@ function pumpEmailQueue() {
     const claimed = item;
     void (async () => {
       try {
-        await emailCustomerBilingual(claimed.account_id, claimed.vi_subject,
-          claimed.en_subject, claimed.vi_body, claimed.en_body,
-          claimed.path ?? undefined, bufferedEmailLogSink);
-      } catch { /* emailCustomer already logs failures */ }
+        const account = database().query<{ email: string }, [number]>(
+          'SELECT email FROM accounts WHERE id = ?',
+        ).get(claimed.account_id);
+        if (account) {
+          const { subject, body } = bilingualEmail(
+            claimed.vi_subject, claimed.en_subject, claimed.vi_body, claimed.en_body);
+          const result = await sendShopEmailDetailed(
+            account.email, subject, body, claimed.path ?? undefined,
+            bufferedEmailLogSink, { priority: 'bulk' });
+          if (!result.ok && result.quota) {
+            // Provider cap hit despite the local budget (shared Resend
+            // account, calendar window): put the mail back and pause
+            // the queue instead of dropping the whole backlog.
+            try {
+              ensureEmailOutboxSchema().query(`INSERT OR IGNORE INTO pending_customer_emails
+                (id, account_id, vi_subject, en_subject, vi_body, en_body, path, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+                .run(claimed.id, claimed.account_id, claimed.vi_subject, claimed.en_subject,
+                  claimed.vi_body, claimed.en_body, claimed.path, claimed.created_at);
+            } catch { /* row loss only if DB itself is failing; log already written */ }
+            const waitMs = emailBudgetRetryMs();
+            emailOutboxBlockedUntil = Date.now() + waitMs;
+            scheduleEmailOutboxRetry(waitMs);
+          }
+        }
+      } catch { /* send path already logs failures */ }
       // Macrotask gap: releases the write lock long enough for a
       // waiting writer in another process to win it between sends.
       await new Promise((resolve) => setTimeout(resolve, EMAIL_QUEUE_GAP_MS));
