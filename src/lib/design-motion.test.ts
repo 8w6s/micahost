@@ -52,10 +52,12 @@ describe('design1 motion guards', () => {
     }
   });
 
-  test('light theme keeps --dim at the Color1 value', () => {
+  test('light theme keeps --dim at the Color2 value', () => {
     const global = read('src/styles/global.css');
     expect(global).not.toContain('--dim: #8f8f9a');
-    expect(global).toContain('--dim: #4d6f92');
+    expect(global).toContain('--dim: #31597f');
+    expect(global).toContain('--bg: #dde8f1');
+    expect(global).toContain('--surface: #f3f7fa');
     expect(global).toContain('color-scheme: light');
   });
 
