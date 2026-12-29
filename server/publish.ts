@@ -1030,9 +1030,15 @@ function assertPriceChangeAllowed(
 ) {
   if (isFullAdmin(actorId)) return;
   const ramGb = parseRamGb(row.ram);
-  const suggested = row.panel_type === 'game' && ramGb !== null
-    ? suggestedMonthlyPriceVnd(ramGb, getPricingConfig())
-    : null;
+  // Code plans anchor on the approved tier ladder by RAM, not just the
+  // current price — otherwise repeated halving walks the price to the
+  // 1.000₫ minimum one "allowed" step at a time.
+  const codeTierListVnd = ramGb === null ? null
+    : ramGb <= 0.5 ? 9_000 : ramGb <= 1 ? 19_000 : ramGb <= 2 ? 39_000 : 69_000;
+  const suggested = ramGb === null ? null
+    : row.panel_type === 'game'
+      ? suggestedMonthlyPriceVnd(ramGb, getPricingConfig())
+      : row.panel_type === 'code' ? codeTierListVnd : null;
   const floor = Math.max(
     suggested ? Math.floor(suggested / 2) : 0,
     row.monthly_price ? Math.floor(row.monthly_price / 2) : 0,
@@ -1122,7 +1128,12 @@ export function bulkUpdatePrices(actorId: number, items: BulkPublishItem[]): Bul
   assertPublishActor(actorId);
   const db = database();
   ensurePublishSchema(db);
-  const clean = items.filter((i) => i.id && i.priceVnd !== undefined && i.priceVnd !== null);
+  const seenIds = new Set<string>();
+  const clean = items.filter((i) => {
+    if (!i.id || i.priceVnd === undefined || i.priceVnd === null || seenIds.has(i.id)) return false;
+    seenIds.add(i.id);
+    return true;
+  });
   if (!clean.length) throw new PublishError('empty', 'Chưa có giá nào để lưu.');
   if (clean.length > 200) throw new PublishError('too-many', 'Tối đa 200 gói mỗi lần.');
   const run = db.transaction(() => {
@@ -1690,12 +1701,17 @@ export async function notifyWaitlistIfSlotFree(options: {
           queueSql,
         ).all(retryBefore, now);
     const claimed: WaitlistEntry[] = [];
+    // Quota once, then subtract claims in memory: quotaState() full-scans
+    // services/waitlist, and per-entry calls inside this immediate
+    // transaction held the SQLite write lock O(queue x services).
+    const quota = quotaState(now);
+    let claimedRamGb = 0;
     for (const entry of queue) {
+      if (claimed.length >= 100) break; // batch cap; next trigger continues
       if (entry.banned_at !== null && entry.banned_at > 0) continue;
       const isRetry = entry.status === 'notified';
       if (!isRetry) {
-        const state = quotaState(now);
-        if (state.usedRamGb + entry.ram_gb > state.quotaRamGb + 1e-9) continue;
+        if (quota.usedRamGb + claimedRamGb + entry.ram_gb > quota.quotaRamGb + 1e-9) continue;
       }
       const product = db.query<CandidateRow, [string]>(
         'SELECT * FROM catalog_products WHERE id = ?',
@@ -1720,6 +1736,7 @@ export async function notifyWaitlistIfSlotFree(options: {
              WHERE id = ? AND status = 'waiting'`,
           ).run(now, holdUntil, now, entry.id);
       if (updated.changes !== 1) continue;
+      if (!isRetry) claimedRamGb += entry.ram_gb;
       if (isRetry) retryIds.add(entry.id);
       const { banned_at: _bannedAt, ...waitlistEntry } = entry;
       claimed.push({
@@ -1761,11 +1778,14 @@ export async function notifyWaitlistIfSlotFree(options: {
     // a retry that fails again keeps the existing hold — extending
     // it on every failed retry would block the slot forever while
     // SMTP stays down.
+    const sentAt = Date.now();
     const finalHoldUntil = channel === 'mock'
       ? (retryIds.has(entry.id)
           ? entry.hold_until
-          : Math.min(entry.hold_until ?? now, now + 2 * 3_600_000))
-      : Math.max(entry.hold_until ?? now, now + config.waitlistHoldHours * 3_600_000);
+          : Math.min(entry.hold_until ?? sentAt, sentAt + 2 * 3_600_000))
+      // Full promised hold from when the email actually went out, not
+      // from claim time (queue + SMTP latency ate into it).
+      : Math.max(entry.hold_until ?? sentAt, sentAt + config.waitlistHoldHours * 3_600_000);
     db.query(
       `UPDATE plan_waitlist SET notify_channel = ?, hold_until = ?, updated_at = ?
        WHERE id = ? AND status = 'notified' AND notify_channel = 'pending'`,
@@ -2206,6 +2226,7 @@ export async function notifyInterestIfSalesOpen(options: {
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
+      if (claimed.length >= 100) break; // batch cap; next trigger continues
       if ((row.banned_at ?? 0) > 0) continue;
       // GSP + orderability (bughunt26): demand-only/held, template,
       // location-less or image-less plans are never notified "now on

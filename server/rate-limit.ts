@@ -34,6 +34,7 @@ export class RateLimiter {
 
   /** Count one attempt; returns false when `key` already hit `limit` in the window. */
   allow(key: string, limit: number, windowMs: number, now = Date.now()): boolean {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(windowMs) || windowMs <= 0) return false;
     const bucket = this.liveBucket(key, windowMs, now);
     if (!bucket) {
       if (!this.makeRoom(now)) return false;
@@ -174,7 +175,8 @@ export function paymentCheckoutRateLimited(
   if (checkoutLimiter.exhausted(accountKey, 10) || checkoutLimiter.exhausted(ipKey, 30)) {
     return true;
   }
-  checkoutLimiter.allow(accountKey, 10, 60_000);
-  checkoutLimiter.allow(ipKey, 30, 60_000);
-  return false;
+  // allow() can still fail closed when the limiter is full of protected
+  // buckets; ignoring that turned a key-flood into unlimited checkout.
+  if (!checkoutLimiter.allow(accountKey, 10, 60_000)) return true;
+  return !checkoutLimiter.allow(ipKey, 30, 60_000);
 }

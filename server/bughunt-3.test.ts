@@ -279,7 +279,7 @@ test('M7: pricing config syncs seeded promo coupons, preserves disabled', () => 
   const codeMini = db.query<{ discount_value: number; enabled: number }, []>(
     "SELECT discount_value, enabled FROM coupons WHERE code = 'CODEMINI50'",
   ).get()!;
-  expect(codeMini.discount_value).toBe(70); // Mini 9.000 -> 2.700 = -70%
+  expect(codeMini.discount_value).toBe(6_300); // fixed: Mini 9.000 -> 2.700 exactly
   expect(codeMini.enabled).toBe(0);
   // Restore defaults for later tests.
   pricing.savePricingConfig(cfg, adminId);

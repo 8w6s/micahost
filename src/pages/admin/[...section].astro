@@ -1000,7 +1000,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       if (!allowAdminMailAction('verify', String(account.id))) {
         return Astro.redirect('/admin/settings/?tab=mail&smtp_verify=err&smtp_err=' + encodeURIComponent(rm.smtpVerifyRateLimited), 303);
       }
-      const result = await verifySmtpConnection();
+      const result = await verifySmtpConnection(account.id);
       recordAdminAudit(account.id, 'smtp.verify', 'settings', 'smtp', result.ok ? `ok ${result.host ?? ''}:${result.port ?? ''}` : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
       const params = new URLSearchParams({ tab: 'mail', smtp_verify: result.ok ? 'ok' : 'err' });
       if (result.latencyMs !== undefined) params.set('smtp_ms', String(result.latencyMs));
@@ -1012,7 +1012,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       if (!allowAdminMailAction('test', String(account.id))) {
         return Astro.redirect(`/admin/settings/?tab=mail&email=error&email_to=${encodeURIComponent(targetEmail)}&email_err=${encodeURIComponent(rm.smtpTestRateLimited)}`, 303);
       }
-      const result = await sendTestShopEmail(targetEmail);
+      const result = await sendTestShopEmail(targetEmail, account.id);
       recordAdminAudit(account.id, 'smtp.test_email', 'email', targetEmail, result.ok ? 'sent' : `failed: ${(result.error ?? '').slice(0, 120)}`, account.email);
       const params = new URLSearchParams({ tab: 'mail', email: result.ok ? 'sent' : 'error', email_to: targetEmail });
       if (result.error) params.set('email_err', result.error);

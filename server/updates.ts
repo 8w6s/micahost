@@ -261,6 +261,11 @@ export function ensureEd25519Keypair(): { publicKeyPem: string; privateKeyPem: s
   mkdirSync(KEYS_DIR, { recursive: true, mode: 0o700 });
   const pubPath = resolve(KEYS_DIR, 'ed25519-pub.pem');
   const privPath = resolve(KEYS_DIR, 'ed25519-priv.pem');
+  if (existsSync(pubPath) !== existsSync(privPath)) {
+    // One half missing: regenerating would silently replace the trust
+    // anchor (or orphan the private key). Fail loudly for manual repair.
+    throw new Error('Ed25519 update keypair is incomplete (only one of ed25519-pub.pem / ed25519-priv.pem exists). Refusing to regenerate and replace the trust anchor.');
+  }
   if (existsSync(pubPath) && existsSync(privPath)) {
     const publicKeyPem = readFileSync(pubPath, 'utf8');
     const privateKeyPem = readFileSync(privPath, 'utf8');
@@ -343,7 +348,10 @@ export function verifyMicaupSignature(checksumHex: string, signatureBase64: stri
 
 export function compareSemver(a: string, b: string): number {
   const parse = (v: string) => {
-    const [core, pre = ''] = v.split('+')[0].split('-', 2);
+    const noBuild = v.split('+')[0];
+    const dash = noBuild.indexOf('-');
+    const core = dash >= 0 ? noBuild.slice(0, dash) : noBuild;
+    const pre = dash >= 0 ? noBuild.slice(dash + 1) : '';
     const [maj, min, pat] = core.split('.').map((n) => Number(n));
     return { maj, min, pat, pre };
   };
@@ -355,7 +363,21 @@ export function compareSemver(a: string, b: string): number {
   if (!pa.pre && !pb.pre) return 0;
   if (!pa.pre) return 1;
   if (!pb.pre) return -1;
-  return pa.pre.localeCompare(pb.pre);
+  // SemVer prerelease: dot identifiers; numeric compare numerically and
+  // rank below alphanumeric; shorter list ranks lower when prefix-equal.
+  const ai = pa.pre.split('.');
+  const bi = pb.pre.split('.');
+  for (let i = 0; i < Math.max(ai.length, bi.length); i++) {
+    if (ai[i] === undefined) return -1;
+    if (bi[i] === undefined) return 1;
+    if (ai[i] === bi[i]) continue;
+    const an = /^\d+$/.test(ai[i]);
+    const bn = /^\d+$/.test(bi[i]);
+    if (an && bn) return Number(ai[i]) > Number(bi[i]) ? 1 : -1;
+    if (an !== bn) return an ? -1 : 1;
+    return ai[i] < bi[i] ? -1 : 1;
+  }
+  return 0;
 }
 
 export function normalizeUpdatePath(rawPath: string): string {
@@ -740,10 +762,22 @@ function withUpdateLock<T>(fn: () => T): T {
     } catch {
       if (existsSync(LOCK_PATH)) {
         try {
-          const existing = JSON.parse(readFileSync(LOCK_PATH, 'utf8')) as { token?: string; pid?: number; createdAt?: number };
-          const age = Date.now() - Number(existing.createdAt ?? 0);
-          const stale = age > LOCK_STALE_MS || (existing.pid && existing.pid !== process.pid && !isPidAlive(existing.pid));
+          const raw = readFileSync(LOCK_PATH, 'utf8');
+          let existing: { token?: string; pid?: number; createdAt?: number } = {};
+          try { existing = JSON.parse(raw); } catch { /* empty husk: crash between open('wx') and payload write */ }
+          // Never steal from a live owner just for age: a 200-file apply
+          // with fsync can legitimately exceed LOCK_STALE_MS. Age only
+          // matters when the owner pid is gone (or the payload is the
+          // empty husk of a crash between open('wx') and write).
+          const ownerDead = Boolean(existing.pid) && existing.pid !== process.pid && !isPidAlive(existing.pid!);
+          const bornAt = Number(existing.createdAt ?? 0) || lstatSync(LOCK_PATH).mtimeMs;
+          const stale = ownerDead || (!existing.pid && Date.now() - bornAt > LOCK_STALE_MS);
           if (stale) {
+            // Re-read before unlink so a fresh lock created by another
+            // contender in between is never deleted under its owner.
+            if (readFileSync(LOCK_PATH, 'utf8') !== raw) {
+              throw new Error('Another update or rollback is currently in progress. Please try again shortly.');
+            }
             try { unlinkSync(LOCK_PATH); } catch {}
             return openSync(LOCK_PATH, 'wx', 0o600);
           }
@@ -857,7 +891,9 @@ function restoreBackupFiles(files: BackupFileRecord[], checkConflicts = false) {
 
   for (const { item, targetInfo, data } of prepared) {
     if (item.existed && data !== null) {
-      writeFileAtomic(targetInfo.abs, data, item.mode ?? 0o644);
+      // Mask setuid/setgid/sticky from a snapshot mode: rollback must
+      // never mint a setuid file under server/.
+      writeFileAtomic(targetInfo.abs, data, (item.mode ?? 0o644) & 0o777);
     } else if (existsSync(targetInfo.abs)) {
       unlinkSync(targetInfo.abs);
     }
@@ -886,6 +922,18 @@ export function recoverPendingJournalIfAny() {
   ensureUpdatesSchema();
   if (!existsSync(JOURNAL_PATH)) return;
   const journal = JSON.parse(readFileSync(JOURNAL_PATH, 'utf8')) as UpdateJournal;
+  // Crash after the applied row committed but before journal unlink:
+  // the update DID land — restoring the backup would revert files
+  // while the DB says applied and replay stays blocked. Just clear it.
+  if (journal?.updateId) {
+    const applied = database()
+      .query<{ id: string }, [string]>("SELECT id FROM system_updates WHERE id = ? AND status = 'applied' LIMIT 1")
+      .get(journal.updateId);
+    if (applied) {
+      unlinkSync(JOURNAL_PATH);
+      return;
+    }
+  }
   if (!journal || !journal.backupPath || !existsSync(journal.backupPath)) {
     throw new Error('Interrupted update journal found, but backup snapshot is missing. Manual inspection required.');
   }

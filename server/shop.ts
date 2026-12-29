@@ -776,15 +776,15 @@ export function seedPromoCoupons(db = database()) {
     'percent', cfg.promo.firstMonthDiscountPercent, 'game', Date.now(),
   );
   const codeMiniBase = db.query<{ monthly_price: number | null }, []>(
-    `SELECT monthly_price FROM catalog_products WHERE panel_type = 'code' AND monthly_price > 0
+    `SELECT monthly_price FROM catalog_products WHERE panel_type = 'code' AND monthly_price > 0 AND enabled = 1
        AND (id LIKE '%mini%' OR name LIKE '%Mini%') ORDER BY monthly_price ASC LIMIT 1`,
   ).get()?.monthly_price ?? CODE_MINI_LIST_VND;
-  const miniPercent = Math.min(90, Math.max(1,
-    Math.round((1 - cfg.promo.codeMiniFirstMonthVnd / codeMiniBase) * 100)));
+  // Fixed discount: lands exactly on the advertised first-month price
+  // even when the Mini base price is not a round number.
   insert.run(
     PROMO_COUPON_CODE_MINI,
-    `Code Mini tháng đầu giảm ${miniPercent}% còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
-    'percent', miniPercent, 'all', Date.now(),
+    `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+    'fixed', Math.max(1, codeMiniBase - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
   );
   db.query('UPDATE coupons SET enabled = 0 WHERE code = ?')
     .run(PROMO_COUPON_CODE_MINI_RETIRED);
