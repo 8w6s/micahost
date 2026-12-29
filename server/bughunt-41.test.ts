@@ -80,15 +80,16 @@ test('env From is validated: ready/verify cannot promise a dead sender', () => {
   expect(good.errors.some((e) => e.includes('MICAHOST_EMAIL_FROM'))).toBe(false);
 });
 
-test('hero receipt: no console demo, static SSR, stamp sequence gated', () => {
+test('hero typographic: no console demo or receipt board, facts static SSR, motion gated', () => {
   const page = read('src/pages/index.astro');
   const css = read('src/styles/global.css');
   // Console/panel demo removed entirely (user 2026-12-29).
   expect(page).not.toContain('hero-demo');
   expect(css).not.toContain('.hero-demo');
-  expect(page).toContain('class="hero-receipt"');
-  expect(css).toContain('.hero-receipt-stamp');
-  // Receipt is fully visible without JS; anime only enhances.
+  expect(page).not.toContain('hero-receipt');
+  expect(css).not.toContain('.hero-receipt');
+  expect(page).toContain('class="hero-facts"');
+  // Facts are fully visible without JS; anime only enhances.
   expect(page).toContain("!matchMedia('(prefers-reduced-motion: reduce)').matches");
 });
 
