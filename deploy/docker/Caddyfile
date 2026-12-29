@@ -17,16 +17,24 @@
 
 	# Elysia API process: health, metrics (token-gated in app), catalog, VNC WS
 	handle /health {
-		reverse_proxy micahost:3001
+		reverse_proxy micahost:3001 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle /metrics {
-		reverse_proxy micahost:3001
+		reverse_proxy micahost:3001 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle /api/catalog {
-		reverse_proxy micahost:3001
+		reverse_proxy micahost:3001 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle /ws/vnc* {
-		reverse_proxy micahost:3001
+		reverse_proxy micahost:3001 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	# Content-hashed Vite assets (incl. deferred Monaco CSS/font):

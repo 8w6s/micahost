@@ -15,18 +15,26 @@ micahost.space, www.micahost.space {
 
   # Elysia API & WebSocket bridge
   handle /health {
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+      header_up X-Real-IP {remote_host}
+    }
   }
   # Prometheus metrics (API process); token/admin-gated in the app,
   # never public. Web process metrics live at /api/metrics.
   handle /metrics {
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+      header_up X-Real-IP {remote_host}
+    }
   }
   handle /api/catalog {
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+      header_up X-Real-IP {remote_host}
+    }
   }
   handle /ws/vnc* {
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+      header_up X-Real-IP {remote_host}
+    }
   }
 
   # Content-hashed Vite assets (incl. deferred Monaco CSS/font):
