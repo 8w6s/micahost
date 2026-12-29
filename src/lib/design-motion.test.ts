@@ -58,6 +58,8 @@ describe('design1 motion guards', () => {
     expect(global).toContain('--dim: #31597f');
     expect(global).toContain('--bg: #dde8f1');
     expect(global).toContain('--surface: #f3f7fa');
+    expect(global).toContain('--header-surface: #c2d5e6');
+    expect(global).not.toContain('background: #eef3f8');
     expect(global).toContain('color-scheme: light');
   });
 
