@@ -83,7 +83,7 @@ describe('competitor-refresh23 AUP/abuse/appeal truth is public and true', () =>
     expect(codeAbuse).toContain("kind: 'mining-suspect'");
     expect(codeAbuse).toContain('actioned: false');
     const codeHosting = read('server/code-hosting.ts');
-    expect(codeHosting).toContain('windowMinutes >= 30 && avg >= 90');
+    expect(codeHosting).toContain('w.windowMinutes >= 30 && w.avg >= 85');
     expect(codeHosting).toContain('credential stuffing/brute-force');
     // .micasnap: export while active/suspended inside the window,
     // never once terminated (copy: suspended yes, terminated no).

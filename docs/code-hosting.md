@@ -27,7 +27,7 @@ hợp này; logic cổng HTTP đã có trong egg worker, chưa có gói đóng n
 | cron-runner | Bun 1 (template `mica-cron.mjs`) | Không | `TOOL_API_KEY` (tùy chọn) |
 
 Mỗi egg có startup, install script time-box 300s (`timeout`, `--ignore-scripts`
-cho npm), health check (console pattern / HTTP), console color rules, file mẫu
+cho npm/bun — round5 bỏ fallback `bun install` chạy lifecycle script), health check (console pattern / HTTP), console color rules, file mẫu
 và backup path không chứa `.env`.
 
 ## Gói giới hạn (tier)
@@ -54,15 +54,25 @@ dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md
    `hardening` từ `server/code-hosting.ts#buildCodeContainerLimits`):
    `Memory=MemorySwap`, `NanoCpus`, `PidsLimit`, `CapDrop: ALL`, `CapAdd: []`,
    `Privileged: false`, `no-new-privileges`, `User: 10001:10001`,
-   `ReadonlyRootfs` + tmpfs `/tmp` noexec giới hạn, ulimit nofile/nproc,
-   log rotation, `RestartPolicy: on-failure` có trần, label
+   `ReadonlyRootfs` + tmpfs `/tmp` noexec/nosuid/nodev giới hạn,
+   ulimit nofile (hard = soft, trần là trần thật) + `core=0` (không dump
+   bộ nhớ chứa token vào workspace), `ShmSize` theo ngân sách tmpfs của
+   tier, `Init` reaping zombie, `BlkioWeight` thấp hơn game, log
+   rotation, `RestartPolicy: on-failure` có trần, label
    `mica.line/tier/egress-*`. Bot/cron: không `ExposedPorts/PortBindings`
-   kể cả khi config sản phẩm lỡ để port.
+   kể cả khi config sản phẩm lỡ để port. Round5: docker-direct kiểm tra
+   trần tier (CPU/RAM/disk/pids/nofile/user/cap/ports) **trước** mọi
+   lệnh tới daemon — text cpu/ram trong catalog không vượt được gói.
 2. **Mica Agent** (`agent/agent.ts` `limits`): cùng bộ giới hạn khi cấp phát
-   qua node agent; agent từ chối user root, mọi `capAdd`, pids ngoài khoảng.
+   qua node agent; agent từ chối user khác `10001:10001`, mọi `capAdd`,
+   và mọi giá trị vượt trần tier lớn nhất (Pro: 2 vCPU/4GB/20GB/512
+   pids/50 Mbps/600 GB, tối đa 1 cổng) kể cả ở endpoint cập nhật
+   resources — panel lỗi/bị chiếm cũng không cấp được container
+   game-scale dưới giá Free/Mini.
 3. **Provisioning** (`server/shop.ts#autoProvisionService`): nhánh `code` lấy
    egg+tier từ provision config, merge env/token khách đã lưu (bảng
-   `service_code_env`), áp hardening. Thiếu egg hợp lệ → fail rõ ràng.
+   `service_code_env`), áp hardening; CPU/RAM/disk lấy **từ tier**,
+   không từ text catalog/slider. Thiếu egg/tier hợp lệ → fail rõ ràng.
 4. **Env/token endpoint nội bộ** (`/api/code/[id]/env`, hunt61: giữ +
    harden, không tắt, không phải API công khai): chưa có UI panel nào gọi
    tới và copy khách hàng nói thẳng điều đó. Session cookie + kiểm tra
@@ -87,10 +97,17 @@ dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md
 - Quy định tiếng Việt ở `/code/#quy-dinh` (`CODE_TOS_RULES_VI`): không đào
   coin, không spam/DDoS/scan/credential stuffing, một cây tiến trình, cổng
   mạng, token, xử lý vi phạm.
-- `evaluateSustainedCpu`: CPU ≥90% trần liên tục ≥30 phút không có mẫu nghỉ
-  → cờ nghi đào coin. `evaluateEgressUsage`: 80% cảnh báo, 100% bóp băng
-  thông xuống 1 Mbps tới kỳ sau (khi shaping trên node đang bật) hoặc dừng
-  container (fallback) + báo cáo, không tự ban. `evaluateCrashLoop`:
+- `evaluateSustainedCpu`: CPU trung bình ≥85% trần trong ≥30 phút, hoặc
+  ≥75% trong ≥90 phút (round5: đào ở 89% cố định / duty-cycle 80% trước
+  đây lọt ngưỡng 90%) → cờ nghi đào coin để admin xem xét, không tự ban.
+  `evaluateEgressUsage`: 80% cảnh báo, 100% bóp băng thông xuống 1 Mbps
+  tới kỳ sau (khi shaping trên node đang bật) hoặc dừng container
+  (fallback) + báo cáo, không tự ban. Trần tốc độ áp cho **cả chiều tải
+  vào** (ingress flood) ở sampler panel lẫn shaping node; quota tháng
+  vẫn tính chiều gửi (egress đã bán). Counter reset do restart/recreate
+  giữa hai lần lấy mẫu bị tính tối thiểu elapsed × tốc độ gói ở cả
+  agent (F6) lẫn sampler panel (round5, node docker-direct) — flood rồi
+  restart không còn là đường trốn quota. `evaluateCrashLoop`:
   backoff 5s nhân đôi, trần 5 phút; 5 crash/10 phút → giữ dừng + thông
   báo khách.
 - `flagCodeAbuse` (`server/shop/abuse.ts`) biến các cờ trên thành abuse
@@ -120,8 +137,23 @@ dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md
   `GET /api/code/[id]/usage` (chủ dịch vụ/admin đọc).
 - **Shaping** (cờ `MICA_AGENT_EGRESS_SHAPING=1`, mặc định **tắt**): egress
   container vào host veth dạng ingress nên redirect sang IFB riêng từng
-  container rồi HTB + fq_codel (burst 100ms); thiếu tc/IFB thì fallback
-  nftables `limit rate over … drop` theo IP container trong forward chain.
+  container rồi HTB + fq_codel (burst 100ms), chiều tải vào shape bằng
+  HTB root trên veth; thiếu tc/IFB thì fallback nftables
+  `limit rate over … drop` theo IP container (chain TX/RX riêng).
+- **Destination guard** (round5, cùng cờ shaping + nft): container code
+  bị drop khi kết nối tới dải địa chỉ nội bộ/metadata/link-local/CGNAT/
+  multicast (gồm `169.254.0.0/16` — metadata `169.254.169.254`,
+  `10/8`, `172.16/12`, `192.168/16`, IPv6 `fc00::/7`, `fe80::/10`...)
+  và gửi mail trực tiếp qua cổng 25 (spam; submission 465/587 vẫn
+  được). Jump rule nằm ở cả forward **và input** hook nên traffic tới
+  chính host/gateway cũng bị chặn/bóp; đường tc cài thêm chain guard
+  nft riêng và ghi `shaping.guard` thật/giả trong report. Node
+  docker-direct không có nft nên không có guard/shaping — chỉ sampler
+  phản ứng của panel; bán code hosting nên ưu tiên node Mica Agent
+  bật shaping. Container installer của egg cũng bị shape/guard theo
+  tier và byte của nó **tính vào quota tháng** (round5) — xoá
+  `.mica-installed` từ trong bot rồi recreate không còn cửa sổ
+  install miễn phí.
   Áp lúc tạo/start, gỡ lúc stop/delete, reconcile lúc agent boot + sweep
   60s. Mọi lệnh là argv qua `execFile` (không shell), iface/IP/rate/pid
   đều validate chặt. Thiếu cờ/quyền (`CAP_NET_ADMIN`)/tool → no-op có ghi
@@ -137,7 +169,10 @@ dịch vụ còn hạn mỗi tài khoản, kỳ hạn 1 tháng (`docs/pricing.md
   lượng IPv6 (hiện chỉ shape eth0/IPv4 — bridge riêng từng server, kiểm
   tra Docker có cấp IPv6 không) và traffic container↔host/gateway có bị
   tính/bóp ngoài ý muốn không; (5) nhiều container cùng lúc không tranh
-  IFB/chain, xóa container dọn sạch qdisc/chain.
+  IFB/chain, xóa container dọn sạch qdisc/chain; (6) round5: từ trong
+  bot thử `curl 169.254.169.254`, ping gateway/LAN, gửi SMTP cổng 25
+  (phải bị drop), tải file lớn chiều vào (phải bị bóp theo gói), và
+  kiểm tra byte installer xuất hiện trong usage kỳ.
 
 ## Cần node/agent thật để thực thi (chưa có trong panel)
 - **Lấy mẫu CPU định kỳ** cho `evaluateSustainedCpu` và **đếm crash** cho

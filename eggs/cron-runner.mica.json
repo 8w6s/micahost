@@ -11,7 +11,7 @@
   "startup": "bun run mica-cron.mjs",
   "stopCommand": "^C",
   "configFiles": {},
-  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production || timeout 300 bun install\nfi\nrm -rf ~/.bun/install/cache 2>/dev/null || true\ndu -sh . || true",
+  "installScript": "#!/bin/sh\nset -e\ncd /mnt/server\nif [ -f package.json ]; then\n  timeout 300 bun install --production --ignore-scripts\nfi\nrm -rf ~/.bun/install/cache 2>/dev/null || true\ndu -sh . || true",
   "installContainer": "oven/bun:1@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
   "installEntrypoint": "bash",
   "variables": [
