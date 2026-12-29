@@ -2840,6 +2840,10 @@ const PACK_BLOCKED_BASENAMES = new Set([
      config + forwarding secret, Paper global config. */
   'user_jvm_args.txt', 'jvm_args.txt', 'velocity.toml', 'forwarding.secret',
   'paper-global.yml', 'paper-world-defaults.yml',
+  // Bughunt14: whole-file overrides of the server's own config plant
+  // online-mode=false / known rcon.password / wrong server-port.
+  'bukkit.yml', 'spigot.yml', 'purpur.yml',
+  'paper.yml', 'commands.yml', 'permissions.yml', 'pufferfish.yml',
 ]);
 const PACK_BLOCKED_EXT = new Set([
   '.sh', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so', '.dylib', '.com', '.msi',
@@ -2891,6 +2895,29 @@ export function safePackPath(raw: unknown, opts: { index: boolean }): string | n
     return null;
   }
   return path;
+}
+
+/** Bughunt14: server.properties overrides are common in real packs, so
+ *  instead of blocking the file, strip allocation/secret/identity keys
+ *  (online-mode, rcon, ports, bind address, world folder, forced pack)
+ *  before staging. Everything else (motd, difficulty...) passes. */
+const PACK_PROPERTIES_STRIP = new Set([
+  'online-mode', 'server-port', 'server-ip', 'query.port', 'enable-query',
+  'enable-rcon', 'rcon.port', 'rcon.password', 'broadcast-rcon-to-ops',
+  'level-name', 'resource-pack', 'resource-pack-sha1',
+  'require-resource-pack', 'enable-command-block',
+  'function-permission-level', 'op-permission-level',
+]);
+export function sanitizePackServerProperties(bytes: Uint8Array): Uint8Array {
+  const text = new TextDecoder().decode(bytes);
+  const kept = text.split(/\r?\n/).filter((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) return true;
+    const eq = trimmed.search(/[=:\s]/);
+    const key = (eq > 0 ? trimmed.slice(0, eq) : trimmed).trim().toLowerCase();
+    return !PACK_PROPERTIES_STRIP.has(key) && !key.startsWith('management-server-');
+  });
+  return new TextEncoder().encode(kept.join('\n'));
 }
 
 /* ---------------- index parsing / plan ---------------- */
@@ -3564,6 +3591,9 @@ async function installModpackBody(
         downloadedFiles++;
       } else {
         bytes = extractZipEntry(packBytes, planFile.entry!, ARTIFACT_MAX_BYTES);
+        if (planFile.path === 'server.properties') {
+          bytes = sanitizePackServerProperties(bytes);
+        }
         overrideFiles++;
       }
       fileSha256.set(planFile.path, createHash('sha256').update(bytes).digest('hex'));

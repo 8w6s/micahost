@@ -84,8 +84,11 @@ function capsFor(cfg: WorldImportConfig, disk: string): WorldZipCaps {
   return {
     ...DEFAULT_WORLD_ZIP_CAPS,
     maxFileBytes: cfg.maxBytes,
+    // Bughunt14: the 4 GiB floor let a 1-2 GiB plan import a 4 GiB
+    // world. Known plan disk caps the world; the floor only remains
+    // as the fallback when the plan disk string is unparseable.
     maxTotalBytes: Math.min(cfg.maxTotalBytes,
-      Math.max(4 * 1024 ** 3, diskBytes || 0)),
+      diskBytes > 0 ? diskBytes : 4 * 1024 ** 3),
   };
 }
 
