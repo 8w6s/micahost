@@ -121,6 +121,7 @@ function fakeOvhFetch() {
   const seen: string[] = [];
   let cartCreated = false;
   let orderCreated = false;
+  let itemCreated = false;
   const fetchFn = async (url: string, init?: RequestInit): Promise<Response> => {
     const method = init?.method ?? 'GET';
     const path = String(url).replace('https://eu.api.ovh.com/1.0', '');
@@ -130,8 +131,8 @@ function fakeOvhFetch() {
     if (method === 'POST' && path === '/order/cart') { cartCreated = true; return json({ cartId: 'cart-1' }); }
     if (method === 'GET' && path === '/order/cart/cart-1') return json({ description: 'micahost:contract-key-1' });
     if (method === 'POST' && path === '/order/cart/cart-1/assign') return json({});
-    if (method === 'GET' && path === '/order/cart/cart-1/item') return json(orderCreated ? [11] : []);
-    if (method === 'POST' && path === '/order/cart/cart-1/eco') return json({ itemId: 11 });
+    if (method === 'GET' && path === '/order/cart/cart-1/item') return json(itemCreated ? [11] : []);
+    if (method === 'POST' && path === '/order/cart/cart-1/eco') { itemCreated = true; return json({ itemId: 11 }); }
     if (method === 'POST' && path.startsWith('/order/cart/cart-1/item/11/configuration')) return json({});
     if (method === 'GET' && path === '/order/cart/cart-1/checkout') return json({ prices: {} });
     if (method === 'POST' && path === '/order/cart/cart-1/checkout') {

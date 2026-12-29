@@ -25,7 +25,7 @@ describe('external review server/index.ts', () => {
   });
   test('I2: VNC max age, session recheck, idle counts client input only', () => {
     expect(index).toContain('VNC_MAX_AGE_MS = 60 * 60_000');
-    expect(index).toContain('sessionAccount(state.sessionToken)?.id !== state.accountId');
+    expect(index).toContain('sessionAccount(state.sessionToken)?.id === state.accountId');
     const toClient = index.slice(index.indexOf('toClient: (chunk)'), index.indexOf('toUpstream: sendUpstream'));
     expect(toClient).not.toContain('state.lastActivityAt = Date.now()');
   });
@@ -62,7 +62,10 @@ describe('external review server/index.ts', () => {
     expect(index).toContain('vnc.unexpected-frame');
   });
   test('clientIp trusts cf-connecting-ip only when configured; timing keyed by request id', () => {
-    expect(index).toContain("envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')");
+    // Shared resolver (server/client-ip.ts) owns the cf/proxy trust rules.
+    expect(index).toContain('resolveClientIp(socket, request.headers)');
+    const clientIp = readFileSync(join(import.meta.dir, 'client-ip.ts'), 'utf8');
+    expect(clientIp).toContain("envFlagOn(env, 'MICAHOST_TRUST_CLOUDFLARE')");
     expect(index).toContain('new Map<string, number>()');
     expect(index).not.toContain('WeakMap<Request');
   });

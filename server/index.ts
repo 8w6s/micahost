@@ -13,8 +13,7 @@ import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealth
 import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger, currentRequestId, enterRequestId, resolveRequestId } from './logger';
-import { isIP } from 'node:net';
-import { envFlagOn } from './env-validation';
+import { resolveClientIp } from './client-ip';
 import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordSchedulerRun } from './metrics';
 import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
@@ -40,6 +39,8 @@ if ((process.env.MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS ?? '').trim()) {
     log.warn('secret-rotation.sweep', { ...report });
     if (report.failed === 0) {
       log.warn('secret-rotation.complete', { note: 'All stored secrets re-encrypted; MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS can be removed.' });
+    } else {
+      log.error('secret-rotation.incomplete', { failed: report.failed, note: 'DO NOT remove MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS: some secrets still need it to decrypt.' });
     }
   } catch (error) {
     log.error('secret-rotation.failed', { err: error instanceof Error ? error.message : String(error) });
@@ -115,15 +116,21 @@ function headerValue(headers: unknown, name: string): string | null {
 
 function sessionCookieValue(cookieHeader: string | null): string | undefined {
   if (!cookieHeader) return undefined;
+  // I14: a planted garbage cookie first in the header must not shadow
+  // the real session; prefer __Host-, try every candidate.
+  const candidates: Array<{ host: boolean; value: string }> = [];
   for (const part of cookieHeader.split(';')) {
     const [name, ...rest] = part.trim().split('=');
     if (name === '__Host-micahost_session' || name === 'micahost_session') {
-      try {
-        return decodeURIComponent(rest.join('='));
-      } catch {
-        return undefined;
-      }
+      candidates.push({ host: name.startsWith('__Host-'), value: rest.join('=') });
     }
+  }
+  candidates.sort((a, b) => Number(b.host) - Number(a.host));
+  for (const candidate of candidates) {
+    try {
+      const decoded = decodeURIComponent(candidate.value);
+      if (decoded) return decoded;
+    } catch { /* try next candidate */ }
   }
   return undefined;
 }
@@ -131,18 +138,19 @@ function sessionCookieValue(cookieHeader: string | null): string | undefined {
 const startedAt = Date.now();
 /* L7: the API process rate-limits health/catalog per client IP too
    (the web health route already did); catalog hits SQLite per request. */
-const apiLimiter = new RateLimiter();
+// One limiter per flow: a flood filling one flow's key table must
+// not fail-close the others (RateLimiter caps keys).
+const metricsLimiter = new RateLimiter();
+const healthLimiter = new RateLimiter();
+const catalogLimiter = new RateLimiter();
+const vncLimiter = new RateLimiter();
 const clientIp = (request: Request, server: { requestIP?: (req: Request) => { address: string } | null } | null | undefined) => {
-  // Same trusted-Cloudflare rule as the web process: without it every
-  // client behind the proxy shares one rate-limit bucket (review bug 7).
-  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-    ? request.headers.get('cf-connecting-ip') : null;
-  if (cfIp && isIP(cfIp)) return cfIp;
-  try {
-    return server?.requestIP?.(request)?.address || 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  // B1: same resolution as the web process (cf / x-real-ip from the
+  // trusted local proxy). Ignoring x-real-ip collapsed every bucket
+  // into 127.0.0.1 behind Caddy — 120 catalog req/min for everyone.
+  let socket = '';
+  try { socket = server?.requestIP?.(request)?.address ?? ''; } catch { socket = ''; }
+  return resolveClientIp(socket, request.headers);
 };
 /* Keyed by request id, not the Request object: Elysia may hand hooks a
    different Request instance after body parsing, which silently lost
@@ -167,8 +175,18 @@ const app = new Elysia({
   .onRequest(({ request, set }) => {
     const requestId = resolveRequestId(request.headers.get('x-request-id'));
     enterRequestId(requestId);
-    requestStartedAt.set(requestId, performance.now());
+    // I7: client-chosen ids are unbounded; cap the map so a flood of
+    // unique x-request-id values cannot grow it without limit.
+    if (requestStartedAt.size < 10_000) requestStartedAt.set(requestId, performance.now());
     set.headers['x-request-id'] = requestId;
+  })
+  .onError(({ error, set }) => {
+    // I21: Elysia's default 500 body is error.message verbatim —
+    // DB paths/table names would leak on public routes. Log the
+    // detail server-side, answer generic.
+    log.error('http.unhandled', { err: error });
+    if (typeof set.status !== 'number' || set.status < 400) set.status = 500;
+    return { error: 'internal error' };
   })
   .onAfterResponse(({ request, set }) => {
     const requestId = currentRequestId();
@@ -196,7 +214,7 @@ const app = new Elysia({
     // Hunt64: rate-limit before auth like the web route — auth-first
     // left unauthenticated token guessing and session DB lookups
     // unlimited per IP.
-    if (!apiLimiter.allow(`metrics:${clientIp(request, server)}`, 60, 60_000)) {
+    if (!metricsLimiter.allow(`metrics:${clientIp(request, server)}`, 60, 60_000)) {
       set.status = 429;
       return 'rate limited\n';
     }
@@ -213,7 +231,7 @@ const app = new Elysia({
     return renderMetrics('api', startedAt);
   })
   .get('/health', ({ set, headers, request, server }) => {
-    if (!apiLimiter.allow(`health:${clientIp(request, server)}`, 60, 60_000)) {
+    if (!healthLimiter.allow(`health:${clientIp(request, server)}`, 60, 60_000)) {
       set.status = 429;
       return { ok: false, status: 'error' };
     }
@@ -226,7 +244,7 @@ const app = new Elysia({
     return healthTokenMatches(presented, token) ? report : publicHealthReport(report);
   })
   .get('/api/catalog', ({ set, request, server }) => {
-    if (!apiLimiter.allow(`catalog:${clientIp(request, server)}`, 120, 60_000)) {
+    if (!catalogLimiter.allow(`catalog:${clientIp(request, server)}`, 120, 60_000)) {
       set.status = 429;
       return { error: 'rate limited' };
     }
@@ -236,6 +254,7 @@ const app = new Elysia({
   })
   .ws('/ws/vnc', {
     open(ws) {
+     try {
       const data = ws.data as unknown as {
         query?: Record<string, unknown>;
         headers?: unknown;
@@ -244,11 +263,11 @@ const app = new Elysia({
       const headers = data.request?.headers ?? data.headers;
       // I4: rate-limit connection opens per IP before any DB/token work,
       // so open/close churn cannot burn CPU or squat all 50 bridge slots.
-      const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-        ? headerValue(headers, 'cf-connecting-ip') : null;
-      const remoteIp = (cfIp && isIP(cfIp) ? cfIp : null)
-        ?? (ws as unknown as { remoteAddress?: string }).remoteAddress ?? 'unknown';
-      if (!apiLimiter.allow(`vnc-open:${remoteIp}`, 10, 60_000)) {
+      const remoteIp = resolveClientIp(
+        (ws as unknown as { remoteAddress?: string }).remoteAddress,
+        { get: (name) => headerValue(headers, name) },
+      );
+      if (!vncLimiter.allow(`vnc-open:${remoteIp}`, 10, 60_000)) {
         ws.close(4029, 'Mở console quá nhanh. Hãy đợi một phút.');
         return;
       }
@@ -263,7 +282,7 @@ const app = new Elysia({
         ws.close(4001, 'Cần đăng nhập lại.');
         return;
       }
-      if (!apiLimiter.allow(`vnc-open-account:${account.id}`, 10, 60_000)) {
+      if (!vncLimiter.allow(`vnc-open-account:${account.id}`, 10, 60_000)) {
         ws.close(4029, 'Mở console quá nhanh. Hãy đợi một phút.');
         return;
       }
@@ -411,6 +430,15 @@ const app = new Elysia({
         vncBridges.delete(ws.id);
         ws.close(1000, 'VNC closed');
       };
+     } catch (error) {
+      // B4: Elysia swallows an open() throw and leaves the client
+      // socket open forever, outside the bridge caps. Close it and
+      // roll back any half-registered state.
+      log.error('vnc.open-failed', { err: error });
+      const state = vncBridges.get(ws.id);
+      if (state) teardownVnc(ws.id, state, 1011, 'Lỗi mở console VNC.');
+      else { try { ws.close(1011, 'Lỗi mở console VNC.'); } catch { /* closed */ } }
+     }
     },
     message(ws, message) {
       const state = vncBridges.get(ws.id);
@@ -455,14 +483,27 @@ setInterval(() => {
         const svc = database().query<{ account_id: number; status: string; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
           'SELECT account_id, status, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
         ).get(state.serviceId);
+        // B6: suspend must end console control too (minting already
+        // requires status='active'); full-admin rescue bridges stay.
         serviceGone = !svc
           || (svc.account_id !== state.accountId && !isFullAdmin(state.accountId))
           || svc.proxmox_node !== state.node || svc.proxmox_vmid !== state.vmid
-          || ['terminated', 'failed', 'pending'].includes(svc.status);
+          || (svc.status !== 'active' && !isFullAdmin(state.accountId));
       } catch { serviceGone = false; }
     }
-    const sessionGone = !expired
-      && (serviceGone || sessionAccount(state.sessionToken)?.id !== state.accountId);
+    // B3: sessionAccount queries the DB; a throw here used to escape
+    // the interval and kill the whole API process. Fail open for one
+    // tick (like the service query above), never crash.
+    let sessionOk = true;
+    if (!expired && !serviceGone) {
+      try {
+        sessionOk = sessionAccount(state.sessionToken)?.id === state.accountId;
+      } catch (error) {
+        log.error('vnc.recheck-failed', { err: error });
+        sessionOk = true;
+      }
+    }
+    const sessionGone = !expired && (serviceGone || !sessionOk);
     if (expired || sessionGone) {
       clearVncState(state);
       try {
@@ -473,7 +514,12 @@ setInterval(() => {
     }
   }
 }, 60_000).unref?.();
-startShopScheduler();
+// I6: one scheduler's synchronous prologue throwing must not kill
+// the API or prevent every later scheduler from starting.
+const startSafely = (name: string, start: () => void) => {
+  try { start(); } catch (error) { log.error('scheduler.start-failed', { scheduler: name, err: error }); }
+};
+startSafely('shop', startShopScheduler);
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
 let rentalSweepRunning = false;
@@ -514,24 +560,26 @@ const rentalSweep = () => {
 };
 rentalSweep();
 setInterval(rentalSweep, 60 * 1000);
-startProxmoxProvisionScheduler();
-startSleepScheduler();
-startCodeAbuseScheduler();
-startBackupScheduler();
-startSnapshotScheduler();
-startAgentHealthScheduler();
-startCardTopupScheduler();
+startSafely('proxmox-provision', startProxmoxProvisionScheduler);
+startSafely('sleep', startSleepScheduler);
+startSafely('code-abuse', startCodeAbuseScheduler);
+startSafely('backup', startBackupScheduler);
+startSafely('snapshot', startSnapshotScheduler);
+startSafely('agent-health', startAgentHealthScheduler);
+startSafely('card-topup', startCardTopupScheduler);
 /* Wake-on-join: MICAHOST_WAKE_MODE=node (proxy trên node cạnh agent,
    panel đẩy config + ký callback) hoặc panel (proxy tại panel host,
    fallback qua MICAHOST_WAKE_PROXY_PORT). Chỉ một mode chạy. */
-startWakeNodeSync();
-startWakeProxyFromEnv();
+startSafely('wake-node-sync', startWakeNodeSync);
+startSafely('wake-proxy', startWakeProxyFromEnv);
 /* Free game subdomain DNS reconcile (no-op unless MICAHOST_GAME_DOMAIN). */
-startSubdomainScheduler();
+startSafely('subdomain', startSubdomainScheduler);
 
 let shuttingDown = false;
 const shutdown = (signal: string) => {
-  if (shuttingDown) return;
+  // I5: a second signal forces immediate exit instead of being
+  // swallowed while a hung stop drains.
+  if (shuttingDown) process.exit(1);
   shuttingDown = true;
   log.info('api.shutdown', { signal });
   // Hard cap so a hung stop cannot block systemd restart forever.
@@ -547,10 +595,15 @@ const shutdown = (signal: string) => {
   }
   vncBridges.clear();
   // app.stop() is async: exit only after it drains (review bug 1).
+  // Exit code must reflect stop success; systemd should not see a
+  // clean stop when app.stop() failed (I5).
   Promise.resolve()
     .then(() => app.stop())
-    .catch((error) => log.error('api.shutdown.stop-failed', { err: error }))
-    .finally(() => process.exit(0));
+    .then(() => process.exit(0))
+    .catch((error) => {
+      log.error('api.shutdown.stop-failed', { err: error });
+      process.exit(1);
+    });
 };
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 process.once('SIGINT', () => shutdown('SIGINT'));
