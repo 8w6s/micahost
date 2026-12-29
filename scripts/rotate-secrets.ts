@@ -7,6 +7,10 @@ import { rotateAllStoredSecrets } from '../server/secret-box';
  * key + previous key; exit 1 if any row could not be decrypted (those
  * rows are left untouched). Then remove PREVIOUS and restart.
  */
+if (!/^[a-f0-9]{64}$/i.test((process.env.MICAHOST_CONFIG_ENCRYPTION_KEY ?? '').trim())) {
+  console.error('secrets:rotate: MICAHOST_CONFIG_ENCRYPTION_KEY (64 hex) must be set to the current key first; refusing to rotate under a session/dev fallback key.');
+  process.exit(1);
+}
 const report = rotateAllStoredSecrets();
 console.log(`secrets:rotate rotated=${report.rotated} encryptedPlaintext=${report.encryptedPlaintext} failed=${report.failed}`);
 for (const failure of report.failures) console.error(`  undecryptable: ${failure}`);
