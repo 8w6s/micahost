@@ -383,7 +383,7 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   // L7: extract invoice numbers from the memo and query only those rows.
   // H3: hoá đơn nâng cấp UPG-... cũng phải khớp được memo VietQR.
   const numbers = [
-    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
+    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6,10})/g)]
       .map((match) => `MICA-${match[1]}-${match[2]}`),
     ...[...candidateText.matchAll(/UPG(\d{8})([0-9A-F]{6})/g)]
       .map((match) => `UPG-${match[1]}-${match[2]}`),
