@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { hasStaffPermission } from '../../../../server/accounts';
 import { BodyTooLargeError, readTextBody } from '../../../../server/http-body';
 import { listDeviceTelemetry, recordDeviceTelemetry } from '../../../../server/telemetry';
+import { isIP } from 'node:net';
 import { envFlagOn } from '../../../../server/env-validation';
 
 export const prerender = false;
@@ -20,7 +21,9 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
     const forwarded = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
       ? (request.headers.get('cf-connecting-ip') ?? '')
       : '';
-    const ip = (forwarded.split(',')[0] || clientAddress || '').trim();
+    // Bughunt14: never record a spoofed/garbage cf-connecting-ip.
+    const forwardedIp = forwarded.split(',')[0].trim();
+    const ip = isIP(forwardedIp) ? forwardedIp : (clientAddress || '').trim();
     recordDeviceTelemetry({
       accountId: locals.account?.id ?? null,
       viewportW: Number(payload.viewportW ?? 0),

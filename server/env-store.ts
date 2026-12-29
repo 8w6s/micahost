@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { isProductionEnv, validateProductionEnv } from './env-validation';
 
 export interface EnvEntry {
   key: string;
@@ -77,12 +78,41 @@ const BLOCKED_ENV_KEYS = new Set([
   'MICAHOST_BACKUP_OFFSITE_CMD', 'NODE_ENV', 'MICAHOST_ENV', 'MICAHOST_DB',
   'MICAHOST_SESSION_SECRET', 'MICAHOST_CONFIG_ENCRYPTION_KEY',
   'MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS', 'MICAHOST_WAKE_LINK_SECRET',
+  // Bughunt14: flags that mint money / bypass auth / spoof identity must
+  // never be flipped from the panel — upsert applies process.env
+  // immediately, bypassing the production boot gate entirely. Same for
+  // native-lib paths, provider endpoints (secret exfiltration via a
+  // redirected check), bind addresses and proxy settings.
+  'MICAHOST_CARD_MOCK', 'MICAHOST_ALLOW_SEPAY_TEST', 'PAYPAL_MODE',
+  'MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE',
+  'MICAHOST_TRUST_PROXY', 'MICAHOST_TRUST_CLOUDFLARE',
+  'MICAHOST_OVH_ALLOW_ORDER', 'MICAHOST_OVH_MOCK', 'MICAHOST_DNS_PROVIDER',
+  'MICAHOST_DEMO_MODE', 'TEST_MODE',
+  'MICAHOST_SHIBADB_LIB', 'MICAHOST_SHIBADB_PASSWORD', 'MICAHOST_SHIBADB_PATH',
+  'MICAHOST_API_HOST', 'MICAHOST_API_ALLOW_PUBLIC', 'HOST', 'PORT',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'MICAHOST_BACKUP_DIR', 'MICAHOST_AGE_POLICY_ENFORCED',
+  'MICAHOST_PROXMOX_URL', 'MICAHOST_DIRECTADMIN_URL',
+  'MICAHOST_CARD_PROVIDER_URL', 'MICAHOST_SMTP_URL',
 ]);
-const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_'];
+const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'MICAHOST_CUSTOM_'];
 
 export function isBlockedEnvKey(rawKey: string): boolean {
   const key = rawKey.trim().toUpperCase();
   return BLOCKED_ENV_KEYS.has(key) || BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/** Bughunt14: a panel edit must not introduce a production config error
+ *  the boot gate would have refused (mock payments, sandbox PayPal,
+ *  missing origin...). Pre-existing errors do not block edits, so the
+ *  panel can still be used to FIX a broken config. */
+function assertNoNewProductionErrors(candidate: Record<string, string | undefined>) {
+  if (!isProductionEnv(candidate) && !isProductionEnv(process.env)) return;
+  const before = new Set(validateProductionEnv(process.env).errors);
+  const introduced = validateProductionEnv(candidate).errors.filter((e) => !before.has(e));
+  if (introduced.length) {
+    throw new Error(`Thay đổi này tạo cấu hình production không an toàn: ${introduced[0]}`);
+  }
 }
 
 function assertEnvKeyAllowed(key: string) {
@@ -137,6 +167,7 @@ function upsertEnvEntryLocked(rawKey: string, rawValue: string) {
     throw new Error('Giá trị tối đa 8192 ký tự và không chứa xuống dòng hoặc ký tự NUL.');
   }
   const value = rawValue;
+  assertNoNewProductionErrors({ ...process.env, [key]: value });
   const serialized = serializeValue(value);
   const lines = existsSync(ENV_PATH) ? readFileSync(ENV_PATH, 'utf8').split(/\r?\n/) : [];
   let updated = false;
@@ -167,6 +198,9 @@ export function deleteEnvEntry(rawKey: string) {
 function deleteEnvEntryLocked(rawKey: string) {
   const key = normalizedKey(rawKey);
   assertEnvKeyAllowed(key);
+  const candidate = { ...process.env };
+  delete candidate[key];
+  assertNoNewProductionErrors(candidate);
   if (!existsSync(ENV_PATH)) {
     delete process.env[key];
     return;

@@ -73,7 +73,15 @@ export function envFlagOn(env: Env, key: string): boolean {
 function isWeakSecret(value: string): boolean {
   if (!value) return false;
   const distinct = new Set(value).size;
-  return distinct <= 3 || /^(.)\1+$/.test(value) || /^(0123456789|abcdefghij|password|secret|changeme)/i.test(value);
+  if (distinct <= 3 || /^(.)\1+$/.test(value)
+    || /^(0123456789|abcdefghij|password|secret|changeme)/i.test(value)) return true;
+  // Bughunt14: short-period repetition ("abcd" x16 = 64 chars) passed
+  // every length check while carrying ~32 bits of entropy at best.
+  for (let period = 1; period <= 8 && period * 4 <= value.length; period += 1) {
+    const unit = value.slice(0, period);
+    if (unit.repeat(Math.ceil(value.length / period)).slice(0, value.length) === value) return true;
+  }
+  return false;
 }
 
 export function validateProductionEnv(env: Env = process.env): EnvValidationResult {

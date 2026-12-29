@@ -538,7 +538,10 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
     const backupAgeMs = s.lastSuccessfulBackupAt
       ? (s.now ?? Date.now()) - s.lastSuccessfulBackupAt
       : null;
-    const backupStale = backupAgeMs !== null && backupAgeMs > 48 * 60 * 60 * 1000;
+    // Bughunt14: a future completed_at (clock skew / bad row) made the
+    // backup look fresh forever.
+    const backupStale = backupAgeMs !== null
+      && (backupAgeMs > 48 * 60 * 60 * 1000 || backupAgeMs < -5 * 60 * 1000);
     checks.push(s.lastSuccessfulBackupAt && !backupStale
       ? check('backup-success', 'ops', 'ok',
         'Backup thành công gần nhất', 'Last successful backup',
@@ -821,7 +824,7 @@ export function collectLaunchSnapshot(
     smtpReady: emailDeliveryReady(),
     unenrolledAdminCount: (() => { try { return countUnenrolledAdmins(); } catch { snapshotErrors.push('admin OTP enrollment'); return 0; } })(),
     adminOtpEmergencyDisabled: adminOtpEmergencyDisabled(env),
-    metricsTokenSet: Boolean((env.MICAHOST_METRICS_TOKEN ?? '').trim() || (env.MICAHOST_HEALTH_TOKEN ?? '').trim()),
+    metricsTokenSet: (env.MICAHOST_METRICS_TOKEN ?? '').trim().length >= 16 || (env.MICAHOST_HEALTH_TOKEN ?? '').trim().length >= 16,
     turnstileConfigured: Boolean((env.TURNSTILE_SITE_KEY ?? '').trim() && (env.TURNSTILE_SECRET_KEY ?? '').trim()),
     wakeMode: (env.MICAHOST_WAKE_MODE ?? '').trim().toLowerCase(),
     lastSuccessfulBackupAt: (() => {
