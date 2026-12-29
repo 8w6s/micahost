@@ -14,6 +14,7 @@ import { getMessages, localizeCatalogUseCase, localizePaymentCopy, resolveLang }
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { getServicePanelHref, isServiceActiveReady, isServicePending, serviceNeedsInfrastructure } from '../lib/service-state';
 import { isVpsEnabled } from '../lib/features';
+import { siteConfig } from '../lib/site-config';
 import { actionableUnpaidInvoices, daysUntilStamp, invoiceRemainingAmount, walletShortfallFor } from '../lib/next-action';
 import { localizeWalletNote, walletTxKind } from '../lib/wallet-history';
 import type { IconName } from '../lib/ui';
@@ -521,7 +522,7 @@ const topupEnoughAmount = walletShortfall > 0 ? Math.max(10_000, Math.ceil(walle
 const keptTopupAmount = (() => {
   const raw = Number((Astro.url.searchParams.get('amount') ?? '').replace(/\D/g, ''));
   if (Number.isSafeInteger(raw) && raw > 0 && raw <= 999_999_999) return raw;
-  return topupEnoughAmount > 0 ? topupEnoughAmount : 200_000;
+  return topupEnoughAmount > 0 ? topupEnoughAmount : siteConfig.wallet.topupDefaultVnd;
 })();
 const keptTopupAmountText = new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'vi-VN').format(keptTopupAmount);
 // Bughunt31: checkoutAvailable also turns on for PayPal/crypto-only
@@ -2092,7 +2093,7 @@ const domainSupportHref = `/customer/support/new/?department=Technical&subject=$
     {checkoutAvailable && <form class="wallet-topup-form" action="/customer/wallet/" method="post" data-account-id={String(account.id)} data-topup-amount-error={c.wallet.topupAmountError} data-topup-bonus-bps={String(bankMethodReady ? pricingCfg.topupBonusBps : 0)} data-topup-bonus-min={String(pricingCfg.topupBonusMinVnd)} data-topup-preview-vietqr={lang === 'en' ? 'Paying by VietQR: wallet receives' : 'Trả bằng VietQR: ví nhận'} data-topup-preview-bonus={lang === 'en' ? 'includes bonus' : 'đã gồm tặng thêm'} data-topup-preview-plain={lang === 'en' ? 'Wallet receives' : 'Ví nhận'} data-topup-bonus-hint={c.wallet.topupBonusThresholdHint.replace('{min}', currency(pricingCfg.topupBonusMinVnd)).replace('{percent}', String(topupBonusPercent))} novalidate>
       <input type="hidden" name="intent" value="topup" />
       <div class="wallet-presets" role="group" aria-label={c.wallet.presetsAria}>
-        {[10_000, 50_000, 100_000, 200_000, 500_000, 1_000_000].map((preset) => (
+        {siteConfig.wallet.topupPresetsVnd.map((preset) => (
           <button type="button" class="ws-secondary wallet-preset-btn" data-topup-preset={String(preset)} aria-pressed={preset === keptTopupAmount ? 'true' : 'false'} disabled={!checkoutAvailable}>{currency(preset)}</button>
         ))}
       </div>
