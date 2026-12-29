@@ -13,6 +13,7 @@ let database: typeof import('./accounts').database;
 let closeDatabase: typeof import('./accounts').closeDatabase;
 let payments: typeof import('./payments');
 let reconciliation: typeof import('./payment-reconciliation');
+let shop: typeof import('./shop');
 let customerId: number;
 let seq = 0;
 
@@ -44,6 +45,7 @@ beforeAll(async () => {
   await import('./shop');
   payments = await import('./payments');
   reconciliation = await import('./payment-reconciliation');
+  shop = await import('./shop');
   customerId = Number(database().query(
     "INSERT INTO accounts (email, password_hash, role, balance) VALUES ('payrev@example.test', 'test', 'customer', 0)",
   ).run().lastInsertRowid);
@@ -113,5 +115,120 @@ describe('payments review fixes', () => {
     } finally {
       if (prev === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prev;
     }
+  });
+
+  test('S5 settle then ref-only retry is duplicate, wallet unchanged', () => {
+    const invoiceId = seedInvoice(49_000);
+    const number = database().query<{ number: string }, [string]>(
+      'SELECT number FROM invoices WHERE id = ?').get(invoiceId)!.number;
+    const bankCode = shop.listPaymentBanks()[0].code;
+    payments.saveSepaySettings({
+      enabled: true, bank_code: bankCode, account_number: '0123456789',
+      account_name: 'MICA HOST', memo_prefix: 'MH',
+      webhook_token: 'sepay-token-0123456789-abcdefghij',
+    });
+    const payload = {
+      id: 777001, referenceCode: 'REF-S5-1', accountNumber: '0123456789',
+      transferType: 'in', transferAmount: 49_000,
+      content: `MH${number.replaceAll('-', '')}`,
+    };
+    const first = payments.processSepayWebhook(payload);
+    expect((first as { settled?: boolean }).settled).toBe(true);
+    const balance = () => database().query<{ balance: number }, [number]>(
+      'SELECT balance FROM accounts WHERE id = ?').get(customerId)!.balance;
+    const before = balance();
+    const retry = payments.processSepayWebhook({ ...payload, id: '' });
+    expect(retry.ignored).toBe('duplicate');
+    expect(balance()).toBe(before);
+    // S6: degraded replay (no transferType) is duplicate, no new hold.
+    const holdsBefore = reconciliation.listPaymentReconciliationHolds('pending', 500).length;
+    const degraded = payments.processSepayWebhook({ ...payload, transferType: undefined });
+    expect(degraded.ignored).toBe('duplicate');
+    expect(reconciliation.listPaymentReconciliationHolds('pending', 500).length).toBe(holdsBefore);
+  });
+
+  test('S7 string amount "100.000" holds instead of settling 100 VND', () => {
+    const result = payments.processSepayWebhook({
+      id: 777002, referenceCode: 'REF-S7', accountNumber: '0123456789',
+      transferType: 'in', transferAmount: '100.000', content: 'MH whatever',
+    });
+    expect(result.ignored).toBe('invalid_amount');
+    expect(result.reconciliationHoldId).toBeTruthy();
+  });
+
+  test('S2 cleared DB token does not resurrect env token; S3 enable needs token', () => {
+    const prev = process.env.SEPAY_WEBHOOK_TOKEN;
+    process.env.SEPAY_WEBHOOK_TOKEN = 'env-token-0123456789-abcdefghijklm';
+    try {
+      payments.saveSepaySettings({
+        enabled: false, bank_code: '', account_number: '', account_name: '',
+        memo_prefix: 'MH', webhook_token: '', keepExistingToken: false,
+      });
+      expect(payments.getSepaySettings().webhook_token).toBe('');
+      expect(payments.verifySepayAuthorization('Apikey env-token-0123456789-abcdefghijklm')).toBe(false);
+      expect(() => payments.saveSepaySettings({
+        enabled: true, bank_code: shop.listPaymentBanks()[0].code,
+        account_number: '0123456789', account_name: 'MICA HOST',
+        memo_prefix: 'MH', webhook_token: '', keepExistingToken: false,
+      })).toThrow('invalid sepay token');
+    } finally {
+      if (prev === undefined) delete process.env.SEPAY_WEBHOOK_TOKEN;
+      else process.env.SEPAY_WEBHOOK_TOKEN = prev;
+    }
+  });
+
+  test('R5 stale crypto reservation is replaced when remaining/fiat changes', () => {
+    const invoiceId = seedInvoice(49_000);
+    const first = shop.reserveGatewayPayment(invoiceId, customerId, 'crypto', { fiat: 'USD', amountVnd: 49_000 });
+    shop.completeGatewayReservation(first.reference, 'NOWPAY-STALE', {
+      gateway: 'nowpayments', providerInvoiceId: 'STALE', attemptReference: first.reference,
+      invoiceUrl: 'https://example.test/stale', priceAmount: 2, priceCurrency: 'usd',
+      amountVnd: 49_000, fiat: 'USD',
+    });
+    const reused = shop.reserveGatewayPayment(invoiceId, customerId, 'crypto', { fiat: 'USD', amountVnd: 49_000 });
+    expect(reused.existing?.providerInvoiceId).toBe('STALE');
+    const fresh = shop.reserveGatewayPayment(invoiceId, customerId, 'crypto', { fiat: 'USD', amountVnd: 20_000 });
+    expect(fresh.existing).toBeNull();
+    expect(fresh.reference).not.toBe(first.reference);
+    shop.releaseGatewayReservation(fresh.reference);
+  });
+
+  test('C8 NOWPayments create refuses missing IPN secret', async () => {
+    payments.saveCryptoSettings({
+      enabled: true, mode: 'nowpayments',
+      nowpayments_api_key: 'api-key', nowpayments_ipn_secret: '',
+    });
+    const invoiceId = seedInvoice(49_000);
+    const invoice = shop.getAdminInvoiceById(invoiceId)!;
+    await expect(payments.createNowPaymentsInvoice(invoice, 'https://example.test', 'USD', 'RES-X'))
+      .rejects.toThrow('nowpayments disabled');
+  });
+
+  test('crypto partial hold amount refreshes; late partial after settle is duplicate', () => {
+    payments.saveCryptoSettings({
+      enabled: true, mode: 'nowpayments',
+      nowpayments_api_key: 'api-key', nowpayments_ipn_secret: 'ipn-secret',
+    });
+    const invoiceId = seedInvoice(100_000);
+    seedAttempt(invoiceId, 'P1', 100_000, 4);
+    const partial = {
+      payment_id: 9201, payment_status: 'partially_paid', invoice_id: 'P1',
+      order_id: `${invoiceId}:RES-P1`, price_amount: 4, price_currency: 'usd',
+      pay_amount: 4, actually_paid: 0.4, pay_currency: 'usdttrc20',
+    };
+    payments.processNowPaymentsWebhook(partial);
+    payments.processNowPaymentsWebhook({ ...partial, actually_paid: 3.6 });
+    const holds = reconciliation.listPaymentReconciliationHolds('pending', 500)
+      .filter((h) => h.external_id === 'crypto-partial:9201');
+    expect(holds.length).toBe(1);
+    expect(holds[0].amount).toBe(90_000);
+    const finished = payments.processNowPaymentsWebhook({
+      ...partial, payment_status: 'finished', actually_paid: 4,
+    });
+    expect(finished.settled).toBe(true);
+    const late = payments.processNowPaymentsWebhook(partial);
+    expect(late.ignored).toBe('duplicate');
+    expect(reconciliation.listPaymentReconciliationHolds('pending', 500)
+      .some((h) => h.external_id === 'crypto-partial:9201')).toBe(false);
   });
 });

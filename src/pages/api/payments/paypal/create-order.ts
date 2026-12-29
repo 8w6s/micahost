@@ -17,7 +17,8 @@ export const POST: APIRoute = async ({ request, locals, clientAddress, redirect 
     return redirect('/customer/invoices/?error=paypal', 303);
   }
 
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return redirect('/customer/invoices/?error=paypal', 303);
   const invoiceId = String(form.get('invoice_id') ?? '').trim();
   const invoice = invoiceId ? getCustomerInvoice(invoiceId, account.id) : null;
   if (!invoice || invoice.is_demo || invoice.status !== 'unpaid') {

@@ -1733,6 +1733,7 @@ export function reserveGatewayPayment(
   invoiceId: string,
   accountId: number,
   method: 'crypto',
+  expected?: { fiat?: string; amountVnd?: number },
 ): GatewayReservation {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) throw new Error('invalid invoice');
   const db = database();
@@ -1747,22 +1748,39 @@ export function reserveGatewayPayment(
     db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?
       WHERE invoice_id = ? AND status = 'pending' AND created_at < ?`)
       .run(Date.now(), invoiceId, Date.now() - PENDING_PAYMENT_MAX_AGE_MS);
-    const pending = db.query<{ reference: string; method: string; metadata: string | null }, [string]>(
-      "SELECT reference, method, metadata FROM payments WHERE invoice_id = ? AND status = 'pending'",
+    const pending = db.query<{ reference: string; method: string; metadata: string | null; created_at: number }, [string]>(
+      "SELECT reference, method, metadata, created_at FROM payments WHERE invoice_id = ? AND status = 'pending'",
     ).get(invoiceId);
     if (pending) {
       if (pending.method === method && pending.metadata) {
         try {
           const meta = JSON.parse(pending.metadata) as Record<string, unknown>;
           if (typeof meta.providerInvoiceId === 'string' && typeof meta.invoiceUrl === 'string') {
-            return {
-              reference: pending.reference,
-              existing: { providerInvoiceId: meta.providerInvoiceId, invoiceUrl: meta.invoiceUrl },
-            };
+            /* R5: reuse only the same quote. A partial payment through
+               another channel, a fiat change, or a gateway invoice old
+               enough to have expired must mint a fresh invoice instead
+               of redirecting to a stale/dead one. */
+            const staleQuote = (expected?.fiat !== undefined && meta.fiat !== expected.fiat)
+              || (expected?.amountVnd !== undefined && meta.amountVnd !== expected.amountVnd)
+              || Date.now() - pending.created_at > 24 * 60 * 60 * 1000;
+            if (!staleQuote) {
+              return {
+                reference: pending.reference,
+                existing: { providerInvoiceId: meta.providerInvoiceId, invoiceUrl: meta.invoiceUrl },
+              };
+            }
+            db.query("UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE reference = ? AND status = 'pending'")
+              .run(Date.now(), pending.reference);
+          } else {
+            throw new Error('payment already pending');
           }
-        } catch { /* fall through to blocked */ }
+        } catch (error) {
+          if (error instanceof Error && error.message === 'payment already pending') throw error;
+          throw new Error('payment already pending');
+        }
+      } else {
+        throw new Error('payment already pending');
       }
-      throw new Error('payment already pending');
     }
     const reference = `NOWPAY-RESERVE-${randomUUID()}`;
     db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, metadata, status, created_at)
@@ -3214,6 +3232,10 @@ export function settleInvoiceAutomatically(input: {
   rawPayload?: string;
   paypalOrderId?: string;
   providerAmountValue?: string;
+  /** Alternate dedupe ids for the same gateway transaction (SePay
+   *  id vs referenceCode shapes). Any alias already recorded makes
+   *  this a duplicate; aliases are recorded with the transaction. */
+  externalIdAliases?: string[];
 }): {
   settled: boolean;
   reason?: string;
@@ -3237,12 +3259,14 @@ export function settleInvoiceAutomatically(input: {
   const db = database();
   ensureGatewayLedger(db);
   const run = db.transaction(() => {
-    const existingTx = db.query<{ id: string }, [string, string]>(
+    const aliasIds = [...new Set([externalId,
+      ...(input.externalIdAliases ?? []).map((a) => a.trim().slice(0, 120)).filter(Boolean)])];
+    const existingTx = aliasIds.some((candidate) => db.query<{ id: string }, [string, string]>(
       'SELECT id FROM payment_gateway_transactions WHERE provider = ? AND external_id = ?'
-    ).get(input.provider, externalId);
-    const existingLedger = db.query<{ id: string }, [string, string]>(
+    ).get(input.provider, candidate));
+    const existingLedger = aliasIds.some((candidate) => db.query<{ id: string }, [string, string]>(
       'SELECT id FROM gateway_payment_ledger WHERE provider = ? AND external_id = ?'
-    ).get(input.provider, externalId);
+    ).get(input.provider, candidate));
     if (existingTx || existingLedger) return { settled: false, reason: 'duplicate' };
 
     const invoice = db.query<{ id: string; order_id: string; account_id: number; number: string; amount: number; status: string; product_id: string; product_name: string }, [string]>(
@@ -3283,19 +3307,21 @@ export function settleInvoiceAutomatically(input: {
 
     const now = Date.now();
     const recordGatewayTx = () => {
-      db.query(`INSERT INTO payment_gateway_transactions
-        (id, provider, external_id, invoice_id, currency, amount_display, raw_payload, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(
-          randomUUID(),
-          input.provider,
-          externalId,
-          invoice.id,
-          input.currency.slice(0, 24),
-          input.amountDisplay.slice(0, 64),
-          (input.rawPayload ?? '{}').slice(0, 16000),
-          now,
-        );
+      for (const candidate of aliasIds) {
+        db.query(`INSERT OR IGNORE INTO payment_gateway_transactions
+          (id, provider, external_id, invoice_id, currency, amount_display, raw_payload, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(
+            randomUUID(),
+            input.provider,
+            candidate,
+            invoice.id,
+            input.currency.slice(0, 24),
+            input.amountDisplay.slice(0, 64),
+            (input.rawPayload ?? '{}').slice(0, 16000),
+            now,
+          );
+      }
     };
     const recordLedger = (disposition: string) => {
       db.query(`INSERT INTO gateway_payment_ledger
