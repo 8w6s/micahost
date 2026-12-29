@@ -53,6 +53,7 @@ import {
   writeAgentFileBytes,
 } from '../../../../../server/mica-agent';
 import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
+import { uploadNameFoldKey, validateUploadFileName } from '../../../../../server/upload-name';
 import { parseSpecMb } from '../../../../../server/pricing';
 import { codeEgressPowerHold } from '../../../../../server/code-abuse';
 import { RateLimiter } from '../../../../../server/rate-limit';
@@ -111,6 +112,34 @@ type ApiMessages = ReturnType<typeof apiMsg>;
 
 const errJson = (m: ApiMessages, key: keyof ApiMessages, status: number, extra: Record<string, unknown> = {}) =>
   json({ error: m[key], message: m[key], code: `panel.${key}`, ...extra }, status);
+
+/* Round8 editor stale-overwrite guard: reads return a content
+   version, saves present it back. Parse the precondition strictly —
+   a malformed version is a client bug, never silently dropped. */
+function fileWritePrecondition(body: Record<string, unknown> | null):
+  { expectedVersion?: string; createOnly?: boolean } | null {
+  const expected = body?.expectedVersion;
+  if (expected !== undefined
+    && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))) {
+    return null;
+  }
+  return {
+    ...(typeof expected === 'string' ? { expectedVersion: expected } : {}),
+    ...(body?.createOnly === true ? { createOnly: true } : {}),
+  };
+}
+
+/** Map node-side stale/exists refusals to localized panel errors. */
+function fileConflictResponse(error: unknown, m: ApiMessages): Response | null {
+  if (!(error instanceof DockerEngineError) || error.status !== 409) return null;
+  if (/has changed since it was opened|đã thay đổi kể từ lúc mở/.test(error.message)) {
+    return errJson(m, 'fileChanged', 409);
+  }
+  if (/already exists|đã tồn tại/.test(error.message)) {
+    return errJson(m, 'fileExists', 409);
+  }
+  return null;
+}
 
 function readableError(error: unknown, m: ApiMessages) {
   /* Intentional client errors (4xx from our own validation) keep their
@@ -391,10 +420,10 @@ async function handleGameDockerGet(service: ShopService, action: string | undefi
   }
   if (action === 'file') {
     const file = url.searchParams.get('file') ?? '';
-    const { content } = isAgentNode(node)
+    const { content, version } = isAgentNode(node)
       ? await readAgentFile(node, containerId, toAgentGameRel(file))
       : await readDockerFile(node, containerId, toContainerPath(file), gameFileOpts);
-    return json({ contents: content });
+    return json({ contents: content, version });
   }
   return errJson(m, 'dockerUnsupported', 409);
 }
@@ -452,16 +481,16 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const seenNames = new Set<string>();
     let totalBytes = 0;
     for (const file of uploaded) {
-      const name = file.name.split(/[\\/]/).pop()?.trim() ?? '';
-      // L3: control chars corrupt tar headers; duplicate names in one
-      // multi-upload would silently overwrite each other.
-      if (!name || name === '.' || name === '..' || name.length > 255
-        || new TextEncoder().encode(name).byteLength > 255
-        || /[\u0000-\u001f\u007f<>]/.test(name)
-        || seenNames.has(name.toLowerCase())) {
+      const rawName = file.name.split(/[\\/]/).pop() ?? '';
+      // L3 + round8: control/bidi/reserved/trailing-dot names are
+      // refused (server/upload-name.ts); duplicate names in one
+      // multi-upload — including unicode-fold twins — would
+      // silently overwrite each other.
+      const name = validateUploadFileName(rawName);
+      if (!name || seenNames.has(uploadNameFoldKey(name))) {
         return errJson(m, 'uploadInvalid', 400);
       }
-      seenNames.add(name.toLowerCase());
+      seenNames.add(uploadNameFoldKey(name));
       if (file.size > DOCKER_UPLOAD_CAP_BYTES) return errJson(m, 'uploadTooLarge', 413);
       totalBytes += file.size;
       if (totalBytes > DOCKER_UPLOAD_CAP_BYTES) return errJson(m, 'uploadTooLarge', 413);
@@ -552,17 +581,31 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const file = typeof body?.file === 'string' ? body.file : '';
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return errJson(m, 'fileLimit', 413);
+    const precondition = fileWritePrecondition(body);
+    if (!precondition) return errJson(m, 'fileLimit', 400);
     // Đợt 23: re-check right before the write (see upload loop).
     if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
-    if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
-    else {
-      if (await dockerDiskCapRefused(
-        service, node, gameRoot, [toContainerPath(file)],
-        new TextEncoder().encode(contents).byteLength,
-      )) return errJson(m, 'diskQuota', 413);
-      await writeDockerFile(node, containerId, toContainerPath(file), contents, gameFileOpts);
+    try {
+      const written = isAgentNode(node)
+        ? await writeAgentFile(node, containerId, toAgentGameRel(file), contents, precondition)
+        : await (async () => {
+          if (await dockerDiskCapRefused(
+            service, node, gameRoot, [toContainerPath(file)],
+            new TextEncoder().encode(contents).byteLength,
+          )) return null;
+          return writeDockerFile(node, containerId, toContainerPath(file), contents, {
+            ...gameFileOpts,
+            expectedSha256: precondition.expectedVersion,
+            createOnly: precondition.createOnly,
+          });
+        })();
+      if (!written) return errJson(m, 'diskQuota', 413);
+      return json({ saved: true, version: written.version });
+    } catch (error) {
+      const conflict = fileConflictResponse(error, m);
+      if (conflict) return conflict;
+      throw error;
     }
-    return json({ saved: true });
   }
   if (action === 'file-folder') {
     const directory = typeof body?.directory === 'string' ? body.directory : '';
@@ -780,8 +823,8 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   if (action === 'files-read') {
     const file = url.searchParams.get('path') || '';
     if (isAgentNode(node)) {
-      const { content } = await readAgentFile(node, service.docker_container_id!, toAgentRel(service, file));
-      return json({ path: file, content });
+      const { content, version } = await readAgentFile(node, service.docker_container_id!, toAgentRel(service, file));
+      return json({ path: file, content, version });
     }
     return json(await readDockerFile(node, service.docker_container_id!, file));
   }
@@ -826,17 +869,29 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
       return errJson(m, 'fileLimit', 400);
     }
+    const precondition = fileWritePrecondition(body);
+    if (!precondition) return errJson(m, 'fileLimit', 400);
     // Đợt 23: re-check right before the write (see upload loop).
     if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
-    if (isAgentNode(node)) {
-      await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
-      return json({ path: filePath });
+    try {
+      if (isAgentNode(node)) {
+        const written = await writeAgentFile(
+          node, service.docker_container_id!, toAgentRel(service, filePath), content, precondition);
+        return json({ path: filePath, version: written.version });
+      }
+      if (await dockerDiskCapRefused(
+        service, node, service.workspace_root || '/app', [filePath],
+        new TextEncoder().encode(content).byteLength,
+      )) return errJson(m, 'diskQuota', 413);
+      return json(await writeDockerFile(node, service.docker_container_id!, filePath, content, {
+        expectedSha256: precondition.expectedVersion,
+        createOnly: precondition.createOnly,
+      }));
+    } catch (error) {
+      const conflict = fileConflictResponse(error, m);
+      if (conflict) return conflict;
+      throw error;
     }
-    if (await dockerDiskCapRefused(
-      service, node, service.workspace_root || '/app', [filePath],
-      new TextEncoder().encode(content).byteLength,
-    )) return errJson(m, 'diskQuota', 413);
-    return json(await writeDockerFile(node, service.docker_container_id!, filePath, content));
   }
   if (action === 'files-mkdir') {
     const dirPath = typeof body?.path === 'string' ? body.path.trim() : '';

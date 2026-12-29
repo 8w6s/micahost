@@ -3,8 +3,9 @@ import {
 } from 'node:fs';
 import { createGzip, createInflateRaw, gunzipSync } from 'node:zlib';
 import {
-  canonicalSnapPath, isForbiddenPayloadPath, isSecretSnapPath,
-  paxPathHeaderChunks, snapPathFold, tarEntryHeader,
+  canonicalSnapPath, isForbiddenPayloadPath, isNestedPackPath,
+  isSecretSnapPath, paxPathHeaderChunks, snapPathFold, tarEntryHeader,
+  validateNestedZipBytes,
 } from './micasnap-format';
 
 /**
@@ -963,6 +964,23 @@ export async function scanWorldZip(
   if (totalBytes > 256 * 1024 * 1024 && compressedBytes > 0
     && totalBytes / compressedBytes > 100) {
     throw tooLarge('File .zip có dấu hiệu zip bomb (tỉ lệ nén bất thường), đã từ chối để bảo vệ server.');
+  }
+
+  /* Round8 nested archive: a datapack .zip is inflated by the game
+     at load, so its inner entries need the same bomb/traversal
+     checks as the outer world zip — the outer caps only ever saw
+     the small compressed pack file. */
+  for (const { source, targetPath } of planned) {
+    if (source.type !== 'file' || !isNestedPackPath(targetPath)) continue;
+    if (source.size > 256 * 1024 * 1024) {
+      throw tooLarge(`Datapack ${source.path.slice(0, 80)} quá lớn để kiểm chứng an toàn.`);
+    }
+    const packBytes = await readEntryBytes(filePath, source, source.size);
+    const problem = validateNestedZipBytes(packBytes);
+    if (problem) {
+      throw invalid(
+        `Datapack ${source.path.slice(0, 80)} không an toàn: ${problem}.`);
+    }
   }
 
   /* The converted tar must fit the agent restore shape, checked at

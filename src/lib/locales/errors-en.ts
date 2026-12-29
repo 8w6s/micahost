@@ -96,6 +96,8 @@ export const errorsEn = {
   'panel.cmdLength': 'Command must be between 1 and 500 characters.',
   'panel.diskQuota': 'Plan disk is full: this write would exceed the plan disk capacity. Delete old files or upgrade, then retry.',
   'panel.fileLimit': 'File exceeds the 1 MB limit.',
+  'panel.fileChanged': 'This file changed since you opened it (another tab, staff, or the server itself wrote it). Reload the file to see the latest version before saving, so you do not overwrite that change.',
+  'panel.fileExists': 'That file already exists. Pick another name, or open the existing file to edit it.',
   'panel.folderParams': 'Select a directory and enter a new folder name.',
   'panel.renameParams': 'Invalid file or folder name.',
   'panel.deleteSelect': 'Select at least one file or folder to delete.',

@@ -842,7 +842,10 @@ async function exportSnapshotInner(
     });
     return {
       filePath: snapPath,
-      fileName: `micahost-${(support.eggId ?? 'server')}-${stamp}.micasnap`,
+      /* Round8: eggId can fall back to raw provision config; keep the
+         download filename header-safe regardless of its content. */
+      fileName: `micahost-${(support.eggId ?? 'server')
+        .replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 64) || 'server'}-${stamp}.micasnap`,
       sizeBytes: built.sizeBytes,
       sha256: built.sha256,
       manifest: built.manifest,

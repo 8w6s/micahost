@@ -2155,6 +2155,9 @@ const activityItems = [
     const svcId = fmRoot.dataset.serviceId ?? '';
     let currentPath = fmRoot.dataset.defaultPath || '/root';
     let editingFile = '';
+    // Round8: content version the editor opened; sent back on save
+    // so a stale tab cannot clobber a newer write.
+    let editingVersion = '';
     const pathEl = fmRoot.querySelector<HTMLElement>('[data-fm-path]');
     const statusEl = fmRoot.querySelector<HTMLElement>('[data-fm-status]');
     const listEl = fmRoot.querySelector<HTMLElement>('[data-fm-list]');
@@ -2236,9 +2239,10 @@ const activityItems = [
       showStatus('');
       try {
         const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-read?path=${encodeURIComponent(filePath)}`, { headers: { Accept: 'application/json' } });
-        const data = (await res.json()) as { path?: string; content?: string; error?: string };
+        const data = (await res.json()) as { path?: string; content?: string; version?: string; error?: string };
         if (!res.ok) throw new Error(data.error || 'Failed to read file');
         editingFile = data.path || filePath;
+        editingVersion = typeof data.version === 'string' ? data.version : '';
         editorTitleEl.textContent = editingFile;
         textareaEl.value = data.content ?? '';
         editorEl.hidden = false;
@@ -2259,10 +2263,15 @@ const activityItems = [
         const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-write`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: editingFile, content: textareaEl.value }),
+          body: JSON.stringify({
+            path: editingFile,
+            content: textareaEl.value,
+            ...(editingVersion ? { expectedVersion: editingVersion } : {}),
+          }),
         });
-        const data = (await res.json()) as { error?: string };
+        const data = (await res.json()) as { error?: string; version?: string };
         if (!res.ok) throw new Error(data.error || 'Save failed');
+        if (typeof data.version === 'string') editingVersion = data.version;
         showStatus((vi18n.fmSaved || '{file}').replace('{file}', editingFile));
         await loadDir(currentPath);
       } catch (err) {
@@ -2277,7 +2286,8 @@ const activityItems = [
         const res = await fetch(`/api/panel/${encodeURIComponent(svcId)}/files-write`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: target, content: '' }),
+          // Round8 create-only: never truncate an existing file.
+          body: JSON.stringify({ path: target, content: '', createOnly: true }),
         });
         const data = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(data.error || 'Create failed');

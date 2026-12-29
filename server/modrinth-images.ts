@@ -166,6 +166,8 @@ export interface ModrinthImageDeps {
   /** CDN start-spacing (tests set 0); default upstreamSpacingMs. */
   imageSpacingMs?: number;
   imageMaxConcurrent?: number;
+  /** Max wait for a fetch slot before serving fallback (tests). */
+  imageQueueWaitMs?: number;
   transientBackoffMs?: number;
 }
 let deps: ModrinthImageDeps = {};
@@ -349,31 +351,199 @@ export function parseImageDimensions(
     return null;
   }
   if (mime === 'image/svg+xml') {
+    /* Round8: SVG lengths are not just bare numbers — scientific
+       notation, physical units (cm/mm/in/pt/pc), em/rem, surrounding
+       whitespace and percentages all declare a real canvas. The old
+       parser returned null for every one of those, and null meant
+       "no declared size, allowed", so width="1e6" or width="100000cm"
+       sailed past the canvas caps. A declared-but-unparseable length
+       now reports an over-cap canvas (fail closed), never null. */
     const text = new TextDecoder().decode(bytes.slice(0, 4096));
     const svgTag = /<svg\b[^>]*>/i.exec(text)?.[0] ?? '';
-    const attr = (name: string) => {
-      const match = new RegExp(`\\b${name}\\s*=\\s*["']([0-9]+(?:\\.[0-9]+)?)(?:px)?["']`, 'i')
-        .exec(svgTag);
-      return match ? Number(match[1]) : null;
+    const UNIT_PX: Record<string, number> = {
+      '': 1, px: 1, pt: 96 / 72, pc: 16, mm: 96 / 25.4,
+      cm: 96 / 2.54, in: 96, em: 16, rem: 16,
     };
-    const width = attr('width');
-    const height = attr('height');
-    if (width && height) return { width, height };
-    const viewBox = /\bviewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i
-      .exec(svgTag);
-    if (viewBox) return { width: Number(viewBox[1]), height: Number(viewBox[2]) };
-    return null;
+    type Length = { px: number } | { percent: true } | { invalid: true } | null;
+    const attr = (name: string): Length => {
+      const raw = new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i')
+        .exec(svgTag)?.[1];
+      if (raw === undefined) return null;
+      const match = /^\s*([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:e[+-]?[0-9]+)?)\s*([a-z%]+)?\s*$/i
+        .exec(raw);
+      if (!match) return { invalid: true };
+      const unit = (match[2] ?? '').toLowerCase();
+      if (unit === '%') return { percent: true };
+      const factor = UNIT_PX[unit];
+      if (factor === undefined) return { invalid: true };
+      return { px: Number(match[1]) * factor };
+    };
+    const viewBoxRaw = /\bviewBox\s*=\s*["']([^"']*)["']/i.exec(svgTag)?.[1];
+    let viewBox: { width: number; height: number } | null = null;
+    if (viewBoxRaw !== undefined) {
+      const parts = viewBoxRaw.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts.every((n) => Number.isFinite(n))
+        && parts[2] > 0 && parts[3] > 0) {
+        viewBox = { width: parts[2], height: parts[3] };
+      } else {
+        return { width: Number.MAX_SAFE_INTEGER, height: Number.MAX_SAFE_INTEGER };
+      }
+    }
+    const widthAttr = attr('width');
+    const heightAttr = attr('height');
+    if ((widthAttr && 'invalid' in widthAttr)
+      || (heightAttr && 'invalid' in heightAttr)) {
+      return { width: Number.MAX_SAFE_INTEGER, height: Number.MAX_SAFE_INTEGER };
+    }
+    let width = widthAttr && 'px' in widthAttr ? widthAttr.px
+      : widthAttr && viewBox ? viewBox.width : null;
+    let height = heightAttr && 'px' in heightAttr ? heightAttr.px
+      : heightAttr && viewBox ? viewBox.height : null;
+    if (width !== null && height === null && viewBox) {
+      height = width * (viewBox.height / viewBox.width);
+    }
+    if (height !== null && width === null && viewBox) {
+      width = height * (viewBox.width / viewBox.height);
+    }
+    if (width !== null && height !== null) return { width, height };
+    if (width !== null) return { width, height: width };
+    if (height !== null) return { width: height, height };
+    return viewBox;
   }
   return null;
 }
 
-/** Script-bearing SVG is refused even though the sandbox CSP and
- *  <img> context already neutralise it (defence in depth, M3). */
-function svgHasActiveContent(bytes: Uint8Array): boolean {
+/** Active/external SVG is refused even though the sandbox CSP and
+ *  <img> context already neutralise it (defence in depth, M3).
+ *  Round8: beyond <script>, external href/src (a/image/use), style
+ *  @import / url(), and SMIL set/animate href tricks are refused;
+ *  internal fragment refs and embedded data:image rasters stay. */
+export function svgHasActiveContent(bytes: Uint8Array): boolean {
   const text = new TextDecoder().decode(bytes);
-  return /<\s*(script|foreignObject|iframe|object|embed)\b/i.test(text)
-    || /\bon[a-z]+\s*=/i.test(text)
-    || /(?:href|xlink:href)\s*=\s*["']\s*javascript:/i.test(text);
+  if (/<\s*(script|foreignObject|iframe|object|embed|form|input|button|math|annotation-xml|audio|video|source|link|meta|base)\b/i.test(text)) {
+    return true;
+  }
+  if (/\bon[a-z]+\s*=/i.test(text)) return true;
+  if (/@import\b/i.test(text)) return true;
+  if (/\bto\s*=\s*["']\s*javascript:/i.test(text)) return true;
+  if (/<\s*(set|animate|animateTransform|animateMotion)\b[^>]*\battributeName\s*=\s*["']\s*(?:xlink:)?href\s*["']/i.test(text)) {
+    return true;
+  }
+  for (const match of text.matchAll(
+    /\b(?:href|xlink:href|src)\s*=\s*["']([^"']*)["']/gi)) {
+    const value = match[1].trim();
+    if (value.startsWith('#')) continue;
+    if (/^data:image\/(png|jpeg|gif|webp);/i.test(value)) continue;
+    return true;
+  }
+  for (const match of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+    const value = match[1].trim();
+    if (value.startsWith('#')) continue;
+    if (/^data:image\/(png|jpeg|gif|webp);/i.test(value)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Animated frame count without decoding (round8): a small GIF/APNG/
+ * WebP can declare thousands of full-canvas frames — a decode/CPU
+ * bomb for every panel viewer that the canvas caps alone miss.
+ * Malformed animation structure reports an over-cap count.
+ */
+export function countAnimatedFrames(bytes: Uint8Array, mime: string): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (mime === 'image/gif') {
+    if (bytes.length < 13) return 1;
+    let offset = 13;
+    if (bytes[10] & 0x80) offset += 3 * (2 ** ((bytes[10] & 0x07) + 1));
+    let frames = 0;
+    const skipSubBlocks = (): boolean => {
+      for (;;) {
+        if (offset >= bytes.length) return false;
+        const size = bytes[offset++];
+        if (size === 0) return true;
+        offset += size;
+        if (offset > bytes.length) return false;
+      }
+    };
+    while (offset < bytes.length) {
+      const marker = bytes[offset++];
+      if (marker === 0x3b) break; // trailer
+      if (marker === 0x21) { // extension: label + sub-blocks
+        offset += 1;
+        if (!skipSubBlocks()) return Number.MAX_SAFE_INTEGER;
+      } else if (marker === 0x2c) { // image descriptor
+        if (offset + 9 > bytes.length) return Number.MAX_SAFE_INTEGER;
+        const packed = bytes[offset + 8];
+        offset += 9;
+        if (packed & 0x80) offset += 3 * (2 ** ((packed & 0x07) + 1));
+        offset += 1; // LZW minimum code size
+        frames += 1;
+        if (!skipSubBlocks()) return Number.MAX_SAFE_INTEGER;
+      } else {
+        return Number.MAX_SAFE_INTEGER;
+      }
+    }
+    return Math.max(1, frames);
+  }
+  if (mime === 'image/png') {
+    let offset = 8;
+    while (offset + 8 <= bytes.length) {
+      const length = view.getUint32(offset);
+      const type = new TextDecoder().decode(bytes.slice(offset + 4, offset + 8));
+      if (type === 'acTL') {
+        return offset + 12 <= bytes.length ? view.getUint32(offset + 8) : 1;
+      }
+      if (type === 'IEND' || length > bytes.length) break;
+      offset += 12 + length;
+    }
+    return 1;
+  }
+  if (mime === 'image/webp') {
+    let offset = 12;
+    let frames = 0;
+    while (offset + 8 <= bytes.length) {
+      const type = new TextDecoder().decode(bytes.slice(offset, offset + 4));
+      const length = view.getUint32(offset + 4, true);
+      if (type === 'ANMF') frames += 1;
+      offset += 8 + length + (length % 2);
+    }
+    return Math.max(1, frames);
+  }
+  return 1;
+}
+
+const ICON_MAX_FRAMES = 1000;
+const GALLERY_MAX_FRAMES = 2000;
+const ICON_MAX_PIXEL_FRAMES = 100_000_000;
+const GALLERY_MAX_PIXEL_FRAMES = 500_000_000;
+
+function framesAllowed(
+  bytes: Uint8Array, mime: string, gallery: boolean,
+): boolean {
+  const frames = countAnimatedFrames(bytes, mime);
+  if (frames > (gallery ? GALLERY_MAX_FRAMES : ICON_MAX_FRAMES)) return false;
+  if (frames <= 1) return true;
+  const dims = parseImageDimensions(bytes, mime);
+  if (!dims) return true;
+  return frames * dims.width * dims.height
+    <= (gallery ? GALLERY_MAX_PIXEL_FRAMES : ICON_MAX_PIXEL_FRAMES);
+}
+
+/** Full byte validation shared by fresh fetches and cached rows:
+ *  a row stored before a check existed (or poisoned) must not be
+ *  served forever just because it is already in the DB (round8). */
+function imageBytesAllowed(
+  bytes: Uint8Array, declared: string, url: URL,
+): boolean {
+  return IMAGE_MIME_TYPES.has(declared)
+    && sniffImageMime(bytes) === declared
+    && bytes.byteLength > 0
+    && bytes.byteLength <= capFor(url)
+    && dimensionsAllowed(bytes, declared, isGalleryPath(url))
+    && framesAllowed(bytes, declared, isGalleryPath(url))
+    && !(declared === 'image/svg+xml' && svgHasActiveContent(bytes));
 }
 
 function dimensionsAllowed(
@@ -487,12 +657,34 @@ function activeFailure(urlHash: string): FailureEntry | null {
    full of cold icons (or an enumeration burst) cannot open
    unbounded CDN fetches; overflow serves fallback/stale. */
 let fetchActive = 0;
-const fetchWaiters: Array<() => void> = [];
+interface FetchWaiter { grant: () => void; settled: boolean }
+const fetchWaiters: FetchWaiter[] = [];
 async function acquireFetchSlot(): Promise<(() => void) | null> {
   const cap = Math.max(1, deps.imageMaxConcurrent ?? FETCH_MAX_CONCURRENT);
   if (fetchActive >= cap) {
     if (fetchWaiters.length >= FETCH_MAX_QUEUE) return null;
-    await new Promise<void>((resolve) => fetchWaiters.push(resolve));
+    /* Round8: the queue was length-bounded but wait-unbounded — 64
+       queued cold URLs could each hang for the sum of every fetch
+       ahead of them. Waiters now give up after a bounded wait and
+       serve fallback/stale; a timed-out waiter removes itself so a
+       later release cannot hand it a slot it no longer wants. */
+    const waitMs = deps.imageQueueWaitMs ?? FETCH_MAX_WAIT_MS;
+    const granted = await new Promise<boolean>((resolve) => {
+      const waiter: FetchWaiter = {
+        settled: false,
+        grant: () => { waiter.settled = true; resolve(true); },
+      };
+      fetchWaiters.push(waiter);
+      const timer = setTimeout(() => {
+        if (waiter.settled) return;
+        waiter.settled = true;
+        const at = fetchWaiters.indexOf(waiter);
+        if (at !== -1) fetchWaiters.splice(at, 1);
+        resolve(false);
+      }, waitMs);
+      timer.unref?.();
+    });
+    if (!granted) return null;
     /* Slot ownership was handed over by the releaser. */
   } else {
     fetchActive += 1;
@@ -501,8 +693,9 @@ async function acquireFetchSlot(): Promise<(() => void) | null> {
   return () => {
     if (released) return;
     released = true;
-    const next = fetchWaiters.shift();
-    if (next) next();
+    let next = fetchWaiters.shift();
+    while (next && next.settled) next = fetchWaiters.shift();
+    if (next) next.grant();
     else fetchActive -= 1;
   };
 }
@@ -578,11 +771,7 @@ async function loadImage(url: URL, row: CacheRow | null): Promise<ModrinthImageR
   }
   const declaredRaw = (meta.contentType ?? '').split(';')[0].trim().toLowerCase();
   const declared = declaredRaw === 'image/jpg' ? 'image/jpeg' : declaredRaw;
-  const sniffed = sniffImageMime(meta.bytes);
-  if (!IMAGE_MIME_TYPES.has(declared) || sniffed !== declared
-    || meta.bytes.byteLength === 0 || meta.bytes.byteLength > capFor(url)
-    || !dimensionsAllowed(meta.bytes, declared, isGalleryPath(url))
-    || (declared === 'image/svg+xml' && svgHasActiveContent(meta.bytes))) {
+  if (!imageBytesAllowed(meta.bytes, declared, url)) {
     return failWith(true, NEGATIVE_TTL_MS);
   }
   const fresh: CacheRow = {
@@ -609,9 +798,26 @@ export async function getModrinthImage(rawUrl: string): Promise<ModrinthImageRes
   ensureModrinthImageCacheSchema();
   const urlText = url.toString();
   const urlHash = createHash('sha256').update(urlText).digest('hex');
-  const row = database().query<CacheRow, [string]>(
+  let row = database().query<CacheRow, [string]>(
     'SELECT * FROM modrinth_image_cache WHERE url_hash = ?',
   ).get(urlHash) ?? null;
+  /* Round8: revalidate cached bytes before serving (fresh, stale or
+     304-refreshed). A legacy/poisoned row that fails today's checks
+     is evicted and treated as a miss — never served, and never kept
+     as stale-if-error cover for a failed refetch. */
+  if (row && !row.negative
+    && !imageBytesAllowed(new Uint8Array(row.bytes), row.content_type, url)) {
+    try {
+      database().query(
+        'DELETE FROM modrinth_image_cache WHERE url_hash = ?').run(urlHash);
+      if (cacheStats && cacheStats.db === database()) {
+        cacheStats.bytes = Math.max(0,
+          cacheStats.bytes - row.bytes.byteLength - ROW_OVERHEAD_BYTES);
+        cacheStats.rows = Math.max(0, cacheStats.rows - 1);
+      }
+    } catch { /* eviction best-effort; row is ignored either way */ }
+    row = null;
+  }
   const now = nowMs();
   if (row && !row.negative && row.expires_at > now) {
     /* LRU touch, throttled to hourly so hits stay read-only. */

@@ -101,6 +101,8 @@ export const errorsVi = {
   'panel.cmdLength': 'Lệnh cần từ 1 đến 500 ký tự.',
   'panel.diskQuota': 'Đĩa của gói đã đầy: ghi tệp này sẽ vượt dung lượng đĩa của gói. Xóa bớt tệp cũ hoặc nâng gói rồi thử lại.',
   'panel.fileLimit': 'Tệp vượt quá giới hạn 1 MB.',
+  'panel.fileChanged': 'Tệp đã thay đổi kể từ lúc bạn mở (tab khác, nhân sự hoặc chính server đã ghi). Hãy tải lại tệp để xem bản mới nhất trước khi lưu, để không ghi đè mất thay đổi đó.',
+  'panel.fileExists': 'Tệp đã tồn tại. Hãy chọn tên khác hoặc mở tệp hiện có để sửa.',
   'panel.folderParams': 'Chọn thư mục và nhập tên thư mục mới.',
   'panel.renameParams': 'Tên tệp hoặc thư mục chưa hợp lệ.',
   'panel.deleteSelect': 'Chọn ít nhất một tệp hoặc thư mục để xóa.',

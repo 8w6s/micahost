@@ -1167,6 +1167,230 @@ function headerAllowance(caps: SnapCaps): number {
   return (caps.maxEntries * 2 + 64) * 1024 + 1024 * 1024;
 }
 
+/* Round8 pax differential: only metadata records that cannot change
+   entry semantics are honored. size/linkpath/GNU.sparse/hdrcharset/
+   xattr records would make another extractor (GNU tar, the agent)
+   see a different archive than this scanner validated, so the whole
+   archive is refused rather than partially interpreted. */
+const PAX_ALLOWED_KEYS = new Set(['path', 'mtime', 'atime', 'ctime', 'comment']);
+
+function parsePaxRecords(data: Buffer, global: boolean): string | null {
+  let offset = 0;
+  let path: string | null = null;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space === -1 || space === offset) throw invalid('Payload tar có pax header hỏng.');
+    const lengthText = data.toString('ascii', offset, space);
+    if (!/^[0-9]+$/.test(lengthText)) throw invalid('Payload tar có pax header hỏng.');
+    const length = Number(lengthText);
+    if (length < space - offset + 2 || offset + length > data.length
+      || data[offset + length - 1] !== 0x0a) {
+      throw invalid('Payload tar có pax header hỏng.');
+    }
+    const record = data.toString('utf8', space + 1, offset + length - 1);
+    const eq = record.indexOf('=');
+    if (eq <= 0) throw invalid('Payload tar có pax header hỏng.');
+    const key = record.slice(0, eq);
+    if (!PAX_ALLOWED_KEYS.has(key)) {
+      throw invalid('Payload tar chứa pax record không được hỗ trợ.');
+    }
+    if (key === 'path') {
+      if (global) throw invalid('Payload tar chứa pax record không được hỗ trợ.');
+      path = record.slice(eq + 1);
+    }
+    offset += length;
+  }
+  return path;
+}
+
+/* ------------------------------------------------------------------ */
+/* Nested datapack/resourcepack zip validation (round8)                */
+/*                                                                     */
+/* A datapack/resourcepack .zip is itself an archive the game        */
+/* inflates at load. The outer archive checks only see the small     */
+/* compressed pack file, so a 300 MiB-of-zeros inner entry sails     */
+/* through world import / snap scan / modpack install and detonates  */
+/* as memory/CPU pressure on the game server. Validate the inner     */
+/* central directory (declared sizes, ratio, traversal, symlinks)    */
+/* before the pack is accepted anywhere.                             */
+/* ------------------------------------------------------------------ */
+
+export function isNestedPackPath(path: string): boolean {
+  return /(^|\/)(datapacks|resourcepacks)\/[^/]+\.zip$/i.test(path);
+}
+
+const NESTED_ZIP_MAX_ENTRIES = 100_000;
+const NESTED_ZIP_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * Validate a nested pack zip from its bytes. `bytes` may be only the
+ * tail of the file (streaming scanners retain a bounded tail) when
+ * `totalSize` gives the full length; the central directory must lie
+ * inside the retained tail. Returns an error description, or null.
+ */
+export function validateNestedZipBytes(
+  bytes: Uint8Array,
+  totalSize = bytes.length,
+): string | null {
+  const tailOffset = totalSize - bytes.length;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (at: number) => view.getUint16(at, true);
+  const u32 = (at: number) => view.getUint32(at, true);
+  // End of central directory: last record, optional comment.
+  let eocd = -1;
+  const scanFloor = Math.max(0, bytes.length - 22 - 0xffff);
+  for (let at = bytes.length - 22; at >= scanFloor; at--) {
+    if (u32(at) === 0x06054b50 && at + 22 + u16(at + 20) === bytes.length) {
+      eocd = at;
+      break;
+    }
+  }
+  if (eocd === -1) {
+    /* No well-formed EOCD. A file with no EOCD signature at all is
+       not a zip the game can inflate (corrupt/placeholder pack) and
+       passes through untouched; but an EOCD with trailing junk is
+       still opened by Java's lenient reader, so validate from the
+       last signature instead of waving it through. */
+    for (let at = bytes.length - 22; at >= scanFloor; at--) {
+      if (u32(at) === 0x06054b50) { eocd = at; break; }
+    }
+    if (eocd === -1) return null;
+  }
+  let entries = u16(eocd + 10) as number;
+  let cdSize = u32(eocd + 12) as number;
+  let cdOffset = u32(eocd + 16) as number;
+  if (entries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    // Zip64: locator sits right before the EOCD.
+    const locator = eocd - 20;
+    if (locator < 0 || u32(locator) !== 0x07064b50) return 'zip64 hỏng';
+    const recordAt = Number(view.getBigUint64(locator + 8, true)) - tailOffset;
+    if (recordAt < 0 || recordAt + 56 > bytes.length
+      || u32(recordAt) !== 0x06064b50) {
+      return 'zip64 quá lớn để kiểm chứng';
+    }
+    entries = Number(view.getBigUint64(recordAt + 32, true));
+    cdSize = Number(view.getBigUint64(recordAt + 40, true));
+    cdOffset = Number(view.getBigUint64(recordAt + 48, true));
+  }
+  if (!Number.isSafeInteger(entries) || entries > NESTED_ZIP_MAX_ENTRIES) {
+    return 'quá nhiều mục bên trong';
+  }
+  if (cdOffset < tailOffset || cdOffset + cdSize > tailOffset + eocd) {
+    return 'mục lục zip quá lớn để kiểm chứng';
+  }
+  let cursor = cdOffset - tailOffset;
+  const cdEnd = cursor + cdSize;
+  const seen = new Set<string>();
+  let totalUncompressed = 0;
+  let totalCompressed = 0;
+  for (let index = 0; index < entries; index++) {
+    if (cursor + 46 > cdEnd || u32(cursor) !== 0x02014b50) {
+      return 'mục lục zip hỏng';
+    }
+    const flags = u16(cursor + 8);
+    const method = u16(cursor + 10);
+    let compressed = u32(cursor + 20) as number;
+    let uncompressed = u32(cursor + 24) as number;
+    const nameLength = u16(cursor + 28);
+    const extraLength = u16(cursor + 30);
+    const commentLength = u16(cursor + 32);
+    const externalAttrs = u32(cursor + 38);
+    const nameStart = cursor + 46;
+    const extraStart = nameStart + nameLength;
+    const recordEnd = extraStart + extraLength + commentLength;
+    if (recordEnd > cdEnd) return 'mục lục zip hỏng';
+    if (compressed === 0xffffffff || uncompressed === 0xffffffff) {
+      // Zip64 extra field: uncompressed then compressed, in that order.
+      let extraAt = extraStart;
+      let found = false;
+      while (extraAt + 4 <= extraStart + extraLength) {
+        const tag = u16(extraAt);
+        const size = u16(extraAt + 2);
+        if (tag === 0x0001) {
+          let valueAt = extraAt + 4;
+          if (uncompressed === 0xffffffff) {
+            uncompressed = Number(view.getBigUint64(valueAt, true));
+            valueAt += 8;
+          }
+          if (compressed === 0xffffffff) {
+            compressed = Number(view.getBigUint64(valueAt, true));
+          }
+          found = true;
+          break;
+        }
+        extraAt += 4 + size;
+      }
+      if (!found) return 'zip64 hỏng';
+    }
+    const nameBytes = bytes.subarray(nameStart, nameStart + nameLength);
+    const name = (flags & 0x800)
+      ? new TextDecoder('utf-8').decode(nameBytes)
+      : new TextDecoder('latin1').decode(nameBytes);
+    if (!name || /[\u0000-\u001f\u007f\\]/.test(name)
+      || name.startsWith('/') || /^[a-zA-Z]:/.test(name)
+      || name.split('/').some((segment) => segment === '..')) {
+      return `đường dẫn không an toàn bên trong: ${name.slice(0, 80)}`;
+    }
+    const unixType = (externalAttrs >>> 16) & 0o170000;
+    if (unixType !== 0 && unixType !== 0o100000 && unixType !== 0o040000) {
+      return `mục đặc biệt/liên kết bên trong: ${name.slice(0, 80)}`;
+    }
+    if (flags & 0x1) return 'mục bên trong bị mã hoá';
+    if (method !== 0 && method !== 8) return 'cách nén bên trong không được hỗ trợ';
+    const fold = name.normalize('NFC').toLowerCase();
+    if (seen.has(fold)) return `mục trùng tên bên trong: ${name.slice(0, 80)}`;
+    seen.add(fold);
+    totalUncompressed += uncompressed;
+    totalCompressed += compressed;
+    if (uncompressed > 16 * 1024 * 1024 && compressed > 0
+      && uncompressed / compressed > 1000) {
+      return 'dấu hiệu zip bomb bên trong (một mục nén bất thường)';
+    }
+    cursor = recordEnd;
+  }
+  if (cursor !== cdEnd) return 'mục lục zip hỏng';
+  if (totalUncompressed > NESTED_ZIP_MAX_TOTAL_BYTES) {
+    return 'dữ liệu bên trong giải nén quá lớn';
+  }
+  if (totalUncompressed > 64 * 1024 * 1024 && totalCompressed > 0
+    && totalUncompressed / totalCompressed > 100) {
+    return 'dấu hiệu zip bomb bên trong (tỉ lệ nén bất thường)';
+  }
+  return null;
+}
+
+/** Bounded tail retention for streaming nested-pack validation: the
+ *  central directory lives at the end of the zip, so 20 MiB of tail
+ *  covers any pack whose directory is itself sane. */
+class TailBuffer {
+  private chunks: Buffer[] = [];
+  private length = 0;
+  constructor(private cap = 20 * 1024 * 1024) {}
+  push(chunk: Buffer): void {
+    this.chunks.push(chunk);
+    this.length += chunk.length;
+    while (this.length > this.cap && this.chunks.length > 1) {
+      this.length -= this.chunks[0].length;
+      this.chunks.shift();
+    }
+    if (this.length > this.cap) {
+      this.chunks[0] = this.chunks[0].subarray(this.length - this.cap);
+      this.length = this.cap;
+    }
+  }
+  bytes(): Buffer {
+    return this.chunks.length === 1 ? this.chunks[0] : Buffer.concat(this.chunks);
+  }
+}
+
+function assertNestedPackSafe(path: string, tail: TailBuffer, size: number): void {
+  const problem = validateNestedZipBytes(tail.bytes(), size);
+  if (problem) {
+    throw invalid(
+      `Datapack/resourcepack ${path.slice(0, 80)} không an toàn: ${problem}.`);
+  }
+}
+
 async function* tarEntries(
   reader: ChunkReader,
   caps: SnapCaps,
@@ -1202,9 +1426,9 @@ async function* tarEntries(
       const data = Buffer.concat(parts);
       if (typeflag === 'L') {
         pendingName = data.toString('utf8').replace(/\0.*$/, '');
-      } else if (typeflag === 'x') {
-        const match = /(?:^|\n)\d+ path=([^\n]*)/.exec(data.toString('utf8'));
-        if (match) pendingName = match[1];
+      } else {
+        const paxPath = parsePaxRecords(data, typeflag === 'g');
+        if (paxPath !== null) pendingName = paxPath;
       }
       continue;
     }
@@ -1387,9 +1611,29 @@ export async function filterTarGz(
     inPath, caps.maxTotalBytes * 2 + headerAllowance(caps));
   const gzip = createGzip({ level: 6 });
   const out = createWriteStream(outPath, { flags: 'wx', mode: 0o600 });
+  /* Round8: listen for output errors from the start. The old code
+     only attached out.on('error') at the very end, so an ENOSPC /
+     bad-path failure mid-filter was an unhandled stream error that
+     could take the panel down instead of failing the operation. */
+  let streamError: Error | null = null;
+  let rejectPending: ((error: Error) => void) | null = null;
+  const onStreamError = (error: Error) => {
+    streamError ??= error;
+    rejectPending?.(error);
+    rejectPending = null;
+  };
+  gzip.on('error', onStreamError);
+  out.on('error', onStreamError);
   gzip.pipe(out);
   const write = (chunk: Buffer) => new Promise<void>((resolveWrite, rejectWrite) => {
-    gzip.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
+    if (streamError) { rejectWrite(streamError); return; }
+    rejectPending = rejectWrite;
+    gzip.write(chunk, (error) => {
+      rejectPending = null;
+      if (error) rejectWrite(error);
+      else if (streamError) rejectWrite(streamError);
+      else resolveWrite();
+    });
   });
   const entries: ScannedEntry[] = [];
   const dropped: string[] = [];
@@ -1477,7 +1721,13 @@ export async function filterTarGz(
       }
       await writeHeader(size);
       const hash = type === 'file' ? createHash('sha256') : null;
-      await copyData(head.size, async (chunk) => { await write(chunk); }, hash);
+      const nestedTail = type === 'file' && isNestedPackPath(path)
+        ? new TailBuffer() : null;
+      await copyData(head.size, async (chunk) => {
+        nestedTail?.push(chunk);
+        await write(chunk);
+      }, hash);
+      if (nestedTail) assertNestedPackSafe(path, nestedTail, size);
       const pad = (512 - (size % 512)) % 512;
       if (pad) await write(Buffer.alloc(pad));
       entries.push({
@@ -1486,10 +1736,12 @@ export async function filterTarGz(
       });
     }
     await write(Buffer.alloc(1024));
+    if (streamError) throw streamError;
     gzip.end();
     await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.on('finish', () => resolveEnd());
+      if (streamError) { rejectEnd(streamError); return; }
+      rejectPending = rejectEnd;
+      out.on('finish', () => { rejectPending = null; resolveEnd(); });
     });
   } catch (error) {
     gzip.destroy();
@@ -1527,7 +1779,13 @@ export async function scanTarGz(
         'File .micasnap giải nén vượt quá dung lượng cho phép.', 413);
     }
     const hash = type === 'file' ? createHash('sha256') : null;
-    await copyData(head.size, null, hash);
+    const nestedTail = type === 'file' && isNestedPackPath(path)
+      ? new TailBuffer() : null;
+    await copyData(
+      head.size,
+      nestedTail ? async (chunk) => { nestedTail.push(chunk); } : null,
+      hash);
+    if (nestedTail) assertNestedPackSafe(path, nestedTail, size);
     entries.push({
       path, type, size, mode: head.mode, mtimeMs: head.mtimeMs,
       sha256: hash ? hash.digest('hex') : null,
