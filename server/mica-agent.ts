@@ -56,18 +56,65 @@ export interface AgentFileEntry {
   modifiedAt: number;
 }
 
+/** Validate an agent endpoint before any bearer token/secret is sent.
+ *  Mirrors shop.validateInfraEndpoint (kept local to avoid a cycle):
+ *  no userinfo/path/query, never cloud metadata, plain http only for
+ *  private/loopback/internal hosts. */
+export function validateAgentEndpoint(endpointRaw: string): string {
+  const endpoint = endpointRaw.trim().replace(/\/+$/, '');
+  let url: URL;
+  try { url = new URL(endpoint); } catch {
+    throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const metadata = host === '169.254.169.254' || host === 'fd00:ec2::254'
+    || host === 'metadata.google.internal' || host === 'metadata';
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:')
+    || url.username || url.password || url.search || url.hash
+    || (url.pathname !== '/' && url.pathname !== '') || metadata) {
+    throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
+  }
+  if (url.protocol === 'http:') {
+    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    const privateV4 = v4 !== null && (Number(v4[1]) === 10 || Number(v4[1]) === 127
+      || (Number(v4[1]) === 172 && Number(v4[2]) >= 16 && Number(v4[2]) <= 31)
+      || (Number(v4[1]) === 192 && Number(v4[2]) === 168)
+      || (Number(v4[1]) === 169 && Number(v4[2]) === 254));
+    const privateName = host === 'localhost' || host === '::1'
+      || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+      || /\.(local|internal|lan|home\.arpa)$/.test(host);
+    if (!privateV4 && !privateName) {
+      throw new DockerEngineError('Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).', 500);
+    }
+  }
+  return endpoint;
+}
+
+/** Agent-supplied error text is untrusted: one line, capped, secrets
+ *  redacted, before it reaches DB/logs/customer surfaces. */
+export function sanitizeAgentError(detail: string): string {
+  return detail
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\b(token|secret|password|passwd|api[_-]?key)\s*[:=]\s*\S+/gi, '$1=[redacted]')
+    .trim()
+    .slice(0, 300) || 'Mica Agent trả về lỗi.';
+}
+
 async function agentFetch(
   node: InfraNode,
   path: string,
   init: RequestInit = {},
   timeoutMs = 30_000,
 ): Promise<Response> {
-  const endpoint = node.endpoint.trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^/?#]+$/i.test(endpoint)) {
-    throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
+  const endpoint = validateAgentEndpoint(node.endpoint);
+  // Fail closed: never send provision payloads/secrets unauthenticated
+  // because a legacy/manual DB row has a missing or short token.
+  if (!node.auth_token || node.auth_token.length < 32) {
+    throw new DockerEngineError('Node Mica Agent chưa có auth token hợp lệ (tối thiểu 32 ký tự).', 500);
   }
   const headers = new Headers(init.headers);
-  if (node.auth_token) headers.set('Authorization', `Bearer ${node.auth_token}`);
+  headers.set('Authorization', `Bearer ${node.auth_token}`);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -110,9 +157,9 @@ async function agentJson<T>(
     }
   }
   if (!response.ok) {
-    const detail = parsed && typeof parsed === 'object' && 'error' in parsed
+    const detail = sanitizeAgentError(parsed && typeof parsed === 'object' && 'error' in parsed
       ? String((parsed as { error: unknown }).error)
-      : `Mica Agent trả về mã ${response.status}.`;
+      : `Mica Agent trả về mã ${response.status}.`);
     // A create that started the container but failed to start it returns
     // the container id alongside the error; surface it so provisioning can
     // attach (and later retry/delete) instead of orphaning the container.
@@ -320,6 +367,16 @@ export function buildAgentEggProvision(input: {
       env.PORT = String(input.exposedPort);
     }
   }
+  // Remapping must never publish an admin-only port: drop any spec
+  // whose (possibly remapped) container port is an egg admin port.
+  const adminPortNumbers = new Set<number>();
+  for (const port of fullEgg.mica.ports) {
+    if (!ADMIN_ONLY_PORT.test(port.name) && !ADMIN_ONLY_DESCRIPTION.test(port.description ?? '')) continue;
+    for (const m of (port.description ?? '').matchAll(/(\d{2,5})/g)) adminPortNumbers.add(Number(m[1]));
+  }
+  if (adminPortNumbers.size) {
+    ports = ports.filter((spec) => !adminPortNumbers.has(spec.containerPort));
+  }
   const seen = new Set<string>();
   ports = ports.filter((spec) => {
     const key = `${spec.containerPort}/${spec.protocol}`;
@@ -365,6 +422,7 @@ export async function provisionAgentServer(
   // pull timeout instead of failing provisioning early.
   const created = await agentJson<{
     id: string;
+    name?: string;
     ports?: AgentServerStatus['ports'];
     diskQuotaEnforced?: boolean;
     limitsEnforced?: boolean;
@@ -381,8 +439,24 @@ export async function provisionAgentServer(
       ...(input.limits ? { limits: input.limits } : {}),
     }),
   }, 660_000);
-  if (!created?.id) throw new DockerEngineError('Mica Agent không trả về container ID.', 502);
-  const ports = created.ports ?? [];
+  // Bind the response to the request: a fake/MITM agent must not be
+  // able to attach another customer's container to this service.
+  // Legit ids are a Docker 64-hex id or the youki id mica-<name>.
+  if (!created?.id || typeof created.id !== 'string'
+    || !(/^[a-f0-9]{64}$/.test(created.id) || created.id === `mica-${input.name}`)
+    || (created.name !== undefined && created.name !== input.name)) {
+    throw new DockerEngineError('Phản hồi tạo server của Mica Agent không khớp yêu cầu.', 502);
+  }
+  const requested = new Set((input.ports ?? []).map((spec) => `${spec.containerPort}/${spec.protocol ?? 'tcp'}`));
+  const rawPorts = created.ports ?? [];
+  if (!Array.isArray(rawPorts) || rawPorts.some((port) => !port
+    || !Number.isInteger(port.containerPort) || port.containerPort < 1 || port.containerPort > 65535
+    || (port.protocol !== 'tcp' && port.protocol !== 'udp')
+    || (port.hostPort !== undefined && (!Number.isInteger(port.hostPort) || port.hostPort < 1 || port.hostPort > 65535))
+    || (requested.size > 0 && !requested.has(`${port.containerPort}/${port.protocol}`)))) {
+    throw new DockerEngineError('Phản hồi cổng của Mica Agent không hợp lệ.', 502);
+  }
+  const ports = rawPorts;
   const hostPort = ports.find((p) => p.hostPort)?.hostPort;
   // Bughunt50: a youki node that cannot enforce cgroup limits
   // reports limitsEnforced=false; surface it instead of silently
@@ -530,7 +604,7 @@ export async function readAgentFile(
     let detail = `Không đọc được tệp qua Mica Agent (${response.status}).`;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string };
-      if (parsed.error) detail = parsed.error;
+      if (parsed.error) detail = sanitizeAgentError(String(parsed.error));
     } catch { /* keep default */ }
     throw new DockerEngineError(detail, response.status >= 500 ? 502 : response.status);
   }
@@ -692,7 +766,7 @@ export async function createAgentBackupArchive(
     let detail = `Mica Agent không tạo được bản sao lưu (${response.status}).`;
     try {
       const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string };
-      if (parsed.error) detail = parsed.error;
+      if (parsed.error) detail = sanitizeAgentError(String(parsed.error));
     } catch { /* keep default */ }
     throw new DockerEngineError(detail, response.status >= 500 ? 502 : response.status);
   }
@@ -700,8 +774,8 @@ export async function createAgentBackupArchive(
     stream: response.body as ReadableStream<Uint8Array>,
     included: decodePathList(response.headers.get('x-mica-backup-included')),
     skipped: decodePathList(response.headers.get('x-mica-backup-skipped')),
-    entries: Number(response.headers.get('x-mica-backup-entries') ?? 0) || 0,
-    totalBytes: Number(response.headers.get('x-mica-backup-bytes') ?? 0) || 0,
+    entries: Math.max(0, Math.floor(Number(response.headers.get('x-mica-backup-entries') ?? 0)) || 0),
+    totalBytes: Math.max(0, Math.floor(Number(response.headers.get('x-mica-backup-bytes') ?? 0)) || 0),
   };
 }
 

@@ -65,7 +65,7 @@ test('saveInfraNode accepts mica-agent with endpoint + >=32 token', () => {
     name: 'oracle-sg-1',
     driver: 'mica-agent',
     endpoint: 'https://node1.example.test:9710/',
-    authToken: 'a'.repeat(48),
+    authToken: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4',
     location: 'Singapore, SG',
     cpuCores: 2,
     ramGb: 12,
@@ -83,7 +83,7 @@ test('saveInfraNode accepts mica-agent with endpoint + >=32 token', () => {
     ramGb: 12,
     diskGb: 200,
   });
-  expect(edited.auth_token).toBe('a'.repeat(48));
+  expect(edited.auth_token).toBe('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4');
 });
 
 test('saveInfraNode rejects mica-agent with short token or bad endpoint', () => {

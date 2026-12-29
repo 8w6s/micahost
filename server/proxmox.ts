@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
-import { database } from './accounts';
+import { database, isFullAdmin } from './accounts';
 import { decryptInfraNodeToken, decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export type ProxmoxPowerAction = 'start' | 'shutdown' | 'reboot' | 'stop' | 'reset' | 'suspend' | 'resume';
@@ -174,6 +174,14 @@ function parseProxmoxConfigFields(rawUrl?: string, rawTokenId?: string, rawToken
   }
 
   if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return;
+  // SSRF guard: the panel sends its API token to this origin, so it must
+  // never point at cloud metadata / link-local / localhost services.
+  // Private LAN addresses stay allowed (PVE commonly lives on a LAN).
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '::1' || host === 'metadata'
+    || host === 'metadata.google.internal' || host === '169.254.169.254'
+    || host === 'fd00:ec2::254' || host.startsWith('169.254.')
+    || /^fe[89ab]/.test(host)) return;
   return { origin: url.origin, tokenId, tokenSecret };
 }
 
@@ -192,10 +200,9 @@ function parseCombinedToken(rawAuthToken?: string): { tokenId: string; tokenSecr
 const PROXMOX_PANEL_SETTING_KEY = 'proxmox_api_config';
 
 function maskProxmoxSecret(secret: string): string {
-  const clean = secret.trim();
-  if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+  // Full mask: showing head/tail of a UUID token leaks ~32 bits of it to
+  // limited staff who can view this page.
+  return secret.trim() ? '••••••••' : '';
 }
 
 function readPanelConfigRaw(): { url: string; tokenId: string; tokenSecret: string } | null {
@@ -274,13 +281,23 @@ export function getProxmoxPanelSettings(): ProxmoxPanelSettings {
   };
 }
 
-export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; tokenSecret: string }): ProxmoxPanelSettings {
+export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; tokenSecret: string; actorId?: number }): ProxmoxPanelSettings {
+  // Full-admin only: whoever controls this URL receives the stored API
+  // token on the next request. Limited infra staff must not repoint it.
+  if (input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được lưu cấu hình Proxmox Panel.');
+  }
   const prev = readPanelConfigRaw();
   const urlInput = input.url.trim().replace(/\/+$/, '');
   const tokenIdInput = input.tokenId.trim();
   const secretInput = input.tokenSecret.trim();
+  // The stored secret is only carried over when the endpoint AND token
+  // id are unchanged; a new endpoint must come with its own secret, so
+  // the real secret can never be silently aimed at another server.
+  const prevOrigin = prev?.url ? prev.url.trim().replace(/\/+$/, '') : '';
+  const sameTarget = prevOrigin === urlInput && (prev?.tokenId ?? '') === tokenIdInput;
   const resolvedSecret = (!secretInput || secretInput.includes('••••'))
-    ? (prev?.tokenSecret ?? '')
+    ? (sameTarget ? (prev?.tokenSecret ?? '') : '')
     : secretInput;
 
   const validated = parseProxmoxConfigFields(urlInput, tokenIdInput, resolvedSecret);
@@ -303,7 +320,10 @@ export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; 
   return getProxmoxPanelSettings();
 }
 
-export function clearProxmoxPanelSettings() {
+export function clearProxmoxPanelSettings(actorId?: number) {
+  if (actorId !== undefined && !isFullAdmin(actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được xóa cấu hình Proxmox Panel.');
+  }
   database().query('DELETE FROM shop_settings WHERE key = ?').run(PROXMOX_PANEL_SETTING_KEY);
 }
 
@@ -324,21 +344,31 @@ function readConfig(preferredNode?: string): ProxmoxConfig | undefined {
       "SELECT id, name, default_node, endpoint, auth_token FROM infra_nodes WHERE driver = 'proxmox' AND enabled = 1 ORDER BY updated_at DESC",
     ).all();
     const pref = (preferredNode ?? '').trim();
-    const ordered = pref
-      ? [...rows].sort((a, b) => {
-          const aMatch = a.name === pref || a.default_node === pref ? 0 : 1;
-          const bMatch = b.name === pref || b.default_node === pref ? 0 : 1;
-          return aMatch - bMatch;
-        })
-      : rows;
-    for (const row of ordered) {
-      const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
-      if (!tokenParts) continue;
-      const parsed = parseProxmoxConfigFields(row.endpoint, tokenParts.tokenId, tokenParts.tokenSecret);
-      if (parsed) {
-        /* Ưu tiên node khớp cụ thể nếu có; ngược lại fallback về Panel / biến môi trường trước. */
-        if (pref && (row.name === pref || row.default_node === pref)) return parsed;
-        if (!primary) return parsed;
+    if (pref) {
+      // A VM is identified only by (node name, vmid); if two enabled
+      // clusters claim the same node name the target is ambiguous and
+      // acting on either could hit another customer's VM. Fail closed.
+      const matches = rows.filter((row) => row.name === pref || row.default_node === pref);
+      if (matches.length > 1) return undefined;
+      if (matches.length === 1) {
+        const row = matches[0];
+        const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
+        const parsed = tokenParts
+          ? parseProxmoxConfigFields(row.endpoint, tokenParts.tokenId, tokenParts.tokenSecret)
+          : undefined;
+        if (parsed) return parsed;
+        return undefined;
+      }
+      // No infra node claims this name: only the explicitly configured
+      // panel/env cluster may serve it — never an arbitrary other node.
+      return primary;
+    }
+    if (!primary) {
+      for (const row of rows) {
+        const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
+        if (!tokenParts) continue;
+        const parsed = parseProxmoxConfigFields(row.endpoint, tokenParts.tokenId, tokenParts.tokenSecret);
+        if (parsed) return parsed;
       }
     }
   } catch {
@@ -393,7 +423,26 @@ async function request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, 
 
     let payload: unknown;
     try {
-      payload = await response.json();
+      // Cap the body: a compromised/misdirected endpoint must not be
+      // able to stream an unbounded JSON into panel memory.
+      const cap = 5 * 1024 * 1024;
+      const declared = Number(response.headers.get('content-length') ?? 0);
+      if (declared > cap) throw new Error('too large');
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('no body');
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > cap) {
+          await reader.cancel().catch(() => {});
+          throw new Error('too large');
+        }
+        chunks.push(value);
+      }
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
       throw new Error('Phản hồi Proxmox không hợp lệ.');
     }
@@ -1472,14 +1521,33 @@ const VNC_HMAC_KEY = 'internal_vnc_hmac_secret';
 
 function getVncHmacSecret(): string {
   const envSecret = (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
-  if (envSecret.length >= 16) return envSecret;
+  if (envSecret.length >= 32) return envSecret;
   const db = database();
-  const row = db.query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(VNC_HMAC_KEY);
-  if (row?.value && row.value.length >= 32) return row.value;
+  const readStored = (): string => {
+    const row = db.query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(VNC_HMAC_KEY);
+    if (!row?.value) return '';
+    try {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      const { value } = decryptSettingSecrets(VNC_HMAC_KEY, parsed, ['secret']);
+      return typeof value.secret === 'string' ? value.secret : '';
+    } catch {
+      return row.value; // legacy plaintext row
+    }
+  };
+  const existing = readStored();
+  if (existing.length >= 32) return existing;
+  // Missing or weak stored secret: overwrite (never return the weak
+  // row), encrypted at rest like the other panel secrets. The upsert
+  // keeps concurrent processes converging on one stored value.
   const generated = randomBytes(32).toString('hex');
-  db.query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING')
-    .run(VNC_HMAC_KEY, generated, Date.now());
-  return db.query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(VNC_HMAC_KEY)?.value || generated;
+  db.query('INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+    .run(
+      VNC_HMAC_KEY,
+      JSON.stringify(encryptSettingSecrets(VNC_HMAC_KEY, { secret: generated }, ['secret'])),
+      Date.now(),
+    );
+  const stored = readStored();
+  return stored.length >= 32 ? stored : generated;
 }
 
 export interface VncWsPayload {
@@ -1517,7 +1585,8 @@ export function createVncWsToken(
   payload: Omit<VncWsPayload, 'exp' | 'jti'>,
   ttlMs = 30_000,
 ): string {
-  const full: VncWsPayload = { ...payload, exp: Date.now() + ttlMs, jti: randomUUID() };
+  const ttl = Math.min(Number.isFinite(ttlMs) ? ttlMs : 30_000, 60_000);
+  const full: VncWsPayload = { ...payload, exp: Date.now() + ttl, jti: randomUUID() };
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', vncTokenKey(), iv);
   const ciphertext = Buffer.concat([

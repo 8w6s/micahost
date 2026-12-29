@@ -169,6 +169,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
         url: String(form.get('proxmox_url') ?? ''),
         tokenId: String(form.get('proxmox_token_id') ?? ''),
         tokenSecret: String(form.get('proxmox_token_secret') ?? ''),
+        actorId: account.id,
       });
       recordAdminAudit(account.id, 'Lưu cấu hình Proxmox trong Panel', 'proxmox', 'panel', `${saved.url} (${saved.tokenId})`, account.email);
       return Astro.redirect('/admin/infrastructure/?proxmox_saved=1', 303);
@@ -177,7 +178,12 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
       return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}`, 303);
     }
   } else if (intent === 'proxmox-clear') {
-    clearProxmoxPanelSettings();
+    try {
+      clearProxmoxPanelSettings(account.id);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : rm.pveSaveErr;
+      return Astro.redirect(`/admin/infrastructure/?infra_error=${encodeURIComponent(msg)}`, 303);
+    }
     recordAdminAudit(account.id, 'Xóa cấu hình Proxmox Panel', 'proxmox', 'panel', '', account.email);
     return Astro.redirect('/admin/infrastructure/?proxmox_saved=cleared', 303);
   } else if (intent === 'add-ip-pool') {

@@ -1,7 +1,7 @@
 import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
-import { isFullAdmin, sessionAccount, sessionCanAccessAdmin } from './accounts';
+import { database, isFullAdmin, sessionAccount, sessionCanAccessAdmin } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
 import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
@@ -59,6 +59,9 @@ type VncBridgeState = {
   pending: Buffer[];
   pendingBytes: number;
   accountId: number;
+  serviceId?: string;
+  node?: string;
+  vmid?: number;
   client?: { close: (code?: number, reason?: string) => void };
   /** Client input only — upstream framebuffer frames must not keep an
       abandoned console alive forever (index review I2). */
@@ -87,6 +90,16 @@ function clearVncState(state: VncBridgeState): void {
   state.pending.length = 0;
   state.pendingBytes = 0;
   state.bridge = undefined;
+  state.sessionToken = undefined;
+}
+
+/** Idempotent teardown: free the concurrency slot immediately instead
+ *  of waiting for a close event the peer may never ack. */
+function teardownVnc(wsId: string, state: VncBridgeState, code: number, reason: string): void {
+  vncBridges.delete(wsId);
+  clearVncState(state);
+  try { state.client?.close(code, reason); } catch { /* closed */ }
+  try { state.upstream?.close(); } catch { /* closed */ }
 }
 
 function headerValue(headers: unknown, name: string): string | null {
@@ -141,7 +154,16 @@ setInterval(() => {
     if (started < cutoff) requestStartedAt.delete(id);
   }
 }, 60_000).unref?.();
-const app = new Elysia()
+const app = new Elysia({
+  websocket: {
+    // Bun-level limits (the only WS route is /ws/vnc): reject oversized
+    // client messages before the handler copies them, and close slow
+    // consumers instead of silently dropping RFB frames at 16MB.
+    maxPayloadLength: VNC_PENDING_CAP_BYTES,
+    backpressureLimit: VNC_BACKPRESSURE_CAP_BYTES,
+    closeOnBackpressureLimit: true,
+  },
+})
   .onRequest(({ request, set }) => {
     const requestId = resolveRequestId(request.headers.get('x-request-id'));
     enterRequestId(requestId);
@@ -273,16 +295,19 @@ const app = new Elysia()
       const wsOrigin = cfg.origin.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
       const upstreamUrl = `${wsOrigin}/api2/json/nodes/${encodeURIComponent(vnc.node)}/qemu/${vnc.vmid}/vncwebsocket?port=${encodeURIComponent(vnc.port)}&vncticket=${encodeURIComponent(vnc.ticket)}`;
       const state: VncBridgeState = {
-        pending: [], pendingBytes: 0, accountId: account.id, lastActivityAt: Date.now(),
+        pending: [], pendingBytes: 0, accountId: account.id,
+        serviceId: vnc.serviceId, node: vnc.node, vmid: vnc.vmid,
+        lastActivityAt: Date.now(),
         openedAt: Date.now(),
         sessionToken: sessionCookieValue(headerValue(headers, 'cookie')),
       };
       state.client = ws;
       vncBridges.set(ws.id, state);
       state.handshakeTimer = setTimeout(() => {
-        if (state.upstream && state.upstream.readyState === WebSocket.CONNECTING) {
-          try { ws.close(1011, 'Kết nối VNC quá lâu.'); } catch { /* closed */ }
-          try { state.upstream.close(); } catch { /* closed */ }
+        // Covers the whole RFB handshake, not just TCP/WS connect: a
+        // silent upstream or client must not squat a bridge slot.
+        if (!state.bridge?.done) {
+          teardownVnc(ws.id, state, 1011, 'Kết nối VNC quá lâu.');
         }
       }, VNC_HANDSHAKE_TIMEOUT_MS);
       state.handshakeTimer.unref?.();
@@ -300,9 +325,7 @@ const app = new Elysia()
         state.lastActivityAt = Date.now();
         if (upstream.readyState === WebSocket.OPEN) {
           if ((upstream.bufferedAmount ?? 0) > VNC_BACKPRESSURE_CAP_BYTES) {
-            clearVncState(state);
-            ws.close(1009, 'VNC buffer quá lớn.');
-            upstream.close();
+            teardownVnc(ws.id, state, 1009, 'VNC buffer quá lớn.');
             return;
           }
           // TS7: Buffer<ArrayBufferLike> is not a BufferSource; a view
@@ -320,11 +343,9 @@ const app = new Elysia()
         } else if (upstream.readyState === WebSocket.CONNECTING) {
           state.pending.push(chunk);
           state.pendingBytes += chunk.length;
-          if (state.pendingBytes > VNC_PENDING_CAP_BYTES
+            if (state.pendingBytes > VNC_PENDING_CAP_BYTES
             || state.pending.length > VNC_PENDING_CAP_MESSAGES) {
-            clearVncState(state);
-            ws.close(1009, 'VNC buffer quá lớn.');
-            upstream.close();
+            teardownVnc(ws.id, state, 1009, 'VNC buffer quá lớn.');
           }
         }
       };
@@ -336,25 +357,27 @@ const app = new Elysia()
           // activity (I2).
           // L8 backpressure: slow client + fast framebuffer must not grow
           // memory without bound.
-          const buffered = (ws as unknown as { bufferedAmount?: number }).bufferedAmount ?? 0;
-          if (buffered > VNC_BACKPRESSURE_CAP_BYTES) {
-            clearVncState(state);
-            try { ws.close(1009, 'VNC buffer quá lớn.'); } catch { /* closed */ }
-            try { upstream.close(); } catch { /* closed */ }
-            return;
+          // Elysia/Bun ws has no bufferedAmount; send() returns <= 0
+          // on backpressure/drop. A dropped RFB chunk desyncs the
+          // stream forever, so close instead of continuing.
+          try {
+            const sent = (ws as unknown as { send: (data: Buffer) => number }).send(chunk);
+            if (typeof sent === 'number' && sent <= 0) {
+              teardownVnc(ws.id, state, 1009, 'VNC buffer quá lớn.');
+            }
+          } catch {
+            teardownVnc(ws.id, state, 1011, 'Lỗi kết nối Proxmox VNC.');
           }
-          try { ws.send(chunk); } catch { /* closed */ }
         },
         toUpstream: sendUpstream,
         close: (reason) => {
-          try { ws.close(1011, reason); } catch { /* closed */ }
-          try { upstream.close(); } catch { /* closed */ }
+          teardownVnc(ws.id, state, 1011, reason);
         },
       });
       state.bridge = bridge;
 
       upstream.onopen = () => {
-        if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
+        // Handshake timer keeps running until RFB passthrough.
         try {
           for (const chunk of state.pending) upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
         } catch {
@@ -401,9 +424,7 @@ const app = new Elysia()
             ? Buffer.from(message)
             : Buffer.from(JSON.stringify(message));
       if (payload.length > VNC_PENDING_CAP_BYTES) {
-        clearVncState(state);
-        ws.close(1009, 'VNC message quá lớn.');
-        state.upstream?.close();
+        teardownVnc(ws.id, state, 1009, 'VNC message quá lớn.');
         return;
       }
       state.bridge.onClientData(payload);
@@ -428,8 +449,20 @@ setInterval(() => {
     // I2: absolute max age + periodic session recheck — password change,
     // ban, or session revocation must end console control, not just login.
     const expired = state.lastActivityAt < cutoff || state.openedAt + VNC_MAX_AGE_MS < now;
+    let serviceGone = false;
+    if (!expired && state.serviceId) {
+      try {
+        const svc = database().query<{ account_id: number; status: string; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
+          'SELECT account_id, status, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
+        ).get(state.serviceId);
+        serviceGone = !svc
+          || (svc.account_id !== state.accountId && !isFullAdmin(state.accountId))
+          || svc.proxmox_node !== state.node || svc.proxmox_vmid !== state.vmid
+          || ['terminated', 'failed', 'pending'].includes(svc.status);
+      } catch { serviceGone = false; }
+    }
     const sessionGone = !expired
-      && sessionAccount(state.sessionToken)?.id !== state.accountId;
+      && (serviceGone || sessionAccount(state.sessionToken)?.id !== state.accountId);
     if (expired || sessionGone) {
       clearVncState(state);
       try {

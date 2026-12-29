@@ -1468,6 +1468,12 @@ export async function requestWakeOnJoin(
   ensureRow(db, serviceId, now);
   const ctx = getCtx(db, serviceId)!;
   if (!ctx.enabled) return { accepted: false, state: ctx.state, etaSeconds: 0, motd, reason: 'Chưa bật chế độ tự ngủ.' };
+  // Never start the container while a restore is extracting over its
+  // files (wake-on-join bypassed the guard panelPowerGuard/wakeService
+  // already had).
+  if (isRestoreInProgress(serviceId)) {
+    return { accepted: false, state: ctx.state, etaSeconds: 0, motd, reason: RESTORE_IN_PROGRESS_MESSAGE };
+  }
   if (ctx.state === 'awake' || ctx.state === 'idle_warning') {
     return { accepted: true, state: ctx.state, etaSeconds: 0, motd, reason: null };
   }
