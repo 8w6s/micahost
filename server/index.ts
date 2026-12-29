@@ -12,7 +12,9 @@ import { startSnapshotScheduler } from './micasnap';
 import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
 import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
-import { createLogger, enterRequestId, resolveRequestId } from './logger';
+import { createLogger, currentRequestId, enterRequestId, resolveRequestId } from './logger';
+import { isIP } from 'node:net';
+import { envFlagOn } from './env-validation';
 import { metricsTokenMatches, normalizeRoute, recordHttpRequest, recordSchedulerRun } from './metrics';
 import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
@@ -57,6 +59,7 @@ type VncBridgeState = {
   pending: Buffer[];
   pendingBytes: number;
   accountId: number;
+  client?: { close: (code?: number, reason?: string) => void };
   lastActivityAt: number;
   handshakeTimer?: ReturnType<typeof setTimeout>;
 };
@@ -71,6 +74,15 @@ const VNC_IDLE_TIMEOUT_MS = 2 * 60 * 60_000;
 const VNC_BACKPRESSURE_CAP_BYTES = 4 * 1024 * 1024;
 
 const vncBridges = new Map<string, VncBridgeState>();
+
+/* Release buffered frames + bridge refs as soon as a bridge ends, not
+   whenever GC gets to the state object (external review, index bug 5). */
+function clearVncState(state: VncBridgeState): void {
+  if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
+  state.pending.length = 0;
+  state.pendingBytes = 0;
+  state.bridge = undefined;
+}
 
 function headerValue(headers: unknown, name: string): string | null {
   if (!headers) return null;
@@ -103,24 +115,39 @@ const startedAt = Date.now();
    (the web health route already did); catalog hits SQLite per request. */
 const apiLimiter = new RateLimiter();
 const clientIp = (request: Request, server: { requestIP?: (req: Request) => { address: string } | null } | null | undefined) => {
+  // Same trusted-Cloudflare rule as the web process: without it every
+  // client behind the proxy shares one rate-limit bucket (review bug 7).
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
+    ? request.headers.get('cf-connecting-ip') : null;
+  if (cfIp && isIP(cfIp)) return cfIp;
   try {
     return server?.requestIP?.(request)?.address || 'unknown';
   } catch {
     return 'unknown';
   }
 };
-const requestStartedAt = new WeakMap<Request, number>();
+/* Keyed by request id, not the Request object: Elysia may hand hooks a
+   different Request instance after body parsing, which silently lost
+   metrics/logs (review bug 8). TTL sweep covers hooks that never fire. */
+const requestStartedAt = new Map<string, number>();
+setInterval(() => {
+  const cutoff = performance.now() - 5 * 60_000;
+  for (const [id, started] of requestStartedAt) {
+    if (started < cutoff) requestStartedAt.delete(id);
+  }
+}, 60_000).unref?.();
 const app = new Elysia()
   .onRequest(({ request, set }) => {
     const requestId = resolveRequestId(request.headers.get('x-request-id'));
     enterRequestId(requestId);
-    requestStartedAt.set(request, performance.now());
+    requestStartedAt.set(requestId, performance.now());
     set.headers['x-request-id'] = requestId;
   })
   .onAfterResponse(({ request, set }) => {
-    const started = requestStartedAt.get(request);
+    const requestId = currentRequestId();
+    const started = requestId ? requestStartedAt.get(requestId) : undefined;
     if (started === undefined) return;
-    requestStartedAt.delete(request);
+    requestStartedAt.delete(requestId!);
     const pathname = new URL(request.url).pathname;
     const status = typeof set.status === 'number' ? set.status : 200;
     const durationMs = performance.now() - started;
@@ -146,9 +173,10 @@ const app = new Elysia()
       set.status = 429;
       return 'rate limited\n';
     }
-    const presented = headers.authorization ?? headers['x-metrics-token'];
+    const presented = (headers.authorization || headers['x-metrics-token'] || '').trim() || undefined;
     const account = sessionAccount(sessionCookieValue(headers.cookie ?? null));
-    if (!(sessionCanAccessAdmin(account) && isFullAdmin(account!.id)) && !metricsTokenMatches(presented)) {
+    const hasAdminSession = !!(account && sessionCanAccessAdmin(account) && isFullAdmin(account.id));
+    if (!hasAdminSession && !metricsTokenMatches(presented)) {
       set.status = 401;
       set.headers['www-authenticate'] = 'Bearer';
       return 'unauthorized\n';
@@ -228,6 +256,7 @@ const app = new Elysia()
       const state: VncBridgeState = {
         pending: [], pendingBytes: 0, accountId: account.id, lastActivityAt: Date.now(),
       };
+      state.client = ws;
       vncBridges.set(ws.id, state);
       state.handshakeTimer = setTimeout(() => {
         if (state.upstream && state.upstream.readyState === WebSocket.CONNECTING) {
@@ -250,6 +279,7 @@ const app = new Elysia()
         state.lastActivityAt = Date.now();
         if (upstream.readyState === WebSocket.OPEN) {
           if ((upstream.bufferedAmount ?? 0) > VNC_BACKPRESSURE_CAP_BYTES) {
+            clearVncState(state);
             ws.close(1009, 'VNC buffer quá lớn.');
             upstream.close();
             return;
@@ -262,6 +292,7 @@ const app = new Elysia()
           state.pendingBytes += chunk.length;
           if (state.pendingBytes > VNC_PENDING_CAP_BYTES
             || state.pending.length > VNC_PENDING_CAP_MESSAGES) {
+            clearVncState(state);
             ws.close(1009, 'VNC buffer quá lớn.');
             upstream.close();
           }
@@ -276,6 +307,7 @@ const app = new Elysia()
           // memory without bound.
           const buffered = (ws as unknown as { bufferedAmount?: number }).bufferedAmount ?? 0;
           if (buffered > VNC_BACKPRESSURE_CAP_BYTES) {
+            clearVncState(state);
             try { ws.close(1009, 'VNC buffer quá lớn.'); } catch { /* closed */ }
             try { upstream.close(); } catch { /* closed */ }
             return;
@@ -297,15 +329,20 @@ const app = new Elysia()
         state.pendingBytes = 0;
       };
       upstream.onmessage = (event) => {
-        const data = event.data as string | ArrayBuffer | Uint8Array;
-        bridge.onUpstreamData(
-          typeof data === 'string' ? Buffer.from(data) : Buffer.from(data as ArrayBuffer),
-        );
+        const data: unknown = event.data;
+        // RFB is binary-only; a text/Blob frame means the peer or the
+        // runtime changed shape — drop it instead of corrupting RFB.
+        if (data instanceof ArrayBuffer) bridge.onUpstreamData(Buffer.from(data));
+        else if (data instanceof Uint8Array) {
+          bridge.onUpstreamData(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+        } else log.warn('vnc.unexpected-frame', { type: typeof data });
       };
       upstream.onerror = () => {
+        log.warn('vnc.upstream-error', { node: vnc.node, vmid: vnc.vmid });
         ws.close(1011, 'Lỗi kết nối Proxmox VNC.');
       };
       upstream.onclose = () => {
+        clearVncState(state);
         vncBridges.delete(ws.id);
         ws.close(1000, 'VNC closed');
       };
@@ -322,6 +359,7 @@ const app = new Elysia()
             ? Buffer.from(message)
             : Buffer.from(JSON.stringify(message));
       if (payload.length > VNC_PENDING_CAP_BYTES) {
+        clearVncState(state);
         ws.close(1009, 'VNC message quá lớn.');
         state.upstream?.close();
         return;
@@ -330,7 +368,7 @@ const app = new Elysia()
     },
     close(ws) {
       const state = vncBridges.get(ws.id);
-      if (state?.handshakeTimer) clearTimeout(state.handshakeTimer);
+      if (state) clearVncState(state);
       vncBridges.delete(ws.id);
       if (state?.upstream && state.upstream.readyState <= WebSocket.OPEN) {
         state.upstream.close();
@@ -345,6 +383,8 @@ setInterval(() => {
   const cutoff = Date.now() - VNC_IDLE_TIMEOUT_MS;
   for (const [id, state] of vncBridges) {
     if (state.lastActivityAt < cutoff) {
+      clearVncState(state);
+      try { state.client?.close(1001, 'VNC idle timeout'); } catch { /* closed */ }
       try { state.upstream?.close(); } catch { /* closed */ }
       vncBridges.delete(id);
     }
@@ -354,30 +394,45 @@ startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
 let rentalSweepRunning = false;
+let rentalSweepGeneration = 0;
+const RENTAL_SWEEP_TIMEOUT_MS = 50_000;
 const rentalSweep = () => {
-  // M6: a sweep lasting >60s must not overlap the next tick.
+  // M6: a sweep lasting >60s must not overlap the next tick. Watchdog:
+  // a sweep promise that never settles must not wedge the scheduler
+  // forever (review bug 2); generation stops a late settle from
+  // clearing a newer sweep's flag.
   if (rentalSweepRunning) return;
   rentalSweepRunning = true;
+  const generation = ++rentalSweepGeneration;
   recordHeartbeat('rental-sweep', 60 * 1000);
   const sweepStarted = performance.now();
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    watchdog = setTimeout(
+      () => reject(new Error(`rental-sweep timeout after ${RENTAL_SWEEP_TIMEOUT_MS}ms`)),
+      RENTAL_SWEEP_TIMEOUT_MS,
+    );
+    watchdog.unref?.();
+  });
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
-  try {
-    syncSessionSharePayments();
-    void sweepRentalSessionsAsync()
-      .then(() => recordSchedulerRun('rental-sweep', 'ok', (performance.now() - sweepStarted) / 1000))
-      .catch((error) => {
-        recordHeartbeatError('rental-sweep', 60 * 1000);
-        recordSchedulerRun('rental-sweep', 'error', (performance.now() - sweepStarted) / 1000);
-        log.error('rental-sweep.failed', { err: error });
-      })
-      .finally(() => { rentalSweepRunning = false; });
-  } catch (error) {
-    rentalSweepRunning = false;
-    recordHeartbeatError('rental-sweep', 60 * 1000);
-    recordSchedulerRun('rental-sweep', 'error', (performance.now() - sweepStarted) / 1000);
-    log.error('rental-sweep.failed', { err: error });
-  }
+  void Promise.race([
+    (async () => {
+      syncSessionSharePayments();
+      await sweepRentalSessionsAsync();
+    })(),
+    timeout,
+  ])
+    .then(() => recordSchedulerRun('rental-sweep', 'ok', (performance.now() - sweepStarted) / 1000))
+    .catch((error) => {
+      recordHeartbeatError('rental-sweep', 60 * 1000);
+      recordSchedulerRun('rental-sweep', 'error', (performance.now() - sweepStarted) / 1000);
+      log.error('rental-sweep.failed', { err: error });
+    })
+    .finally(() => {
+      if (watchdog) clearTimeout(watchdog);
+      if (generation === rentalSweepGeneration) rentalSweepRunning = false;
+    });
 };
 rentalSweep();
 setInterval(rentalSweep, 60 * 1000);
@@ -401,14 +456,23 @@ const shutdown = (signal: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info('api.shutdown', { signal });
+  // Hard cap so a hung stop cannot block systemd restart forever.
+  setTimeout(() => process.exit(1), 10_000).unref?.();
   for (const state of vncBridges.values()) {
+    clearVncState(state);
+    try { state.client?.close(1001, 'server shutting down'); } catch { /* ignore */ }
     try {
-      if (state.upstream && state.upstream.readyState <= WebSocket.OPEN) state.upstream.close();
+      if (state.upstream && state.upstream.readyState <= WebSocket.OPEN) {
+        state.upstream.close(1001, 'server shutting down');
+      }
     } catch { /* ignore */ }
   }
   vncBridges.clear();
-  try { void app.stop(); } catch { /* ignore */ }
-  process.exit(0);
+  // app.stop() is async: exit only after it drains (review bug 1).
+  Promise.resolve()
+    .then(() => app.stop())
+    .catch((error) => log.error('api.shutdown.stop-failed', { err: error }))
+    .finally(() => process.exit(0));
 };
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 process.once('SIGINT', () => shutdown('SIGINT'));
