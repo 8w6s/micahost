@@ -48,7 +48,13 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
   }
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const parsed = (await request.json()) as unknown;
+    // Plain object only (sessions B6 parity): JSON null used to throw
+    // on body.import and surface as a 500 instead of a 400.
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return apiError('invalid data', 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return apiError('invalid data', 400);
   }

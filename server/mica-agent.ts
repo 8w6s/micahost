@@ -12,7 +12,7 @@ import type { InfraNode } from './shop';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
-import { isMetadataOrLinkLocalHost } from './ip-ranges';
+import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
 export type { AgentContainerLimits };
 
 /**
@@ -74,19 +74,12 @@ export function validateAgentEndpoint(endpointRaw: string): string {
     || (url.pathname !== '/' && url.pathname !== '') || metadata) {
     throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
   }
-  if (url.protocol === 'http:') {
-    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (url.protocol === 'http:' && !isPlainHttpPrivateHost(host)) {
     // Link-local (169.254/16, fe80::/10) is metadata territory, never
     // a plain-http private node — rejected above for both schemes.
-    const privateV4 = v4 !== null && (Number(v4[1]) === 10 || Number(v4[1]) === 127
-      || (Number(v4[1]) === 172 && Number(v4[2]) >= 16 && Number(v4[2]) <= 31)
-      || (Number(v4[1]) === 192 && Number(v4[2]) === 168));
-    const privateName = host === 'localhost' || host === '::1'
-      || /^f[cd]/.test(host)
-      || /\.(local|internal|lan|home\.arpa)$/.test(host);
-    if (!privateV4 && !privateName) {
-      throw new DockerEngineError('Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).', 500);
-    }
+    // Shared guard judges ULA on parsed IPv6 bytes; the old /^f[cd]/
+    // name test also matched public DNS names (fc.* / fd*).
+    throw new DockerEngineError('Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).', 500);
   }
   return endpoint;
 }

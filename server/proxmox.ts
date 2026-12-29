@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { isIP } from 'node:net';
 import { database, isFullAdmin } from './accounts';
 import { decryptInfraNodeToken, decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
+import { isLoopbackHost, isMetadataOrLinkLocalHost } from './ip-ranges';
 
 export type ProxmoxPowerAction = 'start' | 'shutdown' | 'reboot' | 'stop' | 'reset' | 'suspend' | 'resume';
 export type ProxmoxRrdTimeframe = 'hour' | 'day' | 'week';
@@ -178,10 +179,11 @@ function parseProxmoxConfigFields(rawUrl?: string, rawTokenId?: string, rawToken
   // never point at cloud metadata / link-local / localhost services.
   // Private LAN addresses stay allowed (PVE commonly lives on a LAN).
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host === '::1' || host === 'metadata'
-    || host === 'metadata.google.internal' || host === '169.254.169.254'
-    || host === 'fd00:ec2::254' || host.startsWith('169.254.')
-    || /^fe[89ab]/.test(host)) return;
+  // Shared guard (server/ip-ranges.ts): trailing-dot spellings
+  // (localhost. / metadata.google.internal.), IPv4-mapped metadata
+  // (::ffff:a9fe:a9fe) and 0.0.0.0/8 slipped past the old string list,
+  // while /^fe[89ab]/ false-blocked public DNS names (fe8.example).
+  if (isLoopbackHost(host) || isMetadataOrLinkLocalHost(host)) return;
   return { origin: url.origin, tokenId, tokenSecret };
 }
 

@@ -11,7 +11,7 @@ import { recordGuestRefundHold } from './guest-refund-holds';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
-import { isMetadataOrLinkLocalHost } from './ip-ranges';
+import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
@@ -6152,20 +6152,12 @@ export function validateInfraEndpoint(driver: string, endpoint: string): void {
   if (driver === 'proxmox' && url.protocol !== 'https:') {
     throw new Error('Proxmox endpoint requires https://host:port');
   }
-  if (url.protocol === 'http:') {
-    const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (url.protocol === 'http:' && !isPlainHttpPrivateHost(host)) {
     // Link-local is metadata territory, never a plain-http private
-    // node — rejected above for both schemes.
-    const privateV4 = v4 !== null && (
-      Number(v4[1]) === 10 || Number(v4[1]) === 127
-      || (Number(v4[1]) === 172 && Number(v4[2]) >= 16 && Number(v4[2]) <= 31)
-      || (Number(v4[1]) === 192 && Number(v4[2]) === 168));
-    const privateName = host === 'localhost' || host === '::1'
-      || /^f[cd]/.test(host)
-      || /\.(local|internal|lan|home\.arpa)$/.test(host);
-    if (!privateV4 && !privateName) {
-      throw new Error('Infra endpoint requires https:// (http only for private/loopback addresses)');
-    }
+    // node — rejected above for both schemes. The shared guard
+    // (server/ip-ranges.ts) judges ULA on parsed IPv6 bytes; the old
+    // /^f[cd]/ name test also matched public DNS names (fc.* / fd*).
+    throw new Error('Infra endpoint requires https:// (http only for private/loopback addresses)');
   }
 }
 

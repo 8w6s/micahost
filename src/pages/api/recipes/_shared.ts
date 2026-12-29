@@ -14,7 +14,7 @@ export function recipeRateLimited(accountId: number, action: string): boolean {
     use: [10, 60 * 60 * 1000],
     action: [60, 60 * 60 * 1000],
   };
-  const [limit, windowMs] = limits[action] ?? limits.action;
+  const [limit, windowMs] = (Object.hasOwn(limits, action) ? limits[action] : undefined) ?? limits.action;
   return !limiter.allow(`egg-recipe:${action}:${accountId}`, limit, windowMs);
 }
 
@@ -40,7 +40,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
 
 export function recipeErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
-  const mapped = ERROR_MESSAGES[message];
+  const mapped = Object.hasOwn(ERROR_MESSAGES, message) ? ERROR_MESSAGES[message] : undefined;
   if (mapped) return apiError(mapped[1], mapped[0]);
   if (message.startsWith('location out of stock')) {
     return apiError('location out of stock', 409);

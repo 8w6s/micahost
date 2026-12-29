@@ -261,6 +261,9 @@ const app = new Elysia({
     }
     // Bughunt24: public catalog must not advertise licensing-held (or
     // otherwise unorderable) legacy plans with a price.
+    // Round-3: explicit no-store — without it a shared cache in front
+    // of the API port could pin stale prices/orderability.
+    set.headers['cache-control'] = 'no-store';
     return { products: listCatalogProducts(true).filter(isCatalogProductOrderable).map(publicCatalogProduct) };
   })
   .ws('/ws/vnc', {

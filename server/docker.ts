@@ -2,6 +2,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { createHash } from 'node:crypto';
 import type { InfraNode } from './shop';
+import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
 
 /** Hard caps so a hostile/buggy container can never OOM the panel (C2). */
 export const DOCKER_OUTPUT_CAP_BYTES = 256 * 1024;
@@ -157,6 +158,20 @@ async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}
     fetchOpts.unix = endpoint.slice('npipe://'.length);
     url = `http://localhost${path}`;
   } else if (/^https?:\/\//i.test(endpoint)) {
+    /* Re-validate at fetch time like agentFetch: saveInfraNode checks
+       on write, but a legacy/manual DB row must not aim the node
+       bearer token at a metadata host or a public plain-http host. */
+    let parsed: URL;
+    try { parsed = new URL(endpoint); } catch {
+      throw new DockerEngineError('Endpoint Docker node không hợp lệ.', 500);
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (parsed.username || parsed.password || parsed.search || parsed.hash
+      || (parsed.pathname !== '/' && parsed.pathname !== '')
+      || isMetadataOrLinkLocalHost(host)
+      || (parsed.protocol === 'http:' && !isPlainHttpPrivateHost(host))) {
+      throw new DockerEngineError('Endpoint Docker node không hợp lệ.', 500);
+    }
     url = `${endpoint}${path}`;
   } else {
     throw new DockerEngineError('Endpoint Docker node không hợp lệ.', 500);

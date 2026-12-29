@@ -15,7 +15,7 @@ export function sessionRateLimited(accountId: number, action: string): boolean {
     action: [60, 60 * 60 * 1000],
     bundle: [20, 60 * 60 * 1000],
   };
-  const [limit, windowMs] = limits[action] ?? limits.action;
+  const [limit, windowMs] = (Object.hasOwn(limits, action) ? limits[action] : undefined) ?? limits.action;
   return !limiter.allow(`rental-session:${action}:${accountId}`, limit, windowMs);
 }
 
@@ -132,7 +132,7 @@ export function serializeBundle(bundle: SessionBundle) {
 
 export function sessionErrorResponse(error: unknown): Response {
   const message = error instanceof Error ? error.message : '';
-  const mapped = ERROR_MESSAGES[message];
+  const mapped = Object.hasOwn(ERROR_MESSAGES, message) ? ERROR_MESSAGES[message] : undefined;
   if (mapped) return apiError(mapped[1], mapped[0]);
   // Bughunt45: stock refusal carries the region in the message.
   if (message.startsWith('location out of stock')) {

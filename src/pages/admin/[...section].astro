@@ -152,7 +152,7 @@ if (sectionRoot === '' && !fullAdmin && !hasStaffPermission(account.id, 1) && !h
   const bit = firstSections.findIndex((_, index) => hasStaffPermission(account.id, index));
   return Astro.redirect(bit >= 0 ? `/admin/${firstSections[bit]}/` : '/admin/account/', 303);
 }
-const requiredPermBit = sectionPermissionMap[sectionRoot];
+const requiredPermBit = Object.hasOwn(sectionPermissionMap, sectionRoot) ? sectionPermissionMap[sectionRoot] : undefined;
 if (requiredPermBit !== undefined && !hasStaffPermission(account.id, requiredPermBit)) {
   return Astro.redirect(`/admin/?queue_error=${encodeURIComponent(rm.noPermission)}`, 303);
 }

@@ -16,6 +16,7 @@
  * instead of resetting someone else's limit.
  */
 
+import { createHash } from 'node:crypto';
 import { resolveClientIp } from './client-ip';
 
 interface Bucket {
@@ -26,6 +27,17 @@ interface Bucket {
 const MAX_STORED_HITS = 1000;
 const EVICTABLE_MAX_HITS = 2;
 const EVICTION_SCAN_LIMIT = 1024;
+/* Round-3: several callers embed raw URL params in the key (panel
+   action, invoice/service id), so one signed-in account could mint
+   50k buckets with ~8KB keys each and pin hundreds of MB in the web
+   process. Long keys are hashed to a fixed-size bucket name; the
+   bucket identity (and therefore the limit) is unchanged. */
+const MAX_KEY_LENGTH = 160;
+function normalizeKey(key: string): string {
+  return key.length <= MAX_KEY_LENGTH
+    ? key
+    : `h:${createHash('sha256').update(key).digest('hex')}`;
+}
 
 export class RateLimiter {
   private buckets = new Map<string, Bucket>();
@@ -33,7 +45,8 @@ export class RateLimiter {
   constructor(private readonly maxKeys = 50_000) {}
 
   /** Count one attempt; returns false when `key` already hit `limit` in the window. */
-  allow(key: string, limit: number, windowMs: number, now = Date.now()): boolean {
+  allow(rawKey: string, limit: number, windowMs: number, now = Date.now()): boolean {
+    const key = normalizeKey(rawKey);
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(windowMs) || windowMs <= 0) return false;
     const bucket = this.liveBucket(key, windowMs, now);
     if (!bucket) {
@@ -47,7 +60,8 @@ export class RateLimiter {
   }
 
   /** True when `key` has already reached `limit` (without counting). */
-  exhausted(key: string, limit: number, now = Date.now()): boolean {
+  exhausted(rawKey: string, limit: number, now = Date.now()): boolean {
+    const key = normalizeKey(rawKey);
     const bucket = this.buckets.get(key);
     if (!bucket) return false;
     this.pruneHits(bucket, now);
@@ -59,7 +73,8 @@ export class RateLimiter {
   }
 
   /** Record an attempt without a limit check (e.g. only failures count). */
-  record(key: string, windowMs: number, now = Date.now()): void {
+  record(rawKey: string, windowMs: number, now = Date.now()): void {
+    const key = normalizeKey(rawKey);
     const bucket = this.liveBucket(key, windowMs, now);
     if (!bucket) {
       if (!this.makeRoom(now)) return;
@@ -73,7 +88,7 @@ export class RateLimiter {
   }
 
   clear(key: string): void {
-    this.buckets.delete(key);
+    this.buckets.delete(normalizeKey(key));
   }
 
   private pruneHits(bucket: Bucket, now: number): void {

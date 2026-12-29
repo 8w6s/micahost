@@ -232,7 +232,7 @@ function writeJsonSetting(key: string, value: unknown): void {
 
 export function getOvhCloudSettings(): OvhCloudSettings {
   const stored = readJsonSetting<Partial<OvhCloudSettings>>(OVH_SETTINGS_KEY);
-  const endpoint: OvhEndpointKey = stored?.endpoint && stored.endpoint in OVH_ENDPOINTS ? stored.endpoint : DEFAULT_OVH_SETTINGS.endpoint;
+  const endpoint: OvhEndpointKey = stored?.endpoint && Object.hasOwn(OVH_ENDPOINTS, stored.endpoint) ? stored.endpoint : DEFAULT_OVH_SETTINGS.endpoint;
   const subsidiary: OvhSubsidiary = stored?.subsidiary && OVH_SUBSIDIARIES.includes(stored.subsidiary) ? stored.subsidiary : DEFAULT_OVH_SETTINGS.subsidiary;
   const sourceCurrency: OvhSourceCurrency = stored?.sourceCurrency && stored.sourceCurrency in DEFAULT_CURRENCY_RATES ? stored.sourceCurrency : DEFAULT_OVH_SETTINGS.sourceCurrency;
   const exchangeRate = Number(stored?.exchangeRateVnd);
@@ -267,7 +267,7 @@ export function saveOvhCloudSettings(partial: Partial<OvhCloudSettings>): OvhClo
     return clean.includes('••••') ? prevVal : clean;
   };
 
-  const nextEndpoint: OvhEndpointKey = partial.endpoint && partial.endpoint in OVH_ENDPOINTS ? partial.endpoint : current.endpoint;
+  const nextEndpoint: OvhEndpointKey = partial.endpoint && Object.hasOwn(OVH_ENDPOINTS, partial.endpoint) ? partial.endpoint : current.endpoint;
   const nextSub: OvhSubsidiary = partial.subsidiary && OVH_SUBSIDIARIES.includes(partial.subsidiary) ? partial.subsidiary : current.subsidiary;
   const nextCurrency: OvhSourceCurrency = partial.sourceCurrency && partial.sourceCurrency in DEFAULT_CURRENCY_RATES ? partial.sourceCurrency : current.sourceCurrency;
   const rateInput = partial.exchangeRateVnd !== undefined ? Number(partial.exchangeRateVnd) : current.exchangeRateVnd;
@@ -373,6 +373,30 @@ export function signOvhRequest(
   return '$1$' + createHash('sha1').update(raw).digest('hex');
 }
 
+/* Round-3: signed OVH requests must never follow redirects — fetch
+   strips Authorization cross-origin but NOT the custom X-Ovh-*
+   credential headers, so a 30x would hand the consumer key +
+   signature to the redirect target. Bodies are capped too: res.json()
+   on a hostile/broken upstream buffered unbounded bytes. */
+export async function readOvhBodyCapped(response: Response, capBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > capBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('OVHcloud response too large');
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 export async function ovhAuthenticatedRequest<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
@@ -390,9 +414,9 @@ export async function ovhAuthenticatedRequest<T>(
   /* Lấy đồng hồ từ /auth/time của OVHcloud để tránh lệch timestamp quá 30s trên máy chủ local */
   let timestamp = Math.floor(Date.now() / 1000);
   try {
-    const timeRes = await fetch(`${baseUrl}/auth/time`, { signal: AbortSignal.timeout(3000) });
+    const timeRes = await fetch(`${baseUrl}/auth/time`, { redirect: 'error', signal: AbortSignal.timeout(3000) });
     if (timeRes.ok) {
-      const serverTs = Number(await timeRes.text());
+      const serverTs = Number(await readOvhBodyCapped(timeRes, 1024));
       if (Number.isFinite(serverTs) && serverTs > 1_000_000_000) timestamp = Math.trunc(serverTs);
     }
   } catch {}
@@ -408,14 +432,15 @@ export async function ovhAuthenticatedRequest<T>(
       ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body || undefined,
+    redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
+    const errText = await readOvhBodyCapped(res, 64 * 1024).catch(() => '');
     throw new Error(`OVHcloud API ${res.status}: ${errText.slice(0, 160) || res.statusText}`);
   }
-  return (await res.json()) as T;
+  return JSON.parse(await readOvhBodyCapped(res, 4 * 1024 * 1024)) as T;
 }
 
 interface OvhCatalogCachePayload {
@@ -447,12 +472,13 @@ export async function fetchOvhPublicVpsCatalog(options?: { live?: boolean }): Pr
     try {
       const res = await fetch(url, {
         headers: { Accept: 'application/json' },
+        redirect: 'error',
         signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
-      const payload = (await res.json()) as {
+      const payload = JSON.parse(await readOvhBodyCapped(res, 16 * 1024 * 1024)) as {
         locale?: { currencyCode?: string };
         plans?: Array<{
           planCode?: string;

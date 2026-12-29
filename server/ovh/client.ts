@@ -1,4 +1,4 @@
-import { signOvhRequest } from '../ovhcloud';
+import { readOvhBodyCapped, signOvhRequest } from '../ovhcloud';
 import { envFlagOn } from '../env-validation';
 
 /**
@@ -172,19 +172,22 @@ export class HttpOvhClient implements OvhClient {
           ...(body ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body || undefined,
+        // Never follow a redirect with X-Ovh-* credential headers
+        // (fetch only strips Authorization cross-origin).
+        redirect: 'error',
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
       throw new OvhApiError(0, 'network', `Không gọi được OVH API: ${err instanceof Error ? err.message : 'lỗi mạng'}`);
     }
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
+      const text = await readOvhBodyCapped(res, 64 * 1024).catch(() => '');
       let code = 'http_error';
       try { code = String((JSON.parse(text) as { errorCode?: string }).errorCode ?? code); } catch { /* giữ mặc định */ }
       throw new OvhApiError(res.status, code, `OVH API ${res.status} (${code}): ${text.slice(0, 200) || res.statusText}`);
     }
     if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    return JSON.parse(await readOvhBodyCapped(res, 4 * 1024 * 1024)) as T;
   }
 
   async createCart(planId: string, region: string, idempotencyKey: string): Promise<OvhCartResult> {

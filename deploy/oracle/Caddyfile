@@ -70,12 +70,15 @@ micahost.space, www.micahost.space {
     format filter {
       wrap json
       fields {
-        request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state)=)[^&]*" "${1}${2}REDACTED"
-        request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state)=)[^&]*" "${1}${2}REDACTED"
+        request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*" "${1}${2}REDACTED"
+        request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*" "${1}${2}REDACTED"
         request>headers>Cookie delete
         request>headers>Authorization delete
         request>headers>X-Health-Token delete
         request>headers>X-Mica-Signature delete
+        request>headers>X-Metrics-Token delete
+        request>headers>X-Nowpayments-Sig delete
+        request>headers>Paypal-Transmission-Sig delete
       }
     }
   }

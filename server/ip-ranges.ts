@@ -149,6 +149,56 @@ export function isMetadataOrLinkLocalHost(hostRaw: string): boolean {
   return false;
 }
 
+/** Loopback host in any spelling: localhost (+ trailing dot /
+ *  *.localhost), 127.0.0.0/8, ::1 (incl. IPv4-mapped ::ffff:127.x). */
+export function isLoopbackHost(hostRaw: string): boolean {
+  const host = hostRaw.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  const family = isIP(host);
+  if (family === 4) {
+    const bytes = ipv4Bytes(host);
+    return !!bytes && bytes[0] === 127;
+  }
+  if (family === 6) {
+    const bytes = parseIpv6Bytes(host);
+    if (!bytes) return true;
+    if (bytes.slice(0, 15).every((b) => b === 0) && bytes[15] === 1) return true;
+    if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+      return bytes[12] === 127;
+    }
+  }
+  return false;
+}
+
+/** Hosts where a plain-http infra endpoint (agent/docker bearer token
+ *  in cleartext) is acceptable: private/loopback IP literals, ULA
+ *  IPv6 literals, and internal-only DNS suffixes. Round-3 fix: the
+ *  old `/^f[cd]/` test meant to catch ULA fc00::/7 also matched
+ *  public DNS names (fc.evil.example, fd123.example.com, fda.gov),
+ *  silently allowing cleartext bearer tokens to public hosts. ULA is
+ *  now judged on the parsed IPv6 bytes, never on a name prefix. */
+export function isPlainHttpPrivateHost(hostRaw: string): boolean {
+  const host = hostRaw.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || isMetadataOrLinkLocalHost(host)) return false;
+  if (isLoopbackHost(host)) return true;
+  const family = isIP(host);
+  if (family === 4) {
+    const bytes = ipv4Bytes(host);
+    if (!bytes) return false;
+    const [a, b] = bytes;
+    return a === 10
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168);
+  }
+  if (family === 6) {
+    const bytes = parseIpv6Bytes(host);
+    // fc00::/7 unique-local only (link-local fe80::/10 is metadata
+    // territory and already refused above).
+    return !!bytes && (bytes[0] & 0xfe) === 0xfc;
+  }
+  return /\.(?:local|internal|lan|home\.arpa)$/.test(host);
+}
+
 /** True for any non-public IP literal. Non-IP input returns false. */
 export function isNonPublicIpAddress(ip: string): boolean {
   const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
