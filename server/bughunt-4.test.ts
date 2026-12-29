@@ -629,11 +629,11 @@ test('L8: backup is 0600, schema-stamped; newer schema restore refused', () => {
   const livePath = join(dir, 'l8-source.sqlite');
   const source = new Database(livePath, { create: true, strict: true });
   source.run(`
-    CREATE TABLE accounts (id INTEGER PRIMARY KEY);
-    CREATE TABLE orders (id TEXT PRIMARY KEY);
-    CREATE TABLE invoices (id TEXT PRIMARY KEY);
-    CREATE TABLE services (id TEXT PRIMARY KEY);
-    CREATE TABLE catalog_products (id TEXT PRIMARY KEY);
+    CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT, password_hash TEXT, role TEXT);
+    CREATE TABLE orders (id TEXT PRIMARY KEY, account_id INTEGER, product_id TEXT, amount INTEGER, status TEXT);
+    CREATE TABLE invoices (id TEXT PRIMARY KEY, order_id TEXT, account_id INTEGER, number TEXT, amount INTEGER, status TEXT);
+    CREATE TABLE services (id TEXT PRIMARY KEY, order_id TEXT, account_id INTEGER, status TEXT, expires_at INTEGER);
+    CREATE TABLE catalog_products (id TEXT PRIMARY KEY, kind TEXT, name TEXT, monthly_price INTEGER);
     PRAGMA user_version = 1;
   `);
   source.close();

@@ -1,6 +1,6 @@
 import {
   chmodSync, closeSync, constants, copyFileSync, existsSync, fsyncSync,
-  mkdirSync, openSync, readSync, renameSync, rmSync, statSync,
+  lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { DB_SCHEMA_VERSION } from './db-schema';
@@ -24,27 +24,132 @@ import { Database } from 'bun:sqlite';
 /** Tables a micahost DB must contain for a restore to be considered valid. */
 export const REQUIRED_TABLES = ['accounts', 'orders', 'invoices', 'services', 'catalog_products'] as const;
 
-export function verifyDatabaseFile(path: string): { sizeBytes: number; tables: string[]; schemaVersion: number } {
+/** Core columns each required table must carry (sec round4): a crafted
+ *  file with five empty look-alike tables used to pass verify, restore,
+ *  and then boot into a half-broken schema whose CREATE TABLE IF NOT
+ *  EXISTS steps silently no-op against the wrong shape. */
+const REQUIRED_COLUMNS: Record<string, string[]> = {
+  accounts: ['id', 'email', 'password_hash', 'role'],
+  orders: ['id', 'account_id', 'product_id', 'amount', 'status'],
+  invoices: ['id', 'order_id', 'account_id', 'number', 'amount', 'status'],
+  services: ['id', 'order_id', 'account_id', 'status', 'expires_at'],
+  catalog_products: ['id', 'kind', 'name', 'monthly_price'],
+};
+
+/** True when both paths name the same file (symlink/hardlink alias),
+ *  which string comparison cannot see (sec round4). */
+function sameFile(a: string, b: string): boolean {
+  try {
+    const sa = statSync(a); const sb = statSync(b);
+    return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch { return false; }
+}
+
+/** True when anything (incl. a dangling symlink) sits at the path. */
+function pathOccupied(path: string): boolean {
+  try { lstatSync(path); return true; } catch { return false; }
+}
+
+export function verifyDatabaseFile(
+  path: string,
+  options: { allowWalSidecar?: boolean } = {},
+): { sizeBytes: number; tables: string[]; schemaVersion: number } {
   const resolved = resolve(path);
   if (!existsSync(resolved)) throw new Error(`database file not found: ${resolved}`);
+  /* Sec round4: a non-empty -wal sidecar means committed transactions
+     live outside the main file. A readonly verify reads them through
+     the WAL, but restore copies only the main file — verified state
+     and restored state silently differed (money rows lost). Refuse
+     and tell the operator to checkpoint / take a VACUUM INTO backup.
+     allowWalSidecar is only for the post-restore check of the live
+     file, where a running panel may already have opened a fresh WAL. */
+  if (!options.allowWalSidecar) {
+    const wal = `${resolved}-wal`;
+    if (existsSync(wal) && statSync(wal).size > 0) {
+      throw new Error(
+        `${resolved} has a non-empty WAL sidecar (${wal}); committed data lives outside the main file ` +
+        'and would be lost on restore — checkpoint it (PRAGMA wal_checkpoint(TRUNCATE)) or take a fresh `bun run db:backup` snapshot',
+      );
+    }
+  }
   let db: Database | undefined;
   try {
     db = new Database(resolved, { readonly: true, strict: true });
-    const integrity = db.query('PRAGMA integrity_check').get() as { integrity_check: string } | null;
-    if (integrity?.integrity_check !== 'ok') {
-      throw new Error(`integrity check failed for ${resolved}: ${integrity?.integrity_check ?? 'no result'}`);
+    const integrity = db.query<{ integrity_check: string }, []>('PRAGMA integrity_check(100)').all();
+    if (integrity.length !== 1 || integrity[0].integrity_check !== 'ok') {
+      throw new Error(`integrity check failed for ${resolved}: ${integrity.map((r) => r.integrity_check).join('; ') || 'no result'}`);
     }
-    const tables = db.query<{ name: string }, []>(
-      "SELECT name FROM sqlite_master WHERE type = 'table'",
-    ).all().map((row) => row.name);
+    const objects = db.query<{ type: string; name: string; sql: string | null }, []>(
+      'SELECT type, name, sql FROM sqlite_master',
+    ).all();
+    const tables = objects.filter((o) => o.type === 'table').map((o) => o.name);
     const missing = REQUIRED_TABLES.filter((table) => !tables.includes(table));
     if (missing.length) {
       throw new Error(`${resolved} is not a micahost database (missing tables: ${missing.join(', ')})`);
     }
+    for (const [table, columns] of Object.entries(REQUIRED_COLUMNS)) {
+      const present = db.query<{ name: string }, []>(`PRAGMA table_info("${table}")`)
+        .all().map((row) => row.name);
+      const absent = columns.filter((column) => !present.includes(column));
+      if (absent.length) {
+        throw new Error(`${resolved} is not a micahost database (table ${table} missing columns: ${absent.join(', ')})`);
+      }
+    }
+    /* Sec round4: schema objects are code. The app creates no views or
+       virtual tables and only money_guard_* triggers; anything else in
+       a backup is a planted trigger/view that would fire inside the
+       panel after restore (role/balance rewrite on the next insert).
+       A newer build adding objects must bump DB_SCHEMA_VERSION, which
+       the version check below already refuses on old code. */
+    for (const object of objects) {
+      if (object.type === 'view') {
+        throw new Error(`${resolved} contains unexpected view ${object.name}; refusing to restore a database with schema objects Micahost never creates`);
+      }
+      if (object.type === 'trigger'
+        && !(object.name.startsWith('money_guard_') && /RAISE\s*\(\s*ABORT/i.test(object.sql ?? ''))) {
+        throw new Error(`${resolved} contains unexpected trigger ${object.name}; refusing to restore a database with schema objects Micahost never creates`);
+      }
+      if (object.type === 'table' && /^CREATE VIRTUAL TABLE/i.test(object.sql ?? '')) {
+        throw new Error(`${resolved} contains unexpected virtual table ${object.name}; refusing to restore a database with schema objects Micahost never creates`);
+      }
+    }
+    /* FK orphans (orders/sessions pointing at accounts that do not
+       exist) pass integrity_check but break money/auth invariants. */
+    const fkViolations = db.query<{ table: string; parent: string }, []>(
+      'PRAGMA foreign_key_check',
+    ).all();
+    if (fkViolations.length) {
+      const sample = fkViolations.slice(0, 5).map((v) => `${v.table} -> ${v.parent}`).join(', ');
+      throw new Error(`${resolved} has ${fkViolations.length} foreign-key violation(s) (${sample}); refusing to restore an inconsistent database`);
+    }
+    /* Data-shape sanity SQLite flexible typing cannot enforce: TEXT or
+       negative money and non-enum roles in a crafted/legacy file. */
+    const badRole = db.query<{ n: number }, []>(
+      "SELECT COUNT(*) AS n FROM accounts WHERE role NOT IN ('customer', 'admin') OR typeof(email) <> 'text' OR email = ''",
+    ).get()?.n ?? 0;
+    if (badRole) throw new Error(`${resolved} has ${badRole} account(s) with an invalid role/email; refusing to restore`);
+    const dupEmail = db.query<{ n: number }, []>(
+      'SELECT COUNT(*) AS n FROM (SELECT 1 FROM accounts GROUP BY LOWER(email) HAVING COUNT(*) > 1)',
+    ).get()?.n ?? 0;
+    if (dupEmail) throw new Error(`${resolved} has duplicate case-insensitive account emails; resolve them before restoring`);
+    for (const table of ['orders', 'invoices'] as const) {
+      const badAmount = db.query<{ n: number }, []>(
+        `SELECT COUNT(*) AS n FROM ${table} WHERE typeof(amount) <> 'integer' OR amount < 0`,
+      ).get()?.n ?? 0;
+      if (badAmount) throw new Error(`${resolved} has ${badAmount} ${table} row(s) with a non-integer or negative amount; refusing to restore`);
+    }
+    const accountColumns = db.query<{ name: string }, []>('PRAGMA table_info("accounts")')
+      .all().map((row) => row.name);
+    if (accountColumns.includes('balance')) {
+      const badBalance = db.query<{ n: number }, []>(
+        "SELECT COUNT(*) AS n FROM accounts WHERE typeof(balance) <> 'integer' OR balance < 0",
+      ).get()?.n ?? 0;
+      if (badBalance) throw new Error(`${resolved} has ${badBalance} account(s) with a non-integer or negative balance; refusing to restore`);
+    }
     // L8: refuse backups stamped by a newer schema than this build reads.
     const schemaVersion = db.query<{ user_version: number }, []>('PRAGMA user_version')
       .get()?.user_version ?? 0;
-    if (schemaVersion > DB_SCHEMA_VERSION) {
+    if (schemaVersion < 0 || schemaVersion > DB_SCHEMA_VERSION) {
       throw new Error(
         `${resolved} uses schema version ${schemaVersion}, newer than this build supports (${DB_SCHEMA_VERSION}); upgrade Micahost before restoring it`,
       );
@@ -141,7 +246,13 @@ export function backupDatabase(source: string, target: string): { target: string
     throw new Error('backup destination must differ from the database');
   }
   if (!existsSync(resolvedSource)) throw new Error(`database file not found: ${resolvedSource}`);
-  if (existsSync(resolvedTarget)) throw new Error(`backup destination already exists: ${resolvedTarget}`);
+  /* Sec round4: existsSync is false for a dangling symlink, and VACUUM
+     INTO would happily write through it to wherever it points. Any
+     occupied destination (file, symlink, fifo) is refused. */
+  if (pathOccupied(resolvedTarget)) throw new Error(`backup destination already exists: ${resolvedTarget}`);
+  if (sameFile(resolvedSource, resolvedTarget)) {
+    throw new Error('backup destination must differ from the database');
+  }
 
   mkdirSync(dirname(resolvedTarget), { recursive: true });
   let db: Database | undefined;
@@ -193,6 +304,24 @@ export function restoreDatabase(
   const resolvedTarget = resolve(target);
   if (resolvedBackup.toLowerCase() === resolvedTarget.toLowerCase()) {
     throw new Error('backup source and restore target must differ');
+  }
+  /* Sec round4: a symlink/hardlink alias of the live DB as the backup
+     source passed the string check, then the restore copied the main
+     file over itself and deleted the -wal sidecar — losing every
+     uncheckpointed transaction. Compare inodes, not spellings. */
+  if (sameFile(resolvedBackup, resolvedTarget)) {
+    throw new Error('backup source and restore target must differ (same file via symlink/hardlink)');
+  }
+  /* Renaming over a symlinked target replaces the link, not the file
+     the panel has open — the operator would think the DB was restored
+     while the panel keeps serving the old one. Refuse and say so. */
+  try {
+    if (lstatSync(resolvedTarget).isSymbolicLink()) {
+      throw new Error(`restore target ${resolvedTarget} is a symlink; restore onto the real database path instead`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('is a symlink')) throw error;
+    /* target does not exist yet: fine */
   }
   /* Verify first: never clobber the live DB with a corrupt/foreign file. */
   verifyDatabaseFile(resolvedBackup);
@@ -318,6 +447,9 @@ export function restoreDatabase(
   }
   try { chmodSync(resolvedTarget, 0o600); } catch { /* non-POSIX fs */ }
 
-  const { sizeBytes } = verifyDatabaseFile(resolvedTarget);
+  /* Live file now: a still-running panel (force case) may already have
+     opened a fresh WAL beside it; that is not the backup-sidecar loss
+     the verify guard exists for. */
+  const { sizeBytes } = verifyDatabaseFile(resolvedTarget, { allowWalSidecar: true });
   return { target: resolvedTarget, sizeBytes, preRestoreSnapshot, warnings };
 }

@@ -1235,53 +1235,29 @@ CREATE INDEX IF NOT EXISTS wake_links_service ON wake_links(service_id, revoked_
 
 CREATE INDEX IF NOT EXISTS wallet_transactions_owner ON wallet_transactions(account_id, created_at DESC);
 
-CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_insert
-      BEFORE INSERT ON accounts WHEN NEW.balance < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_insert BEFORE INSERT ON accounts WHEN typeof(NEW.balance) <> 'integer' OR NEW.balance < 0 BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_update
-      BEFORE UPDATE OF balance ON accounts WHEN NEW.balance < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_update BEFORE UPDATE OF balance ON accounts WHEN typeof(NEW.balance) <> 'integer' OR NEW.balance < 0 BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_update'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_insert
-      BEFORE INSERT ON coupons WHEN NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)
-      BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_insert BEFORE INSERT ON coupons WHEN typeof(NEW.discount_value) <> 'integer' OR (NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)) BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_update
-      BEFORE UPDATE OF discount_type, discount_value ON coupons WHEN NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)
-      BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_update BEFORE UPDATE OF discount_type, discount_value ON coupons WHEN typeof(NEW.discount_value) <> 'integer' OR (NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)) BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_update'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_insert
-      BEFORE INSERT ON gateway_payment_ledger WHEN NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')
-      BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_insert BEFORE INSERT ON gateway_payment_ledger WHEN typeof(NEW.amount_vnd) <> 'integer' OR NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold') BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_update
-      BEFORE UPDATE OF amount_vnd, disposition ON gateway_payment_ledger WHEN NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')
-      BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_update BEFORE UPDATE OF amount_vnd, disposition ON gateway_payment_ledger WHEN typeof(NEW.amount_vnd) <> 'integer' OR NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold') BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_update'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_insert
-      BEFORE INSERT ON invoices WHEN NEW.amount < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_insert BEFORE INSERT ON invoices WHEN typeof(NEW.amount) <> 'integer' OR NEW.amount < 0 BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_update
-      BEFORE UPDATE OF amount ON invoices WHEN NEW.amount < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_update BEFORE UPDATE OF amount ON invoices WHEN typeof(NEW.amount) <> 'integer' OR NEW.amount < 0 BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_update'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_insert
-      BEFORE INSERT ON orders WHEN NEW.amount < 0 OR NEW.monthly_price < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_insert BEFORE INSERT ON orders WHEN typeof(NEW.amount) <> 'integer' OR NEW.amount < 0 OR typeof(NEW.monthly_price) <> 'integer' OR NEW.monthly_price < 0 BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_update
-      BEFORE UPDATE OF amount, monthly_price ON orders WHEN NEW.amount < 0 OR NEW.monthly_price < 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_update BEFORE UPDATE OF amount, monthly_price ON orders WHEN typeof(NEW.amount) <> 'integer' OR NEW.amount < 0 OR typeof(NEW.monthly_price) <> 'integer' OR NEW.monthly_price < 0 BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_update'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_insert
-      BEFORE INSERT ON wallet_transactions WHEN NEW.balance_after < 0 OR NEW.amount = 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_insert'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_insert BEFORE INSERT ON wallet_transactions WHEN typeof(NEW.balance_after) <> 'integer' OR NEW.balance_after < 0 OR typeof(NEW.amount) <> 'integer' OR NEW.amount = 0 BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_insert'); END;
 
-CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_update
-      BEFORE UPDATE OF balance_after, amount ON wallet_transactions WHEN NEW.balance_after < 0 OR NEW.amount = 0
-      BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_update'); END;
+CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_update BEFORE UPDATE OF balance_after, amount ON wallet_transactions WHEN typeof(NEW.balance_after) <> 'integer' OR NEW.balance_after < 0 OR typeof(NEW.amount) <> 'integer' OR NEW.amount = 0 BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_update'); END;
 
 PRAGMA user_version = 1;
 
