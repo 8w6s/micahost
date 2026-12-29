@@ -26,10 +26,18 @@ export interface Account {
    *  mandatory admin OTP) — a session minted before promotion, before
    *  enrollment, or by password alone carries null and is gated. */
   session_otp_verified_at?: number | null;
+  /** Credential epoch read together with the password hash in
+   *  authenticate() (and carried on sessions/OTP challenges). Every
+   *  credential/identity mutation bumps it, so a mint that started
+   *  before the mutation can be refused instead of reviving access
+   *  after the revoke. */
   credential_epoch?: number;
-  /** Round7: opaque binding to proven credential state (email+role+
-   *  password hash), rechecked at session/OTP mint alongside the
-   *  credential epoch. Never sent to clients. */
+  /** Only populated by authenticate()/createAccount(): opaque binding
+   *  to the credential state that was just proven (email+role+password
+   *  hash). Session/OTP minting rechecks it in its transaction, so a
+   *  login verified against the old password cannot mint a session
+   *  after the owner changed it and revoked every session (round7).
+   *  Never populated by sessionAccount(), never sent to clients. */
   authBinding?: string;
 }
 
@@ -1942,6 +1950,12 @@ function tokenHash(token: string) {
 export const LOGIN_HISTORY_RETENTION_DAYS = 180;
 export const EMAIL_LOG_RETENTION_DAYS = 180;
 export const ADMIN_AUDIT_RETENTION_DAYS = 730;
+/** Round8: raw gateway webhook payloads (SePay sender name/account in
+ *  the bank description, PayPal payer email/name/address) are scrubbed
+ *  after the same window as the other operational logs; the ledger
+ *  row itself (external id, amount, invoice) stays for dedupe/audit. */
+export const PAYMENT_PAYLOAD_RETENTION_DAYS = 180;
+export const DEVICE_TELEMETRY_RETENTION_DAYS = 90;
 /** Rolling window for the cumulative per-account OTP failure budget
  *  (see createLoginOtpChallenge); defined here for the purge targets. */
 export const LOGIN_OTP_FAILURE_WINDOW_MS = 60 * 60_000;
@@ -1964,7 +1978,7 @@ function purgeTargets(now: number): PurgeTarget[] {
   const dayMs = 86_400_000;
   // L2: login_history / email_logs / admin_audit_logs previously grew
   // forever; prune past their retention windows on the same schedule.
-  return [
+  const targets: PurgeTarget[] = [
     { sql: 'DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM password_reset_tokens WHERE token_hash IN (SELECT token_hash FROM password_reset_tokens WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM login_otp_challenges WHERE challenge_id IN (SELECT challenge_id FROM login_otp_challenges WHERE expires_at <= ? LIMIT ?)', cutoff: now },
@@ -1972,7 +1986,53 @@ function purgeTargets(now: number): PurgeTarget[] {
     { sql: 'DELETE FROM login_history WHERE id IN (SELECT id FROM login_history WHERE created_at < ? LIMIT ?)', cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM email_logs WHERE id IN (SELECT id FROM email_logs WHERE created_at < ? LIMIT ?)', cutoff: now - EMAIL_LOG_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM admin_audit_logs WHERE id IN (SELECT id FROM admin_audit_logs WHERE created_at < ? LIMIT ?)', cutoff: now - ADMIN_AUDIT_RETENTION_DAYS * dayMs },
+    /* Round8: scrub raw payment payloads past the dispute window.
+       Reconciliation holds already blank their payload on resolve;
+       the settled gateway/PayPal copies kept sender/payer PII
+       forever. Rows stay (dedupe by external id), payloads go. */
+    { sql: "UPDATE payment_gateway_transactions SET raw_payload = '{}' WHERE id IN (SELECT id FROM payment_gateway_transactions WHERE created_at < ? AND raw_payload <> '{}' LIMIT ?)", cutoff: now - PAYMENT_PAYLOAD_RETENTION_DAYS * dayMs },
+    { sql: 'UPDATE paypal_checkout_orders SET capture_payload = NULL WHERE paypal_order_id IN (SELECT paypal_order_id FROM paypal_checkout_orders WHERE COALESCE(captured_at, created_at) < ? AND capture_payload IS NOT NULL LIMIT ?)', cutoff: now - PAYMENT_PAYLOAD_RETENTION_DAYS * dayMs },
   ];
+  /* Round8: lazily-created tables (telemetry, share links, session
+     notices, waitlist/interest) had no scheduler retention at all —
+     telemetry only purged when new beacons arrived, expired wake/
+     guest link rows and read notices accumulated forever. Guard on
+     existence so a fresh DB without those features still purges. */
+  const db = database();
+  const hasTable = (name: string) => Boolean(db.query<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(name));
+  if (hasTable('device_telemetry')) {
+    targets.push({ sql: 'DELETE FROM device_telemetry WHERE id IN (SELECT id FROM device_telemetry WHERE created_at < ? LIMIT ?)', cutoff: now - DEVICE_TELEMETRY_RETENTION_DAYS * dayMs });
+  }
+  for (const table of ['wake_links', 'rental_guest_links']) {
+    if (hasTable(table)) {
+      targets.push({ sql: `DELETE FROM ${table} WHERE jti IN (SELECT jti FROM ${table} WHERE MIN(expires_at, COALESCE(revoked_at, expires_at)) < ? LIMIT ?)`, cutoff: now - 30 * dayMs });
+    }
+  }
+  if (hasTable('rental_session_notices')) {
+    targets.push({ sql: 'DELETE FROM rental_session_notices WHERE id IN (SELECT id FROM rental_session_notices WHERE read_at IS NOT NULL AND read_at < ? LIMIT ?)', cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs });
+  }
+  if (hasTable('plan_waitlist')) {
+    targets.push({ sql: "DELETE FROM plan_waitlist WHERE id IN (SELECT id FROM plan_waitlist WHERE status IN ('cancelled', 'fulfilled', 'expired') AND updated_at < ? LIMIT ?)", cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs });
+  }
+  if (hasTable('plan_interest')) {
+    targets.push({ sql: "DELETE FROM plan_interest WHERE id IN (SELECT id FROM plan_interest WHERE status = 'withdrawn' AND updated_at < ? LIMIT ?)", cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs });
+  }
+  /* Round8: resolved guest-refund holds keep the guest's display
+     name forever (reconciliation payloads already blank on resolve);
+     scrub the name after the same window, keep amount/reason. */
+  if (hasTable('rental_guest_refund_holds')) {
+    targets.push({ sql: "UPDATE rental_guest_refund_holds SET display_name = '' WHERE id IN (SELECT id FROM rental_guest_refund_holds WHERE status = 'resolved' AND resolved_at IS NOT NULL AND resolved_at < ? AND display_name <> '' LIMIT ?)", cutoff: now - PAYMENT_PAYLOAD_RETENTION_DAYS * dayMs });
+  }
+  /* Round8: money-idempotency rows only prune opportunistically on
+     the same account's next claim, so inactive accounts keep result
+     JSON forever. Completed replay window is 30 days; anything
+     untouched past that (incl. crashed pending) is dead. */
+  if (hasTable('money_idempotency')) {
+    targets.push({ sql: 'DELETE FROM money_idempotency WHERE rowid IN (SELECT rowid FROM money_idempotency WHERE updated_at < ? LIMIT ?)', cutoff: now - 30 * dayMs });
+  }
+  return targets;
 }
 function purgeChunk(target: PurgeTarget, chunk: number): number {
   return database().query(target.sql).run(target.cutoff, chunk).changes;
@@ -2028,9 +2088,17 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     const acc = store.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
       'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?').get(accountId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    // The proof (password verify / OTP challenge) was checked against
+    // expectedEpoch; if a credential mutation landed in between, its
+    // revoke already ran and this mint must not revive access.
+    // Callers with fresh mailbox proof (OAuth) omit expectedEpoch and
+    // simply stamp the current epoch.
     if (meta?.expectedEpoch !== undefined && meta.expectedEpoch !== acc.credential_epoch) {
       throw new CredentialEpochMismatchError();
     }
+    // Round7: the credential proven at authenticate/OAuth/OTP time
+    // must still be the current one — a password/email/role change
+    // that revoked every session must not be outrun by this mint.
     assertAuthBinding(store, accountId, meta?.authBinding);
     // Perf3: bounded cleanup on the login path — a backlog of expired
     // sessions is the retention purge's job, not one login's latency.
@@ -3062,6 +3130,9 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '', expect
     if (expectedEpoch !== undefined && expectedEpoch !== acc.credential_epoch) {
       throw new CredentialEpochMismatchError();
     }
+    // Round7: a stale authenticate must not issue a fresh challenge
+    // after the password changed (the change deleted old challenges;
+    // this would mint a new one under the old proof).
     assertAuthBinding(db, accountId, authBinding);
     if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);

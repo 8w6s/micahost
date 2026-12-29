@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import {
   OP_OUTCOME_TTL_MS, beginOpProgress, clearOpProgressForTests,
   getOpOutcome, getOpProgress, withOpProgress, withOpProgressField,

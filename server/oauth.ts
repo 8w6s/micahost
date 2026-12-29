@@ -203,7 +203,9 @@ export async function exchangeOAuthCode(
   const email = normalizeEmail(profile.email ?? '');
   if (!validMailboxEmail(email)) return null;
   if (provider === 'google' ? profile.email_verified !== true : profile.verified !== true) return null;
-  const name = (profile.name || profile.global_name || profile.username || email.split('@')[0] || '')
+  /* Round8: never fall back to the email local-part as the stored
+     display name — it surfaces as the public author/host name. */
+  const name = (profile.global_name || profile.username || profile.name || '')
     .replace(/[\r\n\0]/g, ' ')
     .trim()
     .slice(0, 80);

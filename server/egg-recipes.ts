@@ -187,10 +187,14 @@ export function ensureEggRecipeTables() {
   tablesReadyFor = db;
 }
 
+/* Round8: public author name prefers the chosen username over
+   full_name — OAuth sign-in stores the provider real name there, so
+   publishing a recipe used to expose it even when the account had a
+   username. full_name remains the fallback display name. */
 const AUTHOR_NAME_SQL = `
   CASE
-    WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
     WHEN TRIM(COALESCE(a.username, '')) <> '' THEN a.username
+    WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
     ELSE 'Người dùng Micahost'
   END`;
 

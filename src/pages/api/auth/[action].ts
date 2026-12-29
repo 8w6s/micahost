@@ -139,7 +139,7 @@ export const POST: APIRoute = async (context) => {
     if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
     let challenge: ReturnType<typeof createLoginOtpChallenge>;
     try {
-      challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch);
+      challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch, account.authBinding);
     } catch (error) {
       if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
         return redirect('/admin-otp/?error=limit', 303);

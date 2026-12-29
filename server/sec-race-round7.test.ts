@@ -143,12 +143,14 @@ test('stale authenticate cannot create an OTP challenge after a password change'
     'race7-otp@example.test', 'old-password-1', 'customer');
   const authed = await accounts.authenticate('race7-otp@example.test', 'old-password-1');
   await accounts.changePassword(created!.id, undefined, 'old-password-1', 'new-password-2');
-  expect(() => accounts.createLoginOtpChallenge(created!.id, '/', undefined, authed!.authBinding))
-    .toThrow('account unavailable');
+  // Main's credential-epoch guard and round7's auth binding both
+  // refuse the stale proof; the epoch check fires first.
+  expect(() => accounts.createLoginOtpChallenge(created!.id, '/', authed!.credential_epoch, authed!.authBinding))
+    .toThrow('credential epoch mismatch');
   // Challenge issued under the current credential verifies and its
   // binding mints; after another change the binding is dead.
   const fresh = await accounts.authenticate('race7-otp@example.test', 'new-password-2');
-  const challenge = accounts.createLoginOtpChallenge(created!.id, '/', undefined, fresh!.authBinding);
+  const challenge = accounts.createLoginOtpChallenge(created!.id, '/', fresh!.credential_epoch, fresh!.authBinding);
   const verified = accounts.verifyLoginOtpChallenge(challenge.challengeId, challenge.code);
   expect(verified?.accountId).toBe(created!.id);
   await accounts.changePassword(created!.id, undefined, 'new-password-2', 'third-password-3');
@@ -284,9 +286,10 @@ test('stale security-settings form cannot disable customer OTP', () => {
 test('completeTokenRotation cannot delete a newer rotation grace row', async () => {
   const admin = makeAccount('admin');
   const node = shop.saveInfraNode({
+    actorId: admin,
     name: 'race7-rotation-node', driver: 'mica-agent',
     endpoint: 'https://node2.example.com', authToken: 'old-token-race7-0123456789abcdef',
-    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true, actorId: 'system',
+    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true,
   });
   rotation.beginTokenRotation(node.id, { actor: { id: admin, email: 'a@example.test' } });
   await rotation.confirmTokenRotation(node.id, {

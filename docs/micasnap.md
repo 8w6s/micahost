@@ -62,9 +62,11 @@ Payload là tar.gz của **đường dẫn sao lưu của egg**
 (`mica.files.backupPaths`, vd `world`, `world_nether`, `world_the_end`,
 `plugins`) cộng thêm file cấu hình gốc đã biết của Minecraft
 (`server.properties`, `bukkit.yml`, `spigot.yml`, `ops.json`,
-`whitelist.json`, `banned-players.json`, `banned-ips.json`,
-`usercache.json`, `config` nếu egg chưa có) — chỉ file nào tồn tại mới
-vào. `worldIncluded` = có ít nhất một đường dẫn world/save tồn tại lúc xuất.
+`whitelist.json`, `banned-players.json`, `config` nếu egg chưa có) —
+chỉ file nào tồn tại mới vào. `banned-ips.json`/`usercache.json` không
+vào bản xuất mới (IP + lịch sử tên/UUID của người chơi thứ ba; file
+bàn giao được khuyến khích đưa cho người khác) nhưng bản chụp cũ chứa
+chúng vẫn nhập được. `worldIncluded` = có ít nhất một đường dẫn world/save tồn tại lúc xuất.
 
 Loại trừ bắt buộc (đếm số lượng trong `excluded.secretFiles`, không ghi tên):
 

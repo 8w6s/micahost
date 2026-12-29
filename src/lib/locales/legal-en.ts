@@ -176,7 +176,7 @@ export const legalEn = {
           "Play sessions: after a session ends the world is kept for a 24-hour wake grace plus 7 more retention days, then the container and world are deleted.",
           "Web/VPS has no such 7-day termination window; data stays intact while suspended for non-payment and Micahost has not published an automatic deletion date for Web/VPS data.",
           "Export paths today are .micasnap export, backup downloads, and file downloads through the panel file manager while the service is still accessible; there is no full account-data export button and no self-serve account-deletion button yet, and Micahost has not published a ticket-based account-deletion process or timeframe.",
-          "Operational logs are pruned automatically: login history and email logs after 180 days, admin audit logs after 730 days, and device/browser measurement data after 90 days. Invoices, the wallet ledger, the payment-gateway transaction ledger (including the raw webhook data gateways send back) and ticket contents have no published automatic deletion date."
+          "Operational logs are pruned automatically: login history and email logs after 180 days, admin audit logs after 730 days, and device/browser measurement data after 90 days. Raw payment-gateway webhook data (including sender/payer details gateways report back) is scrubbed after 180 days, keeping only the transaction ledger row; invoices, the wallet ledger and ticket contents have no published automatic deletion date."
         ]
       },
       {

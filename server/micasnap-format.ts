@@ -5,6 +5,7 @@ import {
 import { createGunzip, createGzip } from 'node:zlib';
 import { validateStartupVariableValue } from './startup-quote';
 import { decodeJavaPropertyEscapes, parseJavaProperties } from './java-properties';
+import { secretConfigSegmentIndex } from './secret-detect';
 
 /**
  * .micasnap portable server snapshot format v1 (docs/micasnap.md).
@@ -145,14 +146,9 @@ function isRedactableSnapPath(path: string): boolean {
   return REDACTABLE_CONFIG_RE.test(path) || REDACTABLE_ENV_TEMPLATE_RE.test(path);
 }
 const REDACT_MAX_BYTES = 1024 * 1024;
-const SECRET_KEY_SEGMENTS = new Set([
-  'password', 'passwd', 'pass', 'passphrase', 'token', 'secret',
-  'credential', 'credentials', 'apikey', 'privatekey',
-  /* Hunt73: webhook/dsn values are credentials in URL form; auth/
-     license keys carry the same duplicate-connection risk on a
-     second service as a bot token. */
-  'webhook', 'dsn', 'auth', 'license',
-]);
+/* Hunt73 + round8: secret segments live in secret-detect.ts, shared
+   with the recipe config guard — signing-key / db-pwd / session-cookie
+   used to export unredacted here while recipes blocked some of them. */
 /** Suffix segments that make a secret-ish key a policy knob, not a value. */
 const NON_SECRET_SUFFIXES = new Set([
   'expiry', 'expiration', 'length', 'required', 'enabled', 'timeout',
@@ -166,13 +162,10 @@ function isSecretConfigKey(rawKey: string): boolean {
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .toLowerCase().split(/[-_.]+/).filter(Boolean);
-  const idx = parts.findIndex((p, i) => SECRET_KEY_SEGMENTS.has(p)
-    || ((p === 'api' || p === 'private') && parts[i + 1] === 'key')
-    // FiveM/oxmysql mysql_connection_string carries user:pass@host.
-    || (p === 'connection' && ['string', 'url', 'uri'].includes(parts[i + 1] ?? '')));
+  const idx = secretConfigSegmentIndex(parts);
   if (idx < 0) return false;
   const after = parts.slice(idx + 1)
-    .filter((p) => !(p === 'key' && (parts[idx] === 'api' || parts[idx] === 'private')));
+    .filter((p) => !(p === 'key' || p === 'url' || p === 'uri' || p === 'string'));
   return !after.some((p) => NON_SECRET_SUFFIXES.has(p));
 }
 
@@ -204,7 +197,9 @@ const MULTILINE_OPEN_RE = /([A-Za-z0-9_.-]+)(?:\s*:\s*[A-Za-z0-9_.\[\]]+)?\s*(?:
 /** XML element text: <ServerPassword>...</ServerPassword> (attrs ok). */
 const XML_ELEMENT_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)<\/\1\s*>/g;
 const XML_OPEN_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)$/;
-const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
+/* Round8: empty-user userinfo (redis://:pass@host) is a credential
+   too — the old pattern required a username before the colon. */
+const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*:[^/@\s]+@/gi;
 const EXEMPT_VALUE_RE = /^(true|false|null|none|changeme|example)$/i;
 
 function bareValue(value: string): string {
@@ -291,6 +286,18 @@ export function redactSnapConfigText(
       (_m, head: string) => {
         redactions += 1;
         return `${head}REDACTED`;
+      })
+    /* Round8: same for Slack webhooks and bare token shapes
+       (Telegram bot token, GitHub/AWS keys, JWT) under generic keys. */
+    .replace(/(hooks\.slack\.com\/services\/)[^\s"']+/gi,
+      (_m, head: string) => {
+        redactions += 1;
+        return `${head}REDACTED`;
+      })
+    .replace(/\b(?:\d{6,}:[A-Za-z0-9_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,})\b/g,
+      () => {
+        redactions += 1;
+        return 'REDACTED';
       });
 
   for (const rawLine of rawLines) {

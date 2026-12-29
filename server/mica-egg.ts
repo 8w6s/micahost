@@ -1,6 +1,7 @@
 import {
   isBlockedContainerEnvKey, startupUnsafePlaceholderContext,
 } from './startup-quote';
+import { looksSecretEnvKey } from './secret-detect';
 
 /**
  * Mica Egg — Micahost's own game-server recipe format.
@@ -188,14 +189,16 @@ export function exportPterodactylEgg(egg: MicaEgg): Record<string, unknown> {
 
 
 /** Secret-looking variable: value must never be a shared egg default.
- *  RCON_PORT / SERVER_NAME etc. are not secrets despite the prefix. */
+ *  RCON_PORT / SERVER_NAME etc. are not secrets despite the prefix.
+ *  Round8: shared detector (secret-detect.ts) — SIGNING_KEY /
+ *  WEBHOOK_URL / DATABASE_URL / DB_PASS used to pass here while other
+ *  surfaces masked them. An explicit `secret` rule wins over the
+ *  suffix exemption too. */
 export function isSecretLookingVariable(
   variable: Pick<MicaEggVariable, 'envVariable' | 'rules'>,
 ): boolean {
-  const key = variable.envVariable.toUpperCase();
-  if (/(^|_)(PORT|NAME|USER|USERNAME|HOST|IP)$/.test(key)) return false;
   if ((variable.rules ?? '').split('|').map((r) => r.trim()).includes('secret')) return true;
-  return /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|LICENSE_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH_?KEY)/.test(key);
+  return looksSecretEnvKey(variable.envVariable);
 }
 
 /** Password-like variable eligible for per-service generation. Tokens

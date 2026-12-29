@@ -3,6 +3,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { hasShellMetacharacters, validateStartupVariableValue } from './startup-quote';
 import { isDangerousEnvKey } from './dangerous-env';
 import { isNonPublicIpAddress } from './ip-ranges';
+import { looksSecretValue, secretConfigSegmentIndex } from './secret-detect';
 
 /**
  * Egg lai / công thức cộng đồng (docs/unique-roadmap.md mục 3, docs/egg-recipes.md).
@@ -356,15 +357,15 @@ function isAllowedConfigPath(baseEggId: string, path: string): boolean {
   return false;
 }
 
+/* Hunt73 + round8: a recipe is a shareable install set, not a copy of
+   the author's server — keys that carry a credential or an external
+   connection identity must not ride along, or every install would
+   share the author's bot/database/webhook. Secret segments live in
+   secret-detect.ts (shared with the .micasnap redactor); these are
+   the recipe-only trust/identity segments. signing-key / db-pass /
+   session-cookie used to slip past both lists. */
 const DANGEROUS_CONFIG_SEGMENTS = new Set([
-  'rcon', 'password', 'passwd', 'secret', 'token', 'admin', 'op', 'ops',
-  'whitelist', 'banned', 'sudo', 'root',
-  /* Hunt73: a recipe is a shareable install set, not a copy of the
-     author's server — keys that carry a credential or an external
-     connection identity must not ride along, or every install would
-     share the author's bot/database/webhook. */
-  'credential', 'credentials', 'apikey', 'privatekey', 'webhook',
-  'dsn', 'auth', 'license',
+  'rcon', 'admin', 'op', 'ops', 'whitelist', 'banned', 'sudo', 'root',
 ]);
 /** Policy knobs after a secret-ish segment are not secret values. */
 const CONFIG_POLICY_SUFFIXES = new Set([
@@ -398,19 +399,15 @@ function isDangerousConfigKey(key: string): boolean {
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .toLowerCase().split(/[._\/-]+/).filter(Boolean);
-  const idx = parts.findIndex((seg, i) => DANGEROUS_CONFIG_SEGMENTS.has(seg)
-    || ((seg === 'api' || seg === 'private') && parts[i + 1] === 'key'));
+  const trustIdx = parts.findIndex((seg) => DANGEROUS_CONFIG_SEGMENTS.has(seg));
+  const secretIdx = secretConfigSegmentIndex(parts);
+  const idx = trustIdx < 0 ? secretIdx
+    : secretIdx < 0 ? trustIdx : Math.min(trustIdx, secretIdx);
   if (idx < 0) return false;
   const after = parts.slice(idx + 1)
-    .filter((seg) => !(seg === 'key' && (parts[idx] === 'api' || parts[idx] === 'private')));
+    .filter((seg) => !(seg === 'key' || seg === 'url' || seg === 'uri' || seg === 'string'));
   return !after.some((seg) => CONFIG_POLICY_SUFFIXES.has(seg));
 }
-
-/** Hunt73: credential-bearing values under innocuous keys
- *  (database-url: mysql://user:pass@host/db, a Discord webhook URL
- *  pasted into a generic url field) are secrets too. */
-const RECIPE_SECRET_VALUE_RE =
-  /[a-z][a-z0-9+.-]*:\/\/[^/@\s:]+:[^/@\s]+@|discord(?:app)?\.com\/api\/webhooks\/\d+\//i;
 
 
 export function baseEggById(id: string) {
@@ -672,7 +669,10 @@ export function parseRecipe(
         throw new Error(`invalid recipe: config key ${key}`);
       }
       const text = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
-      if (text.length > 500 || /[\r\n<>]/.test(text) || RECIPE_SECRET_VALUE_RE.test(text)) {
+      /* Hunt73 + round8: credential-bearing values under innocuous
+         keys (empty-user redis://:pass@, Slack webhook, Telegram
+         bot token, JWT…) are secrets too — shared value detector. */
+      if (text.length > 500 || /[\r\n<>]/.test(text) || looksSecretValue(text)) {
         throw new Error(`invalid recipe: config value ${key}`);
       }
       clean[key] = text;
@@ -690,7 +690,7 @@ export function parseRecipe(
       throw new Error(`invalid recipe: variable ${key} not allowed for ${baseEggId}`);
     }
     const text = str(value);
-    if (text.length > 200 || /[\r\n]/.test(text)) throw new Error(`invalid recipe: variable value ${key}`);
+    if (text.length > 200 || /[\r\n]/.test(text) || looksSecretValue(text)) throw new Error(`invalid recipe: variable value ${key}`);
     validateVariableValue(key, text, allowedVariables[key], baseEggId);
     variables[key] = text;
   }
