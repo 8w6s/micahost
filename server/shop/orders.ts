@@ -23,6 +23,9 @@ import {
   type ShopOrder,
 } from '../shop';
 import { evaluateCoupon, normalizeCouponCode } from './coupons-audit';
+import { createLogger } from '../logger';
+
+const log = createLogger({ component: 'shop.orders' });
 import { assertFreeTierForOrder, assertMonthlyQuotaForOrder } from '../publish';
 import { gspPolicyForEggId } from '../gsp-licensing';
 import { assertLocationStock } from '../location-stock';
@@ -50,6 +53,13 @@ function findExistingOrderByIdempotencyKey(
     throw new Error('idempotency conflict');
   }
   return { orderId: prior.order_id, invoiceId: prior.invoice_id, number: prior.number, amount: prior.amount, created: false };
+}
+
+/** 10 hex chars (40 bits): the old 6-char suffix had ~3% birthday
+ * collision odds at 1,000 orders/day against invoices.number UNIQUE.
+ * Memo form MH + MICA + date + suffix is exactly 25 chars. */
+function invoiceNumber(now: number) {
+  return `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
 }
 
 export function createOrder(
@@ -119,7 +129,7 @@ export function createOrder(
   const now = Date.now();
   const orderId = randomUUID();
   const invoiceId = randomUUID();
-  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  let number = invoiceNumber(now);
   const subtotal = (config.monthly_price ?? 0) * months;
   if (!Number.isSafeInteger(subtotal)) throw new Error('invalid amount');
   const periodEnd = addBillingMonths(now, months);
@@ -176,6 +186,13 @@ export function createOrder(
       releasedHolds = releaseExpiredCouponHolds(normalizedCoupon, now);
       const evaluated = evaluateCoupon(normalizedCoupon, baseCharge, latest.panel_type, { accountId, termMonths: months, productId: latest.id, monthlyPriceVnd: latest.monthly_price ?? undefined });
       if (!evaluated.valid) throw new Error('invalid coupon: ' + evaluated.error);
+      // Defensive: a coupon module bug must never mint a negative
+      // invoice or a discount larger than the subtotal it applies to.
+      if (!Number.isSafeInteger(evaluated.discountAmount) || evaluated.discountAmount < 0
+        || evaluated.discountAmount > baseCharge
+        || !Number.isSafeInteger(evaluated.finalAmount) || evaluated.finalAmount < 0) {
+        throw new Error('invalid coupon: discount exceeds subtotal');
+      }
       const bumped = db.query('UPDATE coupons SET used_count = used_count + 1 WHERE code = ? AND enabled = 1 AND (max_uses = 0 OR used_count < max_uses)').run(evaluated.code);
       if (bumped.changes !== 1) throw new Error('invalid coupon');
       appliedCoupon = evaluated.code;
@@ -183,6 +200,12 @@ export function createOrder(
       charge = evaluated.finalAmount + setupFee;
     }
 
+    if (!Number.isSafeInteger(charge) || charge < 0) throw new Error('invalid amount');
+    // Wallet checkout is a two-step flow: the caller (customer route)
+    // calls payInvoiceWithBalance right after createOrder, which
+    // deducts atomically (UPDATE ... WHERE balance >= amount). This
+    // check only fail-fasts when external checkout is unavailable, so
+    // an order the wallet cannot pay is not created at all.
     if (!isCheckoutAvailable() && allowWalletCheckout) {
       const balance = db.query<{ balance: number }, [number]>(
         'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
@@ -234,8 +257,31 @@ export function createOrder(
     }
     return { orderId, invoiceId, number, amount: charge, created: true, serviceId };
   });
-  const result = run.immediate();
-  notifyReleasedCouponHolds(releasedHolds);
+  // invoices.number is UNIQUE; on the rare suffix collision the whole
+  // transaction rolled back, so regenerate the number and retry.
+  let result: ReturnType<typeof run.immediate>;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      result = run.immediate();
+      break;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (attempt >= 2 || !/UNIQUE constraint failed: invoices\.number/.test(message)) throw error;
+      number = invoiceNumber(now);
+      releasedHolds = [];
+    }
+  }
+  // The order already committed; a notification failure must not make
+  // the caller believe creation failed (an idempotent retry would
+  // return early and the released holds would never be notified).
+  try {
+    notifyReleasedCouponHolds(releasedHolds);
+  } catch (error) {
+    log.error('coupon-holds.notify-failed', {
+      err: error instanceof Error ? error.message : String(error),
+      releasedCount: releasedHolds.length,
+    });
+  }
   if (!result) throw new Error('order not created');
   if (result.created && result.amount <= 0 && 'serviceId' in result && result.serviceId) {
     void autoProvisionService(result.serviceId, accountId, false);
@@ -249,11 +295,16 @@ export function createOrder(
   };
 }
 
-export function listCustomerOrders(accountId: number) {
-  return database().query<ShopOrder, [number]>(`SELECT orders.*, (orders.product_id = '${demoProductId}' OR orders.product_name LIKE 'DEMO %') AS is_demo, services.status AS service_status FROM orders LEFT JOIN services ON services.order_id = orders.id WHERE orders.account_id = ? ORDER BY orders.created_at DESC`).all(accountId);
+export function listCustomerOrders(accountId: number, limit = 500) {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(2000, Math.trunc(limit))) : 500;
+  return database().query<ShopOrder, [string, number, number]>(
+    `SELECT orders.*, (orders.product_id = ? OR orders.product_name LIKE 'DEMO %') AS is_demo, services.status AS service_status FROM orders LEFT JOIN services ON services.order_id = orders.id WHERE orders.account_id = ? ORDER BY orders.created_at DESC LIMIT ?`,
+  ).all(demoProductId, accountId, safeLimit);
 }
 
 export function listAdminOrders(limit = 1000) {
   const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopOrder, [number]>(`SELECT o.*, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ORDER BY o.created_at DESC LIMIT ?`).all(safeLimit);
+  return database().query<ShopOrder, [string, number]>(
+    `SELECT o.*, (o.product_id = ? OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ORDER BY o.created_at DESC LIMIT ?`,
+  ).all(demoProductId, safeLimit);
 }
