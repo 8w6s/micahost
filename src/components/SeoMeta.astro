@@ -21,7 +21,13 @@ interface Props {
 }
 const { title, description, lang, noindex = false } = Astro.props;
 const origin = publicOrigin(process.env, Astro.url.origin);
-const canonical = canonicalUrl(origin, Astro.url.pathname);
+// Round6: EN pages canonicalized to the Vietnamese URL and no
+// hreflang alternates existed, so the English variant could never
+// be indexed as itself. Canonical follows the rendered language;
+// alternates name both variants plus x-default (VI).
+const canonical = canonicalUrl(origin, Astro.url.pathname, lang);
+const canonicalVi = canonicalUrl(origin, Astro.url.pathname, 'vi');
+const canonicalEn = canonicalUrl(origin, Astro.url.pathname, 'en');
 const image = `${origin}/micahost-logo.png`;
 ---
 <link rel="preload" href={latinFont} as="font" type="font/woff2" crossorigin />
@@ -29,7 +35,12 @@ const image = `${origin}/micahost-logo.png`;
 <meta name="description" content={description} />
 {noindex
   ? <meta name="robots" content="noindex, nofollow" />
-  : <link rel="canonical" href={canonical} />}
+  : <>
+      <link rel="canonical" href={canonical} />
+      <link rel="alternate" hreflang="vi" href={canonicalVi} />
+      <link rel="alternate" hreflang="en" href={canonicalEn} />
+      <link rel="alternate" hreflang="x-default" href={canonicalVi} />
+    </>}
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="Micahost" />
 <meta property="og:locale" content={lang === 'en' ? 'en_US' : 'vi_VN'} />

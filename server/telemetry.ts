@@ -74,12 +74,31 @@ export function normalizeTelemetryPath(raw: string): string {
   if (!clean.startsWith('/')) return '/';
   const parts = clean.split('/').filter(Boolean).slice(0, 12);
   const tokenParent = new Set(['guest', 'join', 'wake', 'reset-password']);
+  /* Round6: short private identifiers survived — /panel/<short-id>/,
+     /customer/invoices/INV-ABC123/, /customer/sessions/<code>/ —
+     despite the privacy copy promising ids are removed. Segments
+     under a private section parent collapse (known actions like
+     support/new and sessions/join keep their shape), and so does
+     anything identifier-shaped anywhere: letter+digit mixes, hex,
+     dotted names (hostnames/files). Public slugs (games, recipes)
+     are words with hyphens and stay readable. */
+  const privateParent = new Set([
+    'panel', 'servers', 'game-servers', 'invoices', 'orders', 'services',
+    'support', 'sessions', 'customers', 'domains', 'coupons', 'recipes',
+    'hoa-don', 'don-hang', 'dich-vu', 'khach-hang',
+  ]);
+  const knownAction = new Set(['new', 'join', 'guest', 'servers', 'game-servers', 'web', 'demo']);
+  const inPrivateArea = ['customer', 'admin', 'panel', 'api'].includes(parts[0] ?? '');
   const out = parts.map((seg, i) => {
     const prev = parts[i - 1] ?? '';
     if (tokenParent.has(prev)) return ':id';
+    if (inPrivateArea && privateParent.has(prev) && !knownAction.has(seg)) return ':id';
     if (/^\d+$/.test(seg)) return ':id';
     if (seg.length >= 16 || seg.includes('@') || seg.includes('%')) return ':id';
     if (!/^[A-Za-z0-9._-]+$/.test(seg)) return ':id';
+    if (seg.includes('.')) return ':id';
+    if (seg.length >= 6 && /[A-Za-z]/.test(seg) && /\d/.test(seg)) return ':id';
+    if (seg.length >= 8 && /^[0-9a-fA-F]+$/.test(seg)) return ':id';
     return seg;
   });
   return `/${out.join('/')}`.slice(0, 240) || '/';
@@ -88,6 +107,8 @@ export function normalizeTelemetryPath(raw: string): string {
 function purgeExpired(db: ReturnType<typeof database>, now = Date.now()) {
   db.query('DELETE FROM device_telemetry WHERE created_at < ?').run(now - TELEMETRY_RETENTION_MS);
 }
+
+let insertsSinceCapSweep = 0;
 
 export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const vw = Math.max(0, Math.min(16384, Math.round(Number(input.viewportW) || 0)));
@@ -103,8 +124,12 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
     ? requestedOrientation
     : vw >= vh ? 'landscape' : 'portrait';
   const path = normalizeTelemetryPath(String(input.path || '/'));
-  const ua = String(input.userAgent || '').slice(0, 500);
-  const ip = String(input.ip || '').slice(0, 80);
+  // Round6: UA/IP are stored and later read by staff tooling — strip
+  // C0/bidi controls so a crafted UA cannot forge log/admin lines.
+  const stripControls = (value: string) =>
+    value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ');
+  const ua = stripControls(String(input.userAgent || '')).slice(0, 500);
+  const ip = stripControls(String(input.ip || '')).slice(0, 80);
   const now = Date.now();
 
   if (!telemetryLimiter.allow(`telemetry:ip:${ip || 'unknown'}`, 60, 60_000, now)) return;
@@ -128,17 +153,26 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(input.accountId ?? null, vw, vh, sw, sh, dpr, maxTouch, orientation, path, ua, ip, now);
 
-  /* Retention: drop rows past the window; hard row cap as backstop. */
+  /* Retention: drop rows past the window; hard row cap as backstop.
+     Round6: COUNT(*) over up to 100k rows ran on EVERY insert — a
+     signed-in flooder turned each beacon into a full index scan.
+     The expiry purge is indexed and stays per-insert; the count/cap
+     sweep runs every 64 inserts (cap overshoot bounded by 63 rows). */
   purgeExpired(db, now);
-  const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM device_telemetry').get()?.n ?? 0;
-  if (count > TELEMETRY_MAX_ROWS) {
-    db.query(
-      `DELETE FROM device_telemetry WHERE id IN (
-         SELECT id FROM device_telemetry ORDER BY created_at ASC LIMIT ?
-       )`,
-    ).run(count - TELEMETRY_MAX_ROWS);
+  insertsSinceCapSweep += 1;
+  if (insertsSinceCapSweep >= 64) {
+    insertsSinceCapSweep = 0;
+    const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM device_telemetry').get()?.n ?? 0;
+    if (count > TELEMETRY_MAX_ROWS) {
+      db.query(
+        `DELETE FROM device_telemetry WHERE id IN (
+           SELECT id FROM device_telemetry ORDER BY created_at ASC LIMIT ?
+         )`,
+      ).run(count - TELEMETRY_MAX_ROWS);
+    }
   }
 }
+
 
 export function listDeviceTelemetry(limit = 50): DeviceTelemetryRow[] {
   const db = ensureTelemetrySchema();

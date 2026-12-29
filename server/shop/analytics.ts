@@ -66,19 +66,28 @@ function revenueEvents(startBound: number, accountId?: number): RevenueEventRow[
 }
 
 /** Signed events inside the window: +amount on paid day, -amount on refund day. */
-function signedEvents(rows: RevenueEventRow[], startBound: number) {
+function signedEvents(rows: RevenueEventRow[], startBound: number, now: number) {
   const events: Array<{ row: RevenueEventRow; ts: number; sign: 1 | -1 }> = [];
   for (const row of rows) {
-    if (row.paid_at >= startBound) events.push({ row, ts: row.paid_at, sign: 1 });
-    if (row.refunded_at !== null && row.refunded_at >= startBound) {
+    // Round6: future-dated paid/refund stamps (clock skew, crafted
+    // rows) counted in totals/breakdowns while the day curve could
+    // never show them — totals and chart disagreed.
+    if (row.paid_at >= startBound && row.paid_at <= now) events.push({ row, ts: row.paid_at, sign: 1 });
+    if (row.refunded_at !== null && row.refunded_at >= startBound && row.refunded_at <= now) {
       events.push({ row, ts: row.refunded_at, sign: -1 });
     }
   }
   return events;
 }
 
+/** Round6: NaN/Infinity day counts crashed vnDayKey (Invalid Date)
+ *  or minted unbounded day maps; clamp to the same 7..30 window. */
+function safeDayCount(daysCount: number): number {
+  return Number.isFinite(daysCount) ? Math.max(7, Math.min(30, Math.trunc(daysCount))) : 14;
+}
+
 export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
-  const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
+  const safeDays = safeDayCount(daysCount);
   const now = Date.now();
   const map = emptyDays(safeDays, now);
   // Hunt72: start at VN midnight of the oldest chart day. A rolling
@@ -87,7 +96,7 @@ export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
   const startBound = Date.parse(`${vnDayKey(now - (safeDays - 1) * 86_400_000)}T00:00:00+07:00`);
   const db = database();
 
-  const events = signedEvents(revenueEvents(startBound), startBound);
+  const events = signedEvents(revenueEvents(startBound), startBound, now);
 
   const orderRows = db.query<{ created_at: number }, [number, string, string]>(`
     SELECT created_at FROM orders
@@ -114,13 +123,18 @@ export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
 
     // No confirmed payment row (free / admin-granted) is 'unknown',
     // never silently labelled as a manual bank transfer (M6).
-    const mKey = row.method || 'unknown';
+    // Round6: breakdown keys come from DB strings — cap length and
+    // distinct count so crafted rows cannot mint unbounded labels
+    // on the admin page.
+    const mRaw = (row.method || 'unknown').slice(0, 64);
+    const mKey = methodMap.has(mRaw) || methodMap.size < 32 ? mRaw : 'other';
     const mItem = methodMap.get(mKey) ?? { method: mKey, label: mKey, count: 0, amount: 0 };
     mItem.count += sign;
     mItem.amount += sign * row.amount;
     methodMap.set(mKey, mItem);
 
-    const kKey = row.panel_type || 'web';
+    const kRaw = (row.panel_type || 'web').slice(0, 64);
+    const kKey = kindMap.has(kRaw) || kindMap.size < 32 ? kRaw : 'other';
     const kItem = kindMap.get(kKey) ?? { kind: kKey, label: kKey, count: 0, amount: 0 };
     kItem.count += sign;
     kItem.amount += sign * row.amount;
@@ -141,13 +155,13 @@ export function getAdminAnalyticsSeries(daysCount = 14): AdminAnalyticsSeries {
 }
 
 export function getCustomerSpendingSeries(accountId: number, daysCount = 14) {
-  const safeDays = Math.max(7, Math.min(30, Math.trunc(daysCount)));
+  const safeDays = safeDayCount(daysCount);
   const now = Date.now();
   const map = emptyDays(safeDays, now);
   const startBound = Date.parse(`${vnDayKey(now - (safeDays - 1) * 86_400_000)}T00:00:00+07:00`);
   // Spending = paid order invoices only; wallet top-ups excluded so
   // topping up and then spending does not double-count (L11).
-  for (const { row, ts, sign } of signedEvents(revenueEvents(startBound, accountId), startBound)) {
+  for (const { row, ts, sign } of signedEvents(revenueEvents(startBound, accountId), startBound, now)) {
     const slot = map.get(vnDayKey(ts));
     if (slot) {
       slot.revenue += sign * row.amount;

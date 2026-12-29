@@ -101,3 +101,19 @@ test('customer spending excludes wallet top-ups (L11)', () => {
   const days = getCustomerSpendingSeries(customerId, 14);
   expect(days.reduce((sum, d) => sum + d.revenue, 0)).toBe(100_000);
 });
+
+test('round6: NaN/Infinity day counts clamp instead of crashing', () => {
+  expect(getAdminAnalyticsSeries(Number.NaN).days.length).toBe(14);
+  expect(getAdminAnalyticsSeries(Number.POSITIVE_INFINITY).days.length).toBe(14);
+  expect(getCustomerSpendingSeries(customerId, Number.NaN).length).toBe(14);
+});
+
+test('round6: future-dated invoices do not count in totals or curve', () => {
+  const before = getAdminAnalyticsSeries(14);
+  seedInvoice({ amount: 777_000, paidAt: Date.now() + 3 * DAY, method: 'sepay' });
+  const after = getAdminAnalyticsSeries(14);
+  expect(after.totalRevenue).toBe(before.totalRevenue);
+  expect(after.totalPaidInvoices).toBe(before.totalPaidInvoices);
+  expect(after.days.reduce((sum, d) => sum + d.revenue, 0))
+    .toBe(before.days.reduce((sum, d) => sum + d.revenue, 0));
+});

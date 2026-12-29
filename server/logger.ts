@@ -56,24 +56,72 @@ export function scrubSecrets(text: string): string {
     // PEM blocks and bare JWTs carry no key= shape to anchor on.
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, REDACTED)
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED)
+    // Round6: provider key formats carry no key= shape either. Resend
+    // re_… is the SMTP password here; the rest are the usual suspects
+    // in provider error prose.
+    .replace(/\b(?:re|sk_live|sk_test|rk_live)_[A-Za-z0-9_-]{8,}\b/g, REDACTED)
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{16,}\b/g, REDACTED)
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, REDACTED)
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, REDACTED)
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, REDACTED)
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, REDACTED)
+    .replace(/\bAGE-SECRET-KEY-1[0-9A-Z]{20,}\b/g, REDACTED)
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, REDACTED)
+    .replace(/\b(?:glpat-|npm_|pypi-)[A-Za-z0-9_-]{16,}\b/g, REDACTED)
+    .replace(/\b0x4AAAA[A-Za-z0-9_-]{10,}\b/g, REDACTED)
+    // Round6: our own token-bearing URLs in prose (reset/wake/guest/
+    // join links in error messages) — the path segment IS the credential.
+    .replace(
+      /(\/(?:api\/)?(?:reset-password|wake|sessions\/(?:guest|join)|customer\/sessions\/join)\/)[^\s"'/?#]+/gi,
+      `$1${REDACTED}`,
+    )
     // JSON-shaped provider errors: {"password":"...","client_secret": "..."}
+    // Round6: single-quoted and numeric values too ({"otp":123456}).
     .replace(
       /("(?:[^"]*(?:token|password|passwd|secret|authorization|cookie|api[_-]?key|credential|session|signature|private[_-]?key|otp|pin|webhook|dsn)[^"]*)"\s*:\s*)"[^"]*"/gi,
       `$1"${REDACTED}"`,
     )
-    .replace(/\b(Bearer|Apikey|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
-    // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
-    .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
     .replace(
-      /\b(authorization|access[_-]?token|refresh[_-]?token|guest[_-]?token|reset[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?id|otp[_-]?challenge|verification[_-]?code|invite[_-]?code|join[_-]?code|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp|webhook[_-]?url|webhook|dsn)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /('(?:[^']*(?:token|password|passwd|secret|authorization|cookie|api[_-]?key|credential|session|signature|private[_-]?key|otp|pin|webhook|dsn)[^']*)'\s*:\s*)'[^']*'/gi,
+      `$1'${REDACTED}'`,
+    )
+    .replace(
+      /("(?:[^"]*[_-])?(?:token|password|passwd|secret|otp|pin|serial|signature|session|credential|api[_-]?key|private[_-]?key)"\s*:\s*)-?\d+(?:\.\d+)?/gi,
+      `$1"${REDACTED}"`,
+    )
+    .replace(/\b(Bearer|Apikey|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
+    // Round6: Authorization schemes beyond Bearer/Basic (Token, Digest
+    // with its comma-separated params, HMAC, …) — the generic rule
+    // below only ate the scheme word and left the credential.
+    .replace(
+      /\b(authorization)(\s*[:=]\s*)("[^"]*"|'[^']*'|[A-Za-z][\w-]*\s+[^\s,;]+(?:\s*,\s*[\w-]+=(?:"[^"]*"|'[^']*'|[^\s,;]+))*|[^\s,;]+)/gi,
+      `$1$2${REDACTED}`,
+    )
+    // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
+    // Round6: real Cookie headers separate pairs with "; " — the old
+    // chain stopped at the space and leaked every cookie after the first.
+    .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;\s*[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
+    // Round6: code prose ("otp code is 123456", "join code ABC12345").
+    .replace(
+      /\b((?:otp|invite|join|guest|reset|verification|verify)[ _-]?code)(\s*(?:is|:|=)\s*|\s+)("[^"]*"|'[^']*'|[A-Za-z0-9][A-Za-z0-9-]{3,})/gi,
+      `$1$2${REDACTED}`,
+    )
+    // Round6: prefixed secret names — MICAHOST_HEALTH_TOKEN=…,
+    // micahost_session=…, smtp_password=… The \b before the secret
+    // word never fires after an underscore, so every env-style name
+    // leaked verbatim. Prefix segments are allowed, but the secret
+    // word must still end the name (token_count/password_hint stay).
+    .replace(
+      /\b((?:[A-Za-z0-9]+[_-])*(?:authorization|access[_-]?token|refresh[_-]?token|guest[_-]?token|reset[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?id|otp[_-]?challenge|verification[_-]?code|invite[_-]?code|join[_-]?code|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp|webhook[_-]?url|webhook|dsn))\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     // Ambiguous short names need an explicit `key=value`/`key: value`
     // shape so ordinary prose ("status code 200") is not mangled.
     // Round4: OAuth state / coupon / invite values are credentials
     // in query strings even though the words are ordinary in prose.
+    // Round6: prefixed forms too (…_ENCRYPTION_KEY=, oauth_state=).
     .replace(
-      /\b(code|auth|key|state|coupon|invite)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b((?:[A-Za-z0-9]+[_-])*(?:code|auth|key|hash|state|coupon|invite))(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     // Round4: percent-encoded query names (?tok%65n=…) decode to the
@@ -81,7 +129,8 @@ export function scrubSecrets(text: string): string {
     // rule above (and the Caddy log filter). Any encoded name's
     // value is redacted; legitimate encoded names are vanishingly rare.
     .replace(/([?&][A-Za-z0-9_-]*%[0-9A-Fa-f]{2}[A-Za-z0-9%_-]*=)[^&\s"']*/g, `$1${REDACTED}`)
-    .replace(/\b(passwordHash|privateKey|clientSecret|accessToken|refreshToken)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g, `$1$2${REDACTED}`)
+    // Round6: camelCase prefixed names (healthToken=, dbPassword=).
+    .replace(/\b([a-z][A-Za-z0-9]*(?:Token|Secret|Password|Passwd|ApiKey|SessionId|PrivateKey|ClientSecret|AccessToken|RefreshToken|PasswordHash))(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g, `$1$2${REDACTED}`)
     // Webhook URLs carry the credential in the path, under any key:
     // Discord /api/webhooks/<id>/<token>, Slack /services/T../B../<token>,
     // Telegram /bot<id>:<token>/.
@@ -107,7 +156,9 @@ function redactValue(value: unknown, depth: number): unknown {
   if (value === null || value === undefined) return value;
   if (value instanceof Error) {
     return {
-      name: value.name,
+      // Round6: error.name is attacker-influenceable (provider errors,
+      // crafted exceptions) — scrub and cap it like the message.
+      name: scrubSecrets(String(value.name ?? '').slice(0, 512)).slice(0, 128),
       message: scrubBounded(value.message),
       ...(value.stack ? { stack: scrubBounded(value.stack) } : {}),
     };
@@ -121,8 +172,18 @@ function redactValue(value: unknown, depth: number): unknown {
     const out: Record<string, unknown> = {};
     // Round4: cap key count like arrays — a huge fields object must
     // not mint a multi-MB log line (disk-fill via log flooding).
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>).slice(0, MAX_OBJECT_KEYS)) {
-      out[key] = SECRET_KEY.test(key) || SECRET_KEY_SEGMENT.test(key) ? REDACTED : redactValue(entry, depth + 1);
+    for (const [rawKey, entry] of Object.entries(value as Record<string, unknown>).slice(0, MAX_OBJECT_KEYS)) {
+      // Round6: keys were uncapped — one 100KB key minted a 100KB log
+      // line despite the value caps. Cap like values; __proto__ must
+      // land as an own property, never as the output's prototype.
+      const key = rawKey.slice(0, 128);
+      const redacted = SECRET_KEY.test(rawKey) || SECRET_KEY_SEGMENT.test(rawKey)
+        ? REDACTED : redactValue(entry, depth + 1);
+      if (key === '__proto__') {
+        Object.defineProperty(out, key, { value: redacted, enumerable: true, writable: true, configurable: true });
+      } else {
+        out[key] = redacted;
+      }
     }
     return out;
   }

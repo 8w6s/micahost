@@ -24,8 +24,8 @@ describe('ux35 security reporting comprehension', () => {
     expect(link?.text).toBe('/customer/support/new/');
     // Query cannot smuggle an off-site or glued target.
     expect(splitLegalText('https://evil.example/customer/support/new/?department=Technical').some((p) => p.href)).toBe(false);
-    expect(splitLegalText('/customer/support/new/?next=https://evil.example/').find((p) => p.href)?.href)
-      .not.toContain('evil.example');
+    // Round6: a truncated external query value does not linkify at all.
+    expect(splitLegalText('/customer/support/new/?next=https://evil.example/').some((p) => p.href)).toBe(false);
   });
 
   test('FAQ q27 and contact deep-link the pre-tagged Technical form', () => {
