@@ -65,7 +65,7 @@ const paymentAvailability = getPaymentAvailability();
 // up front; split-bill is one feature in the panel demo, not the hook.
 // Gradient highlight (user 2026-12-29, HoYoverse account landing as
 // reference): only the product phrase gets the gradient — the last two
-// words of the top line in both locales ("server game" / "game server").
+// words of the top line in both locales ("mọi dự án" / "every project").
 const heroTitleWords = m.landing.heroTitleTop.split(' ');
 const heroTitleBefore = heroTitleWords.slice(0, -2).join(' ');
 const heroTitleHighlight = heroTitleWords.slice(-2).join(' ');
@@ -73,8 +73,8 @@ const heroTitleHighlight = heroTitleWords.slice(-2).join(' ');
 // differentiator (auto-sleep at 0₫), no hype. Prices come from the same
 // entry-price source as the facts row; draft state stays labeled below.
 const heroDesc = lang === 'en'
-  ? `A 3-hour session starts at ${fmtVnd(heroSessionVnd)}. The server sleeps when empty and sleep hours cost 0₫; monthly plans are listed below with specs, price and location.`
-  : `Buổi chơi 3 giờ từ ${fmtVnd(heroSessionVnd)}. Server tự ngủ khi vắng người, giờ ngủ tính 0₫; gói tháng ở phần dưới, mỗi gói ghi cấu hình, giá và vị trí máy chủ.`;
+  ? `Game servers, Discord/Telegram bots, web/API and code run from one panel. Games bill by session or play hours (3 hours from ${fmtVnd(heroSessionVnd)}, sleep hours 0₫); bots, web and code bill by month. Renting just to run an API works too: pick a code plan and open the app's HTTP port.`
+  : `Server game, bot Discord/Telegram, web/API và code chạy chung một panel. Game tính theo buổi hoặc giờ chơi (3 giờ từ ${fmtVnd(heroSessionVnd)}, giờ ngủ 0₫); bot, web và code tính theo tháng. Chỉ thuê để chạy API cũng được: chọn gói code, mở cổng HTTP của app.`;
 
 const questions = [
   vpsEnabled
@@ -127,7 +127,7 @@ const questions = [
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a0b0d" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <SeoMeta lang={lang} title={vpsEnabled ? m.landing.title : 'Micahost — Hosting & Game Server'} description={vpsEnabled ? m.landing.metaDescription : (lang === 'en' ? 'Hosting and game servers. Specs, prices and locations are listed per plan.' : 'Hosting và server game. Cấu hình, giá và vị trí máy ghi theo từng gói.')} />
+  <SeoMeta lang={lang} title={m.landing.title} description={m.landing.metaDescription} />
 </head>
 <body class="landing-dark">
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
@@ -137,13 +137,13 @@ const questions = [
     <section class="hero" id="top">
       <div class="container hero-inner">
         <div class="hero-copy">
-          <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
+          <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers · Discord/Telegram bots · Web/API · Code · Cloud VPS' : 'Server game · Bot Discord/Telegram · Web/API · Code · Cloud VPS') : (lang === 'en' ? 'Game servers · Discord/Telegram bots · Web/API · Code' : 'Server game · Bot Discord/Telegram · Web/API · Code')}</p>
           <h1>{heroTitleBefore} <span class="hero-highlight">{heroTitleHighlight}</span><br /><span class="hero-title-bottom">{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
           {/* One CTA: plans when selling, games/interest before launch. */}
           <div class="hero-actions">{hasPublishedPlans
             ? <a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a>
-            : <a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a>}</div>
+            : <a class="button button-primary" href="/services/">{m.landing.heroGamesInterest} <Icon name="mica-server" /></a>}</div>
           {!heroLive && <p class="hero-price-note">{m.landing.heroFactDraft}</p>}
           <dl class="hero-facts" data-hero-facts>
             <div><dt>{m.landing.heroFactHourly}</dt><dd>{fmtVnd(heroHourlyVnd)}<small>{m.landing.heroFactPerHour}</small></dd></div>
@@ -155,7 +155,7 @@ const questions = [
       </div>
     </section>
     <section class="services container section" id="services">
-      <div class="section-intro"><div><h2>{m.landing.servicesHeading}</h2></div><p>{vpsEnabled ? m.landing.servicesSub : (lang === 'en' ? 'Game servers, code/bot and hosting.' : 'Server game, code/bot và hosting.')}</p></div>
+      <div class="section-intro"><div><h2>{m.landing.servicesHeading}</h2></div><p>{m.landing.servicesSub}</p></div>
       <div class="service-list">
         <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-docker.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.hostingTitle}</h3><p>{m.landing.hostingDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(hostingPlans, 'Bot · Website · API')}</span><a href={hostingPath} aria-label={m.landing.hostingCta}>{m.landing.hostingCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>
         {vpsEnabled && <article><div class="service-top"><img class="service-badge-svg" src="/assets/feature-proxmox.svg" alt="" width="48" height="48" /></div><div><h3>{m.landing.vpsTitle}</h3><p>{m.landing.vpsDesc}</p></div><div class="service-bottom"><span>{summarizeGroup(vpsPlans, m.landing.vpsTags)}</span><a href={vpsPath} aria-label={m.landing.vpsCta}>{m.landing.vpsCta} <Icon name="arrow-right" class="icon-diagonal" /></a></div></article>}
@@ -221,7 +221,7 @@ const questions = [
     <div class="container footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top"><img class="brand-symbol" src="/micahost-logo-96.png" alt="" width="40" height="40" />micahost</a>
-        <p>{vpsEnabled ? m.common.brandTagline : (lang === 'en' ? 'Hosting and game servers.' : 'Hosting và server game.')}</p>
+        <p>{m.common.brandTagline}</p>
         <p class="footer-note">© 2026 Micahost</p>
       </div>
       <div class="footer-cols">

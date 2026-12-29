@@ -2288,7 +2288,7 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   // Đa ngôn ngữ EN trên landing và trang status
   const enHomeHtml = await (await get('/?lang=en')).text();
   expect(enHomeHtml).toContain('<html lang="en"');
-  expect(enHomeHtml).toContain('Rent a game server');
+  expect(enHomeHtml).toContain('Run every project');
   const enStatusHtml = await (await get('/status/?lang=en')).text();
   expect(enStatusHtml).toContain('<html lang="en"');
   expect(enStatusHtml).toContain('Service Readiness');

@@ -7,7 +7,13 @@ preset của egg (Free/Mini/Standard/Plus/Pro) + tag/cờ:
 
 - tag `outbound-only`: bot/cron — **không mở cổng vào**, chỉ kết nối ra.
 - tag `inbound-port`: app/worker — mở đúng **1 cổng HTTP có tên** (>1024).
-- rule biến `secret`: token/API key, hiển thị `••••••••`, không vào log/backup.
+- rule biến `secret`: token/API key, hiển thị `••••••••`, - rule biến `secret`: token/API key, hiển thị `••••••••`, không vào log/backup.
+
+Trường hợp dùng (2026-12-29): khách thuê **chỉ để chạy API** cũng là nhu cầu
+chính thức — chọn gói code/worker (`inbound-port`), app nghe cổng HTTP của
+egg, không cần website hay bot đi kèm. Copy landing/services đã nêu rõ trường
+hợp này; logic cổng HTTP đã có trong egg worker, chưa có gói đóng nhãn riêng
+"API-only" (backlog: cân nhắc nhãn/gói riêng khi có khách thật hỏi).
 
 ## Egg
 
