@@ -18,7 +18,7 @@ let closeDatabase: typeof import('./accounts').closeDatabase;
 let database: typeof import('./accounts').database;
 let adminId = 0;
 let nodeId = '';
-const OLD_TOKEN = 'o'.repeat(64);
+const OLD_TOKEN = 'old-token-0123456789abcdef0123456789';
 
 beforeAll(async () => {
   process.env.MICAHOST_DB = dbPath;
@@ -235,7 +235,7 @@ test('M4: legacy partial swap recovery does not store new token as grace', async
 test('L7: expired grace does not block a new rotation forever', async () => {
   const node = shop.saveInfraNode({
     name: 'rotation-node-grace', driver: 'mica-agent',
-    endpoint: 'https://node2.example.com', authToken: 'b'.repeat(64),
+    endpoint: 'https://node2.example.com', authToken: 'b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2',
     location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true,
   });
   const t0 = Date.now();

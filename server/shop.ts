@@ -14,7 +14,7 @@ import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
-import { decryptInfraNodeToken, encryptInfraNodeToken, isEncryptedSecret } from './secret-box';
+import { decryptInfraNodeToken, decryptSettingSecrets, encryptInfraNodeToken, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
 import { locationStockFull, parseLocationStock, usedLocationPlacesMap } from './location-stock';
 
 const log = createLogger({ component: 'shop' });
@@ -4861,7 +4861,12 @@ export async function queueProxmoxProvision(
       (id, service_id, actor_account_id, node, vmid, phase, task_id, input_json, status, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, 'clone', NULL, ?, 'starting', ?, ?)`)
       .run(jobId, serviceId, adminId, safeInput.node, safeInput.newVmid,
-        JSON.stringify(rebuild ? { ...safeInput, __rebuild: rebuild } : safeInput), now, now);
+        // ciPassword is a root credential: never persist it plaintext.
+        JSON.stringify(encryptSettingSecrets(
+          'proxmox_provision_job',
+          rebuild ? { ...safeInput, __rebuild: rebuild } : { ...safeInput },
+          ['ciPassword'],
+        )), now, now);
     if (rebuild) {
       db.query("UPDATE services SET status = 'provisioning' WHERE id = ?").run(serviceId);
     } else {
@@ -4896,6 +4901,21 @@ export async function queueProxmoxProvision(
   }
 }
 
+/** Remove the (encrypted) cloud-init password once a job is terminal,
+ *  so credentials do not accumulate in the DB/backups forever. */
+function scrubProvisionJobSecret(db: ReturnType<typeof database>, jobId: string): void {
+  try {
+    const row = db.query<{ input_json: string }, [string]>(
+      'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',).get(jobId);
+    if (!row) return;
+    const parsed = JSON.parse(row.input_json) as Record<string, unknown>;
+    if (!parsed.ciPassword) return;
+    delete parsed.ciPassword;
+    db.query('UPDATE proxmox_provision_jobs SET input_json = ? WHERE id = ?')
+      .run(JSON.stringify(parsed), jobId);
+  } catch { /* scrubbing must never block job completion */ }
+}
+
 function failProxmoxProvisionJob(jobId: string, reason: string) {
   const db = database();
   const note = reason.trim().slice(0, 240) || 'Task cấp phát Proxmox thất bại.';
@@ -4904,6 +4924,7 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
       "SELECT * FROM proxmox_provision_jobs WHERE id = ? AND status IN ('starting', 'running')"
     ).get(jobId);
     if (!job) return;
+    scrubProvisionJobSecret(db, jobId);
     db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?")
       .run(note, Date.now(), jobId);
     const service = db.query<{ status: ShopService['status']; order_id: string }, [string]>(
@@ -5000,7 +5021,11 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
   }
 
   try {
-    const input = validateProxmoxProvisionInput(JSON.parse(job.input_json) as ProvisionProxmoxVmInput);
+    const input = validateProxmoxProvisionInput(decryptSettingSecrets(
+      'proxmox_provision_job',
+      JSON.parse(job.input_json) as Record<string, unknown>,
+      ['ciPassword'],
+    ).value as unknown as ProvisionProxmoxVmInput);
     const rebuild = parseRebuildContext(job.input_json);
     if (job.phase === 'clone') {
       if (rebuild) patchRebuildContext(job.id, { createdNewVm: true });
@@ -5158,6 +5183,7 @@ export function attachProxmoxProvisionedVm(
       now,
     );
     if (provisionJobId) {
+      scrubProvisionJobSecret(db, provisionJobId);
       const result = db.query(`UPDATE proxmox_provision_jobs
         SET status = 'complete', phase = CASE WHEN ? = 1 THEN phase ELSE 'stopped' END, error = NULL, updated_at = ?
         WHERE id = ? AND status = 'running'`)
@@ -5513,6 +5539,21 @@ export function saveInfraNode(input: {
   const tokenToSave = rawToken || existing?.auth_token || '';
   if (driver === 'mica-agent' && tokenToSave.length < 32) {
     throw new Error('Mica Agent token must be at least 32 characters');
+  }
+  // Creating an already-enabled node (or enabling one) puts it into
+  // placement, which receives customer secrets on provision. Limited
+  // staff must not be able to aim that traffic at their own server:
+  // enabling is full-admin only, staff-created nodes stay disabled.
+  const enabling = enabled === 1 && (!existing || existing.enabled !== 1);
+  if (enabling && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+    throw new Error('Chỉ quản trị tối cao mới được tạo/bật node hạ tầng đang hoạt động. Node do nhân viên tạo phải ở trạng thái tắt chờ duyệt.');
+  }
+  if (rawToken && driver === 'mica-agent') {
+    if (new Set(rawToken).size < 8) {
+      throw new Error('Mica Agent token quá yếu (ít ký tự phân biệt). Hãy dùng token ngẫu nhiên.');
+    }
+    const clash = listInfraNodes().some((node) => node.id !== id && node.auth_token && node.auth_token === rawToken);
+    if (clash) throw new Error('Mica Agent token đang trùng với node khác. Mỗi node phải có token riêng.');
   }
 
   const natEnabled = input.natEnabled !== undefined ? (input.natEnabled ? 1 : 0) : (existing?.nat_enabled ?? 0);
@@ -6065,7 +6106,7 @@ export async function autoProvisionService(
       if (!targetPveNode || !cfg.templateVmid) {
         throw new Error('Thiếu Proxmox Node hoặc Template VMID trong cấu hình gói VPS.');
       }
-      const newVmid = await getNextProxmoxVmid();
+      const newVmid = await getNextProxmoxVmid(targetPveNode);
       if (!newVmid) throw new Error('Không lấy được VMID kế tiếp từ Proxmox cluster.');
       const hostname = serviceHostname('vps', row.id);
       const diskGb = Math.max(10, Math.round(diskMb / 1024));

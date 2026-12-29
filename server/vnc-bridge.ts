@@ -50,6 +50,7 @@ export class RfbAuthBridge {
   private clientBuf = Buffer.alloc(0);
   private serverVersion: Buffer | null = null;
   private upstreamWantsAuth = false;
+  private handshakeMessages = 0;
 
   constructor(
     private readonly password: string,
@@ -72,8 +73,11 @@ export class RfbAuthBridge {
       return;
     }
     if (this.phase === 'failed') return;
+    // Bound message count + check size before concat: thousands of
+    // 1-byte frames would otherwise make Buffer.concat quadratic.
+    if (++this.handshakeMessages > 1024) return this.fail('VNC handshake too fragmented');
+    if (this.upstreamBuf.length + chunk.length > HANDSHAKE_CAP) return this.fail('VNC handshake too large');
     this.upstreamBuf = Buffer.concat([this.upstreamBuf, chunk]);
-    if (this.upstreamBuf.length > HANDSHAKE_CAP) return this.fail('VNC handshake too large');
     this.pumpUpstream();
   }
 
@@ -83,8 +87,9 @@ export class RfbAuthBridge {
       return;
     }
     if (this.phase === 'failed') return;
+    if (++this.handshakeMessages > 1024) return this.fail('VNC handshake too fragmented');
+    if (this.clientBuf.length + chunk.length > HANDSHAKE_CAP) return this.fail('VNC handshake too large');
     this.clientBuf = Buffer.concat([this.clientBuf, chunk]);
-    if (this.clientBuf.length > HANDSHAKE_CAP) return this.fail('VNC handshake too large');
     this.pumpClient();
   }
 
@@ -202,11 +207,13 @@ export function isAllowedVncOrigin(
   }
   // L8: when a public origin is configured it is the ONLY allowed origin;
   // the Host-header fallback is for unconfigured dev only.
-  if (configuredOrigin) return origin === configuredOrigin;
+  const configured = configuredOrigin?.trim();
+  if (configured) return parsed.origin === configured.replace(/\/+$/, '');
   // Host header is client-controlled: never trust it as the origin
-  // allowlist in production (MICAHOST_ORIGIN is required there anyway).
+  // allowlist (DNS rebinding makes Origin === Host). Dev fallback is
+  // loopback-only below; production without a configured origin fails
+  // closed.
   if (isProductionEnv()) return false;
-  if (host && parsed.host === host) return true;
   const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'];
   if (loopback.includes(parsed.hostname) && host) {
     const hostName = host.replace(/:\d+$/, '');
