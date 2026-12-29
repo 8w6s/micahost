@@ -5,6 +5,7 @@ import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type Catal
 import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
 import { provisionedVersionLabel } from '../../server/version-profile';
 import { codeEgressForTierId } from '../../server/code-hosting';
+import { describeProductCode } from '../lib/product-codes';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
@@ -33,7 +34,7 @@ const planEgress = plan.panel_type === 'code' ? codeEgressForTierId(plan.provisi
 ---
 <article class="plan-card" data-plan-id={plan.id} data-kind={plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind} hidden={filterable && (plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind) !== defaultKind}>
   <div class="plan-card-head">
-    <span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}{payByPlay && <> · <span class="plan-paybyplay-badge"><Icon name="mica-moon" size={12} /> {lang === 'en' ? 'Pay by play hours' : 'Trả theo giờ chơi'}</span></>}</span>
+    {plan.product_code && <span class="plan-code" data-product-code title={describeProductCode(plan.product_code, lang) ?? undefined}>{plan.product_code}</span>}<span class="plan-category">{plan.panel_type === 'game' ? t.gameServer : plan.panel_type === 'code' ? 'Code / Bot' : plan.kind === 'hosting' ? t.hosting : t.vps}{payByPlay && <> · <span class="plan-paybyplay-badge"><Icon name="mica-moon" size={12} /> {lang === 'en' ? 'Pay by play hours' : 'Trả theo giờ chơi'}</span></>}</span>
     <span class="plan-icon-box" aria-hidden="true"><Icon name={plan.panel_type === 'game' ? 'gamepad' : plan.panel_type === 'code' ? 'mica-code' : plan.kind === 'hosting' ? 'docker' : 'cloud'} class="plan-icon" size={18} /></span>
   </div>
   <h3>{plan.name}</h3>
