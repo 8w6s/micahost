@@ -169,17 +169,32 @@ const maskedEmail = (() => {
       admin && <a class="ws-store-link" href="/services/"><span class="ws-store-icon"><Icon name="box" /></span><span>{pf.viewStore}</span><Icon name="arrow-right" /></a>
     )}
     <nav aria-label={admin ? pf.navAdminAria : pf.navClientAria}>
-      {[...new Set(nav.map((item) => item.group))].map((group) => (
-        <div class="ws-nav-group">
-          <p class="ws-nav-label">{group}</p>
-          {nav.filter((item) => item.group === group).map((item) => (
-            <a class:list={['ws-nav-item', { active: Boolean(item.active) }]} href={item.href} aria-current={item.active ? 'page' : undefined}>
+      {[...new Set(nav.map((item) => item.group))].map((group) => {
+        const groupItems = nav.filter((item) => item.group === group);
+        const hasActive = groupItems.some((item) => item.active);
+        const parent = groupItems[0];
+        return (
+        <div class:list={['ws-nav-group', { 'is-open': hasActive }]} data-nav-group={group} data-has-active={hasActive ? '1' : '0'}>
+          <div class:list={['ws-nav-parent', { 'has-active': hasActive }]}>
+            <a class="ws-nav-parent-link" href={parent.href}>
+              <Icon name={parent.icon} />
+              <span>{group}</span>
+            </a>
+            <button type="button" class="ws-nav-group-toggle" data-nav-group-toggle aria-expanded={hasActive ? 'true' : 'false'} aria-label={group}>
+              <Icon name="chevron-right" size={14} />
+            </button>
+          </div>
+          <div class="ws-nav-group-items">
+          {groupItems.map((item) => (
+            <a class:list={['ws-nav-item', { active: Boolean(item.active) }]} href={item.href} aria-current={item.active ? 'page' : undefined} data-nav-section={new URL(item.href, 'https://micahost.invalid').searchParams.get('tab') ?? new URL(item.href, 'https://micahost.invalid').searchParams.get('section') ?? ''}>
               <Icon name={item.icon} />
               <span>{item.label}</span>
             </a>
           ))}
+          </div>
         </div>
-      ))}
+        );
+      })}
     </nav>
     {hasPanelSidebar && serverList.length > 1 && (() => {
       const currentSrv = serverList.find((srv) => srv.active) ?? serverList[0];
@@ -432,6 +447,34 @@ const maskedEmail = (() => {
       }
     });
   });
+
+  /* Altare-style expandable sidebar: parent row navigates to its first
+     child, chevron toggles, only one group open at a time. The open
+     group follows the ?tab=/?section= query state when present. */
+  (() => {
+    const groups = [...document.querySelectorAll<HTMLElement>('#workspace-sidebar [data-nav-group]')];
+    if (!groups.length) return;
+    const setOpen = (target: HTMLElement | null) => {
+      groups.forEach((g) => {
+        const open = g === target;
+        g.classList.toggle('is-open', open);
+        g.querySelector('[data-nav-group-toggle]')?.setAttribute('aria-expanded', String(open));
+      });
+    };
+    const querySection = new URLSearchParams(window.location.search).get('tab')
+      ?? new URLSearchParams(window.location.search).get('section');
+    const queryGroup = querySection
+      ? groups.find((g) => g.querySelector(`[data-nav-section="${CSS.escape(querySection)}"]`))
+      : undefined;
+    setOpen(queryGroup ?? groups.find((g) => g.dataset.hasActive === '1') ?? groups[0]);
+    groups.forEach((g) => {
+      g.querySelector<HTMLButtonElement>('[data-nav-group-toggle]')?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(g.classList.contains('is-open') ? null : g);
+      });
+    });
+  })();
 
   if (clockEl) {
     const fmt = new Intl.DateTimeFormat(clockEl.dataset.locale || 'vi-VN', {

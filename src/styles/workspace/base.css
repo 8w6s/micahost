@@ -27,6 +27,22 @@ html { scrollbar-gutter: stable; }
 .ws-nav-item:hover { background: transparent; color: var(--ink); }
 .ws-nav-item.active { background: var(--surface-hover); border-color: var(--border-strong); color: var(--ink); font-weight: 600; }
 .ws-nav-item:hover .icon, .ws-nav-item.active .icon { color: var(--ink); }
+/* Altare-style expandable groups (own code): parent row navigates,
+   chevron toggles, children indented on a vertical guide line. */
+.ws-nav-parent { display: flex; align-items: center; gap: 2px; }
+.ws-nav-parent-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; }
+.ws-nav-parent-link:hover { background: var(--surface-hover); color: var(--ink); }
+.ws-nav-parent-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ws-nav-parent.has-active .ws-nav-parent-link { color: var(--ink); font-weight: 800; }
+.ws-nav-parent-link .icon { width: 16px; height: 16px; flex: none; }
+.ws-nav-group-toggle { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; background: none; border: 0; border-radius: var(--radius-sm); color: var(--dim); cursor: pointer; transition: transform .2s ease; }
+.ws-nav-group.is-open .ws-nav-group-toggle { transform: rotate(90deg); }
+.ws-nav-group-items { margin-left: 19px; padding-left: 10px; border-left: 1px solid var(--border-strong); }
+.ws-nav-group:not(.is-open) .ws-nav-group-items { display: none; }
+.ws-nav-item.active { border-radius: var(--radius-pill); font-weight: 800; }
+.workspace-shell.is-collapsed .ws-nav-group-items,
+.workspace-shell.is-collapsed .ws-nav-group-toggle,
+.workspace-shell.is-collapsed .ws-nav-parent-link span { display: none; }
 .ws-sidebar-foot { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 6px 0; border-top: 1px solid var(--border); }
 .ws-foot-id { font-size: 11px; color: var(--dim); font-weight: 600; }
 .ws-user-menu-btn { margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }
