@@ -10,10 +10,25 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Round8 regression: grouping every update type put breaking
+    # majors (animejs 5, typescript 7) in the same PR as safe bumps,
+    # so the group PR could never go green and blocked the safe
+    # updates behind it. Group minor/patch only; majors arrive as
+    # individual PRs for deliberate review.
     groups:
       bun-dependencies:
         patterns:
           - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # animejs is pinned exact at 4.5.0 by decision (v5 breaking
+      # changes; guarded by src/lib/design-motion.test.ts). A major
+      # bump is a deliberate upgrade with motion tests, not a
+      # dependabot PR.
+      - dependency-name: "animejs"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

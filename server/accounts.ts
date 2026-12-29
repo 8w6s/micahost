@@ -26,10 +26,18 @@ export interface Account {
    *  mandatory admin OTP) — a session minted before promotion, before
    *  enrollment, or by password alone carries null and is gated. */
   session_otp_verified_at?: number | null;
+  /** Credential epoch read together with the password hash in
+   *  authenticate() (and carried on sessions/OTP challenges). Every
+   *  credential/identity mutation bumps it, so a mint that started
+   *  before the mutation can be refused instead of reviving access
+   *  after the revoke. */
   credential_epoch?: number;
-  /** Round7: opaque binding to proven credential state (email+role+
-   *  password hash), rechecked at session/OTP mint alongside the
-   *  credential epoch. Never sent to clients. */
+  /** Only populated by authenticate()/createAccount(): opaque binding
+   *  to the credential state that was just proven (email+role+password
+   *  hash). Session/OTP minting rechecks it in its transaction, so a
+   *  login verified against the old password cannot mint a session
+   *  after the owner changed it and revoked every session (round7).
+   *  Never populated by sessionAccount(), never sent to clients. */
   authBinding?: string;
 }
 
@@ -2080,9 +2088,17 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     const acc = store.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
       'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?').get(accountId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    // The proof (password verify / OTP challenge) was checked against
+    // expectedEpoch; if a credential mutation landed in between, its
+    // revoke already ran and this mint must not revive access.
+    // Callers with fresh mailbox proof (OAuth) omit expectedEpoch and
+    // simply stamp the current epoch.
     if (meta?.expectedEpoch !== undefined && meta.expectedEpoch !== acc.credential_epoch) {
       throw new CredentialEpochMismatchError();
     }
+    // Round7: the credential proven at authenticate/OAuth/OTP time
+    // must still be the current one — a password/email/role change
+    // that revoked every session must not be outrun by this mint.
     assertAuthBinding(store, accountId, meta?.authBinding);
     // Perf3: bounded cleanup on the login path — a backlog of expired
     // sessions is the retention purge's job, not one login's latency.
@@ -3114,6 +3130,9 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '', expect
     if (expectedEpoch !== undefined && expectedEpoch !== acc.credential_epoch) {
       throw new CredentialEpochMismatchError();
     }
+    // Round7: a stale authenticate must not issue a fresh challenge
+    // after the password changed (the change deleted old challenges;
+    // this would mint a new one under the old proof).
     assertAuthBinding(db, accountId, authBinding);
     if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);
