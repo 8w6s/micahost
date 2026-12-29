@@ -220,7 +220,7 @@ test('unknown hostname is dropped', async () => {
 });
 
 test('signed wake token: valid, expired, tampered, wrong secret', () => {
-  const secret = 'test-secret-at-least-16-chars';
+  const secret = 'test-secret-at-least-32-chars!!!';
   const serviceId = crypto.randomUUID();
   const now = Date.UTC(2026, 11, 26);
   const token = createWakeToken(serviceId, secret, now, 60_000);

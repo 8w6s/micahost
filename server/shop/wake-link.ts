@@ -20,7 +20,11 @@ export const WAKE_LINK_DEFAULT_TTL_MS = 30 * 86_400_000; // 30 days
 
 export function wakeLinkSecret(env: Record<string, string | undefined> = process.env): string | null {
   const secret = env.MICAHOST_WAKE_LINK_SECRET?.trim();
-  return secret && secret.length >= 16 ? secret : null;
+  // Round11: 32-char floor like every sibling signing secret
+  // (session/VNC/guest-link); 16 was the odd one out for a secret
+  // that signs public, wallet-charging wake links. Shorter values
+  // fail closed (feature off) and env-validation errors in prod.
+  return secret && secret.length >= 32 ? secret : null;
 }
 
 function sign(payload: string, secret: string): string {

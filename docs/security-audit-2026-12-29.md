@@ -97,6 +97,17 @@ merged into this round. Remaining exposure is exactly the ranked
 residuals below; items 1, 2 and 4 need node/registry work, not
 panel patches.
 
+## Round 11 crypto (patched, summary)
+Rotation sweep now covers `service_generated_secrets` (dropping
+PREVIOUS after a "successful" rotation bricked stored RCON/admin
+passwords) and legacy-plaintext `paypal_settings_previous.client_secret`;
+OTP HMAC fallback key encrypted at rest (`{secret: enc:v1:…}`, legacy
+bare-hex migrated preserving the value, sweep wraps bare rows too);
+wake-link secret floor 16→32 chars at runtime and in env validation;
+email-change invite rotation uses the full 31-char invite alphabet
+instead of 8 hex chars (32 bits). Guard tests:
+`server/sec-round11-crypto.test.ts`.
+
 ## Residuals (known, documented, ranked)
 1. Disk sampler is reactive (<=60s); hard quota needs xfs project
    quotas. A tenant can fill node disk inside one sampler interval;

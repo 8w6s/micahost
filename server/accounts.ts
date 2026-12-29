@@ -8,6 +8,12 @@ import { clampLimit, clampOffset } from './pagination';
 import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { isValidEmailAddressSpec } from './email-address';
 import { DB_SCHEMA_VERSION } from './db-schema';
+// Round11: secret-box imports database() from here, so this is a
+// cycle — safe because both sides only call each other's hoisted
+// function declarations at runtime, never at module top level
+// (same pattern as the shop.ts cycles). Needed so the OTP HMAC key
+// is encrypted at rest like the VNC/guest-link HMAC secrets.
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 
 export type Role = 'customer' | 'admin';
 export interface Account {
@@ -1731,6 +1737,27 @@ function tableExists(db: ReturnType<typeof database>, name: string): boolean {
  * and live session invite codes rotated (existing members stay).
  * Tables are created lazily by session-rental.ts.
  */
+/**
+ * Round11: same alphabet + rejection sampling as session-rental
+ * newInviteCode (31^8 ≈ 39.6 bits). The rotation here used 8 hex
+ * chars (32 bits, visibly hex-only), so an email-change rotation
+ * quietly weakened every live invite code. Duplicated because
+ * session-rental imports database() from this module.
+ */
+function newInviteCodeForRotation(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const limit = 256 - (256 % alphabet.length);
+  let code = '';
+  while (code.length < 8) {
+    for (const byte of randomBytes(16)) {
+      if (byte >= limit) continue;
+      code += alphabet[byte % alphabet.length];
+      if (code.length === 8) break;
+    }
+  }
+  return code;
+}
+
 function revokeShareArtifactsOnOwnerChange(
   db: ReturnType<typeof database>, accountId: number, now: number,
 ) {
@@ -1770,7 +1797,7 @@ function revokeShareArtifactsOnOwnerChange(
     ).all(accountId);
     for (const row of live) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        const code = randomBytes(6).toString('hex').toUpperCase().slice(0, 8);
+        const code = newInviteCodeForRotation();
         const clash = db.query<{ id: string }, [string]>(
           'SELECT id FROM rental_sessions WHERE invite_code = ?').get(code);
         if (clash) continue;
@@ -3170,28 +3197,81 @@ export function updateSecuritySettings(input: {
 /**
  * B4: OTP codes have only 900k possibilities, so a bare SHA-256 in a
  * leaked DB is brute-forced instantly. HMAC with a server-side key
- * (config/session secret from env; dev fallback stored like the
- * secret-box dev key) makes the DB alone useless for guessing.
- * Pending challenges from before this change simply expire.
+ * (config/session secret from env; DB fallback otherwise) makes the
+ * DB alone useless for guessing. Pending challenges from before
+ * this change simply expire.
+ *
+ * Round11: the DB fallback key itself was bare hex in shop_settings,
+ * next to the challenges it protects — a settings dump handed back
+ * the HMAC key. It is now stored {secret: enc:v1:…} via secret-box
+ * like the VNC/guest-link HMAC secrets; a legacy bare-hex row is
+ * migrated in place preserving the value, so live challenges still
+ * verify. The rotation sweep knows the same shape.
  */
+const OTP_HMAC_KEY_SETTING = 'internal_otp_hmac_key';
+
+function readStoredOtpHmacKey(db: ReturnType<typeof database>): { hex: string; raw: string } {
+  const raw = db.query<{ value: string }, []>(
+    `SELECT value FROM shop_settings WHERE key = '${OTP_HMAC_KEY_SETTING}'`).get()?.value ?? '';
+  if (/^[a-f0-9]{64}$/i.test(raw.trim())) return { hex: raw.trim(), raw }; // legacy plaintext
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const { value } = decryptSettingSecrets(OTP_HMAC_KEY_SETTING, parsed, ['secret']);
+    const secret = typeof value.secret === 'string' ? value.secret : '';
+    return { hex: /^[a-f0-9]{64}$/i.test(secret) ? secret : '', raw };
+  } catch {
+    return { hex: '', raw }; // corrupt/undecryptable: caller regenerates
+  }
+}
+
+function writeStoredOtpHmacKey(
+  db: ReturnType<typeof database>, hex: string, expectedRaw?: string,
+): void {
+  const stored = JSON.stringify(
+    encryptSettingSecrets(OTP_HMAC_KEY_SETTING, { secret: hex }, ['secret']));
+  if (expectedRaw === undefined) {
+    db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO NOTHING`).run(OTP_HMAC_KEY_SETTING, stored, Date.now());
+  } else {
+    // CAS on the exact row read: a concurrent process that already
+    // migrated/regenerated wins, never overwritten by a stale write.
+    db.query('UPDATE shop_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?')
+      .run(stored, Date.now(), OTP_HMAC_KEY_SETTING, expectedRaw);
+  }
+}
+
 function otpHmacKey(): Buffer {
   const envSecret = (process.env.MICAHOST_CONFIG_ENCRYPTION_KEY ?? '').trim()
     || (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
+  const db = database();
   if (envSecret.length >= 32) {
+    // Production path derives from env and never reads the DB row,
+    // but a plaintext row left from a dev era must not linger at
+    // rest. Best-effort scrub preserving the value; a malformed
+    // config key makes secret-box refuse, and OTP must still work.
+    try {
+      const { hex, raw } = readStoredOtpHmacKey(db);
+      if (hex && !raw.includes('enc:v1:')) writeStoredOtpHmacKey(db, hex, raw);
+    } catch { /* keep serving from the env-derived key */ }
     return createHash('sha256').update(`micahost-otp:${envSecret}`).digest();
   }
-  const db = database();
-  const row = db.query<{ value: string }, []>(
-    "SELECT value FROM shop_settings WHERE key = 'internal_otp_hmac_key'").get();
-  let hex = row?.value ?? '';
-  if (!/^[a-f0-9]{64}$/i.test(hex)) {
-    hex = randomBytes(32).toString('hex');
-    db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES ('internal_otp_hmac_key', ?, ?)
-      ON CONFLICT(key) DO NOTHING`).run(hex, Date.now());
-    hex = db.query<{ value: string }, []>(
-      "SELECT value FROM shop_settings WHERE key = 'internal_otp_hmac_key'").get()?.value ?? hex;
+  const existing = readStoredOtpHmacKey(db);
+  if (existing.hex) {
+    if (!existing.raw.includes('enc:v1:')) {
+      try { writeStoredOtpHmacKey(db, existing.hex, existing.raw); }
+      catch { /* keep serving the legacy value */ }
+    }
+    return Buffer.from(existing.hex, 'hex');
   }
-  return Buffer.from(hex, 'hex');
+  // Missing/corrupt/undecryptable: mint a fresh key (pending
+  // challenges die and are re-requested, like VNC/guest secrets).
+  // INSERT-or-CAS + re-read so concurrent processes converge on one
+  // stored key instead of issuing challenges under different keys.
+  const generated = randomBytes(32).toString('hex');
+  if (existing.raw) writeStoredOtpHmacKey(db, generated, existing.raw);
+  else writeStoredOtpHmacKey(db, generated);
+  const stored = readStoredOtpHmacKey(db);
+  return Buffer.from(stored.hex || generated, 'hex');
 }
 function otpCodeHash(challengeId: string, code: string): string {
   return createHmac('sha256', otpHmacKey()).update(`${challengeId}:${code}`).digest('hex');

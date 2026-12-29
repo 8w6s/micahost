@@ -186,7 +186,7 @@ kỳ thành số dư chơi). Chưa làm: checkout 0 ₫/nạp ví trực tiếp 
 
 **Link đánh thức công khai** `/wake/<token>`: token ký HMAC-SHA256
 (`v1.<serviceId>.<exp>.<sig>`, hạn 30 ngày, secret
-`MICAHOST_WAKE_LINK_SECRET` ≥ 16 ký tự; không có secret thì tính năng tắt,
+`MICAHOST_WAKE_LINK_SECRET` ≥ 32 ký tự; không có secret thì tính năng tắt,
 fail-closed). Panel hiện link để sao chép gửi bạn bè; trang công khai chỉ
 hiện tên server + nút đánh thức, không lộ số dư/tài khoản; API có rate-limit
 10 lần/phút/token và vẫn qua mọi guard tiền bạc.
