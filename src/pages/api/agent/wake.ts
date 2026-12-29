@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { handleAgentWakeRequest } from '../../../../server/shop';
+import { readTextBody } from '../../../../server/http-body';
 
 export const prerender = false;
 
@@ -21,12 +22,16 @@ const json = (body: unknown, status = 200) => Response.json(body, {
 });
 
 export const POST: APIRoute = async (context) => {
-  const declared = Number(context.request.headers.get('content-length') ?? 0);
-  if (declared > MAX_BODY_BYTES) {
+  /* Round5: stream with a hard cap — request.text() buffered a
+     chunked body of any size before the length check (middleware's
+     generic 2MiB cap was the only bound, not this route's 16KiB). */
+  let rawBody = '';
+  try {
+    rawBody = await readTextBody(context.request, MAX_BODY_BYTES);
+  } catch {
     return json({ accepted: false, reason: null, error: 'body too large' }, 413);
   }
-  const rawBody = await context.request.text().catch(() => '');
-  if (!rawBody || rawBody.length > MAX_BODY_BYTES) {
+  if (!rawBody) {
     return json({ accepted: false, reason: null, error: 'body too large' }, 413);
   }
   const headers = context.request.headers;

@@ -95,9 +95,10 @@ export const ALL_CODE_TIERS: CodeTier[] = [FREE_CODE_TIER, ...CODE_TIERS];
 
 /* Security round5: one blocked-env list for every layer
  * (server/startup-quote.ts isBlockedContainerEnvKey, mirrored in the
- * agent). The old narrower copy here let JAVA_TOOL_OPTIONS /
- * PYTHONSTARTUP / … through panel-side checks that the agent then
- * rejected — or Docker-direct provisioning accepted. */
+ * agent, including the code-sandbox round's TLS key-log / interpreter
+ * -home / package-manager keys). The old narrower copy here let
+ * JAVA_TOOL_OPTIONS / PYTHONSTARTUP / … through panel-side checks
+ * that the agent then rejected — or Docker-direct accepted. */
 export function isBlockedCodeEnvKey(rawKey: string): boolean {
   return isBlockedContainerEnvKey(rawKey);
 }
@@ -215,6 +216,14 @@ export function validateCodeEgg(egg: MicaEgg): string[] {
   if (!egg.installScript.includes('timeout')) {
     errors.push('install script must time-box package installation');
   }
+  // Round5: package lifecycle scripts are customer code running in
+  // the installer before the main sandbox exists; npm/bun installs
+  // must ignore them (pip sdist builds remain, bounded by the same
+  // sandbox + installer egress metering on the agent).
+  if (/\b(npm|bun|yarn|pnpm)\s+install\b/.test(egg.installScript)
+    && !egg.installScript.includes('--ignore-scripts')) {
+    errors.push('install script must pass --ignore-scripts to npm/bun/yarn/pnpm install');
+  }
   return errors;
 }
 
@@ -263,6 +272,12 @@ export interface CodeContainerLimits {
   /** Port to publish, or null for outbound-only (bot/cron). */
   publishPort: number | null;
   egress: { rateMbps: number; quotaGbPerMonth: number };
+  /** Round5: tier ceilings the Docker-direct path enforces against
+   *  the requested resources, so catalog text cannot outgrow the tier. */
+  maxCpuPercent: number;
+  maxRamMb: number;
+  maxDiskMb: number;
+  shmSizeMb: number;
 }
 
 /** Non-root uid/gid inside every code container. The workspace bind mount
@@ -275,7 +290,7 @@ export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?:
   return {
     user: CODE_CONTAINER_USER,
     readonlyRootfs: true,
-    tmpfs: { '/tmp': `rw,noexec,nosuid,size=${tier.tmpfsMb}m` },
+    tmpfs: { '/tmp': `rw,noexec,nosuid,nodev,size=${tier.tmpfsMb}m` },
     pidsLimit: tier.pidsLimit,
     capDrop: ['ALL'],
     // No CHOWN/SETUID/NET_BIND_SERVICE: process already runs as 10001 and
@@ -290,8 +305,12 @@ export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?:
     // the whole host, and every code container shares uid 10001, so one
     // customer's processes would block fork() for every other code
     // container on the node. Cgroup PidsLimit is the per-container cap.
+    // Round5: hard == soft (the cap is the cap; soft could be raised
+    // to the old 2x hard at will) and core=0 (no memory dump with the
+    // bot token into the workspace, no core-file disk fill).
     ulimits: [
-      { Name: 'nofile', Soft: tier.nofileSoft, Hard: tier.nofileSoft * 2 },
+      { Name: 'nofile', Soft: tier.nofileSoft, Hard: tier.nofileSoft },
+      { Name: 'core', Soft: 0, Hard: 0 },
     ],
     labels: {
       'mica.line': 'code',
@@ -303,6 +322,10 @@ export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?:
     },
     publishPort: inbound ? (appPort && appPort > 1024 && appPort <= 65535 ? appPort : declaredPort) : null,
     egress: { rateMbps: tier.egressMbps, quotaGbPerMonth: tier.egressQuotaGbPerMonth },
+    maxCpuPercent: tier.cpuPercent,
+    maxRamMb: tier.ramMb,
+    maxDiskMb: tier.diskMb,
+    shmSizeMb: Math.min(64, tier.tmpfsMb),
   };
 }
 
@@ -383,8 +406,9 @@ export interface CpuSample { at: number; cpuPercentOfCap: number }
 
 /**
  * Mining / sustained-abuse detector: a bot or tool has no legitimate reason
- * to pin ~100% of its CPU cap continuously. Flags when the average over a
- * >=30-minute window stays >=90% of cap with no quiet sample. This is a
+ * to pin ~100% of its CPU cap continuously. Flags at avg >=85% of cap
+ * over >=30 minutes, or >=75% over >=90 minutes (duty-cycle miners).
+ * This is a
  * review hook (abuse report category `mining`), not an auto-ban: a busy
  * legitimate worker can trip it and an admin decides.
  */
@@ -393,20 +417,39 @@ export function evaluateSustainedCpu(samples: CpuSample[]): {
 } {
   if (samples.length < 2) return { flagged: false, avgPercentOfCap: 0, windowMinutes: 0, reason: 'Chưa đủ mẫu CPU' };
   const sorted = [...samples].sort((a, b) => a.at - b.at);
-  const windowMinutes = (sorted[sorted.length - 1].at - sorted[0].at) / 60_000;
-  const avg = sorted.reduce((sum, s) => sum + s.cpuPercentOfCap, 0) / sorted.length;
   /* Bughunt8: one quiet sample used to veto the flag forever (duty-cycle
      around the 1-minute sampler), and two samples 31 minutes apart
      flagged on first-last span alone. Require a real sample density
-     and a sustained share of hot samples instead. */
-  const hotShare = sorted.filter((s) => s.cpuPercentOfCap >= 50).length / sorted.length;
-  const flagged = windowMinutes >= 30 && avg >= 90 && sorted.length >= 10 && hotShare >= 0.8;
+     and a sustained share of hot samples instead.
+     Round5: a miner at a constant 89% of cap, or duty-cycling
+     100%/idle at 80% average, stayed under the old avg>=90 rule
+     forever. This is a review flag, not an auto-ban, so the cost of
+     a lower threshold is one admin glance; a busy legit worker
+     averaging ~60% stays unflagged. Evaluate the trailing 45-minute
+     slice AND the full (up to ~2h) window: the long window catches
+     duty cycles, the short slice keeps a fresh pin from being
+     diluted by earlier idle samples. */
+  const stats = (subset: CpuSample[]) => {
+    const windowMinutes = (subset[subset.length - 1].at - subset[0].at) / 60_000;
+    const avg = subset.reduce((sum, x) => sum + x.cpuPercentOfCap, 0) / subset.length;
+    const hotShare = subset.filter((x) => x.cpuPercentOfCap >= 50).length / subset.length;
+    return { windowMinutes, avg, hotShare, count: subset.length };
+  };
+  const lastAt = sorted[sorted.length - 1].at;
+  const windows = [
+    stats(sorted.filter((x) => lastAt - x.at <= 45 * 60_000)),
+    stats(sorted),
+  ];
+  const hit = windows.find((w) =>
+    (w.windowMinutes >= 30 && w.avg >= 85 && w.count >= 10 && w.hotShare >= 0.8)
+    || (w.windowMinutes >= 90 && w.avg >= 75 && w.count >= 30 && w.hotShare >= 0.75));
+  const shown = hit ?? windows[windows.length - 1];
   return {
-    flagged,
-    avgPercentOfCap: Math.round(avg * 10) / 10,
-    windowMinutes: Math.round(windowMinutes),
-    reason: flagged
-      ? `CPU trung bình ${Math.round(avg)}% của trần gói trong ${Math.round(windowMinutes)} phút liên tục — nghi đào coin / lạm dụng tài nguyên, cần admin xem xét`
+    flagged: Boolean(hit),
+    avgPercentOfCap: Math.round(shown.avg * 10) / 10,
+    windowMinutes: Math.round(shown.windowMinutes),
+    reason: hit
+      ? `CPU trung bình ${Math.round(hit.avg)}% của trần gói trong ${Math.round(hit.windowMinutes)} phút liên tục — nghi đào coin / lạm dụng tài nguyên, cần admin xem xét`
       : 'CPU trong ngưỡng bình thường của bot/tool',
   };
 }
@@ -443,7 +486,7 @@ export function evaluateCrashLoop(crashTimestamps: number[], now = Date.now()): 
 
 export const CODE_TOS_RULES_VI: Array<{ title: string; body: string }> = [
   { title: 'Không đào coin', body: 'Cấm mọi hình thức đào tiền mã hóa (crypto mining), kể cả chạy nền. CPU bị ghim liên tục ở trần gói sẽ bị hệ thống gắn cờ và admin xem xét tạm ngưng.' },
-  { title: 'Không spam / DDoS / quét mạng', body: 'Cấm gửi spam, tấn công từ chối dịch vụ, quét cổng (port scanning), dò mật khẩu (credential stuffing/brute-force) và mọi lưu lượng gây hại cho bên thứ ba. Egress bị giới hạn tốc độ và quota tháng theo gói.' },
+  { title: 'Không spam / DDoS / quét mạng', body: 'Cấm gửi spam, tấn công từ chối dịch vụ, quét cổng (port scanning), dò mật khẩu (credential stuffing/brute-force) và mọi lưu lượng gây hại cho bên thứ ba. Egress bị giới hạn tốc độ và quota tháng theo gói, chiều tải vào (ingress) cũng bị giới hạn tốc độ theo gói. Kết nối tới địa chỉ nội bộ/metadata của node và gửi mail trực tiếp qua cổng 25 bị chặn ở tầng mạng; gửi mail qua nhà cung cấp với cổng 465/587 vẫn dùng được.' },
   { title: 'Chỉ một tiến trình chính', body: 'Mỗi dịch vụ chạy một cây tiến trình duy nhất trong giới hạn CPU/RAM/disk/pids của gói. Không root, không privileged, rootfs chỉ đọc (ghi vào thư mục dịch vụ và /tmp).' },
   { title: 'Cổng mạng', body: 'Bot và tool theo lịch chỉ kết nối ra ngoài (outbound), không mở cổng vào. Gói app/worker mở đúng một cổng HTTP có tên được cấp.' },
   { title: 'Token là của bạn', body: 'Panel chưa có form tự nhập token/API key. Token đã lưu phía hệ thống được che (••••), không ghi vào log/backup. Micahost không bao giờ hỏi token qua chat, email hay ticket — đừng dán token vào ticket; nếu lộ token hãy thu hồi ở Discord/Telegram ngay.' },

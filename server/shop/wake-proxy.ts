@@ -282,7 +282,13 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
     // pings never wake, bill, or leak a suspended backend (M5).
     if (state !== 'sleeping' && state !== 'blocked' && target.backendPort) {
       const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
-      if (backend) { splice(client, backend, buffer.view()); return; }
+      if (backend) {
+        // Round5: state may have flipped to blocked/sleeping during
+        // the connect; never splice a now-suspended backend (M5).
+        const nowState = await Promise.resolve(opts.getState(target.serviceId)).catch(() => 'blocked' as const);
+        if (nowState === 'blocked' || nowState === 'sleeping') backend.destroy();
+        else { splice(client, backend, buffer.view()); return; }
+      }
     }
     const motd = opts.motd ? opts.motd(target) : sleepingMotd(target.productName);
     buffer.consume(hs.packetBytes);
@@ -362,7 +368,11 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
       ? await tryConnect(target.backendHost, target.backendPort, 3_000)
       : null;
     client.off('data', onHoldData);
-    if (backend && !client.destroyed) { splice(client, backend, buffer.view()); return; }
+    if (backend && !client.destroyed) {
+      const nowState = await Promise.resolve(opts.getState(target.serviceId)).catch(() => 'blocked' as const);
+      if (nowState === 'blocked' || nowState === 'sleeping') backend.destroy();
+      else { splice(client, backend, buffer.view()); return; }
+    }
     if (!client.destroyed) {
       client.end(buildLoginDisconnectPacket('Server hiện không khả dụng. Thử lại sau hoặc liên hệ chủ server.'));
     }
@@ -385,30 +395,65 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
 
   const deadline = Date.now() + opts.holdTimeoutMs;
   let backend: Socket | null = null;
+  let becameBlocked = false;
+  const initialServiceId = target.serviceId;
+  const wasSleeping = state !== 'awake';
+  /* getState/resolve are DB + container-inspect work in production;
+     throttle both to ~2s per held login (the pre-splice final state
+     check below stays unconditional). Unthrottled, 64 held logins
+     polled the agent inspect endpoint ~128x/s for one service. */
+  let lastStateCheckAt = 0;
+  let lastResolveAt = 0;
+  const reResolve = async () => {
+    if (Date.now() - lastResolveAt < 2_000) return;
+    lastResolveAt = Date.now();
+    try {
+      const fresh = await opts.resolve(hs.address, hs.port);
+      if (fresh && fresh.serviceId === initialServiceId) target = fresh;
+    } catch { /* keep previous target / retry after throttle */ }
+  };
   while (!client.destroyed && Date.now() < deadline) {
-    // M13: never connect to a guessed port (another tenant may own it).
-    // Re-resolve until the published host port is known.
-    if (!target.backendPort) {
-      try {
-        const fresh = await opts.resolve(hs.address, hs.port);
-        if (fresh) target = fresh;
-      } catch { /* retry */ }
+    /* Round5: re-check state every round (agent parity). A service
+       suspended/expired mid-hold must never be spliced when its
+       backend comes up, and an awake service that fell asleep must
+       not be joined around the wake/billing guard. A service that
+       started sleeping and was wake-accepted may still report
+       'sleeping' while its container boots. */
+    if (Date.now() - lastStateCheckAt >= 2_000) {
+      lastStateCheckAt = Date.now();
+      const nowState = await Promise.resolve(opts.getState(initialServiceId)).catch(() => 'blocked' as const);
+      if (nowState === 'blocked' || (!wasSleeping && nowState === 'sleeping')) {
+        becameBlocked = nowState === 'blocked';
+        break;
+      }
     }
+    // M13: never connect to a guessed port (another tenant may own it).
+    // Re-resolve until the published host port is known. Round5: a
+    // re-resolve that now names a DIFFERENT service (hostname
+    // transferred/renamed mid-hold) is never adopted — that service
+    // was never wake/billing-checked for this login.
+    if (!target.backendPort) await reResolve();
     if (target.backendPort) {
       backend = await tryConnect(target.backendHost, target.backendPort, 2_000);
-      if (backend) break;
-      try {
-        const fresh = await opts.resolve(hs.address, hs.port);
-        if (fresh) target = fresh;
-      } catch { /* keep previous target */ }
+      if (backend) {
+        const finalState = await Promise.resolve(opts.getState(initialServiceId)).catch(() => 'blocked' as const);
+        if (finalState === 'blocked' || (!wasSleeping && finalState === 'sleeping')) {
+          backend.destroy();
+          backend = null;
+          becameBlocked = finalState === 'blocked';
+        }
+        break;
+      }
+      await reResolve();
     }
     await new Promise((r) => setTimeout(r, opts.pollMs));
   }
   client.off('data', onHoldData);
   if (!backend) {
     if (!client.destroyed) {
-      client.end(buildLoginDisconnectPacket(
-        'Server đang thức dậy, chờ vài giây rồi vào lại nhé.'));
+      client.end(buildLoginDisconnectPacket(becameBlocked
+        ? 'Server hiện không khả dụng. Thử lại sau hoặc liên hệ chủ server.'
+        : 'Server đang thức dậy, chờ vài giây rồi vào lại nhé.'));
     }
     return;
   }
@@ -497,9 +542,21 @@ export function ensureHostnameIndex(db: ReturnType<typeof database>): void {
   if (index) hostnameIndexReadyFor = db;
 }
 
+/** Normalize a handshake address for routing (mirror of the agent's
+ *  normalizeHandshakeHost): lowercase, strip trailing dot and an
+ *  explicit :port suffix some clients include. Round5: panel mode
+ *  lacked the :port strip, so the same join routed on a node but
+ *  failed closed on the panel proxy. */
+export function normalizeWakeHostname(address: string): string {
+  let host = address.trim().toLowerCase().replace(/\.$/, '');
+  const portSuffix = /:(\d{1,5})$/.exec(host);
+  if (portSuffix && !host.startsWith('[')) host = host.slice(0, -portSuffix[0].length);
+  return host.replace(/\.$/, '');
+}
+
 /** Resolve a handshake hostname to a service + its container host port. */
 export async function resolveWakeTargetByHostname(address: string): Promise<WakeTarget | null> {
-  const hostname = address.trim().toLowerCase().replace(/\.$/, '');
+  const hostname = normalizeWakeHostname(address);
   if (!hostname) return null;
   const db = database();
   ensureHostnameIndex(db);

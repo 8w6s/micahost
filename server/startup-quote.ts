@@ -42,14 +42,22 @@ const BLOCKED_CONTAINER_ENV_KEYS = new Set([
   'GLIBC_TUNABLES', 'OPENSSL_CONF',
   'NODE_OPTIONS', 'NODE_PATH',
   'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'CLASSPATH',
-  'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME',
+  'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONEXECUTABLE',
   'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB',
   'BASH_ENV', 'ENV', 'SHELLOPTS', 'ZDOTDIR',
   'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF',
   'PATH', 'HOME', 'SHELL', 'IFS', 'STARTUP',
   'MICAHOST_UPDATE_PUBLIC_KEY',
+  /* Code-sandbox round5: TLS key-log exfil, interpreter homes and
+     package-manager registry/script redirection. */
+  'SSLKEYLOGFILE', 'VIRTUAL_ENV', 'CONDA_PREFIX', 'GEM_HOME',
+  'BUNDLE_GEMFILE', 'CARGO_HOME', 'RUSTUP_HOME', 'GOPATH', 'DENO_DIR',
+  'COREPACK_HOME', 'PNPM_HOME',
 ]);
-const BLOCKED_CONTAINER_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'GIT_CONFIG_'];
+const BLOCKED_CONTAINER_ENV_PREFIXES = [
+  'LD_', 'DYLD_', 'BUN_CONFIG_', 'GIT_CONFIG_',
+  'NPM_CONFIG_', 'PIP_', 'UV_', 'COREPACK_',
+];
 
 export function isBlockedContainerEnvKey(rawKey: string): boolean {
   const key = rawKey.trim().toUpperCase();

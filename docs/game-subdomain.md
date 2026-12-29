@@ -13,7 +13,11 @@ GameServerPanel (tab Console + Cài đặt), API panel `subdomain` /
 Tính năng **tắt hoàn toàn** khi chưa đặt base domain. Để bật cần:
 
 1. **Một domain/namespace riêng** cho địa chỉ game, khuyến nghị subdomain
-   dạng `play.<domain-của-bạn>` nằm trong một zone Cloudflare. Namespace
+   dạng `play.<domain-của-bạn>` nằm trong một zone Cloudflare. Base
+   domain không được là chính domain shop (`MICAHOST_ORIGIN`/
+   `MICAHOST_DOMAIN`) hay domain cha của nó — hệ thống từ chối cấu
+   hình đó vì tên khách nhận sẽ đứng cạnh panel/www và reconcile có
+   thể ghi đè bản ghi DNS của quản trị. Namespace
    này do hệ thống quản lý toàn bộ: reconcile sở hữu các bản ghi
    A/AAAA/CNAME/SRV tại đúng tên đã nhận dưới base domain (bản ghi có
    comment thủ công khác sẽ bị báo xung đột, không bị ghi đè).
@@ -44,7 +48,12 @@ IP công khai của dịch vụ) để bản ghi A/AAAA/CNAME trỏ tới; thi�
 | SRV | `_minecraft._tcp.<name>.<base>` | node host : cổng wake (mode node), panel origin : cổng wake proxy (mode panel), hoặc cổng publish của container (mode off) — chỉ Minecraft Java |
 
 TTL 300, luôn DNS-only (không proxy Cloudflare — traffic game không qua
-được HTTP proxy). Bedrock (UDP) và game khác không có SRV; địa chỉ hiển
+được HTTP proxy). Bản ghi không comment trùng nội dung tại tên đã nhận
+được "nhận nuôi" bằng cách đóng dấu comment sở hữu + TTL 300 +
+proxied=false, nên khi giải phóng chúng bị xóa thật thay vì ở lại trỏ
+về node/cổng cũ. Danh sách bản ghi Cloudflare được đọc đủ mọi trang;
+quá nhiều trang thì sync dừng (fail closed) thay vì quyết định từ
+danh sách một phần. Bedrock (UDP) và game khác không có SRV; địa chỉ hiển
 thị kèm cổng (`<name>.<base>:<port>`).
 
 SRV trỏ vào wake proxy nên người chơi chỉ nhập tên, không cần cổng, và

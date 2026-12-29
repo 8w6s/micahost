@@ -368,13 +368,25 @@ export async function runCodeAbuseSweep(
           rxPeriod += rxDelta;
         }
       } else if (prev.last_tx_counter !== null) {
-        // Counter reset (container recreated) => current counter is the delta.
-        txDelta = sample.netTxBytes >= prev.last_tx_counter
-          ? sample.netTxBytes - prev.last_tx_counter
-          : sample.netTxBytes;
-        rxDelta = prev.last_rx_counter !== null && sample.netRxBytes >= prev.last_rx_counter
-          ? sample.netRxBytes - prev.last_rx_counter
-          : sample.netRxBytes;
+        // Round5: counter reset (restart/recreate between sweeps) made
+        // the interval's traffic invisible on the panel sampler —
+        // flood 50s, restart, repeat and quota/rate never saw it
+        // (docker-direct nodes have no agent meter to merge). Mirror
+        // the agent F6 rule: charge at least elapsed x effective rate
+        // (elapsed capped 5 min), never just the new counter. Deltas
+        // also cap at 1 TiB/sample like the agent sanity bound.
+        const elapsedMs = prev.last_sample_at ? Math.min(now - prev.last_sample_at, 5 * 60_000) : 0;
+        const resetMinimum = elapsedMs > 0
+          ? Math.ceil((elapsedMs / 1000) * (((prev.throttled_mbps ?? tier.egressMbps) * 1_000_000) / 8))
+          : 0;
+        const delta = (current: number, previous: number | null) => {
+          if (previous === null) return Math.min(current, 1024 ** 4);
+          return current >= previous
+            ? Math.min(current - previous, 1024 ** 4)
+            : Math.min(Math.max(current, resetMinimum), 1024 ** 4);
+        };
+        txDelta = delta(sample.netTxBytes, prev.last_tx_counter);
+        rxDelta = delta(sample.netRxBytes, prev.last_rx_counter);
         if (!samePeriod && prev.last_sample_at && prev.last_sample_at < period.start && now > period.start) {
           // L11: the delta spans the period boundary — only the share
           // after period.start belongs to the new period (prorated by
@@ -444,17 +456,23 @@ export async function runCodeAbuseSweep(
         db.query('INSERT INTO code_cpu_samples (service_id, at, cpu_pct_of_cap) VALUES (?, ?, ?)')
           .run(svc.id, now, pctOfCap);
       }
+      // Round5: retain/query 2h so the duty-cycle mining window
+      // (>=90 min) has samples; 1 row/min/service is trivial.
       db.query('DELETE FROM code_cpu_samples WHERE service_id = ? AND at < ?')
-        .run(svc.id, now - 60 * 60_000);
+        .run(svc.id, now - 150 * 60_000);
       const cpuSamples = db.query<{ at: number; cpu_pct_of_cap: number }, [string, number]>(
         'SELECT at, cpu_pct_of_cap FROM code_cpu_samples WHERE service_id = ? AND at >= ? ORDER BY at',
-      ).all(svc.id, now - 45 * 60_000)
+      ).all(svc.id, now - 125 * 60_000)
         .map((r) => ({ at: r.at, cpuPercentOfCap: r.cpu_pct_of_cap }));
       const mining = evaluateSustainedCpu(cpuSamples);
 
       /* Egress quota + rate. */
       const egress = evaluateEgressUsage({ txBytesThisPeriod: txPeriod, tier });
-      const rateBytesPerSec = intervalMs >= 30_000 ? txDelta / (intervalMs / 1000) : 0;
+      // Round5: ingress counts for the rate cap too — quota is TX
+      // (sold egress), but an unshaped download flood saturates the
+      // node link exactly like an upload flood.
+      const rateBytesPerSec = intervalMs >= 30_000
+        ? Math.max(txDelta, rxDelta) / (intervalMs / 1000) : 0;
       const rateCapBytesPerSec = (tier.egressMbps * 1_000_000) / 8;
       const rateBreach = statsOk && rateBytesPerSec > rateCapBytesPerSec * 1.25;
       /* Bughunt8: score instead of consecutive-count. Breach +2, clean
@@ -533,7 +551,7 @@ export async function runCodeAbuseSweep(
         // reactive stop stays as the bound against a flooder.
         mustStop = {
           kind: 'egress-rate', counter: 'rateStopped',
-          summary: `Egress vượt trần tốc độ gói ${tier.name} (${tier.egressMbps} Mbps) liên tục — hệ thống đã dừng container; kiểm tra code có vòng lặp gửi dữ liệu không.`,
+          summary: `Lưu lượng mạng (gửi hoặc tải vào) vượt trần tốc độ gói ${tier.name} (${tier.egressMbps} Mbps) liên tục — hệ thống đã dừng container; kiểm tra code có vòng lặp gửi/tải dữ liệu không.`,
         };
       } else if (crashVerdict.hold) {
         mustStop = {

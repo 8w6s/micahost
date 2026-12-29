@@ -6820,9 +6820,25 @@ export async function autoProvisionService(
   }
 
   let orphanContainer: { node: InfraNode; containerId: string } | null = null;
-  const cores = parseSpecCores(row.cpu);
-  const memoryMb = parseSpecMb(row.ram, 1024);
-  const diskMb = parseSpecMb(row.disk, 10240);
+  let cores = parseSpecCores(row.cpu);
+  let memoryMb = parseSpecMb(row.ram, 1024);
+  let diskMb = parseSpecMb(row.disk, 10240);
+  // Round5: code/tool resources are authoritative from the tier, not
+  // catalog cpu/ram/disk text — an edited/slider product snapshot
+  // must not provision a Mini-priced bot with game-scale CPU/RAM/disk
+  // while only pids/egress came from the tier. Node selection and
+  // capacity reservation below use the same tier numbers.
+  if (row.panel_type === 'code') {
+    const tier = codeTierStrict(cfg.codeTier);
+    if (!tier) {
+      const msg = 'Gói code/tool chưa gắn tier hợp lệ (codeTier) trong cấu hình cấp phát.';
+      markServiceProvisionFailed(serviceId, actorId, msg);
+      return { triggered: true, status: 'failed', message: msg };
+    }
+    cores = tier.cpuPercent / 100;
+    memoryMb = tier.ramMb;
+    diskMb = tier.diskMb;
+  }
 
   try {
     /* Game/web chạy trên Docker core (panel custom + Mica Agent);
