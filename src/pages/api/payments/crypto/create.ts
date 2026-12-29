@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { canStartInvoicePayment, completeGatewayReservation, getCustomerInvoice, releaseGatewayReservation, reserveGatewayPayment } from '../../../../../server/shop';
-import { createNowPaymentsInvoice, SUPPORTED_FIATS, type FiatCode } from '../../../../../server/payments';
+import { createNowPaymentsInvoice, invoiceRemainingVnd, SUPPORTED_FIATS, type FiatCode } from '../../../../../server/payments';
 import { paymentCheckoutRateLimited } from '../../../../../server/rate-limit';
 import { configuredPublicOrigin } from '../../../../../server/public-origin';
 import { createLogger } from '../../../../../server/logger';
@@ -17,7 +17,8 @@ export const POST: APIRoute = async ({ request, locals, clientAddress, redirect 
     return redirect('/customer/invoices/?error=payment', 303);
   }
 
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return redirect('/customer/invoices/?error=payment', 303);
   const invoiceId = String(form.get('invoice_id') ?? '').trim();
   const requestedFiat = String(form.get('fiat') ?? 'USD').toUpperCase();
   const fiat: FiatCode = SUPPORTED_FIATS.includes(requestedFiat as FiatCode) ? (requestedFiat as FiatCode) : 'USD';
@@ -36,7 +37,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress, redirect 
      configured public origin, not the request's (proxy) origin. */
   let reservationReference = '';
   try {
-    const reservation = reserveGatewayPayment(invoice.id, account.id, 'crypto');
+    const reservation = reserveGatewayPayment(invoice.id, account.id, 'crypto', { fiat, amountVnd: invoiceRemainingVnd(invoice) });
     reservationReference = reservation.reference;
     if (reservation.existing) return redirect(reservation.existing.invoiceUrl, 303);
     /* R1: never fall back to the request origin — a forged Host behind

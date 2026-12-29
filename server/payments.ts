@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import QRCode from 'qrcode';
 import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
@@ -134,7 +134,10 @@ function readSetting<T>(key: string): T | null {
       try { writeSetting(key, value); } catch { /* read still succeeds */ }
     }
     return value as T;
-  } catch {
+  } catch (error) {
+    // S13: corrupt JSON / undecryptable secret must not silently look
+    // like "not configured" (env fallback would resurrect old config).
+    log.error('payment.settings-read-failed', { key, err: error });
     return null;
   }
 }
@@ -233,15 +236,26 @@ export function getSepaySettings(): SepaySettings {
      wins: stored settings, then manual bank settings, then env. */
   const firstSet = (...values: Array<string | null | undefined>) =>
     values.find((v) => typeof v === 'string' && v.trim())?.trim() ?? '';
+  /* S2: blank legacy fields still fall back to env (documented
+     env-only deployment, launch rehearsal), but an explicitly
+     cleared token is stored as null and must never resurrect the
+     env token. Likewise a chosen bank_code pins account/name to
+     the stored block instead of mixing bank A with account B. */
+  const tokenCleared = stored !== null && stored.webhook_token === null;
+  const storedBankChosen = Boolean(firstSet(stored?.bank_code));
   const preferredCode = firstSet(stored?.bank_code, process.env.SEPAY_BANK_CODE).toUpperCase();
   const sepayBank = banks.find(
     (item) => item.code.toUpperCase() === preferredCode,
-  ) ?? banks.find((item) => item.bin === bank.bank_bin);
-  const webhookToken = firstSet(stored?.webhook_token, process.env.SEPAY_WEBHOOK_TOKEN);
-  const accountNumber = firstSet(
-    stored?.account_number, bank.account_number, process.env.SEPAY_ACCOUNT_NUMBER);
-  const accountName = firstSet(
-    stored?.account_name, bank.account_name, process.env.SEPAY_ACCOUNT_NAME);
+  ) ?? (storedBankChosen ? undefined : banks.find((item) => item.bin === bank.bank_bin));
+  const webhookToken = tokenCleared
+    ? ''
+    : firstSet(stored?.webhook_token, process.env.SEPAY_WEBHOOK_TOKEN);
+  const accountNumber = storedBankChosen
+    ? firstSet(stored?.account_number)
+    : firstSet(stored?.account_number, bank.account_number, process.env.SEPAY_ACCOUNT_NUMBER);
+  const accountName = storedBankChosen
+    ? firstSet(stored?.account_name)
+    : firstSet(stored?.account_name, bank.account_name, process.env.SEPAY_ACCOUNT_NAME);
   const defaultPrefix = sepayBank?.code.toUpperCase() === 'ICB' ? 'SEVQR' : 'MH';
   return {
     // S1: token is sole webhook auth; weak token from any source disables.
@@ -262,17 +276,20 @@ export function saveSepaySettings(input: Partial<SepaySettings> & { keepExisting
   const accountName = (input.account_name ?? '').trim().replace(/\s+/g, ' ');
   const memoPrefix = (input.memo_prefix ?? 'MH').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MH';
   const tokenInput = (input.webhook_token ?? '').trim();
-  const webhookToken = tokenInput && !tokenInput.includes('••••')
+  const webhookToken: string | null = tokenInput && !tokenInput.includes('••••')
     ? tokenInput
     : input.keepExistingToken !== false
-      ? current.webhook_token || randomBytes(20).toString('hex')
-      : '';
+      ? current.webhook_token
+      : null;
   if (input.enabled) {
     if (!listPaymentBanks().some((bank) => bank.code.toUpperCase() === bankCode) || !/^\d{6,24}$/.test(accountNumber) || accountName.length < 2) {
       throw new Error('invalid sepay settings');
     }
   }
   if (webhookToken && webhookToken.length < 32) throw new Error('invalid sepay token');
+  // S3: enabling without a token the admin actually knows (typed or
+  // kept) leaves QR payments arriving while every webhook 401s.
+  if (input.enabled && (webhookToken?.length ?? 0) < 32) throw new Error('invalid sepay token');
   writeSetting('sepay_settings', {
     enabled: Boolean(input.enabled),
     bank_code: bankCode,
@@ -320,8 +337,9 @@ function normalizeMatchText(value: string) {
    dedupe checks every form a retry may present (id, ref:, legacy raw ref)
    so a retry changing shape cannot credit twice. */
 export function sepayExternalIds(payload: SepayWebhookPayload): string[] {
-  const id = String(payload.id ?? '').trim();
-  const ref = String(payload.referenceCode ?? '').trim();
+  const id = (typeof payload.id === 'number' && Number.isSafeInteger(payload.id))
+    || typeof payload.id === 'string' ? String(payload.id).trim() : '';
+  const ref = typeof payload.referenceCode === 'string' ? payload.referenceCode.trim() : '';
   const ids: string[] = [];
   if (id) ids.push(id);
   if (ref) { ids.push(`ref:${ref}`); if (!id) ids.push(ref); }
@@ -333,13 +351,47 @@ export function sepayExternalId(payload: SepayWebhookPayload): string {
 
 export function processSepayWebhook(payload: SepayWebhookPayload) {
   const config = getSepaySettings();
+  /* S6: duplicate check first — a redelivery of settled money in a
+     degraded shape (missing transferType) must not spawn a fresh
+     reconciliation hold an admin could credit a second time. */
+  const incomingExternalIds = sepayExternalIds(payload);
+  if (incomingExternalIds.length) {
+    try {
+      const seen = incomingExternalIds.some((candidate) =>
+        database().query<{ id: string }, [string]>(
+          "SELECT id FROM gateway_payment_ledger WHERE provider = 'sepay' AND external_id = ?",
+        ).get(candidate)
+        || database().query<{ id: string }, [string]>(
+          "SELECT id FROM payment_gateway_transactions WHERE provider = 'sepay' AND external_id = ?",
+        ).get(candidate));
+      if (seen) return { ok: true, status: 200, ignored: 'duplicate' };
+    } catch { /* ledger table not created yet */ }
+  }
   /* Thiếu hướng giao dịch không thể xem là tiền đã về. */
   const transferType = String(payload.transferType ?? '').trim().toLowerCase();
   if (transferType === 'out') {
     return { ok: true, status: 200, ignored: 'outgoing_transfer' };
   }
-  const amount = Math.floor(Number(payload.transferAmount ?? 0));
-  if (!Number.isFinite(amount) || amount <= 0) {
+  /* S7: only a safe positive integer amount is money we can book.
+     "100.000" must not become 100 VND; huge/decimal/boolean amounts
+     go to the reconciliation queue instead of ack-vanishing. */
+  const rawAmount = payload.transferAmount;
+  const amount = typeof rawAmount === 'number' && Number.isSafeInteger(rawAmount)
+    ? rawAmount
+    : typeof rawAmount === 'string' && /^\d+$/.test(rawAmount.trim())
+      && Number.isSafeInteger(Number(rawAmount.trim()))
+      ? Number(rawAmount.trim())
+      : 0;
+  if (amount <= 0) {
+    if (transferType === 'in' && rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+      const externalId = sepayExternalId(payload)
+        || `sepay-unmatched:${createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 40)}`;
+      const holdId = recordPaymentReconciliationHold({
+        provider: 'sepay', externalId, amount: 1, invoiceNumbers: [],
+        reason: 'invalid_amount', payload: JSON.stringify(payload),
+      });
+      return { ok: true, status: 200, ignored: 'invalid_amount', reconciliationHoldId: holdId };
+    }
     return { ok: true, status: 200, ignored: 'invalid_amount' };
   }
   if (transferType !== 'in') {
@@ -357,17 +409,6 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
       payload: JSON.stringify(payload),
     });
     return { ok: true, status: 200, ignored: 'unknown_transfer_type', reconciliationHoldId: holdId };
-  }
-  // H3: redelivery of an already-recorded transaction is a duplicate,
-  // not new unmatched money needing a reconciliation hold.
-  const incomingExternalIds = sepayExternalIds(payload);
-  if (incomingExternalIds.length) {
-    try {
-      const seen = incomingExternalIds.some((candidate) => database().query<{ id: string }, [string]>(
-        "SELECT id FROM gateway_payment_ledger WHERE provider = 'sepay' AND external_id = ?",
-      ).get(candidate));
-      if (seen) return { ok: true, status: 200, ignored: 'duplicate' };
-    } catch { /* ledger table not created yet */ }
   }
   const incomingAcc = String(payload.accountNumber ?? '').replace(/\D/g, '');
   const candidateText = normalizeMatchText(
@@ -398,12 +439,17 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   // credited to the customer's wallet instead of vanishing.
   // L7: extract invoice numbers from the memo and query only those rows.
   // H3: hoá đơn nâng cấp UPG-... cũng phải khớp được memo VietQR.
-  const numbers = [
-    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6,10})/g)]
+  // Suffix is 10 hex for order invoices, 6 for renewal/upgrade.
+  // Try both exact lengths instead of a greedy 6-10 that swallows a
+  // bank reference code stuck to the memo.
+  const numbers = [...new Set([
+    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{10})/g)]
+      .map((match) => `MICA-${match[1]}-${match[2]}`),
+    ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
       .map((match) => `MICA-${match[1]}-${match[2]}`),
     ...[...candidateText.matchAll(/UPG(\d{8})([0-9A-F]{6})/g)]
       .map((match) => `UPG-${match[1]}-${match[2]}`),
-  ];
+  ])];
   const candidates = findAdminInvoicesByNumbers(numbers)
     .filter((inv) => !inv.is_demo)
     .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
@@ -412,7 +458,8 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
     const enabled = hasSnapshot || config.enabled;
     if (!enabled) return false;
     const expectedAcc = (hasSnapshot ? inv.payment_sepay_account_number ?? '' : config.account_number).replace(/\D/g, '');
-    if (expectedAcc && expectedAcc !== incomingAcc) return false;
+    // S4: unknown receiving account must never settle on memo alone.
+    if (!expectedAcc || expectedAcc !== incomingAcc) return false;
     const prefix = hasSnapshot ? inv.payment_sepay_memo_prefix || 'MH' : config.memo_prefix;
     const tokens = [
       normalizeMatchText(inv.number),
@@ -422,7 +469,13 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
     return tokens.some((token) => token.length >= 6 && candidateText.includes(token));
   });
   if (!matches.length) {
-    const reason = candidates.length ? 'account_mismatch' : 'invoice_not_found';
+    const missingExpected = candidates.some((inv) => {
+      const hasSnapshot = inv.payment_sepay_snapshot_version === 1 && inv.payment_sepay_enabled === 1;
+      const expected = (hasSnapshot ? inv.payment_sepay_account_number ?? '' : config.account_number).replace(/\D/g, '');
+      return !expected;
+    });
+    const reason = missingExpected ? 'missing_expected_account'
+      : candidates.length ? 'account_mismatch' : 'invoice_not_found';
     const holdId = holdUnmatched(reason, numbers);
     return { ok: true, status: 200, ignored: reason, reconciliationHoldId: holdId };
   }
@@ -455,7 +508,7 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
   const externalId = sepayExternalId(payload);
   if (!externalId) {
     const holdId = holdUnmatched('missing_tx_id', [matched.number]);
-    return { ok: false, status: 400, reason: 'missing_tx_id', reconciliationHoldId: holdId };
+    return { ok: true, status: 200, ignored: 'missing_tx_id', reconciliationHoldId: holdId };
   }
 
   const outcome = settleInvoiceAutomatically({
@@ -473,13 +526,25 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
       code: payload.code ?? '',
     },
     rawPayload: JSON.stringify(payload),
+    externalIdAliases: incomingExternalIds,
   });
 
-  if (outcome.reason === 'legacy_demo') {
-    const holdId = holdUnmatched('legacy_demo_invoice', [matched.number]);
-    return { ok: true, status: 200, ...outcome, invoiceId: matched.id, reconciliationHoldId: holdId };
+  if (outcome.settled || outcome.reason === 'duplicate' || outcome.reason === 'underpaid'
+    || outcome.reason === 'credited_to_wallet' || outcome.reason === 'guest_refund_hold'
+    || outcome.reason === 'transition_failed_credited') {
+    // Money is booked: close any earlier hold for this transaction so
+    // the admin queue cannot credit it again.
+    for (const candidate of incomingExternalIds) {
+      resolvePaymentReconciliationHoldByExternal('sepay', candidate, 'SePay webhook settled');
+    }
+    return { ok: true, status: 200, ...outcome, invoiceId: matched.id };
   }
-  return { ok: true, status: 200, ...outcome, invoiceId: matched.id };
+  // S11: any other outcome is received money not yet booked — hold it.
+  const holdId = holdUnmatched(
+    outcome.reason === 'legacy_demo' ? 'legacy_demo_invoice' : `sepay_unsettled_${outcome.reason ?? 'unknown'}`,
+    [matched.number],
+  );
+  return { ok: true, status: 200, ...outcome, invoiceId: matched.id, reconciliationHoldId: holdId };
 }
 
 export function getCryptoSettings(): CryptoSettings {
@@ -517,7 +582,8 @@ export function getCryptoSettings(): CryptoSettings {
 
 export function saveCryptoSettings(input: Partial<CryptoSettings>) {
   const current = getCryptoSettings();
-  const mode = input.mode === 'nowpayments' || input.mode === 'both' ? input.mode : 'direct';
+  const mode = input.mode === 'nowpayments' || input.mode === 'both' || input.mode === 'direct'
+    ? input.mode : current.mode;
   const defaultFiat = SUPPORTED_FIATS.includes(input.default_fiat as FiatCode)
     ? (input.default_fiat as FiatCode)
     : current.default_fiat;
@@ -561,7 +627,7 @@ export function saveCryptoSettings(input: Partial<CryptoSettings>) {
   });
 
   writeSetting('crypto_settings', {
-    enabled: Boolean(input.enabled),
+    enabled: input.enabled === undefined ? current.enabled : Boolean(input.enabled),
     mode,
     default_fiat: defaultFiat,
     markup_percent: Math.round(markup * 100) / 100,
@@ -683,7 +749,10 @@ export async function createNowPaymentsInvoice(
 ): Promise<{ invoiceUrl: string; id: string; priceAmount: number; priceCurrency: string; amountVnd: number }> {
   if (invoice.is_demo) throw new Error('legacy demo invoice is read-only');
   const settings = getCryptoSettings();
-  if (!settings.enabled || !settings.nowpayments_api_key || settings.mode === 'direct') {
+  if (!settings.enabled || !settings.nowpayments_api_key || !settings.nowpayments_ipn_secret
+    || settings.mode === 'direct') {
+    // C8: without the IPN secret every webhook fails verification and
+    // paid coin would strand with no local trace.
     throw new Error('nowpayments disabled');
   }
   const amountVnd = invoiceRemainingVnd(invoice);
@@ -712,8 +781,9 @@ export async function createNowPaymentsInvoice(
       success_url: `${origin}/customer/invoices/${invoice.id}/?crypto=success`,
       cancel_url: `${origin}/customer/invoices/${invoice.id}/?crypto=cancelled`,
     }),
+    signal: AbortSignal.timeout(10_000),
   });
-  const data = (await response.json()) as { id?: string; invoice_url?: string; message?: string };
+  const data = (await response.json().catch(() => ({}))) as { id?: string; invoice_url?: string; message?: string };
   if (!response.ok || !data.invoice_url || !data.id) {
     throw new Error(data.message || 'NOWPayments create failed');
   }
@@ -789,6 +859,16 @@ export function processNowPaymentsWebhook(payload: {
     if (!paidCoin && status !== 'refunded') {
       return { ok: true, status: 200, ignored: `status_${status || 'unknown'}` };
     }
+    // Out-of-order IPN: a partial/terminal notice arriving after the
+    // finished payment settled must not create a hold for booked money.
+    if (status !== 'refunded') {
+      try {
+        const settled = database().query<{ id: string }, [string]>(
+          "SELECT id FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ?",
+        ).get(externalId);
+        if (settled) return { ok: true, status: 200, ignored: 'duplicate' };
+      } catch { /* ledger not created yet */ }
+    }
     const invoice = getAdminInvoiceById(invoiceId);
     if (!invoice || invoice.is_demo) {
       log.warn('crypto.unmatched_status', { status, paymentId: externalId });
@@ -834,6 +914,11 @@ export function processNowPaymentsWebhook(payload: {
       amount: amountVnd, invoiceNumbers: [invoice.number], reason,
       payload: JSON.stringify(payload),
     });
+    if (status !== 'partially_paid') {
+      // Terminal state supersedes the earlier partial hold.
+      resolvePaymentReconciliationHoldByExternal(
+        'crypto', `crypto-partial:${externalId}`, `NOWPayments payment ${status}`);
+    }
     return { ok: true, status: 200, ignored: `status_${status}`, reconciliationHoldId: holdId };
   }
   if (!invoiceId || !externalId) return { ok: false, status: 400, reason: 'missing_fields' };
@@ -876,8 +961,13 @@ export function processNowPaymentsWebhook(payload: {
     const holdId = holdFinished('crypto_invalid_checkout_quote', invoice.amount);
     return { ok: true, status: 200, ignored: 'invalid_checkout_quote', reconciliationHoldId: holdId };
   }
-  const quoteAmountVnd = Number.isSafeInteger(quote.amountVnd) && (quote.amountVnd ?? 0) > 0
-    ? Math.min(invoice.amount, quote.amountVnd as number) : invoice.amount;
+  if (!Number.isSafeInteger(quote.amountVnd) || (quote.amountVnd ?? 0) <= 0) {
+    // C6: a remainder quote with lost metadata must not settle the
+    // full invoice total on top of an earlier partial payment.
+    const holdId = holdFinished('crypto_invalid_checkout_quote', invoiceRemainingVnd(invoice) || invoice.amount);
+    return { ok: true, status: 200, ignored: 'invalid_checkout_quote', reconciliationHoldId: holdId };
+  }
+  const quoteAmountVnd = Math.min(invoice.amount, quote.amountVnd as number);
   const expectedAmount = Number(quote.priceAmount);
   const receivedAmount = Number(payload.price_amount);
   const payAmount = Number(payload.pay_amount);
@@ -924,9 +1014,25 @@ export function processNowPaymentsWebhook(payload: {
   // 'underpaid' here is a tracked gateway partial that accumulates /
   // sweeps to the wallet — holding it too would double-count the coin.
   if (outcome.settled || outcome.reason === 'duplicate' || outcome.reason === 'underpaid'
-    || outcome.reason === 'credited_to_wallet' || outcome.reason === 'guest_refund_hold') {
+    || outcome.reason === 'credited_to_wallet' || outcome.reason === 'guest_refund_hold'
+    || outcome.reason === 'transition_failed_credited') {
     resolvePaymentReconciliationHoldByExternal(
       'crypto', `crypto-partial:${externalId}`, 'NOWPayments payment finished and settled');
+    resolvePaymentReconciliationHoldByExternal(
+      'crypto', `crypto:${externalId}`, 'NOWPayments payment finished and settled');
+    // C3: coin paid above the quote is customer money too — park the
+    // excess for admin credit instead of silently keeping it.
+    if (actuallyPaid > payAmount * 1.001) {
+      const excessVnd = Math.floor(quoteAmountVnd * (actuallyPaid / payAmount - 1));
+      if (excessVnd >= 1) {
+        const holdId = recordPaymentReconciliationHold({
+          provider: 'crypto', externalId: `crypto-overpay:${externalId}`,
+          amount: excessVnd, invoiceNumbers: [invoice.number],
+          reason: 'crypto_overpaid_excess', payload: JSON.stringify(payload),
+        });
+        return { ok: true, status: 200, ...outcome, reconciliationHoldId: holdId };
+      }
+    }
     return { ok: true, status: 200, ...outcome };
   }
   const holdId = holdFinished('crypto_unsettled', quoteAmountVnd);
@@ -960,7 +1066,7 @@ export function getPaypalSettings(): PaypalSettings {
 
 export function savePaypalSettings(input: Partial<PaypalSettings>) {
   const current = getPaypalSettings();
-  const mode = input.mode === 'live' ? 'live' : 'sandbox';
+  const mode = input.mode === 'live' || input.mode === 'sandbox' ? input.mode : current.mode;
   const currency = PAYPAL_CURRENCIES.includes(input.currency as PaypalCurrency)
     ? (input.currency as PaypalCurrency)
     : current.currency;
@@ -972,19 +1078,22 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
     if (!trimmed) return '';
     return trimmed.includes('••••') ? fallback : trimmed;
   };
-  const clientId = (input.client_id ?? current.client_id).trim();
+  const clientIdRaw = (input.client_id ?? current.client_id).trim();
+  const clientId = clientIdRaw.includes('••••') ? current.client_id : clientIdRaw;
   const clientSecret = input.client_secret !== undefined
     ? keepOrSet(input.client_secret, current.client_secret)
     : current.client_secret;
-  const webhookId = (input.webhook_id ?? current.webhook_id).trim();
-  if (input.enabled && (!clientId || !clientSecret)) {
+  const webhookIdRaw = (input.webhook_id ?? current.webhook_id).trim();
+  const webhookId = webhookIdRaw.includes('••••') ? current.webhook_id : webhookIdRaw;
+  const effectiveEnabled = input.enabled === undefined ? current.enabled : Boolean(input.enabled);
+  if (effectiveEnabled && (!clientId || !clientSecret)) {
     throw new Error('invalid paypal credentials');
   }
-  if (input.enabled && paypalSandboxBlockedInProduction(mode)) {
+  if (effectiveEnabled && paypalSandboxBlockedInProduction(mode)) {
     throw new Error('Không thể bật PayPal sandbox trên môi trường production: tiền sandbox là tiền giả. Hãy chọn Live và dùng thông tin PayPal thật.');
   }
   writeSetting('paypal_settings', {
-    enabled: Boolean(input.enabled),
+    enabled: input.enabled === undefined ? current.enabled : Boolean(input.enabled),
     mode,
     client_id: clientId,
     client_secret: clientSecret,
@@ -1147,7 +1256,7 @@ export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: str
   if (remainingVnd <= 0) throw new Error('invoice already covered');
   const quote = computePaypalQuote(remainingVnd, settings);
   if (!quote) throw new Error('missing paypal currency rate');
-  const callbackOrigin = (process.env.MICAHOST_ORIGIN || origin).replace(/\/+$/, '');
+  const callbackOrigin = origin.replace(/\/+$/, '');
   const requestKey = [invoice.id, settings.mode, quote.currency, quote.valueStr, remainingVnd, callbackOrigin].join('|');
   const token = await fetchPaypalAccessToken(settings);
 
@@ -1179,8 +1288,9 @@ export async function createPaypalCheckoutOrder(invoice: InvoiceRow, origin: str
         cancel_url: `${callbackOrigin}/customer/invoices/${invoice.id}/?paypal=cancelled`,
       },
     }),
+    signal: AbortSignal.timeout(10_000),
   });
-  const data = (await res.json()) as { id?: string; links?: Array<{ rel: string; href: string }>; message?: string };
+  const data = (await res.json().catch(() => ({}))) as { id?: string; links?: Array<{ rel: string; href: string }>; message?: string };
   const approveUrl = data.links?.find((link) => link.rel === 'approve')?.href;
   if (!res.ok || !data.id || !approveUrl) {
     throw new Error(data.message || 'PayPal create order failed');
@@ -1254,6 +1364,12 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
     throw new Error('paypal disabled');
   }
   if (settings.mode !== order.mode) throw new Error('PayPal mode changed');
+  /* R4/P3: an order quoted before a partial payment through another
+     channel would capture more than the current remainder. Refuse
+     before money moves; customer creates a fresh order. */
+  if (order.invoice_amount > invoiceRemainingVnd(invoice)) {
+    throw new Error('PayPal order stale');
+  }
 
   const token = await fetchPaypalAccessToken(settings);
   const res = await fetch(`${paypalBaseUrl(order.mode)}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}/capture`, {
@@ -1263,8 +1379,9 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
       'Content-Type': 'application/json',
       'PayPal-Request-Id': paypalRequestId('capture', order.paypal_order_id),
     },
+    signal: AbortSignal.timeout(10_000),
   });
-  const data = (await res.json()) as {
+  const data = (await res.json().catch(() => ({}))) as {
     id?: string;
     status?: string;
     purchase_units?: Array<{
@@ -1278,11 +1395,26 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
     throw new Error(`PayPal capture incomplete (${data.status ?? res.status})`);
   }
   const unit = data.purchase_units?.find((purchaseUnit) => purchaseUnit.custom_id === expectedInvoiceId);
-  const capture = unit?.payments?.captures?.[0];
-  if (!unit || !capture || capture.status !== 'COMPLETED') {
+  const capture = unit?.payments?.captures?.[0]
+    ?? data.purchase_units?.[0]?.payments?.captures?.[0];
+  if (!capture || capture.status !== 'COMPLETED') {
     throw new Error('PayPal invoice mismatch');
   }
-  if (!paypalCaptureMeetsQuote(capture, order)) throw new Error('PayPal amount mismatch');
+  if (!unit || !paypalCaptureMeetsQuote(capture, order)) {
+    // P5: money already moved at PayPal — record the capture and park
+    // it for reconciliation instead of throwing it away.
+    const rawPayload = JSON.stringify(data);
+    try { savePaypalCapture(order, capture, rawPayload); } catch { /* hold still records it */ }
+    recordPaymentReconciliationHold({
+      provider: 'paypal',
+      externalId: `paypal-capture:${capture.id}`,
+      amount: Math.max(1, order.invoice_amount),
+      invoiceNumbers: [invoice.number],
+      reason: !unit ? 'paypal_capture_invoice_mismatch' : 'paypal_capture_amount_mismatch',
+      payload: rawPayload,
+    });
+    throw new Error(!unit ? 'PayPal invoice mismatch' : 'PayPal amount mismatch');
+  }
 
   const rawPayload = JSON.stringify(data);
   savePaypalCapture(order, capture, rawPayload);
@@ -1411,7 +1543,7 @@ function recordPaypalMoneyOutHold(event: PaypalWebhookEvent, reason: string): Ga
   }
   const disputeId = String(resource.dispute_id ?? '').trim();
   const externalId = disputeId
-    ? `paypal-dispute:${disputeId}:${event.event_type ?? reason}`
+    ? `paypal-dispute:${disputeId}`
     : `paypal-money-out:${String(resource.id ?? event.id ?? reason).trim()}`;
   const captureId = order?.capture_id ?? captureCandidates[0] ?? '';
   const holdId = recordPaymentReconciliationHold({
@@ -1490,7 +1622,7 @@ export function processPaypalWebhook(event: PaypalWebhookEvent): GatewayWebhookO
     || getPaypalSettings().mode !== order.mode) {
     const holdId = recordPaymentReconciliationHold({
       provider: 'paypal',
-      externalId: captureId,
+      externalId: `paypal-capture:${captureId}`,
       amount: order.invoice_amount,
       invoiceNumbers: invoiceForHold ? [invoiceForHold.number] : [],
       reason: paypalSandboxBlockedInProduction(order.mode)
@@ -1534,10 +1666,15 @@ export function processPaypalWebhook(event: PaypalWebhookEvent): GatewayWebhookO
   savePaypalCapture(order, capture, rawPayload);
   const outcome = settlePaypalCapture(order, capture, rawPayload, 'webhook');
   if (!outcome.settled && outcome.reason !== 'duplicate' && outcome.reason !== 'underpaid'
-    && outcome.reason !== 'credited_to_wallet' && outcome.reason !== 'guest_refund_hold') {
+    && outcome.reason !== 'credited_to_wallet' && outcome.reason !== 'guest_refund_hold'
+    && outcome.reason !== 'transition_failed_credited') {
     const holdId = holdCapture('paypal_capture_unsettled');
     return { ok: true, status: 200, ...outcome, reconciliationHoldId: holdId };
   }
+  resolvePaymentReconciliationHoldByExternal(
+    'paypal', `paypal-capture:${captureId}`, 'PayPal capture settled');
+  resolvePaymentReconciliationHoldByExternal(
+    'paypal', captureId, 'PayPal capture settled');
   return { ok: true, status: 200, ...outcome };
 }
 

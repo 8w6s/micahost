@@ -60,13 +60,28 @@ export function recordPaymentReconciliationHold(input: {
   const db = database();
   ensurePaymentReconciliationSchema(db);
   const id = randomUUID();
-  const result = db.query(`INSERT OR IGNORE INTO payment_reconciliation_holds
+  /* Same external money reported again with a better amount/reason
+     (crypto partial 10% then 90%) must refresh the pending hold, not
+     keep the first figure an admin would credit from. Resolved holds
+     stay untouched. */
+  const result = db.query(`INSERT INTO payment_reconciliation_holds
     (id, provider, external_id, amount, invoice_numbers, reason, payload, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(provider, external_id) DO UPDATE SET
+      amount = excluded.amount,
+      invoice_numbers = excluded.invoice_numbers,
+      reason = excluded.reason,
+      payload = excluded.payload
+    WHERE payment_reconciliation_holds.status = 'pending'`)
     .run(id, input.provider.slice(0, 40), input.externalId.slice(0, 200), input.amount,
       JSON.stringify(input.invoiceNumbers.slice(0, 20)), input.reason.slice(0, 200),
       (input.payload ?? '').slice(0, 8000), input.now ?? Date.now());
-  if (result.changes === 1) return id;
+  if (result.changes === 1) {
+    const row = db.query<{ id: string }, [string, string]>(
+      'SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ?',
+    ).get(input.provider.slice(0, 40), input.externalId.slice(0, 200));
+    return row?.id ?? id;
+  }
   const existing = db.query<{ id: string }, [string, string]>(
     'SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ?',
   ).get(input.provider.slice(0, 40), input.externalId.slice(0, 200));

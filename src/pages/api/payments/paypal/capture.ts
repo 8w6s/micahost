@@ -62,10 +62,12 @@ export const GET: APIRoute = async ({ locals, url, redirect, cookies }) => {
 export const POST: APIRoute = async ({ request, locals, clientAddress, redirect }) => {
   const account = locals.account;
   if (!account) return redirect('/login/?next=%2Fcustomer%2Finvoices%2F', 303);
+  if (!['customer', 'admin'].includes(account.role)) return redirect('/', 303);
   if (paymentCheckoutRateLimited('paypal-capture', account.id, clientAddress, request)) {
     return redirect('/customer/invoices/?error=paypal', 303);
   }
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return redirect('/customer/invoices/?error=paypal', 303);
   const invoiceId = String(form.get('invoice_id') ?? '').trim();
   const token = String(form.get('token') ?? '').trim();
   const invoice = invoiceId ? getCustomerInvoice(invoiceId, account.id) : null;
