@@ -73,6 +73,12 @@ const payClaim = checkoutAvailable && payMethods.length
   : (lang === 'en' ? 'payment methods shown at checkout' : 'phương thức thanh toán hiện ở bước thanh toán');
 // Hero copy (user 2026-12-27): solo or group, session/play-hours/month
 // up front; split-bill is one feature in the panel demo, not the hook.
+// Gradient highlight (user 2026-12-29, HoYoverse account landing as
+// reference): only the product phrase gets the gradient — the last two
+// words of the top line in both locales ("server game" / "game server").
+const heroTitleWords = m.landing.heroTitleTop.split(' ');
+const heroTitleBefore = heroTitleWords.slice(0, -2).join(' ');
+const heroTitleHighlight = heroTitleWords.slice(-2).join(' ');
 const heroDesc = lang === 'en'
   ? `${vpsEnabled ? 'Code/bot, hosting and Cloud VPS plans are listed below. ' : 'Code/bot and hosting plans are listed below. '}Each plan states its specs, price and server location; ${payClaim}.`
   : `${vpsEnabled ? 'Gói code/bot, hosting và Cloud VPS ở phần dưới. ' : 'Gói code/bot và hosting ở phần dưới. '}Mỗi gói ghi cấu hình, giá và vị trí máy chủ; ${payClaim}.`;
@@ -139,7 +145,7 @@ const questions = [
       <div class="container hero-inner">
         <div class="hero-copy">
           <p class="eyebrow">{vpsEnabled ? (lang === 'en' ? 'Game servers, code/bot, hosting, Cloud VPS' : 'Server game, code/bot, hosting, Cloud VPS') : (lang === 'en' ? 'Game servers, code/bot, hosting' : 'Server game, code/bot, hosting')}</p>
-          <h1>{m.landing.heroTitleTop}<br /><span>{m.landing.heroTitleBottom}</span></h1>
+          <h1>{heroTitleBefore} <span class="hero-highlight">{heroTitleHighlight}</span><br /><span class="hero-title-bottom">{m.landing.heroTitleBottom}</span></h1>
           <p class="hero-description">{heroDesc}</p>
           {/* One CTA: plans when selling, games/interest before launch. */}
           <div class="hero-actions">{hasPublishedPlans
