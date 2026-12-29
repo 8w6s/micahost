@@ -213,7 +213,8 @@ nhập vẫn được giữ nguyên; thử lại sau ít phút."
 - Mono stacks: 6 variants of ui-monospace stacks.
 - Hero: SSR status card was replaced by the WebGL globe once it painted,
   leaving a near-empty dark globe ("floating shard"); the product preview
-  is now the permanent hero visual, globe is a dim backdrop only.
+  is the permanent hero visual. Globe removed again 2026-12-29 at user
+  direction (no globe.gl dep/backdrop).
 
 ## Residual drift (intentional / follow-up)
 
@@ -349,8 +350,10 @@ Keep the white/sky direction, remove the glare: blue-grey page
 white), deeper hero wash (`#bfd9ee` -> `--bg`), darker ink/muted/dim
 (`#071c33` / `#1a3a5c` / `#24486b`), stronger borders
 (`rgba(11,60,110,.34)`, `--border-strong #5f93ba`), deeper brand
-(`#075985`). Header is blue-grey `--header-surface #c2d5e6`
-(Color3, user: navbar still too bright — darker than `--bg`,
-`--header-border #4f83ad`) so logo/nav read clearly without glare; hero circles/sparkles are blue,
+(`#075985`). Header is blue-grey `--header-surface #b9d0e4`
+(nav refine 2026-12-29 — darker than `--bg`, `--header-border #3f759f`,
+nav links are 40px pills with soft hover and inset-ring active state,
+actions split by a hairline divider, mobile rows 48px with the open
+menu button in brand) so logo/nav read clearly without glare; hero circles/sparkles are blue,
 not white-on-light. Pure white is reserved for text on brand and
 QR codes.
