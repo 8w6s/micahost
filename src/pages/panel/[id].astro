@@ -178,7 +178,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         const node = getInfraNode(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
         if (!['start', 'shutdown', 'reboot', 'stop', 'kill'].includes(powerAction)) throw new Error(pId.errInvalidPower);
-        const mapped: 'start' | 'stop' | 'restart' | 'kill' = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : powerAction;
+        const mapped: 'start' | 'stop' | 'restart' | 'kill' = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' || powerAction === 'kill' ? 'kill' : 'start';
         const guard = panelPowerGuard(service.id, mapped);
         if (!guard.allowed) throw new Error(guard.reason ?? pId.errInactive);
         await runContainerCorePower(node, service.docker_container_id, mapped);
