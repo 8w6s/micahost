@@ -5,6 +5,8 @@ import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRen
 import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
 import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
 import { cardTopupAvailability, getCardTopup, listAccountCardTopups, reconcileCardTopup, submitCardTopup } from '../../../server/card-topup';
+import { isIP } from 'node:net';
+import { envFlagOn } from '../../../server/env-validation';
 import { currentSessionToken } from '../../lib/session';
 import { emailCustomerBilingual } from '../../../server/notifications';
 import { emailSafeTicketSubject, emailSupportTeam } from '../../../server/support-notifications';
@@ -178,9 +180,12 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
   }
   if (intent === 'card-topup') {
     try {
-      const ip = process.env.MICAHOST_TRUST_CLOUDFLARE === '1'
-        ? (Astro.request.headers.get('cf-connecting-ip') ?? undefined)
-        : Astro.clientAddress;
+      // IP cho rate limit chống dò thẻ: chỉ tin cf-connecting-ip khi bật
+      // tường minh và giá trị là IP thật; thiếu/sai thì fallback địa chỉ
+      // socket thay vì bỏ qua limit theo IP (header giả/xoay IP né limit).
+      const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
+        ? Astro.request.headers.get('cf-connecting-ip') : null;
+      const ip = cfIp && isIP(cfIp) ? cfIp : Astro.clientAddress;
       const outcome = await submitCardTopup(account.id, {
         cardType: String(form.get('card_type') ?? ''),
         denominationVnd: Number(form.get('denomination') ?? 0),
