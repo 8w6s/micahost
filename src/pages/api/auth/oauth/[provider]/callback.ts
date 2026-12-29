@@ -58,7 +58,7 @@ export const GET: APIRoute = async (context) => {
       if (!emailDeliveryReady()) return redirect('/login/?error=otp-unavailable', 303);
       let challenge;
       try {
-        challenge = createLoginOtpChallenge(account.id, target);
+        challenge = createLoginOtpChallenge(account.id, target, account.authBinding);
       } catch (error) {
         if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
           return redirect('/login/?error=limit', 303);
@@ -74,7 +74,7 @@ export const GET: APIRoute = async (context) => {
     if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
       recordAdminOtpEmergencyBypass(account.id, account.email, 'oauth-login');
     }
-    setSession(context, account.id);
+    setSession(context, account.id, { authBinding: account.authBinding });
     return redirect(target, 303);
   } catch (error) {
     // Only a real ban is "suspended"; DB/SMTP/hash-queue failures used to

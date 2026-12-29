@@ -808,12 +808,19 @@ export function claimGameSubdomain(
   const db = database();
   ensureSubdomainSchema(db);
   const fqdn = `${verdict.name}.${base}`;
+  let replayedClaim = false;
   const run = db.transaction((): SubdomainRow => {
     sweepExpiredHolds(db, now);
     const svc = loadEligibleService(db, input.serviceId, input.accountId, now, 'claim');
     assertAntiSquat(db, { serviceId: svc.id, accountId: input.accountId, name: verdict.name }, now);
     const existing = getRowByService(db, svc.id);
     if (existing) {
+      // Round7 double-submit: claiming the name this service already
+      // holds replays the claim instead of erroring its own success.
+      if (existing.name === verdict.name && existing.account_id === input.accountId) {
+        replayedClaim = true;
+        return existing;
+      }
       throw new SubdomainError('already-claimed', `Dịch vụ đã có subdomain ${existing.fqdn}. Hãy đổi tên thay vì nhận thêm.`, 409);
     }
     assertNameAvailable(db, verdict.name, input.accountId, null, now);
@@ -877,9 +884,11 @@ export function claimGameSubdomain(
     return db.query<SubdomainRow, [string]>('SELECT * FROM game_subdomains WHERE id = ?').get(id)!;
   });
   const row = run.immediate();
-  auditSubdomain(db, opts.actorId ?? input.accountId, input.serviceId, fqdn,
-    'Nhận subdomain game miễn phí', `Nhận subdomain ${fqdn} cho dịch vụ game`);
-  log.info('subdomain.claimed', { serviceId: input.serviceId, fqdn });
+  if (!replayedClaim) {
+    auditSubdomain(db, opts.actorId ?? input.accountId, input.serviceId, fqdn,
+      'Nhận subdomain game miễn phí', `Nhận subdomain ${fqdn} cho dịch vụ game`);
+    log.info('subdomain.claimed', { serviceId: input.serviceId, fqdn });
+  }
   return rowToView(row, env, now);
 }
 

@@ -174,7 +174,7 @@ export const POST: APIRoute = async (context) => {
     if (!verified) {
       return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
-    setSession(context, verified.accountId, { otpVerified: true });
+    setSession(context, verified.accountId, { otpVerified: true, authBinding: verified.authBinding });
     const target = safeAdminDestination(input?.next ?? '')
       || safeCheckoutDestination(verified.nextPath) || next || dashboard(verified.role);
     return redirect(target, 303);
@@ -258,7 +258,7 @@ export const POST: APIRoute = async (context) => {
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       let challenge;
       try {
-        challenge = createLoginOtpChallenge(account.id, next);
+        challenge = createLoginOtpChallenge(account.id, next, account.authBinding);
       } catch (error) {
         if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
           return fail('limit', input.next);
@@ -279,7 +279,7 @@ export const POST: APIRoute = async (context) => {
     if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
       recordAdminOtpEmergencyBypass(account.id, account.email, 'password-login');
     }
-    setSession(context, account.id);
+    setSession(context, account.id, { authBinding: account.authBinding });
     return redirect(next, 303);
   } finally {
     releaseHashSlot(ip);

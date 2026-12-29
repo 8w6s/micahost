@@ -58,6 +58,7 @@ export const errorsVi = {
   'too many recipes': 'Bạn đã có quá nhiều công thức. Xóa bớt hoặc sửa bản cũ thay vì tạo mới.',
   'publish rate limited': 'Quá nhiều công thức được đăng. Chờ khoảng một phút rồi thử lại.',
   'already reported': 'Bạn đã báo cáo công thức này rồi.',
+  'recipe changed': 'Công thức vừa thay đổi ở nơi khác. Tải lại trang rồi thử lại để không ghi đè bản mới.',
   'cannot report own recipe': 'Không báo cáo công thức của chính mình được — hãy tự ẩn nó.',
   'invalid changelog': 'Ghi chú phiên bản không hợp lệ.',
   'invalid reason': 'Lý do báo cáo không hợp lệ.',

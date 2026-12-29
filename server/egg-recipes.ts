@@ -289,7 +289,17 @@ export function publishRecipe(input: {
   payload: unknown;
   visibility?: 'public' | 'private';
   now?: number;
+  idempotencyKey?: string;
 }): RecipeView {
+  // Round7: publish/import/update carried no idempotency key while
+  // fork/use did — a double-submit or retry duplicated recipes.
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.ownerAccountId, action: 'recipe-publish', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([
+        parseRecipe(input.payload), input.visibility ?? 'public',
+      ]) },
+    () => publishRecipe({ ...input, idempotencyKey: undefined }),
+  );
   ensureEggRecipeTables();
   const payload = parseRecipe(input.payload);
   /* Round6: attribution was client-asserted — publish a pack claiming
@@ -321,7 +331,18 @@ export function updateRecipe(input: {
   changelog?: string;
   visibility?: 'public' | 'private';
   now?: number;
+  /** Round7 stale-tab guard: version the editor was opened at. */
+  expectedVersion?: number;
+  idempotencyKey?: string;
 }): RecipeView {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.ownerAccountId, action: 'recipe-update', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([
+        input.recipeId, input.expectedVersion ?? null, parseRecipe(input.payload),
+        input.changelog ?? '', input.visibility ?? null,
+      ]) },
+    () => updateRecipe({ ...input, idempotencyKey: undefined }),
+  );
   ensureEggRecipeTables();
   const payload = parseRecipe(input.payload);
   const db = database();
@@ -332,6 +353,13 @@ export function updateRecipe(input: {
     const row = getRecipeRow(db, input.recipeId);
     if (!row) throw new Error('recipe not found');
     if (row.owner_account_id !== input.ownerAccountId) throw new Error('owner only');
+    // Round7: two tabs editing the same version — the second save is
+    // based on stale content and must not silently overwrite the
+    // first tab's new version.
+    if (input.expectedVersion !== undefined
+      && input.expectedVersion !== row.current_version) {
+      throw new Error('recipe changed');
+    }
     // Round6: attribution carries over from the current version (the
     // fork snapshot); a client-supplied one is never accepted, so an
     // update cannot rewrite who the pack claims to remix.
@@ -517,7 +545,15 @@ export function importRecipe(input: {
   shareCode?: string;
   json?: string;
   now?: number;
+  idempotencyKey?: string;
 }): RecipeView {
+  if (input.idempotencyKey) return runIdempotentSync(
+    { accountId: input.accountId, action: 'recipe-import', key: input.idempotencyKey,
+      fingerprint: idempotencyFingerprint([
+        input.shareCode ? `share:${input.shareCode}` : `json:${input.json ?? ''}`,
+      ]) },
+    () => importRecipe({ ...input, idempotencyKey: undefined }),
+  );
   ensureEggRecipeTables();
   const payload = input.shareCode
     ? decodeShareCode(input.shareCode)
@@ -586,7 +622,7 @@ export function reportRecipe(input: {
   reporterAccountId: number;
   reason?: string;
   now?: number;
-}): { reportCount: number; hidden: boolean } {
+}): { reportCount: number; hidden: boolean; alreadyReported?: boolean } {
   ensureEggRecipeTables();
   const db = database();
   const now = input.now ?? Date.now();
@@ -594,12 +630,35 @@ export function reportRecipe(input: {
   if (/[<>]/.test(reason)) throw new Error('invalid reason');
   const run = db.transaction(() => {
     const row = getRecipeRow(db, input.recipeId);
-    if (!row || row.visibility !== 'public') throw new Error('recipe not found');
+    if (!row) throw new Error('recipe not found');
     if (row.owner_account_id === input.reporterAccountId) throw new Error('cannot report own recipe');
+    if (row.visibility !== 'public') {
+      // Round7: the report that auto-hid the recipe replays cleanly
+      // on double-submit instead of 404ing its own success.
+      const mine = db.query<{ id: string }, [string, number]>(
+        'SELECT id FROM egg_recipe_reports WHERE recipe_id = ? AND reporter_account_id = ?',
+      ).get(row.id, input.reporterAccountId);
+      if (!mine) throw new Error('recipe not found');
+      const existingCount = db.query<{ n: number }, [string]>(
+        'SELECT COUNT(*) AS n FROM egg_recipe_reports WHERE recipe_id = ?',
+      ).get(row.id)?.n ?? 0;
+      return { reportCount: existingCount, hidden: true, alreadyReported: true };
+    }
     const inserted = db.query(`INSERT OR IGNORE INTO egg_recipe_reports
       (id, recipe_id, reporter_account_id, reason, created_at) VALUES (?, ?, ?, ?, ?)`)
       .run(randomUUID(), row.id, input.reporterAccountId, reason, now);
-    if (inserted.changes === 0) throw new Error('already reported');
+    if (inserted.changes === 0) {
+      // Round7: report double-submit replays the recorded report
+      // instead of erroring — the desired state already holds.
+      const existingCount = db.query<{ n: number }, [string]>(
+        'SELECT COUNT(*) AS n FROM egg_recipe_reports WHERE recipe_id = ?',
+      ).get(row.id)?.n ?? 0;
+      return {
+        reportCount: existingCount,
+        hidden: false,
+        alreadyReported: true,
+      };
+    }
     const count = db.query<{ n: number }, [string]>(
       'SELECT COUNT(*) AS n FROM egg_recipe_reports WHERE recipe_id = ?',
     ).get(row.id)?.n ?? 0;
@@ -624,6 +683,8 @@ export function setRecipeVisibility(input: {
   actor: { id: number; role: string; isFullAdmin?: boolean };
   visibility: RecipeVisibility;
   now?: number;
+  /** Round7 stale-tab guard: visibility the toggle was rendered with. */
+  expectedVisibility?: RecipeVisibility;
 }): RecipeView {
   ensureEggRecipeTables();
   const db = database();
@@ -640,6 +701,11 @@ export function setRecipeVisibility(input: {
     // appeal path is updateRecipe (stays hidden, sets appeal_at).
     if (row.visibility === 'hidden' && !isAdmin) {
       throw new Error('recipe hidden');
+    }
+    if (input.expectedVisibility !== undefined
+      && input.expectedVisibility !== row.visibility
+      && input.visibility !== row.visibility) {
+      throw new Error('recipe changed');
     }
     db.query('UPDATE egg_recipes SET visibility = ?, updated_at = ? WHERE id = ?')
       .run(input.visibility, now, row.id);

@@ -79,7 +79,7 @@ import {
   previewSnapshotImport, receiveSnapshotUpload, streamSnapshotFile,
   submitSnapshotImport,
 } from '../../../../../server/micasnap';
-import { isRestoreInProgress } from '../../../../../server/service-locks';
+import { isRestoreInProgress, withServicePowerLock } from '../../../../../server/service-locks';
 import {
   WorldImportError, assertWorldImportEligible, discardWorldUpload,
   getWorldImportStatus, importWorldZip, previewWorldImport, receiveWorldUpload,
@@ -507,18 +507,24 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'power') {
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return errJson(m, 'powerInvalid', 400);
-    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
-    const guard = panelPowerGuard(service.id, signal);
-    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
-    /* Bughunt8: quota-exceeded code services stay stopped until the
-       next egress period / upgrade (full admin may override). */
-    if ((signal === 'start' || signal === 'restart') && !isFullAdmin(actorId)) {
-      const hold = codeEgressPowerHold(service.id);
-      if (hold) return json({ error: hold, message: hold, code: 'panel.egressQuotaHold', detail: hold }, 409);
-    }
-    await runContainerCorePower(node, containerId, signal);
-    noteExternalPower(service.id, signal);
-    return json({ accepted: true });
+    // Round7: serialize power per service, guards rechecked inside
+    // the lock — concurrent tabs' start/stop/restart interleaved
+    // node calls in arbitrary order, and a queued start could land
+    // after a restore took its lock or an egress hold landed.
+    return withServicePowerLock(service.id, async () => {
+      if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
+      const guard = panelPowerGuard(service.id, signal);
+      if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
+      /* Bughunt8: quota-exceeded code services stay stopped until the
+         next egress period / upgrade (full admin may override). */
+      if ((signal === 'start' || signal === 'restart') && !isFullAdmin(actorId)) {
+        const hold = codeEgressPowerHold(service.id);
+        if (hold) return json({ error: hold, message: hold, code: 'panel.egressQuotaHold', detail: hold }, 409);
+      }
+      await runContainerCorePower(node, containerId, signal);
+      noteExternalPower(service.id, signal);
+      return json({ accepted: true });
+    });
   }
   if (action === 'command') {
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
@@ -662,7 +668,9 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     if (!['start', 'shutdown', 'reboot', 'stop'].includes(mapped)) {
       return errJson(m, 'powerInvalid', 400);
     }
-    return json(await runProxmoxPowerAction(node, vmid, mapped as 'start' | 'shutdown' | 'reboot' | 'stop'));
+    // Round7: same per-service power serialization as game/code.
+    return withServicePowerLock(service.id, async () =>
+      json(await runProxmoxPowerAction(node, vmid, mapped as 'start' | 'shutdown' | 'reboot' | 'stop')));
   }
   if (action === 'vnc') {
     const vnc = await createProxmoxVncProxy(node, vmid);
@@ -778,12 +786,14 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
       return errJson(m, 'powerInvalid', 400);
     }
-    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
-    const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
-    await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    return json({ accepted: true });
+    return withServicePowerLock(service.id, async () => {
+      if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
+      const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
+      await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      return json({ accepted: true });
+    });
   }
   if (action === 'exec') {
     /* Mica Agent deliberately has no shell exec endpoint; the console

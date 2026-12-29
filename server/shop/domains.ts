@@ -369,17 +369,25 @@ export function addServiceDomain(input: { accountId: number; serviceId: string; 
 
 export function deleteServiceDomain(input: { id: string; accountId: number; isAdmin: boolean; adminEmail?: string }) {
   const db = ensureDomainColumns();
-  const row = db.query<{ id: string; account_id: number; domain: string; service_account_id: number | null }, [string]>(
-    `SELECT d.id, d.account_id, d.domain, s.account_id AS service_account_id
-     FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`
-  ).get(input.id.trim());
-  if (!row) throw new Error('Không tìm thấy tên miền.');
-  if (!input.isAdmin && row.account_id !== input.accountId && row.service_account_id !== input.accountId) {
-    throw new Error('Không có quyền xóa tên miền này.');
-  }
-  db.query('DELETE FROM service_domains WHERE id = ?').run(row.id);
-  if (input.isAdmin) {
-    recordAdminAudit(input.accountId, 'Xóa yêu cầu tên miền khách', 'domain', row.domain, '', input.adminEmail ?? '');
+  // Round7: ownership check + delete + audit in one immediate
+  // transaction, so a concurrent verify/SSL-activate cannot interleave
+  // between the check and the delete; a double-submit (row already
+  // gone) replays success instead of erroring its own first delete.
+  const run = db.transaction((): string | null => {
+    const row = db.query<{ id: string; account_id: number; domain: string; service_account_id: number | null }, [string]>(
+      `SELECT d.id, d.account_id, d.domain, s.account_id AS service_account_id
+       FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`
+    ).get(input.id.trim());
+    if (!row) return null;
+    if (!input.isAdmin && row.account_id !== input.accountId && row.service_account_id !== input.accountId) {
+      throw new Error('Không có quyền xóa tên miền này.');
+    }
+    db.query('DELETE FROM service_domains WHERE id = ?').run(row.id);
+    return row.domain;
+  });
+  const deletedDomain = run.immediate();
+  if (deletedDomain !== null && input.isAdmin) {
+    recordAdminAudit(input.accountId, 'Xóa yêu cầu tên miền khách', 'domain', deletedDomain, '', input.adminEmail ?? '');
   }
 }
 
@@ -435,7 +443,34 @@ export function adminUpdateServiceDomainSsl(input: { id: string; sslStatus: 'pen
         ?? 'Tên miền/cổng đích thuộc danh sách dành riêng hoặc không hợp lệ nên chưa thể kích hoạt SSL.');
     }
   }
-  db.query('UPDATE service_domains SET ssl_status = ?, updated_at = ? WHERE id = ?').run(input.sslStatus, Date.now(), row.id);
+  // Round7: claim the transition atomically — re-read the row inside
+  // the write transaction so a domain deleted/downgraded or a service
+  // suspended after the checks above cannot be marked SSL-active on
+  // stale state.
+  const run = db.transaction((): boolean => {
+    const current = db.query<{
+      verification_status: string; verified_at: number | null;
+      service_status: string | null; service_expires_at: number | null;
+      service_account_id: number | null; account_id: number;
+    }, [string]>(
+      `SELECT d.verification_status, d.verified_at, d.account_id,
+              s.status AS service_status, s.expires_at AS service_expires_at,
+              s.account_id AS service_account_id
+       FROM service_domains d LEFT JOIN services s ON s.id = d.service_id WHERE d.id = ?`,
+    ).get(row.id);
+    if (!current) return false;
+    if (input.sslStatus === 'active' && (current.verification_status !== 'verified'
+      || !isFreshDomainVerification(current.verified_at)
+      || current.service_status !== 'active'
+      || (current.service_expires_at ?? 0) <= Date.now()
+      || current.service_account_id !== current.account_id)) {
+      throw new Error('Tên miền/dịch vụ vừa thay đổi nên chưa thể kích hoạt SSL. Tải lại rồi thử lại.');
+    }
+    db.query('UPDATE service_domains SET ssl_status = ?, updated_at = ? WHERE id = ?')
+      .run(input.sslStatus, Date.now(), row.id);
+    return true;
+  });
+  if (!run.immediate()) throw new Error('Không tìm thấy tên miền.');
   recordAdminAudit(input.adminId, 'Cập nhật SSL tên miền khách', 'domain', row.domain, input.sslStatus, input.adminEmail);
 }
 
