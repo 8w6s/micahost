@@ -28,6 +28,7 @@ test('enabling OTP signs out pre-OTP sessions except the acting admin, disabling
   const challenge = accounts.createLoginOtpChallenge(cust.id);
 
   accounts.updateSecuritySettings({
+    actorAccountId: admin.id,
     requireCustomerLoginOtp: true, otpTtlMinutes: 10,
     loginBannerEnabled: false, loginBannerText: '',
     keepSessionToken: adminSession.token,
@@ -39,6 +40,7 @@ test('enabling OTP signs out pre-OTP sessions except the acting admin, disabling
   // Re-saving with OTP already on must not sign anyone out again.
   const custSession2 = accounts.startSession(cust.id);
   accounts.updateSecuritySettings({
+    actorAccountId: admin.id,
     requireCustomerLoginOtp: true, otpTtlMinutes: 15,
     loginBannerEnabled: false, loginBannerText: '',
     keepSessionToken: adminSession.token,
@@ -49,6 +51,7 @@ test('enabling OTP signs out pre-OTP sessions except the acting admin, disabling
   // Turning OTP off kills a code issued under it.
   const pending = accounts.createLoginOtpChallenge(cust.id);
   accounts.updateSecuritySettings({
+    actorAccountId: admin.id,
     requireCustomerLoginOtp: false, otpTtlMinutes: 10,
     loginBannerEnabled: false, loginBannerText: '',
   });

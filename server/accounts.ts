@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { RateLimiter } from './rate-limit';
@@ -74,7 +74,10 @@ let dbOpenedPath: string | undefined;
 let dummyHash: Promise<string> | undefined;
 
 export function database() {
-  const path = process.env.MICAHOST_DB ?? resolve('data', 'micahost.sqlite');
+  // B10: anchor the default DB to the project root (this file is
+  // server/accounts.ts), not the process cwd — running from another
+  // directory must not silently open a fresh empty database.
+  const path = process.env.MICAHOST_DB ?? resolve(import.meta.dir, '..', 'data', 'micahost.sqlite');
   if (db && dbOpenedPath === path) return db;
   if (db) {
     // Bughunt51 (CI 52107489231): the singleton stuck to whichever
@@ -90,6 +93,7 @@ export function database() {
     dbOpenedPath = undefined;
   }
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  if (!process.env.MICAHOST_DB) console.info(`[micahost] database: ${path}`);
   db = new Database(path, { create: true, strict: true });
   // Rollback guard (prod3 drill): restore already refuses backups
   // stamped newer than this build, but boot did not — rolling code
@@ -520,9 +524,16 @@ export function database() {
   addColumn('orders', 'ptero_backups', 'ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)');
   addColumn('services', 'panel_type', "panel_type TEXT NOT NULL DEFAULT 'web'");
   addColumn('services', 'hosting_username', 'hosting_username TEXT');
-  db!.run("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
-  db!.run("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
-  db!.run("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
+  // B9: one-time backfill only (marker) — running it every boot
+  // silently flipped an admin-chosen 'web' panel on vps rows back.
+  const panelTypeBackfilled = db!.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'panel_type_backfilled_v1'").get();
+  if (!panelTypeBackfilled) {
+    db!.run("UPDATE catalog_products SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+    db!.run("UPDATE orders SET panel_type = 'vps' WHERE kind = 'vps' AND panel_type = 'web'");
+    db!.run("UPDATE services SET panel_type = COALESCE((SELECT panel_type FROM orders WHERE orders.id = services.order_id), CASE WHEN services.kind = 'vps' THEN 'vps' ELSE 'web' END) WHERE panel_type = 'web'");
+    db!.run("INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES ('panel_type_backfilled_v1', '1', 0)");
+  }
   // Perf 2026-12-27: quota/sleep scans filter panel_type+status+expiry;
   // billing sweeps filter status+expiry; admin/stale invoice lists sort
   // by status+due_at. Without these every sweep/render scanned the tables.
@@ -581,6 +592,7 @@ export function database() {
   if (infraNodesSql && !infraNodesSql.includes("'mica-agent'")) {
     db!.run('BEGIN');
     try {
+      db!.run('DROP TABLE IF EXISTS infra_nodes_new');
       db!.run(`CREATE TABLE infra_nodes_new (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -696,6 +708,28 @@ export function database() {
   addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'email_verified_at', 'email_verified_at INTEGER');
   addColumn('accounts', 'password_set', 'password_set INTEGER NOT NULL DEFAULT 1');
+  // B8: legacy mixed-case emails/usernames. Normalize emails that do
+  // not collide case-insensitively; clear later duplicate usernames
+  // (keep lowest id, they can still sign in by email) so the unique
+  // index below cannot crash boot. Colliding emails are left for the
+  // operator; lookups use LOWER(email) deterministically meanwhile.
+  db!.run(`UPDATE accounts SET email = LOWER(email)
+    WHERE email <> LOWER(email) AND NOT EXISTS (
+      SELECT 1 FROM accounts other WHERE other.id <> accounts.id
+        AND LOWER(other.email) = LOWER(accounts.email))`);
+  const dupUsernames = db!.query<{ id: number }, []>(`
+    SELECT id FROM accounts WHERE username <> '' AND id NOT IN (
+      SELECT MIN(id) FROM accounts WHERE username <> '' GROUP BY LOWER(username))`).all();
+  if (dupUsernames.length) {
+    console.warn(`[micahost] clearing ${dupUsernames.length} duplicate legacy username(s): ids ${dupUsernames.map((r) => r.id).join(',')}`);
+    db!.run(`UPDATE accounts SET username = '' WHERE username <> '' AND id NOT IN (
+      SELECT MIN(id) FROM accounts WHERE username <> '' GROUP BY LOWER(username))`);
+  }
+  try {
+    db!.run('CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_lower_unique ON accounts(LOWER(email))');
+  } catch {
+    console.warn('[micahost] duplicate case-insensitive emails exist; resolve them to enable accounts_email_lower_unique');
+  }
   db!.run(`
     CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
     CREATE TABLE IF NOT EXISTS security_settings (
@@ -736,9 +770,16 @@ export function database() {
   // scanned ~all history per live session at every boot (79s at 5k/200k).
   // Dedupe, add UNIQUE index, and run the backfill once (marker) since
   // startSession always writes history now.
-  db!.run(`DELETE FROM login_history WHERE id NOT IN
-    (SELECT MIN(id) FROM login_history GROUP BY token_hash);
-    CREATE UNIQUE INDEX IF NOT EXISTS login_history_token ON login_history(token_hash);`);
+  // B13: dedupe only when (re)creating the index, never touch legacy
+  // token_hash='' rows (partial index), and do not scan every boot.
+  const loginHistoryIndexSql = db!.query<{ sql: string }, []>(
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'login_history_token'").get()?.sql ?? '';
+  if (!loginHistoryIndexSql.includes("token_hash <> ''")) {
+    db!.run(`DELETE FROM login_history WHERE token_hash <> '' AND id NOT IN
+      (SELECT MIN(id) FROM login_history WHERE token_hash <> '' GROUP BY token_hash);
+      DROP INDEX IF EXISTS login_history_token;
+      CREATE UNIQUE INDEX login_history_token ON login_history(token_hash) WHERE token_hash <> '';`);
+  }
   const loginHistoryBackfilled = db.query<{ value: string }, []>(
     "SELECT value FROM shop_settings WHERE key = 'login_history_backfilled_v1'").get();
   if (!loginHistoryBackfilled) db!.run(`
@@ -835,7 +876,14 @@ export function database() {
   }
   const couponDdl = db!.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'coupons'").get()?.sql ?? '';
   if (couponDdl && !couponDdl.includes("'code'")) {
+    const couponCols = ['code', 'description', 'discount_type', 'discount_value', 'max_discount',
+      'min_amount', 'applies_to', 'max_uses', 'used_count', 'expires_at', 'enabled', 'created_at']
+      .filter((col) => db!.query<{ name: string }, []>('PRAGMA table_info(coupons)').all()
+        .some((item) => item.name === col));
     const migrateCoupons = db!.transaction(() => {
+      // Leftover from a pre-transaction crash/manual run: coupons is
+      // still the source of truth, the partial copy must not wedge boot.
+      db!.run('DROP TABLE IF EXISTS coupons_v2');
       db!.run(`
         CREATE TABLE coupons_v2 (
           code TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '',
@@ -849,7 +897,7 @@ export function database() {
           expires_at INTEGER, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
           created_at INTEGER NOT NULL
         );
-        INSERT INTO coupons_v2 SELECT * FROM coupons;
+        INSERT INTO coupons_v2 (${couponCols.join(', ')}) SELECT ${couponCols.join(', ')} FROM coupons;
         DROP TABLE coupons;
         ALTER TABLE coupons_v2 RENAME TO coupons;
       `);
@@ -1007,7 +1055,15 @@ export function getSupportTicket(ticketId: number, accountId?: number) {
   return ticket ?? null;
 }
 
-export function listSupportReplies(ticketId: number) {
+export function listSupportReplies(ticketId: number, accountId?: number) {
+  // Defense in depth: customer callers pass accountId and replies are
+  // only returned for their own ticket; admin callers omit it after
+  // their section permission gate.
+  if (accountId !== undefined) {
+    const owner = database().query<{ account_id: number }, [number]>(
+      'SELECT account_id FROM support_tickets WHERE id = ?').get(ticketId);
+    if (!owner || owner.account_id !== accountId) return [];
+  }
   return database().query<SupportReply, [number]>(`
     SELECT r.id, r.ticket_id, r.account_id, r.author_role, a.email, r.body, r.created_at
     FROM support_replies r JOIN accounts a ON a.id = r.account_id
@@ -1074,7 +1130,7 @@ export function createPasswordReset(email: string) {
   email = normalizeEmail(email);
   if (!validEmail(email)) return null;
   const account = database().query<{ id: number }, [string]>(
-    'SELECT id FROM accounts WHERE email = ?'
+    'SELECT id FROM accounts WHERE LOWER(email) = ? ORDER BY id LIMIT 1'
   ).get(email);
   if (!account) return null;
   const token = randomBytes(32).toString('hex');
@@ -1254,16 +1310,18 @@ export async function createAccount(email: string, password: string, role: Role,
   // "admin"...) would let a fresh account pose as staff on the
   // split-bill guest page and in tickets. Report unavailable, same
   // as a taken username, so registration does not enumerate policy.
+  if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
   if (role !== 'admin' && (isReservedDisplayName(cleanUsername) || isReservedDisplayName(cleanName))) {
     await hashPassword(password).catch(() => '');
     return null;
   }
-  if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
   const db = database();
   // Hunt55: hash BEFORE the username-taken check. Returning early on a
   // taken username skipped the ~Argon2id cost that an email conflict
   // pays, so response timing enumerated existing usernames.
   const hash = await hashPassword(password);
+  // B8: a legacy mixed-case row must block a duplicate mailbox.
+  if (db.query<{ id: number }, [string]>('SELECT id FROM accounts WHERE LOWER(email) = ?').get(email)) return null;
   if (cleanUsername) {
     const taken = db.query<{ id: number }, [string]>('SELECT id FROM accounts WHERE LOWER(username) = ?').get(cleanUsername);
     if (taken) return null;
@@ -1292,7 +1350,7 @@ export function loginRateKey(identifier: string): string {
   const clean = identifier.trim();
   const byEmail = clean.includes('@');
   const row = database().query<{ id: number }, [string]>(
-    `SELECT id FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}`,
+    `SELECT id FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}`,
   ).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   return row ? `account:${row.id}` : `identifier:${clean.toLowerCase()}`;
 }
@@ -1303,10 +1361,10 @@ export async function authenticate(identifier: string, password: string): Promis
   const row = database().query<Account & { password_hash: string; banned_at: number | null }, [string]>(`
     SELECT id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name,
       COALESCE(created_at, 0) AS created_at, banned_at, password_hash
-    FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}
+    FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   let hash = row?.password_hash;
-  if (!hash) {
+  if (!hash || password.length > 128) {
     // B3 (accounts review): never cache a rejected dummy-hash promise —
     // one busy moment would break unknown-email logins until restart
     // and leak which emails exist. Clear the cache so the next
@@ -1321,7 +1379,12 @@ export async function authenticate(identifier: string, password: string): Promis
     }
     hash = await dummyHash;
   }
-  if (!await verifyPassword(password, hash) || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
+  // Corrupt legacy hash must read as wrong password, not a 500 that
+  // also distinguishes existing accounts. Over-long passwords never
+  // reach Argon2 with attacker-sized input (dummy verify above).
+  let verified = false;
+  try { verified = await verifyPassword(password.length > 128 ? 'x' : password, hash); } catch { verified = false; }
+  if (!verified || password.length > 128 || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
   return {
     id: row.id,
     email: row.email,
@@ -1355,19 +1418,29 @@ export async function changePassword(accountId: number, sessionToken: string | u
   const account = database().query<{ password_hash: string }, [number]>(
     'SELECT password_hash FROM accounts WHERE id = ?'
   ).get(accountId);
-  if (!account || !await verifyPassword(currentPassword, account.password_hash)) {
+  let verified = false;
+  if (account && currentPassword.length <= 128) {
+    try { verified = await verifyPassword(currentPassword, account.password_hash); } catch { verified = false; }
+  }
+  if (!account || !verified) {
     // Attempt already reserved above; it stays counted as a failure.
     throw new Error('invalid password');
   }
-  changePasswordFailures.clear(failureKey);
   const hash = await hashPassword(nextPassword);
   const db = database();
   const run = db.transaction(() => {
-    db.query('UPDATE accounts SET password_hash = ?, password_set = 1 WHERE id = ?').run(hash, accountId);
+    // CAS: if the password changed (admin reset / another change) or
+    // the account was banned while hashing, this stale request must
+    // not overwrite the newer credential.
+    const changed = db.query(
+      'UPDATE accounts SET password_hash = ?, password_set = 1 WHERE id = ? AND password_hash = ? AND COALESCE(banned_at, 0) <= 0',
+    ).run(hash, accountId, account.password_hash).changes;
+    if (changed < 1) throw new Error('invalid password');
     revokeAuthArtifacts(db, accountId,
       sessionToken && /^[a-f0-9]{64}$/.test(sessionToken) ? tokenHash(sessionToken) : undefined);
   });
   run.immediate();
+  changePasswordFailures.clear(failureKey);
 }
 
 function tokenHash(token: string) {
@@ -1446,16 +1519,25 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
   const userAgent = (meta?.userAgent ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 320);
   const ipAddress = (meta?.ipAddress ?? '').replace(/[\r\n\0]/g, ' ').trim().slice(0, 64);
   const store = database();
-  // Perf3: bounded cleanup on the login path — a backlog of expired
-  // sessions is the retention purge's job, not one login's latency.
-  store.query(`DELETE FROM sessions WHERE token_hash IN
-    (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 500)`).run(now);
-  store.query(
-    'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
-  store.query(
-    'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
-  ).run(accountId, hash, userAgent, ipAddress, now);
+  const run = store.transaction(() => {
+    // Ban may have landed between authenticate/OTP-verify and here:
+    // never mint a session for a banned (or deleted) account, or it
+    // would revive after unban. Session + history are atomic (B11).
+    const acc = store.query<{ banned_at: number | null }, [number]>(
+      'SELECT banned_at FROM accounts WHERE id = ?').get(accountId);
+    if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    // Perf3: bounded cleanup on the login path — a backlog of expired
+    // sessions is the retention purge's job, not one login's latency.
+    store.query(`DELETE FROM sessions WHERE token_hash IN
+      (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 500)`).run(now);
+    store.query(
+      'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
+    store.query(
+      'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
+    ).run(accountId, hash, userAgent, ipAddress, now);
+  });
+  run.immediate();
   return { token, maxAge: sessionSeconds };
 }
 
@@ -1524,7 +1606,7 @@ export function listLoginHistory(accountId: number, currentToken?: string, limit
     WHERE account_id = ?
     ORDER BY created_at DESC, id DESC
     LIMIT ?
-  `).all(accountId, Math.max(1, Math.min(50, limit))).map((row) => ({
+  `).all(accountId, Number.isFinite(limit) ? Math.max(1, Math.min(50, Math.trunc(limit))) : 20).map((row) => ({
     id: row.id,
     token_prefix: row.token_hash.slice(0, 12),
     created_at: row.created_at,
@@ -1542,10 +1624,13 @@ export function revokeOtherAccountSessions(accountId: number, currentToken: stri
   const db = database();
   const run = db.transaction(() => {
     const keep = currentToken && /^[a-f0-9]{64}$/.test(currentToken) ? tokenHash(currentToken) : undefined;
-    const before = db.query<{ n: number }, [number]>(
-      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(accountId)?.n ?? 0;
+    const now = Date.now();
+    const before = db.query<{ n: number }, [number, number]>(
+      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND expires_at > ?').get(accountId, now)?.n ?? 0;
     revokeAuthArtifacts(db, accountId, keep);
-    return keep ? Math.max(0, before - 1) : before;
+    const after = db.query<{ n: number }, [number, number]>(
+      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND expires_at > ?').get(accountId, now)?.n ?? 0;
+    return Math.max(0, before - after);
   });
   return run.immediate();
 }
@@ -1632,7 +1717,7 @@ export function listAccountsWithStats(): AdminAccountRow[] {
         (SELECT COUNT(*) FROM services s WHERE s.account_id = a.id) AS service_count,
         (SELECT COUNT(*) FROM orders o WHERE o.account_id = a.id) AS order_count,
         (SELECT COUNT(*) FROM invoices i WHERE i.account_id = a.id) AS invoice_count,
-        (SELECT COALESCE(SUM(i.amount), 0) FROM invoices i WHERE i.account_id = a.id AND i.status = 'paid') AS total_spent,
+        (SELECT COALESCE(SUM(i.amount), 0) FROM invoices i WHERE i.account_id = a.id AND i.status = 'paid' AND COALESCE(i.invoice_type, 'service') = 'service' AND i.refunded_at IS NULL) AS total_spent,
         (SELECT COUNT(*) FROM support_tickets t WHERE t.account_id = a.id) AS ticket_count,
         (SELECT COUNT(*) FROM sessions se WHERE se.account_id = a.id AND se.expires_at > ?) AS active_sessions
       FROM accounts a
@@ -1722,13 +1807,16 @@ export async function adminUpdateCustomerAccount(
     // hashing, and the target email itself may have changed in that
     // window, turning a profile-only edit into an email change.
     // Recompute sensitivity from the fresh row, never the pre-hash one.
+    const targetRole = db.query<{ role: Role }, [number]>(
+      'SELECT role FROM accounts WHERE id = ?').get(targetAccountId)?.role;
+    assertDisplayNameAllowed(cleanName, targetRole);
     const sensitiveChangeInTx = Boolean(nextHash) || normalizeEmail(target.email) !== nextEmail;
     if (sensitiveChangeInTx && !isFullAdmin(actorAccountId)) {
       throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
     }
 
     const conflict = db.query<{ id: number }, [string, number]>(
-      'SELECT id FROM accounts WHERE email = ? AND id <> ?'
+      'SELECT id FROM accounts WHERE LOWER(email) = ? AND id <> ?'
     ).get(nextEmail, targetAccountId);
     if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
 
@@ -1745,10 +1833,13 @@ export async function adminUpdateCustomerAccount(
     if (nextHash || emailChanged) {
       const keep = targetAccountId === actorAccountId && input.actorSessionToken
         && /^[a-f0-9]{64}$/.test(input.actorSessionToken) ? tokenHash(input.actorSessionToken) : undefined;
-      sessionsRevoked = db.query<{ n: number }, [number]>(
-        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
+      const nowMs = Date.now();
+      const beforeSessions = db.query<{ n: number }, [number, number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND expires_at > ?').get(targetAccountId, nowMs)?.n ?? 0;
       revokeAuthArtifacts(db, targetAccountId, keep);
-      if (keep) sessionsRevoked = Math.max(0, sessionsRevoked - 1);
+      const afterSessions = db.query<{ n: number }, [number, number]>(
+        'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND expires_at > ?').get(targetAccountId, nowMs)?.n ?? 0;
+      sessionsRevoked = Math.max(0, beforeSessions - afterSessions);
       if (keep && emailChanged) {
         // The kept session passed OTP against the OLD mailbox; the new
         // address is unverified, so admin access must re-enroll first.
@@ -1788,6 +1879,9 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
 
     const target = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(targetAccountId);
     if (!target) return false;
+    // Same-role is a no-op: admin->admin must not clear staff_role_id
+    // and silently promote limited staff to full admin.
+    if (target.role === role) return true;
     if (target.role === 'admin' && role === 'customer') {
       const adminCount = db.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin'").get()?.count ?? 0;
       if (adminCount <= 1) throw new Error('Không thể hạ quyền quản trị viên cuối cùng.');
@@ -1833,7 +1927,7 @@ export function getAccountBanStatus(identifier: string): { banned: boolean; bann
   const byEmail = clean.includes('@');
   const row = database()
     .query<{ banned_at: number | null; ban_reason: string }, [string]>(
-      `SELECT banned_at, ban_reason FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}`
+      `SELECT banned_at, ban_reason FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}`
     )
     .get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   if (!row) return null;
@@ -1937,8 +2031,10 @@ export function staffPermissionMask(accountId: number): bigint | null {
   // this layer either, not only at session lookup. 0n (not null) so
   // a banned full admin is never read as unrestricted.
   if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return 0n;
-  if (!row.staff_role_id) return null; // full admin: unrestricted
-  return row.permissions_mask ? BigInt(row.permissions_mask) : 0n;
+  // Only NULL is full admin; ''/dangling legacy values fail closed.
+  if (row.staff_role_id === null) return null;
+  if (!row.permissions_mask) return 0n;
+  try { return BigInt(row.permissions_mask); } catch { return 0n; }
 }
 
 /** Privilege-escalation guard: a non-full-admin staff actor may only grant,
@@ -1953,7 +2049,8 @@ function assertMaskWithinActor(actorAccountId: number, mask: bigint, message = '
 function staffRoleMask(roleId: string): bigint | null {
   const row = database().query<{ permissions_mask: string }, [string]>(
     'SELECT permissions_mask FROM staff_roles WHERE id = ?').get(roleId);
-  return row ? BigInt(row.permissions_mask || '0') : null;
+  if (!row) return null;
+  try { return BigInt(row.permissions_mask || '0'); } catch { return 0n; }
 }
 
 export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[]; actorAccountId: number }): StaffRoleRow {
@@ -1966,7 +2063,7 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
       throw new Error('Không thể tự sửa nhóm quyền của chính mình.');
     }
     for (const bit of input.bits) {
-      if (Number.isInteger(bit) && bit >= 0 && bit <= 30 && (actorMask & (1n << BigInt(bit))) === 0n) {
+      if (Number.isInteger(bit) && bit >= 0 && bit <= 7 && (actorMask & (1n << BigInt(bit))) === 0n) {
         throw new Error('Không thể cấp quyền mà chính bạn không có.');
       }
     }
@@ -1982,42 +2079,61 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
   const description = (input.description ?? '').trim().slice(0, 240);
   if (name.length < 2 || name.length > 60) throw new Error('Tên vai trò cần từ 2 đến 60 ký tự.');
 
+  // B12: only defined bits 0-7; storing unknown bits would silently
+  // grant future features to old roles.
   let mask = 0n;
   for (const bit of input.bits) {
-    if (Number.isInteger(bit) && bit >= 0 && bit <= 30) mask |= (1n << BigInt(bit));
+    if (!Number.isInteger(bit) || bit < 0 || bit > 7) {
+      throw new Error('Bit quyền không hợp lệ.');
+    }
+    mask |= (1n << BigInt(bit));
   }
   const now = Date.now();
   const db = database();
   const cleanId = (input.id ?? '').trim() || `role-${crypto.randomUUID().slice(0, 8)}`;
-
-  db.query(`
-    INSERT INTO staff_roles (id, name, description, permissions_mask, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, permissions_mask = excluded.permissions_mask, updated_at = excluded.updated_at
-  `).run(cleanId, name, description, mask.toString(), now, now);
+  const run = db.transaction(() => {
+    if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+    const dup = db.query<{ id: string }, [string, string]>(
+      'SELECT id FROM staff_roles WHERE LOWER(name) = LOWER(?) AND id <> ?').get(name, cleanId);
+    if (dup) throw new Error('Tên nhóm quyền đã tồn tại.');
+    try {
+      db.query(`
+        INSERT INTO staff_roles (id, name, description, permissions_mask, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, permissions_mask = excluded.permissions_mask, updated_at = excluded.updated_at
+      `).run(cleanId, name, description, mask.toString(), now, now);
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE constraint failed: staff_roles\.name/i.test(error.message)) {
+        throw new Error('Tên nhóm quyền đã tồn tại.');
+      }
+      throw error;
+    }
+  });
+  run.immediate();
 
   return listStaffRoles().find((r) => r.id === cleanId)!;
 }
 
-export function deleteStaffRole(roleId: string, actorAccountId?: number) {
-  if (actorAccountId !== undefined && !hasStaffPermission(actorAccountId, 7)) {
-    throw new Error('Không có quyền quản lý nhân sự.');
-  }
+export function deleteStaffRole(roleId: string, actorAccountId: number) {
   const id = roleId.trim();
   if (!id) throw new Error('Thiếu mã vai trò.');
   const db = database();
-  if (actorAccountId !== undefined) {
+  const run = db.transaction(() => {
+    if (!hasStaffPermission(actorAccountId, 7)) {
+      throw new Error('Không có quyền quản lý nhân sự.');
+    }
     const mask = staffRoleMask(id);
     if (mask !== null) {
       assertMaskWithinActor(actorAccountId, mask,
         'Không thể xóa nhóm quyền có quyền rộng hơn quyền của chính bạn.');
     }
-  }
-  const members = db.query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM accounts WHERE staff_role_id = ?').get(id)?.count ?? 0;
-  if (members > 0) {
-    throw new Error('Không thể xóa nhóm quyền đang có thành viên. Hãy chuyển hoặc thu hồi quyền thành viên trước.');
-  }
-  db.query('DELETE FROM staff_roles WHERE id = ?').run(id);
+    const members = db.query<{ count: number }, [string]>('SELECT COUNT(*) AS count FROM accounts WHERE staff_role_id = ?').get(id)?.count ?? 0;
+    if (members > 0) {
+      throw new Error('Không thể xóa nhóm quyền đang có thành viên. Hãy chuyển hoặc thu hồi quyền thành viên trước.');
+    }
+    db.query('DELETE FROM staff_roles WHERE id = ?').run(id);
+  });
+  run.immediate();
 }
 
 export function listStaffMembers(): StaffMemberRow[] {
@@ -2035,7 +2151,7 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
   const email = normalizeEmail(input.email);
   if (!validEmail(email)) throw new Error('Email nhân sự không hợp lệ.');
   const db = database();
-  const target = db.query<{ id: number; email: string }, [string]>('SELECT id, email FROM accounts WHERE email = ?').get(email);
+  const target = db.query<{ id: number; email: string }, [string]>('SELECT id, email FROM accounts WHERE LOWER(email) = ? ORDER BY id LIMIT 1').get(email);
   if (!target) throw new Error('Không tìm thấy tài khoản với email này.');
   if (target.id === input.actorAccountId && input.staffRoleId) {
     throw new Error('Không thể tự hạ quyền của chính mình.');
@@ -2100,7 +2216,7 @@ export function isFullAdmin(accountId: number): boolean {
   const row = database().query<{ role: Role; staff_role_id: string | null; banned_at: number | null }, [number]>(
     'SELECT role, staff_role_id, banned_at FROM accounts WHERE id = ?'
   ).get(accountId);
-  return row?.role === 'admin' && !row.staff_role_id
+  return row?.role === 'admin' && row.staff_role_id === null
     && !(row.banned_at !== null && row.banned_at > 0);
 }
 
@@ -2113,6 +2229,7 @@ function assertCanManageAccount(actorId: number, targetId: number) {
 }
 
 export function hasStaffPermission(accountId: number, bit: number): boolean {
+  if (!Number.isInteger(bit) || bit < 0 || bit > 30) return false;
   const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null; banned_at: number | null }, [number]>(`
     SELECT a.role, a.staff_role_id, r.permissions_mask, a.banned_at
     FROM accounts a
@@ -2120,9 +2237,9 @@ export function hasStaffPermission(accountId: number, bit: number): boolean {
     WHERE a.id = ?
   `).get(accountId);
   if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return false;
-  if (!row.staff_role_id) return true;
+  if (row.staff_role_id === null) return true;
   if (!row.permissions_mask) return false;
-  return (BigInt(row.permissions_mask) & (1n << BigInt(bit))) !== 0n;
+  try { return (BigInt(row.permissions_mask) & (1n << BigInt(bit))) !== 0n; } catch { return false; }
 }
 
 export interface SecuritySettingsRow {
@@ -2164,6 +2281,7 @@ export function cleanLoginBannerText(raw: string): string {
 }
 
 export function updateSecuritySettings(input: {
+  actorAccountId: number;
   requireCustomerLoginOtp: boolean;
   otpTtlMinutes: number;
   loginBannerEnabled: boolean;
@@ -2179,10 +2297,21 @@ export function updateSecuritySettings(input: {
   const db = database();
   const run = db.transaction(() => {
     const before = getSecuritySettings().require_customer_login_otp === 1;
+    // Toggling customer OTP can sign out every session (or drop the
+    // second factor): full admin only. Banner/TTL stay bit 6.
+    if (before !== input.requireCustomerLoginOtp) {
+      if (!isFullAdmin(input.actorAccountId)) {
+        throw new Error('Chỉ quản trị tối cao được bật/tắt OTP đăng nhập khách hàng.');
+      }
+    } else if (!hasStaffPermission(input.actorAccountId, 6)) {
+      throw new Error('Không có quyền cài đặt bảo mật.');
+    }
     db.query(
-      `UPDATE security_settings
-       SET require_customer_login_otp = ?, otp_ttl_minutes = ?, login_banner_enabled = ?, login_banner_text = ?, updated_at = ?
-       WHERE id = 1`
+      `INSERT INTO security_settings (id, require_customer_login_otp, otp_ttl_minutes, login_banner_enabled, login_banner_text, updated_at)
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET require_customer_login_otp = excluded.require_customer_login_otp,
+         otp_ttl_minutes = excluded.otp_ttl_minutes, login_banner_enabled = excluded.login_banner_enabled,
+         login_banner_text = excluded.login_banner_text, updated_at = excluded.updated_at`
     ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
     if (!before && input.requireCustomerLoginOtp) {
       // Hunt55: sessions minted before OTP existed would otherwise keep
@@ -2201,6 +2330,40 @@ export function updateSecuritySettings(input: {
   run.immediate();
 }
 
+/**
+ * B4: OTP codes have only 900k possibilities, so a bare SHA-256 in a
+ * leaked DB is brute-forced instantly. HMAC with a server-side key
+ * (config/session secret from env; dev fallback stored like the
+ * secret-box dev key) makes the DB alone useless for guessing.
+ * Pending challenges from before this change simply expire.
+ */
+function otpHmacKey(): Buffer {
+  const envSecret = (process.env.MICAHOST_CONFIG_ENCRYPTION_KEY ?? '').trim()
+    || (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
+  if (envSecret.length >= 32) {
+    return createHash('sha256').update(`micahost-otp:${envSecret}`).digest();
+  }
+  const db = database();
+  const row = db.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'internal_otp_hmac_key'").get();
+  let hex = row?.value ?? '';
+  if (!/^[a-f0-9]{64}$/i.test(hex)) {
+    hex = randomBytes(32).toString('hex');
+    db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES ('internal_otp_hmac_key', ?, ?)
+      ON CONFLICT(key) DO NOTHING`).run(hex, Date.now());
+    hex = db.query<{ value: string }, []>(
+      "SELECT value FROM shop_settings WHERE key = 'internal_otp_hmac_key'").get()?.value ?? hex;
+  }
+  return Buffer.from(hex, 'hex');
+}
+function otpCodeHash(challengeId: string, code: string): string {
+  return createHmac('sha256', otpHmacKey()).update(`${challengeId}:${code}`).digest('hex');
+}
+function safeOtpNextPath(nextPath: string): string {
+  const clean = nextPath.trim().slice(0, 200);
+  return clean.startsWith('/') && !clean.startsWith('//') && !clean.includes('\\') ? clean : '';
+}
+
 export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const db = database();
   const settings = getSecuritySettings();
@@ -2208,11 +2371,11 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const expiresAt = now + settings.otp_ttl_minutes * 60_000;
   const challengeId = randomBytes(24).toString('hex');
   const code = String(randomInt(100_000, 1_000_000));
-  const codeHash = tokenHash(`${challengeId}:${code}`);
+  const codeHash = otpCodeHash(challengeId, code);
   db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
   db.query(
     'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
-  ).run(challengeId, accountId, codeHash, nextPath.slice(0, 200), expiresAt, now);
+  ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now);
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
@@ -2220,30 +2383,37 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
   if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
   const db = database();
   const now = Date.now();
-  const row = db
-    .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
-      'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
-    )
-    .get(challengeId);
-  if (row && expectedAccountId !== undefined && row.account_id !== expectedAccountId) return null;
-  if (!row || row.expires_at <= now || row.attempts >= 5) {
-    if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
-    return null;
-  }
-  if (row.code_hash !== tokenHash(`${challengeId}:${code.trim()}`)) {
-    db.query('UPDATE login_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ?').run(challengeId);
-    return null;
-  }
-  const acc = db
-    .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
-      'SELECT id, role, banned_at FROM accounts WHERE id = ?'
-    )
-    .get(row.account_id);
-  db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
-  if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
-  // Entering the emailed code proves mailbox ownership (comp22).
-  db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
-  return { accountId: acc.id, role: acc.role, nextPath: row.next_path };
+  // Immediate transaction: attempts/claim stay atomic even with
+  // several web processes sharing the SQLite file.
+  const run = db.transaction((): { accountId: number; role: Role; nextPath: string } | null => {
+    const row = db
+      .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
+        'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
+      )
+      .get(challengeId);
+    if (row && expectedAccountId !== undefined && row.account_id !== expectedAccountId) return null;
+    if (!row || row.expires_at <= now || row.attempts >= 5) {
+      if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+      return null;
+    }
+    const expected = Buffer.from(row.code_hash, 'hex');
+    const actual = Buffer.from(otpCodeHash(challengeId, code.trim()), 'hex');
+    if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      db.query('UPDATE login_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ?').run(challengeId);
+      return null;
+    }
+    const acc = db
+      .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
+        'SELECT id, role, banned_at FROM accounts WHERE id = ?'
+      )
+      .get(row.account_id);
+    db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+    if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
+    // Entering the emailed code proves mailbox ownership (comp22).
+    db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
+    return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path) };
+  });
+  return run.immediate();
 }
 
 /**
@@ -2426,7 +2596,7 @@ export function recordEmailLog(recipient: string, subject: string, status: 'sent
 }
 
 export function listEmailLogs(limit = 50): EmailLogRow[] {
-  const safeLimit = Math.max(1, Math.min(200, Math.round(limit)));
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.round(limit))) : 50;
   return database()
     .query<EmailLogRow, [number]>(
       'SELECT id, recipient, subject, status, error_message, created_at FROM email_logs ORDER BY created_at DESC, id DESC LIMIT ?'
