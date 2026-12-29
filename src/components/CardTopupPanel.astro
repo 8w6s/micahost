@@ -108,8 +108,8 @@ const errorText = error === 'card-invalid' ? c.cardErrInvalid
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{c.colTime}</th><th>{c.cardTypeLabel}</th><th>{c.cardFaceValue}</th>
-              <th>{c.cardCreditedValue}</th><th>{c.colType}</th><th><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th>
+              <th scope="col">{c.colTime}</th><th scope="col">{c.cardTypeLabel}</th><th scope="col">{c.cardFaceValue}</th>
+              <th scope="col">{c.cardCreditedValue}</th><th scope="col">{c.colType}</th><th scope="col"><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th>
             </tr>
           </thead>
           <tbody>
