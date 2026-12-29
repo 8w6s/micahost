@@ -318,6 +318,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       </div>
       <form class="er-form" data-er-publish>
         <input type="hidden" name="editing_id" value="" />
+        <input type="hidden" name="editing_version" value="" />
         <label>{t.fieldName}
           <input name="name" required minlength="3" maxlength="80" placeholder={t.fieldNamePlaceholder} autocomplete="off" />
         </label>
@@ -405,12 +406,12 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
                 {visibilityLabel[view.recipe.visibility]}
               </span>
               <div class="er-mine-actions">
-                <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}><Icon name="edit" /> {t.newVersion}</button>
+                <button class="er-secondary" type="button" data-er-edit data-payload={JSON.stringify(view.payload)} data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility} data-version={view.recipe.current_version}><Icon name="edit" /> {t.newVersion}</button>
                 {view.share_code && (
                   <button class="er-secondary" type="button" data-er-copy-code data-code={view.share_code}><Icon name="copy" /> {t.shareCode}</button>
                 )}
                 {view.recipe.visibility !== 'hidden' && (
-                  <button class="er-ghost-danger" type="button" data-er-hide data-recipe-id={view.recipe.id}>
+                  <button class="er-ghost-danger" type="button" data-er-hide data-recipe-id={view.recipe.id} data-visibility={view.recipe.visibility}>
                     {view.recipe.visibility === 'public' ? t.hideFromLibrary : t.makePublic}
                   </button>
                 )}
@@ -650,11 +651,11 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
   }
   // M8: keep the key on 409 in-progress and retry with the SAME key.
   const intentKeys = new Map<string, string>();
-  async function sendMoney(intent: string, url: string, body?: Record<string, unknown>): Promise<Record<string, any>> {
+  async function sendMoney(intent: string, url: string, body?: Record<string, unknown>, method = 'POST'): Promise<Record<string, any>> {
     if (!intentKeys.has(intent)) intentKeys.set(intent, crypto.randomUUID());
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const result = await sendJson(url, 'POST', { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
+        const result = await sendJson(url, method, { ...(body ?? {}), idempotency_key: intentKeys.get(intent) });
         intentKeys.delete(intent);
         return result;
       } catch (error) {
@@ -924,8 +925,9 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       };
     };
 
-    const setEditing = (recipeId: string, payload?: Record<string, any>, visibility?: string) => {
+    const setEditing = (recipeId: string, payload?: Record<string, any>, visibility?: string, version?: string) => {
       (form.elements.namedItem('editing_id') as HTMLInputElement).value = recipeId;
+      (form.elements.namedItem('editing_version') as HTMLInputElement).value = version ?? '';
       mineRoot.querySelector('[data-er-form-title]')!.textContent =
         recipeId ? erCopy.editTitle : erCopy.publishTitle;
       (form.querySelector('[data-er-submit]') as HTMLElement).textContent =
@@ -972,13 +974,15 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         const data = new FormData(form);
         const editingId = String(data.get('editing_id') ?? '');
         if (editingId) {
-          await sendJson(`/api/recipes/${editingId}/`, 'PATCH', {
+          const expectedVersion = Number(data.get('editing_version') ?? 0);
+          await sendMoney(`recipe-update:${editingId}:${expectedVersion}`, `/api/recipes/${editingId}/`, {
             payload,
             changelog: String(data.get('changelog') ?? ''),
             visibility: String(data.get('visibility') ?? 'public'),
-          });
+            expected_version: expectedVersion,
+          }, 'PATCH');
         } else {
-          await sendJson('/api/recipes/', 'POST', {
+          await sendMoney(`recipe-publish:${payload.name}`, '/api/recipes/', {
             payload,
             visibility: String(data.get('visibility') ?? 'public'),
           });
@@ -994,7 +998,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
       const code = String(new FormData(importForm).get('share_code') ?? '').trim();
       if (!code) { showError(importForm, '[data-er-import-error]', erCopy.importEmpty || ''); return; }
       try {
-        await sendJson('/api/recipes/', 'POST', { import: { share_code: code } });
+        await sendMoney(`recipe-import:${code}`, '/api/recipes/', { import: { share_code: code } });
         location.reload();
       } catch (error) { showError(importForm, '[data-er-import-error]', errText(error)); }
     });
@@ -1002,7 +1006,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
     mineRoot.querySelectorAll<HTMLElement>('[data-er-edit]').forEach((button) => {
       button.addEventListener('click', () => {
         try {
-          setEditing(button.dataset.recipeId!, JSON.parse(button.dataset.payload ?? '{}'), button.dataset.visibility);
+          setEditing(button.dataset.recipeId!, JSON.parse(button.dataset.payload ?? '{}'), button.dataset.visibility, button.dataset.version);
         } catch { /* payload hỏng: bỏ qua */ }
       });
     });
@@ -1015,6 +1019,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         try {
           await sendJson(`/api/recipes/${button.dataset.recipeId}/`, 'PATCH', {
             visibility: makePublic ? 'public' : 'private',
+            expected_visibility: button.dataset.visibility,
           });
           location.reload();
         } catch (error) { alert(errText(error)); }

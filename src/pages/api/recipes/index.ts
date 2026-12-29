@@ -9,6 +9,7 @@ import {
   listRecipeProducts,
   publishRecipe,
 } from '../../../../server/egg-recipes';
+import { requireIdempotencyKey } from '../../../../server/idempotency';
 import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from './_shared';
 
 export const prerender = false;
@@ -59,6 +60,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
         accountId: account.id,
         shareCode: typeof imp.share_code === 'string' ? imp.share_code : undefined,
         json: typeof imp.json === 'string' ? imp.json : undefined,
+        idempotencyKey: requireIdempotencyKey(body, request),
       });
       return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
     }
@@ -69,6 +71,7 @@ export const POST: APIRoute = async ({ locals, request }) => {
       ownerAccountId: account.id,
       payload: body.payload ?? body,
       visibility: body.visibility === 'private' ? 'private' : 'public',
+      idempotencyKey: requireIdempotencyKey(body, request),
     });
     return Response.json({ id: view.recipe.id, recipe: serializeRecipeView(view) }, { status: 201 });
   } catch (error) {
