@@ -380,10 +380,10 @@ const canStillExport = Boolean(exportDeadline && Date.now() < exportDeadline);
 
       {view.session.status === 'collecting' && (
         <>
-          <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+          <div class="sr-progress" role="progressbar" aria-labelledby="sr-progress-label" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
             <span style={`width:${progress}%`}></span>
           </div>
-          <p class="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at}>…</span>)</p>
+          <p class="sr-progress-label" id="sr-progress-label">{fmt(t.progressCollecting, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount), deadline: fmtTime(view.session.collect_deadline_at)})} (<span data-sr-countdown data-target={view.session.collect_deadline_at} aria-hidden="true">…</span>)</p>
           {view.is_host ? (
             <>
               <div class="sr-invite">
@@ -401,10 +401,10 @@ const canStillExport = Boolean(exportDeadline && Date.now() < exportDeadline);
         <>
           {view.remaining_amount > 0 && (
             <>
-              <div class="sr-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+              <div class="sr-progress" role="progressbar" aria-labelledby="sr-progress-label" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
                 <span style={`width:${progress}%`}></span>
               </div>
-              <p class="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
+              <p class="sr-progress-label" id="sr-progress-label">{fmt(t.progressActive, { paid: vnd(view.paid_total), total: vnd(view.session.total_amount), remaining: vnd(view.remaining_amount) })}</p>
             </>
           )}
           {/* Ux13: fully-paid sessions with open seats still need the
@@ -441,7 +441,7 @@ const canStillExport = Boolean(exportDeadline && Date.now() < exportDeadline);
       {view.session.status === 'active' && view.session.ends_at && (
         <>
           <p class:list={['client-alert', { warn: warn15 }]}>
-            {fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[0]}<strong data-sr-countdown data-target={view.session.ends_at}>…</strong>{fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[1]}
+            {fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[0]}<strong data-sr-countdown data-target={view.session.ends_at} aria-hidden="true">…</strong>{fmt(t.activeNote, { pending: view.service_status === 'pending' ? t.activePending : '', countdown: '\u0001', endsAt: fmtTime(view.session.ends_at), warn: warn15 ? t.activeWarn : '' }).split('\u0001')[1]}
           </p>
           {view.service_address ? (
             <div class="sr-invite">

@@ -155,8 +155,11 @@ const {
   .mica-notify-action:hover { text-decoration: underline; }
 
   .mica-notify-close {
-    width: 26px;
-    height: 26px;
+    /* 44px touch target (was 26px); negative margins keep the card
+       layout identical, only the hit area grows. */
+    width: 44px;
+    height: 44px;
+    margin: -9px -9px -9px 0;
     border-radius: var(--radius-sm);
     border: 0;
     background: transparent;

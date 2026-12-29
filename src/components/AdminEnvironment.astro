@@ -24,7 +24,7 @@ const en = resolveLang(Astro.cookies, Astro.url) === 'en';
       <p>{en ? 'No variables found.' : 'Chưa có biến nào.'}</p>
     ) : (
       <table class="ws-table">
-        <thead><tr><th>{en ? 'Key' : 'Khóa'}</th><th>{en ? 'Value' : 'Giá trị'}</th><th><span class="visually-hidden">{en ? 'Actions' : 'Thao tác'}</span></th></tr></thead>
+        <thead><tr><th scope="col">{en ? 'Key' : 'Khóa'}</th><th scope="col">{en ? 'Value' : 'Giá trị'}</th><th scope="col"><span class="visually-hidden">{en ? 'Actions' : 'Thao tác'}</span></th></tr></thead>
         <tbody>
           {entries.map((entry) => (
             <tr>

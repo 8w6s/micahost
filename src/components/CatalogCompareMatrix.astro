@@ -86,14 +86,14 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
         <table class="catalog-compare-table">
           <thead>
             <tr>
-              <th>{t.colPlan}</th>
-              <th>{t.colType}</th>
-              <th>{t.colCpu}</th>
-              <th>{t.colRam}</th>
-              <th>{t.colDisk}</th>
-              <th>{t.colRegion}</th>
-              <th>{t.colPrice}</th>
-              <th>{t.colOrder}</th>
+              <th scope="col">{t.colPlan}</th>
+              <th scope="col">{t.colType}</th>
+              <th scope="col">{t.colCpu}</th>
+              <th scope="col">{t.colRam}</th>
+              <th scope="col">{t.colDisk}</th>
+              <th scope="col">{t.colRegion}</th>
+              <th scope="col">{t.colPrice}</th>
+              <th scope="col">{t.colOrder}</th>
             </tr>
           </thead>
           <tbody>

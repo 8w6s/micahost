@@ -58,7 +58,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
     <h3>{t.dedicatedTitle}</h3>
     <div class="ws-table-wrap">
       <table class="ws-table ovh-table">
-        <thead><tr><th>{t.colPlan}</th><th>CPU</th><th>RAM</th><th>{t.colStorage}</th><th>{t.colBandwidth}</th><th>{t.colSourcePrice}</th><th>{t.colSetupFee}</th><th>{t.colConvertedCost}</th><th>{t.colStatus}</th></tr></thead>
+        <thead><tr><th scope="col">{t.colPlan}</th><th scope="col">CPU</th><th scope="col">RAM</th><th scope="col">{t.colStorage}</th><th scope="col">{t.colBandwidth}</th><th scope="col">{t.colSourcePrice}</th><th scope="col">{t.colSetupFee}</th><th scope="col">{t.colConvertedCost}</th><th scope="col">{t.colStatus}</th></tr></thead>
         <tbody>
           {OVH_DEDICATED_PLANS.map((plan) => (
             <tr>
@@ -93,7 +93,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
     </form>
     <div class="ws-table-wrap">
       <table class="ws-table ovh-table">
-        <thead><tr><th>{t.colGamePlan}</th><th>{t.colServersPerNode}</th><th>{t.colCostPerSlot}</th><th>{t.colSuggestedPrice}</th><th>{t.colProfit}</th></tr></thead>
+        <thead><tr><th scope="col">{t.colGamePlan}</th><th scope="col">{t.colServersPerNode}</th><th scope="col">{t.colCostPerSlot}</th><th scope="col">{t.colSuggestedPrice}</th><th scope="col">{t.colProfit}</th></tr></thead>
         <tbody>
           {GAME_TIER_RAM_GB.map((ram) => {
             const tier = suggestTierPrice(focusPlan, cfg, ram);
@@ -157,7 +157,7 @@ const focusPlan = OVH_DEDICATED_PLANS[0];
       : (
         <div class="ws-table-wrap">
           <table class="ws-table ovh-table ovh-prov-table">
-            <thead><tr><th>{t.colNode}</th><th>{t.colProvider}</th><th>{t.colPlanRegion}</th><th>{t.colStatus}</th><th>IP</th><th></th></tr></thead>
+            <thead><tr><th scope="col">{t.colNode}</th><th scope="col">{t.colProvider}</th><th scope="col">{t.colPlanRegion}</th><th scope="col">{t.colStatus}</th><th scope="col">IP</th><th scope="col"></th></tr></thead>
             <tbody>
               {provisionings.map((p) => {
                 const guidance = provisioningGuidance(p, {

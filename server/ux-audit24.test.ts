@@ -42,7 +42,7 @@ describe('ux-audit24 join-address experience', () => {
     expect(cw).toContain('data-copy-address-value={serviceEndpoint(item)}');
     expect(cw).toContain('data-copy-address-value={serviceEndpoint(service)}');
     expect(ws).toContain("'[data-copy-address-value]'");
-    expect(ws).toContain('navigator.clipboard?.writeText');
+    expect(ws).toContain('await copyText(value)'); // round9: shared clipboard+fallback
     const base = read('src/styles/workspace/base.css');
     expect(base).toContain('.ws-address-copy');
     expect(base).toContain('min-height: 44px');

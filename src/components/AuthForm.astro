@@ -260,7 +260,11 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       }
       if (validationSummary && form.checkValidity()) validationSummary.hidden = true;
     });
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', (event) => {
+      /* Enter-key resubmit while navigation is pending must not POST
+         twice (OTP attempts / login rate limit burn). */
+      if (form.dataset.submitting === 'true') { event.preventDefault(); return; }
+      form.dataset.submitting = 'true';
       try {
         const identifier = form.querySelector<HTMLInputElement>('input[name="email"]')?.value.trim();
         if (identifier) sessionStorage.setItem(AUTH_ID_KEY, identifier.slice(0, 254));
@@ -272,7 +276,21 @@ const action = isOtpStep ? '/api/auth/verify-otp' : mode === 'forgot' ? '/api/au
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
       button.textContent = button.dataset.loadingLabel || form.dataset.waitLabel || 'Please wait…';
-    }, { once: true });
+    });
+  });
+  /* Round9: bfcache Back restored this page with the submit button
+     still disabled and labelled "processing" (and the once-only
+     submit lock spent) — sign-in was a dead end until manual reload.
+     Restore the button on pageshow; the submit handler above is no
+     longer once-only, it re-locks on the next real submit. */
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => { delete form.dataset.submitting; });
+    document.querySelectorAll<HTMLButtonElement>('.auth-card form button[type="submit"][aria-busy="true"]').forEach((button) => {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      if (button.dataset.submitLabel) button.textContent = button.dataset.submitLabel;
+    });
   });
 </script>
 
