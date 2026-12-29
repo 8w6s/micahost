@@ -26,6 +26,10 @@ services:
       # compose network — that is the firewall env:check asks about.
       MICAHOST_API_ALLOW_PUBLIC: "1"
       MICAHOST_DB: /data/micahost.sqlite
+      # Caddy overwrites X-Real-IP; trust it only from the static
+      # caddy container IP below (rate-limit buckets per client).
+      MICAHOST_TRUST_PROXY: "1"
+      MICAHOST_TRUSTED_PROXY_IPS: 172.30.0.2
       MICAHOST_BACKUP_DIR: /data/backups/files
     volumes:
       - micahost-data:/data
@@ -53,7 +57,10 @@ services:
     # Pin major.minor; resolve digest on host like the Bun base.
     image: caddy:2.10-alpine
     restart: unless-stopped
-    env_file: .env
+    # Bughunt19: Caddy only needs the domain — never hand it the whole
+    # panel .env (encryption key, session secret, gateway tokens).
+    environment:
+      MICAHOST_DOMAIN: ${MICAHOST_DOMAIN:?set MICAHOST_DOMAIN in .env}
     ports:
       - "80:80"
       - "443:443"
@@ -79,7 +86,8 @@ services:
       micahost:
         condition: service_healthy
     networks:
-      - panel
+      panel:
+        ipv4_address: 172.30.0.2
 
 volumes:
   micahost-data:
@@ -89,3 +97,6 @@ volumes:
 networks:
   panel:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

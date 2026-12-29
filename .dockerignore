@@ -15,3 +15,12 @@ docs
 deploy/oracle
 README.md
 LICENSE
+
+backups
+**/backups
+**/.env
+**/.env.*
+!**/.env.example
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
