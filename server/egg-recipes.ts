@@ -292,6 +292,11 @@ export function publishRecipe(input: {
 }): RecipeView {
   ensureEggRecipeTables();
   const payload = parseRecipe(input.payload);
+  /* Round6: attribution was client-asserted — publish a pack claiming
+     "remix of <official> by Micahost Support" with a dangling recipe
+     id and the gallery rendered it as fact. Only forkRecipe (server
+     snapshot) and verified import may set attribution. */
+  delete payload.attribution;
   const db = database();
   const now = input.now ?? Date.now();
   const run = db.transaction(() => {
@@ -327,6 +332,17 @@ export function updateRecipe(input: {
     const row = getRecipeRow(db, input.recipeId);
     if (!row) throw new Error('recipe not found');
     if (row.owner_account_id !== input.ownerAccountId) throw new Error('owner only');
+    // Round6: attribution carries over from the current version (the
+    // fork snapshot); a client-supplied one is never accepted, so an
+    // update cannot rewrite who the pack claims to remix.
+    delete payload.attribution;
+    const currentVersion = getVersionRow(db, row.id, row.current_version);
+    if (currentVersion) {
+      try {
+        const prior = parseRecipe(JSON.parse(currentVersion.payload), { allowLegacyHangar: true });
+        if (prior.attribution) payload.attribution = prior.attribution;
+      } catch { /* legacy payload unreadable: drop attribution */ }
+    }
     // M7: owner may update a hidden recipe (appeal); it stays hidden until
     // an admin unhides it — updating never republishes it.
     const version = row.current_version + 1;
@@ -509,10 +525,28 @@ export function importRecipe(input: {
   const db = database();
   const now = input.now ?? Date.now();
   const run = db.transaction(() => {
-    // L6: bogus forkedFromRecipeId must not FK-500; keep attribution
-    // snapshot, drop the dangling reference.
+    // L6: bogus forkedFromRecipeId must not FK-500; drop the dangling
+    // reference. Round6: the attribution snapshot itself was trusted
+    // verbatim, so a forged share code imported as "remix by Micahost
+    // Support". Re-derive it from the source row when it exists
+    // (name/author/current version), strip it when it does not.
     let forkedFromId = payload.attribution?.forkedFromRecipeId ?? null;
-    if (forkedFromId && !getRecipeRow(db, forkedFromId)) forkedFromId = null;
+    const source = forkedFromId ? getRecipeRow(db, forkedFromId) : null;
+    if (!source) {
+      forkedFromId = null;
+      delete payload.attribution;
+    } else {
+      const claimedVersion = payload.attribution?.forkedFromVersion;
+      payload.attribution = {
+        forkedFromName: source.name,
+        forkedFromAuthor: source.author_name,
+        forkedFromRecipeId: source.id,
+        forkedFromVersion: claimedVersion !== undefined
+          && Number.isSafeInteger(claimedVersion)
+          && claimedVersion >= 1 && claimedVersion <= source.current_version
+          ? claimedVersion : source.current_version,
+      };
+    }
     return insertRecipe(db, {
     ownerAccountId: input.accountId,
     payload,
