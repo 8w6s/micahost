@@ -305,16 +305,19 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           const hasActive = groupItems.some(isItemActive);
           return (
             <div class:list={['ws-nav-group', { 'is-open': hasActive }]} data-nav-group={group} data-has-active={hasActive ? '1' : '0'}>
-              <p class="ws-nav-label">
-                <span>{group}</span>
+              <div class:list={['ws-nav-parent', { 'has-active': hasActive }]}>
+                <a class="ws-nav-parent-link" href={`${base}${groupItems[0].path}`}>
+                  <Icon name={groupItems[0].icon} />
+                  <span>{group}</span>
+                </a>
                 <button type="button" class="ws-nav-group-toggle" data-nav-group-toggle aria-expanded={hasActive ? 'true' : 'false'} aria-label={group}>
                   <Icon name="chevron-right" size={14} />
                 </button>
-              </p>
+              </div>
               <div class="ws-nav-group-items">
                 {groupItems.map((item) => {
                   const active = isItemActive(item);
-                  return <a class:list={['ws-nav-item', { active }]} href={`${base}${item.path}`} aria-current={active ? 'page' : undefined}><Icon name={item.icon} /><span>{item.label}</span>{admin && !active && 'badge' in item && Number(item.badge) > 0 && <span class="ws-nav-badge" data-nav-badge={item.section} data-badge-count={String(item.badge)}>{item.badge}</span>}</a>;
+                  return <a class:list={['ws-nav-item', { active }]} href={`${base}${item.path}`} aria-current={active ? 'page' : undefined} data-nav-section={item.section} data-nav-query={item.path.includes('tab=') ? item.path.split('tab=')[1].split('&')[0] : ''}><Icon name={item.icon} /><span>{item.label}</span>{admin && !active && 'badge' in item && Number(item.badge) > 0 && <span class="ws-nav-badge" data-nav-badge={item.section} data-badge-count={String(item.badge)}>{item.badge}</span>}</a>;
                 })}
               </div>
             </div>
@@ -1247,6 +1250,37 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       });
     }
 
+    /* Altare-style expandable sidebar: parent row navigates to its
+       first child, chevron toggles, only one group open. Open group
+       follows ?tab=/?section= query state, else the active section. */
+    (() => {
+      const groups = [...document.querySelectorAll<HTMLElement>('#workspace-sidebar [data-nav-group]')];
+      if (!groups.length) return;
+      const setOpen = (target: HTMLElement | null) => {
+        groups.forEach((g) => {
+          const open = g === target;
+          g.classList.toggle('is-open', open);
+          g.querySelector('[data-nav-group-toggle]')?.setAttribute('aria-expanded', String(open));
+        });
+      };
+      const params = new URLSearchParams(window.location.search);
+      const queryTab = params.get('tab');
+      const querySection = params.get('section');
+      const queryGroup = (queryTab
+        ? groups.find((g) => g.querySelector(`[data-nav-query="${CSS.escape(queryTab)}"]`))
+        : undefined) ?? (querySection
+        ? groups.find((g) => g.querySelector(`[data-nav-section="${CSS.escape(querySection)}"]`))
+        : undefined);
+      setOpen(queryGroup ?? groups.find((g) => g.dataset.hasActive === '1') ?? groups[0]);
+      groups.forEach((g) => {
+        g.querySelector<HTMLButtonElement>('[data-nav-group-toggle]')?.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(g.classList.contains('is-open') ? null : g);
+        });
+      });
+    })();
+
     // Beta UI (Animate-UI style) toggle + fallback + gliding highlight + accordion + Ctrl+B
     const initBetaUi = () => {
       const uiModeBtn = document.querySelector<HTMLButtonElement>('[data-toggle-ui-mode]');
@@ -1320,40 +1354,13 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         }
       };
 
-      const storageKey = 'micahost_beta_groups';
-      let savedGroups: Record<string, boolean> = {};
-      try {
-        savedGroups = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
-      } catch {
-        savedGroups = {};
-      }
       shell.querySelectorAll<HTMLElement>('[data-nav-group]').forEach((groupEl) => {
-        const name = groupEl.getAttribute('data-nav-group') || '';
-        const hasActive = groupEl.getAttribute('data-has-active') === '1';
-        const toggleBtn = groupEl.querySelector<HTMLButtonElement>('[data-nav-group-toggle]');
-        const isOpen = hasActive ? true : (typeof savedGroups[name] === 'boolean' ? savedGroups[name] : true);
-        groupEl.classList.toggle('is-open', isOpen);
-        toggleBtn?.setAttribute('aria-expanded', String(isOpen));
-
         const itemsBox = groupEl.querySelector<HTMLElement>('.ws-nav-group-items');
         if (itemsBox && itemsBox.dataset.gliderTransitionBound !== '1') {
           itemsBox.dataset.gliderTransitionBound = '1';
           itemsBox.addEventListener('transitionend', (e) => {
             if (e.target !== itemsBox || e.propertyName !== 'max-height') return;
             syncGlider(false);
-          });
-        }
-
-        const labelEl = groupEl.querySelector<HTMLElement>('.ws-nav-label');
-        if (labelEl && labelEl.dataset.bound !== '1') {
-          labelEl.dataset.bound = '1';
-          labelEl.addEventListener('click', () => {
-            const next = !groupEl.classList.contains('is-open');
-            groupEl.classList.toggle('is-open', next);
-            toggleBtn?.setAttribute('aria-expanded', String(next));
-            savedGroups[name] = next;
-            try { localStorage.setItem(storageKey, JSON.stringify(savedGroups)); } catch {}
-            setTimeout(() => syncGlider(false), 280);
           });
         }
       });
@@ -1881,6 +1888,20 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       .workspace-shell .ws-nav-group-toggle { min-width: 44px; min-height: 44px; }
       .workspace-shell .ws-store-link { min-height: 48px; }
     }
+    /* Altare-style expandable groups (own code): parent row + indented
+       children on a vertical guide line, one group open. */
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-parent { display: flex; align-items: center; gap: 2px; }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-parent-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-parent-link:hover { background: var(--surface-hover); color: var(--ink); }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-parent.has-active .ws-nav-parent-link { color: var(--ink); font-weight: 800; }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group-toggle { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none; background: none; border: 0; border-radius: var(--radius-sm); color: var(--dim); cursor: pointer; transition: transform .2s ease; }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group.is-open .ws-nav-group-toggle { transform: rotate(90deg); }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group-items { margin-left: 19px; padding-left: 10px; border-left: 1px solid var(--border-strong); }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-group:not(.is-open) .ws-nav-group-items { display: none; }
+    .workspace-shell[data-ui-mode="beta"] .ws-nav-item.active { border-radius: var(--radius-pill); font-weight: 800; }
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-group-items,
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-group-toggle,
+    .workspace-shell[data-ui-mode="beta"].is-collapsed .ws-nav-parent-link span { display: none; }
   </style>
 </body>
 </html>
