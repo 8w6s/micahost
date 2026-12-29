@@ -38,11 +38,11 @@ export interface DeviceTelemetryRow {
   created_at: number;
 }
 
-let initialized = false;
+const initializedDbs = new WeakSet<object>();
 
 export function ensureTelemetrySchema() {
   const db = database();
-  if (initialized) return db;
+  if (initializedDbs.has(db)) return db;
   db.run(`
     CREATE TABLE IF NOT EXISTS device_telemetry (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +61,7 @@ export function ensureTelemetrySchema() {
     )
   `);
   db.run('CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC)');
-  initialized = true;
+  initializedDbs.add(db);
   return db;
 }
 

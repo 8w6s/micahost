@@ -38,7 +38,7 @@ describe('hunt68 cookie/storage hardening', () => {
       const src = read(rel);
       expect(src).not.toContain("cookies.delete('micahost_oauth_state', { path: '/' })");
       expect(src).not.toContain("cookies.delete('micahost_oauth_next', { path: '/' })");
-      expect(src).toContain("httpOnly: true, sameSite: 'lax', secure:");
+      expect(src).toContain("httpOnly: true, sameSite: 'lax', secure");
     }
   });
 

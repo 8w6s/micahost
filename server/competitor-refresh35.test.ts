@@ -49,7 +49,7 @@ describe('comp35 cookie/tracking truth anchored to code', () => {
       "micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}",
     );
     const oauth = read('src/pages/api/auth/oauth/[provider].ts');
-    expect(oauth).toContain("cookies.set('micahost_oauth_state', state, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
+    expect(oauth).toContain("cookies.set('micahost_oauth_state', oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
     expect(oauth).toContain("cookies.set('micahost_oauth_next', next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
     // No other cookie writes anywhere in src.
     const writes = walk('src').flatMap((rel) =>
