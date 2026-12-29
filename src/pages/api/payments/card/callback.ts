@@ -2,6 +2,10 @@ import type { APIRoute } from 'astro';
 import { paymentWebhookRateLimited } from '../../../../../server/rate-limit';
 import { BodyTooLargeError, readTextBody } from '../../../../../server/http-body';
 import { processCardCallback, verifyCardCallbackSignature } from '../../../../../server/card-topup';
+import { createLogger } from '../../../../../server/logger';
+import { recordPaymentWebhook } from '../../../../../server/metrics';
+
+const log = createLogger({ component: 'payments' });
 
 export const prerender = false;
 
@@ -36,6 +40,14 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 });
   }
-  const result = processCardCallback(payload as Record<string, unknown>);
-  return Response.json(result, { status: result.status });
+  /* R3: controlled JSON 500 + log/metric on process throw (retry-safe). */
+  try {
+    const result = processCardCallback(payload as Record<string, unknown>);
+    recordPaymentWebhook('card', result.ok ? 'ok' : 'rejected');
+    return Response.json(result, { status: result.status });
+  } catch (error) {
+    log.error('payment.webhook-error', { provider: 'card', err: error });
+    recordPaymentWebhook('card', 'error');
+    return Response.json({ ok: false, reason: 'internal_error' }, { status: 500 });
+  }
 };

@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { getCustomerInvoice } from '../../../../../server/shop';
 import { capturePaypalCheckoutOrder } from '../../../../../server/payments';
 import { getMessages, resolveLang } from '../../../../lib/i18n';
+import { paymentCheckoutRateLimited } from '../../../../../server/rate-limit';
 
 export const prerender = false;
 
@@ -58,9 +59,12 @@ export const GET: APIRoute = async ({ locals, url, redirect, cookies }) => {
   });
 };
 
-export const POST: APIRoute = async ({ request, locals, redirect }) => {
+export const POST: APIRoute = async ({ request, locals, clientAddress, redirect }) => {
   const account = locals.account;
   if (!account) return redirect('/login/?next=%2Fcustomer%2Finvoices%2F', 303);
+  if (paymentCheckoutRateLimited('paypal-capture', account.id, clientAddress, request)) {
+    return redirect('/customer/invoices/?error=paypal', 303);
+  }
   const form = await request.formData();
   const invoiceId = String(form.get('invoice_id') ?? '').trim();
   const token = String(form.get('token') ?? '').trim();

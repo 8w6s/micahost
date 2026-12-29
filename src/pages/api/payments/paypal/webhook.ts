@@ -37,6 +37,13 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return done('invalid_payload', Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 }));
   }
-  const result = processPaypalWebhook(payload as Record<string, unknown>);
-  return done(result.ok ? 'ok' : 'rejected', Response.json(result, { status: result.status }));
+  /* R3: a process throw must be a controlled JSON 500 so the gateway
+     retries, with log + metric — not an Astro HTML 500 with no trace. */
+  try {
+    const result = processPaypalWebhook(payload as Record<string, unknown>);
+    return done(result.ok ? 'ok' : 'rejected', Response.json(result, { status: result.status }));
+  } catch (error) {
+    log.error('payment.webhook-error', { provider: 'paypal', err: error });
+    return done('error', Response.json({ ok: false, reason: 'internal_error' }, { status: 500 }));
+  }
 };

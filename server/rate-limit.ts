@@ -140,14 +140,41 @@ export class RateLimiter {
    a 429 tells the provider to retry later instead of dropping money
    events silently. IP comes from the socket unless Cloudflare trust
    is explicitly configured (same rule as wake/guest routes). */
+function paymentClientIp(clientAddress: string | undefined, request: Request): string {
+  const trustCf = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE');
+  const cfIp = trustCf ? request.headers.get('cf-connecting-ip') : null;
+  return cfIp && /^[0-9a-f.:]+$/i.test(cfIp) ? cfIp : (clientAddress || 'unknown');
+}
+
 const webhookLimiter = new RateLimiter();
 export function paymentWebhookRateLimited(
   provider: string,
   clientAddress: string | undefined,
   request: Request,
 ): boolean {
-  const trustCf = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE');
-  const cfIp = trustCf ? request.headers.get('cf-connecting-ip') : null;
-  const ip = cfIp && /^[0-9a-f.:]+$/i.test(cfIp) ? cfIp : (clientAddress || 'unknown');
+  const ip = paymentClientIp(clientAddress, request);
   return !webhookLimiter.allow(`payment-webhook:${provider}:${ip}`, 240, 60_000);
+}
+
+/* R2 (payments routes review): the outbound side had no limit — a
+   signed-in account could spam gateway invoice/order creation (quota
+   drain, gateway account lock) and PayPal capture calls. 10/min per
+   account + 30/min per IP per action; generous for a human retrying a
+   checkout, useless for a script. */
+const checkoutLimiter = new RateLimiter();
+export function paymentCheckoutRateLimited(
+  action: string,
+  accountId: string,
+  clientAddress: string | undefined,
+  request: Request,
+): boolean {
+  const ip = paymentClientIp(clientAddress, request);
+  const accountKey = `payment-checkout:${action}:account:${accountId}`;
+  const ipKey = `payment-checkout:${action}:ip:${ip}`;
+  if (checkoutLimiter.exhausted(accountKey, 10) || checkoutLimiter.exhausted(ipKey, 30)) {
+    return true;
+  }
+  checkoutLimiter.allow(accountKey, 10, 60_000);
+  checkoutLimiter.allow(ipKey, 30, 60_000);
+  return false;
 }
