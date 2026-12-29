@@ -57,6 +57,7 @@ export const errorsEn = {
   'too many recipes': 'You have too many recipes. Delete some or edit an old one instead.',
   'publish rate limited': 'Publishing too quickly, please wait a moment and try again.',
   'already reported': 'You have already reported this recipe.',
+  'recipe changed': 'This recipe just changed elsewhere. Reload the page and try again so you do not overwrite the newer version.',
   'cannot report own recipe': 'You cannot report your own recipe; hide it instead.',
   'invalid changelog': 'Invalid version note.',
   'invalid reason': 'Invalid report reason.',

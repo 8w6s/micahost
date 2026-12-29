@@ -86,6 +86,11 @@ const TRANSIENT_ERRORS = new Set([
   'card topup daily cap',
   'session not active',
   'bundle exhausted',
+  // Round7 non-payment recipe flows: caps clear with time/state and
+  // a stale-version refusal must not poison the key for an hour.
+  'too many recipes',
+  'publish rate limited',
+  'recipe changed',
 ]);
 
 type Claim<T> = { kind: 'run'; token: string } | { kind: 'replay'; value: T };
