@@ -1212,3 +1212,69 @@ test('A1/A3/A4: import keeps target paths absent from snap, safety covers manife
   expect(pre.map((b) => b.id)).toContain(result.preImportBackupId);
   rmSync(exported.filePath, { force: true });
 });
+
+test('B1: pax header length counts bytes for multibyte paths', () => {
+  const name = `world/${'ữ'.repeat(50)}.dat`;
+  expect(Buffer.byteLength(name)).toBeGreaterThan(100);
+  const [, data] = format.paxPathHeaderChunks(name);
+  const declared = Number.parseInt(data.toString('utf8'), 10);
+  const record = data.subarray(0, declared).toString('utf8');
+  expect(record).toBe(`${declared} path=${name}\n`);
+  expect(Buffer.byteLength(record)).toBe(declared);
+});
+
+test('B2: redaction covers FiveM set, minified JSON, .bak/.old, pass=, YAML list, XML single quotes', () => {
+  const fivem = format.redactSnapConfigText('server.cfg',
+    'set sv_licenseKey "cfxk_secret123"\n'
+    + 'set mysql_connection_string "mysql://u:p@h/db"\n'
+    + 'setr steam_webApiKey steam-secret\n'
+    + 'set sv_hostname "My Server"');
+  expect(fivem?.text).not.toContain('cfxk_secret123');
+  expect(fivem?.text).not.toContain('mysql://u:p@');
+  expect(fivem?.text).not.toContain('steam-secret');
+  expect(fivem?.text).toContain('My Server');
+
+  const json = format.redactSnapConfigText('config.json',
+    '{"token":"json-secret","nested":{"password":"nested-secret"},'
+    + '"arr":[{"api_key":"key-secret"}],"name":"keep","port":25565}');
+  expect(json?.text).not.toContain('json-secret');
+  expect(json?.text).not.toContain('nested-secret');
+  expect(json?.text).not.toContain('key-secret');
+  expect(json?.text).toContain('"name":"keep"');
+  expect(json?.text).toContain('"port":25565');
+  expect(json?.redactions).toBe(3);
+
+  for (const path of ['plugins/X/config.yml.bak', 'server.properties.old']) {
+    const copy = format.redactSnapConfigText(path,
+      'token: copy-secret\nrcon.password=copy-secret-2\nmotd=keep');
+    expect(copy?.text).not.toContain('copy-secret');
+    expect(copy?.text).toContain('motd=keep');
+  }
+  expect(format.isSecretSnapPath('.envrc')).toBe(true);
+  expect(format.isSecretSnapPath('config/.envrc')).toBe(true);
+  expect(format.isSecretSnapPath('velocity.toml.bak')).toBe(true);
+  expect(format.isSecretSnapPath('forwarding.secret.old')).toBe(true);
+  expect(format.isSecretSnapPath('world/level.dat')).toBe(false);
+
+  const yaml = format.redactSnapConfigText('config.yml',
+    'items:\n  - token: list-secret\n  - name: keep\n'
+    + 'pass=db-pass-secret\npassphrase: phrase-secret');
+  expect(yaml?.text).not.toContain('list-secret');
+  expect(yaml?.text).not.toContain('db-pass-secret');
+  expect(yaml?.text).not.toContain('phrase-secret');
+  expect(yaml?.text).toContain('- name: keep');
+
+  const xml = format.redactSnapConfigText('myserver.xml',
+    "<property name='ServerPassword' value='xml-secret'/>\n"
+    + "<property name='ServerName' value='Keep Me'/>");
+  expect(xml?.text).not.toContain('xml-secret');
+  expect(xml?.text).toContain('Keep Me');
+});
+
+test('B6: integer variable max below 10 bounds the value', () => {
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '8')).toBe(true);
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '9')).toBe(false);
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '99999')).toBe(false);
+  expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '25565')).toBe(true);
+  expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '70000')).toBe(false);
+});

@@ -3,6 +3,7 @@ setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import {
   AgentError,
   applyConfigFiles,
@@ -460,6 +461,25 @@ describe('backup archives (tar.gz)', () => {
       await expect(restoreBackupArchiveWithin(f.serverDir, archive, ['world'], f.opts))
         .rejects.toThrow(/outside backup paths/);
       expect(fs.readFileSync(path.join(f.serverDir, 'world', 'level.dat'), 'utf8')).toBe('level-v1');
+    } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  test('B1/B2/B4: multibyte long path round-trips, .envrc skipped, tmp dir 0700', async () => {
+    const f = fixture();
+    try {
+      const longName = `${'ữ'.repeat(50)}.dat`;
+      fs.writeFileSync(path.join(f.serverDir, 'world', longName), 'unicode-data');
+      fs.writeFileSync(path.join(f.serverDir, 'world', '.envrc'), 'export TOKEN=envrc-secret');
+      const result = createBackupArchiveWithin(f.serverDir, ['world'], f.opts);
+      const archive = await collect(result.stream);
+      expect(gunzipSync(archive).toString('utf8')).not.toContain('envrc-secret');
+      fs.rmSync(path.join(f.serverDir, 'world'), { recursive: true });
+      await restoreBackupArchiveWithin(f.serverDir, archive, ['world'], f.opts);
+      expect(fs.readFileSync(path.join(f.serverDir, 'world', longName), 'utf8'))
+        .toBe('unicode-data');
+      expect(fs.existsSync(path.join(f.serverDir, 'world', '.envrc'))).toBe(false);
+      const tmpMode = fs.statSync(path.join(f.dataDir, '.backup-tmp')).mode & 0o777;
+      expect(tmpMode).toBe(0o700);
     } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
   });
 

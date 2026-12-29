@@ -3601,7 +3601,7 @@ export function backupMaxBytes(): number {
   return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_BACKUP_MAX_BYTES;
 }
 
-const SECRET_FILE_RE = /^\.env($|\.(?!example$|sample$|template$))/;
+const SECRET_FILE_RE = /^(\.env($|\.(?!example$|sample$|template$))|\.envrc$)/;
 
 /** Validate + canonicalize requested backup paths: relative, non-root,
  *  deduped, nested duplicates dropped (parent covers child). */
@@ -3787,10 +3787,13 @@ function tarHeader(name: string, size: number, mode: number, mtimeMs: number, ty
 
 function paxPathHeader(name: string): Buffer[] {
   const record = ` path=${name}\n`;
-  let length = record.length + String(record.length).length;
+  // Pax record length counts BYTES, not UTF-16 code units: a
+  // multibyte path measured in characters declares a short record.
+  const recordBytes = Buffer.byteLength(record, 'utf8');
+  let length = recordBytes + String(recordBytes).length;
   // Length prefix includes its own digits; iterate to a fixed point.
-  while (String(length).length + record.length !== length) {
-    length = String(length).length + record.length;
+  while (String(length).length + recordBytes !== length) {
+    length = String(length).length + recordBytes;
   }
   const data = Buffer.from(`${length}${record}`, 'utf8');
   const header = tarHeader('pax-header', data.length, 0o644, 0, 'x');
@@ -3999,7 +4002,7 @@ function gunzipToTemp(archivePath: string, maxBytes: number): Promise<string> {
   const tmp = `${archivePath}.tar`;
   return new Promise<string>((resolveGunzip, rejectGunzip) => {
     const input = fs.createReadStream(archivePath);
-    const output = fs.createWriteStream(tmp, { flags: 'wx' });
+    const output = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
     let written = 0;
     const gunzip = createGunzip();
     gunzip.on('data', (chunk: Buffer) => {
@@ -4168,10 +4171,10 @@ export async function restoreBackupArchiveWithin(
   opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
 ): Promise<RestoreArchiveResult> {
   const tmpDir = path.join(path.dirname(base), '.backup-tmp');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    fs.writeFileSync(tmp, archive, { flag: 'wx' });
+    fs.writeFileSync(tmp, archive, { flag: 'wx', mode: 0o600 });
     return await restoreBackupArchiveFileWithin(base, tmp, rawPaths, opts);
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -4217,10 +4220,10 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
   if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
   if (!req.body) throw new AgentError(400, 'archive body required');
   const tmpDir = path.join(config.dataDir, '.backup-tmp');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    const out = fs.createWriteStream(tmp, { flags: 'wx' });
+    const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
     let written = 0;
     const reader = req.body.getReader();
     for (;;) {

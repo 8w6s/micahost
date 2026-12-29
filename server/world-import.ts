@@ -316,7 +316,7 @@ function recordWorldEvent(ctx: WorldCtx, note: string, now: number) {
 /* ------------------------------------------------------------------ */
 
 function tmpPath(cfg: WorldImportConfig, suffix: string): string {
-  mkdirSync(cfg.tmpDir, { recursive: true });
+  mkdirSync(cfg.tmpDir, { recursive: true, mode: 0o700 });
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 

@@ -552,7 +552,7 @@ function recordSnapEvent(ctx: SnapCtx, note: string, now: number) {
 }
 
 function tmpPath(cfg: SnapConfig, suffix: string): string {
-  mkdirSync(cfg.tmpDir, { recursive: true });
+  mkdirSync(cfg.tmpDir, { recursive: true, mode: 0o700 });
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 
@@ -1211,7 +1211,7 @@ function restoreAddonRows(
 
 /** Egg variable rules (in:/integer/min:/max:) gate imported values,
  *  same shapes the recipe validator enforces. */
-function variableValueAllowed(rules: string, value: string): boolean {
+export function variableValueAllowed(rules: string, value: string): boolean {
   const parts = rules.split('|').map((r) => r.trim());
   if (parts.includes('secret')) return false;
   const inRule = parts.find((r) => r.startsWith('in:'));
@@ -1222,7 +1222,10 @@ function variableValueAllowed(rules: string, value: string): boolean {
     const min = parts.find((r) => r.startsWith('min:'));
     const max = parts.find((r) => r.startsWith('max:'));
     if (min && n < Number(min.slice(4))) return false;
-    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) return false;
+    /* Small max bounds the value too (MAX_PLAYERS integer|min:1|max:8);
+       the old >=10 guard silently dropped it. PORT-style max:5 length
+       rules never reach here: allocation variables are not applied. */
+    if (max && n > Number(max.slice(4))) return false;
   } else {
     const max = parts.find((r) => r.startsWith('max:'));
     if (max && value.length > Number(max.slice(4))) return false;
