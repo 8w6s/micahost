@@ -18,7 +18,7 @@ import {
 } from './pricing';
 import {
   autoProvisionService,
-  getInfraNode,
+  getInfraNodeWithToken,
   isCheckoutAvailable,
   snapshotInvoicePaymentDetails,
   getGameSubdomain,
@@ -588,7 +588,7 @@ async function deleteSessionContainer(serviceId: string): Promise<void> {
     'SELECT docker_container_id, infra_node_id FROM services WHERE id = ?',
   ).get(serviceId);
   if (!svc?.docker_container_id || !svc.infra_node_id) return;
-  const node = getInfraNode(svc.infra_node_id);
+  const node = getInfraNodeWithToken(svc.infra_node_id);
   if (!node) throw new Error('infra node missing');
   await deleteContainerCore(node, svc.docker_container_id);
 }

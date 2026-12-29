@@ -482,7 +482,7 @@ test('M6: docker listing truncation propagates', async () => {
   try {
     const node = {
       id: 'n1', name: 'docker-1', driver: 'docker',
-      endpoint: 'http://docker.test', auth_token: '',
+      endpoint: 'https://docker.test', auth_token: '',
     } as never;
     const result = await listDockerFiles(node, 'ctr', '/app/mods', { confineRoot: '/app' });
     expect(result.truncated).toBe(true);

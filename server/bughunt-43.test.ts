@@ -133,8 +133,8 @@ test('detail poll signals deferred refresh; guest-link create confirms and can r
 test('wake daily budget counts only real wakes; wake page reload fits a group behind one IP', () => {
   const api = read('src/pages/api/wake/[token].ts');
   expect(api).not.toContain("limiter.allow(`wake:day:svc:");
-  expect(api).toContain("limiter.exhausted(`wake:day:svc:");
-  expect(api).toContain("limiter.record(`wake:day:svc:");
+  expect(api).toContain("dailyLimiter.exhausted(`wake:day:svc:");
+  expect(api).toContain("dailyLimiter.record(`wake:day:svc:");
   const wakeLink = read('server/shop/wake-link.ts');
   expect(wakeLink).toContain('240, 60_000');
 });

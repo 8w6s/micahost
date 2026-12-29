@@ -49,7 +49,7 @@ import {
   renameDockerPath,
   writeDockerFileBytes,
 } from './docker';
-import { getInfraNode, isPayByPlayService, type InfraNode } from './shop';
+import { getInfraNodeWithToken, isPayByPlayService, type InfraNode } from './shop';
 import { parseSpecMb } from './pricing';
 
 /**
@@ -1492,7 +1492,7 @@ async function resolveModrinthDependencyNames(versions: AddonVersion[]) {
 /* ------------------------------------------------------------------ */
 
 function nodeFor(ctx: InstallerContext): InfraNode {
-  const node = ctx.nodeId ? getInfraNode(ctx.nodeId) : null;
+  const node = ctx.nodeId ? getInfraNodeWithToken(ctx.nodeId) : null;
   if (!node || !ctx.containerId) fail('unlinked', 'Server chưa gắn container/node nên chưa cài được.', 409);
   return node!;
 }

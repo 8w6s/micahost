@@ -334,7 +334,7 @@ test('mica-agent node provisions game service and applies upgrade limits', async
       .run(nodeId, `http://127.0.0.1:${server.port}`, token);
     database().query('UPDATE catalog_products SET provision_config = ? WHERE id = ?')
       .run(JSON.stringify({
-        dockerImage: 'itzg/minecraft-server',
+        dockerImage: 'debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726',
         startup: 'java -jar {{SERVER_JARFILE}} nogui',
         port: 25565,
         env: 'SERVER_JARFILE=server.jar,EULA=TRUE',
@@ -353,7 +353,7 @@ test('mica-agent node provisions game service and applies upgrade limits', async
     const create = calls.find((c) => c.path === '/v1/servers');
     expect(create?.auth).toBe(`Bearer ${token}`);
     expect(create?.body.egg.schema).toBe('mica-egg/1');
-    expect(create?.body.egg.dockerImages.default).toBe('itzg/minecraft-server');
+    expect(create?.body.egg.dockerImages.default).toBe('debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726');
     expect(create?.body.env).toEqual({ SERVER_JARFILE: 'server.jar', EULA: 'TRUE' });
     expect(create?.body.resources).toEqual({ cpu: 100, ramMb: 2048, diskMb: 10240 });
     expect(create?.body.ports).toEqual([{ containerPort: 25565, protocol: 'tcp' }]);

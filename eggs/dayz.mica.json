@@ -52,9 +52,9 @@
     },
     {
       "name": "Mật khẩu admin",
-      "description": "passwordAdmin, bắt buộc đổi",
+      "description": "passwordAdmin, Micahost tự sinh riêng cho từng dịch vụ, xem/đổi trong panel",
       "envVariable": "ADMIN_PASSWORD",
-      "defaultValue": "doi-mat-khau-admin",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:8|max:64"
@@ -153,7 +153,7 @@
     },
     "files": {
       "templates": {
-        "serverDZ.cfg": "hostname = \"Micahost DayZ\";\nmaxPlayers = {{MAX_PLAYERS}};\nsteamQueryPort = 27016;\npasswordAdmin = \"doi-mat-khau-admin\";\nclass Missions { class DayZ { template = \"dayzOffline.chernarusplus\"; }; };\n"
+        "serverDZ.cfg": "hostname = \"Micahost DayZ\";\nmaxPlayers = {{MAX_PLAYERS}};\nsteamQueryPort = 27016;\npasswordAdmin = \"{{ADMIN_PASSWORD}}\";\nclass Missions { class DayZ { template = \"dayzOffline.chernarusplus\"; }; };\n"
       },
       "backupPaths": [
         "profiles",

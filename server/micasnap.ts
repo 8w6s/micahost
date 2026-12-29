@@ -6,7 +6,7 @@ import {
 import { join, resolve } from 'node:path';
 import { database } from './accounts';
 import {
-  getInfraNode, isValidServiceId, terminateExpiredDownloadWindowServices,
+  getInfraNodeWithToken, isValidServiceId, terminateExpiredDownloadWindowServices,
   type InfraNode,
 } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
@@ -197,7 +197,7 @@ function supportInfo(ctx: SnapCtx): Support {
   if (!ctx.docker_container_id || !ctx.infra_node_id) {
     return { ...base, supported: false, reason: 'unlinked' };
   }
-  const node = getInfraNode(ctx.infra_node_id);
+  const node = getInfraNodeWithToken(ctx.infra_node_id);
   if (!node) return { ...base, supported: false, reason: 'node-missing' };
   if (!node.enabled) return { ...base, node, supported: false, reason: 'node-disabled' };
   if (node.driver !== 'mica-agent') return { ...base, node, supported: false, reason: 'not-agent' };

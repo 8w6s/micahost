@@ -15,7 +15,7 @@
  * panel pushes sleep-state/port config and stays the only wake authority
  * via a signed callback; the agent never wakes a container on its own.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { connect as netConnect, type Socket } from 'node:net';
 import { createGunzip, createGzip } from 'node:zlib';
@@ -44,7 +44,7 @@ export const AGENT_VERSION = 'mica-agent/0.5';
 export const AGENT_PROTOCOL = 1;
 export const AGENT_FEATURES = [
   'egress', 'wake', 'backup-archive', 'resources', 'files', 'token-rotation',
-  'container-runtime',
+  'container-runtime', 'request-signing',
 ] as const;
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -140,6 +140,14 @@ const config = {
   // without this flag config pushes are refused (409) and nothing binds.
   wakeProxy: process.env.MICA_AGENT_WAKE_PROXY === '1',
   wakeHost: process.env.MICA_AGENT_WAKE_HOST ?? '0.0.0.0',
+  // Panel->agent request signing (anti-replay, see
+  // verifyAgentRequestSignature). Signed requests are always
+  // verified; unsigned ones still pass on bearer alone until the
+  // operator sets this after every node/panel signs. Bearer is NOT
+  // dropped in this round, so replay protection only bites once
+  // this is on (and a leaked bearer stays full access until a
+  // future round removes it).
+  requireSigning: process.env.MICA_AGENT_REQUIRE_SIGNING === '1',
 };
 
 export class AgentError extends Error {
@@ -284,6 +292,83 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   };
 }
 
+/* Shared dangerous-env blocklist — standalone copy of
+ * server/dangerous-env.ts (single-file deployment); keep in sync.
+ * Env vars that turn "set a variable" into code execution / loader
+ * hijack never reach a container, whoever supplied them (egg default,
+ * product config, recipe override, caller env). Inline startup
+ * assignments (LD_LIBRARY_PATH=. ./server) are not env entries. */
+const DANGEROUS_ENV_KEYS = new Set([
+  // Shell / process basics
+  'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV', 'ZDOTDIR',
+  'PROMPT_COMMAND', 'PS1', 'PS2', 'PS4', 'SHELLOPTS', 'BASHOPTS',
+  'GLOBIGNORE', 'HOSTALIASES', 'CDPATH',
+  // Dynamic loader
+  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'LD_DEBUG', 'LD_BIND_NOW',
+  'LD_BIND_NOT', 'LD_DYNAMIC_WEAK', 'LD_ORIGIN_PATH', 'LD_POINTER_GUARD',
+  'LD_USE_LOAD_BIAS', 'LD_SHOW_AUXV', 'LD_PROFILE', 'LD_HWCAP_MASK',
+  // Node / Bun / Deno
+  'NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_TLS_REJECT_UNAUTHORIZED',
+  'DENO_DIR', 'DENO_NO_PROMPT',
+  // Python
+  'PYTHONPATH', 'PYTHONHOME', 'PYTHONSTARTUP', 'PYTHONEXECUTABLE',
+  'PYTHONUSERBASE', 'PYTHONBREAKPOINT', 'PYTHONINSPECT', 'PYTHONWARNINGS',
+  'PYTHONHASHSEED', 'PYTHONDONTWRITEBYTECODE', 'PYTHONSAFEPATH',
+  'VIRTUAL_ENV', 'CONDA_PREFIX',
+  // JVM
+  'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS', 'CLASSPATH',
+  'JAVA_HOME', 'JRE_HOME', 'JDK_HOME', 'MAVEN_OPTS', 'GRADLE_OPTS',
+  'SBT_OPTS', 'JAVA_OPTS', 'CATALINA_OPTS', 'JPDA_OPTS',
+  // Ruby / Perl / PHP / Lua / Go / Rust / .NET
+  'RUBYOPT', 'RUBYLIB', 'RUBYLIB_PREFIX', 'GEM_HOME', 'GEM_PATH',
+  'BUNDLE_GEMFILE', 'BUNDLER_VERSION',
+  'PERL5OPT', 'PERL5LIB', 'PERLLIB', 'PERL_LOCAL_LIB_ROOT', 'PERL_MB_OPT', 'PERL_MM_OPT',
+  'PHPRC', 'PHP_INI_SCAN_DIR', 'LUA_PATH', 'LUA_CPATH', 'LUA_INIT', 'LUA_INIT_5_4',
+  'GOFLAGS', 'GOROOT', 'GOPATH', 'CGO_CFLAGS', 'CGO_LDFLAGS',
+  'RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_HOME', 'RUSTUP_HOME',
+  'DOTNET_STARTUP_HOOKS', 'DOTNET_ROOT', 'CORECLR_PROFILER', 'CORECLR_ENABLE_PROFILING',
+  // TLS / crypto config injection
+  'OPENSSL_CONF', 'OPENSSL_ENGINES', 'OPENSSL_MODULES', 'SSLKEYLOGFILE',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
+  'GIT_SSL_CAINFO', 'GNUTLS_SYSTEM_PRIORITY_FILE',
+  // VCS / package managers / build tools (command hooks + config)
+  'GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_ASKPASS', 'SSH_ASKPASS', 'GIT_CONFIG',
+  'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_COUNT',
+  'GIT_EXTERNAL_DIFF', 'GIT_PAGER', 'GIT_EDITOR', 'GIT_SEQUENCE_EDITOR',
+  'GIT_TEMPLATE_DIR', 'GIT_EXEC_PATH', 'GIT_DIR', 'GIT_WORK_TREE',
+  'PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST', 'PIP_CONFIG_FILE',
+  'UV_INDEX_URL', 'UV_EXTRA_INDEX_URL',
+  'YARN_RC_FILENAME', 'COREPACK_ENABLE_PROJECT_SPEC', 'COREPACK_HOME',
+  'PNPM_HOME',
+  'CARGO_REGISTRIES_CRATES_IO_PROTOCOL',
+  // Editors / pagers / terminal hooks that execute on invocation
+  'EDITOR', 'VISUAL', 'PAGER', 'LESS', 'LESSOPEN', 'LESSCLOSE', 'MANPAGER',
+  'BROWSER', 'TERMINAL', 'COLORTERM',
+  // Misc loader/config hijack
+  'GLIBC_TUNABLES', 'MALLOC_CHECK_', 'MALLOC_TRACE', 'TMPDIR',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME',
+  'DBUS_SESSION_BUS_ADDRESS', 'GSETTINGS_SCHEMA_DIR',
+  'QT_PLUGIN_PATH', 'GTK_PATH', 'GTK_MODULES', 'GIO_MODULE_DIR',
+  'FONTCONFIG_PATH', 'FONTCONFIG_FILE',
+  'STARTUP', 'MICAHOST_UPDATE_PUBLIC_KEY',
+]);
+const DANGEROUS_ENV_PREFIXES = [
+  'LD_', 'DYLD_', 'BUN_CONFIG_', 'NPM_CONFIG_', 'GIT_CONFIG_KEY_',
+  'GIT_CONFIG_VALUE_', 'PYTHON', 'PERL5', 'RUBY', 'JAVA_', 'JDK_',
+  '_JAVA', 'OPENSSL_', 'MICAHOST_CUSTOM_', 'PIP_', 'UV_', 'COREPACK_',
+];
+export function isDangerousEnvKey(rawKey: string): boolean {
+  const key = rawKey.trim().toUpperCase();
+  if (!key) return true;
+  if (['PYTHON_VERSION', 'JAVA_VERSION', 'RUBY_VERSION',
+    'PYTHONUNBUFFERED', 'PYTHONIOENCODING', 'PYTHONUTF8',
+    'PYTHONDONTWRITEBYTECODE', 'PYTHONFAULTHANDLER'].includes(key)) {
+    return false;
+  }
+  return DANGEROUS_ENV_KEYS.has(key)
+    || DANGEROUS_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
 /** Substitute {{VAR}} placeholders from env. Unknown variables are an error
  *  (fail loudly at provisioning instead of starting a broken server).
  *
@@ -293,6 +378,155 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
  *  `"{{SERVER_NAME}}"` and `SessionName={{SERVER_NAME}}?Port=…` both yield
  *  exactly one word with the literal value. Standalone copy of
  *  server/startup-quote.ts — keep in sync. */
+/**
+ * Fail-closed template gate: a {{VAR}} placeholder inside command
+ * substitution `$(...)` / backticks / process substitution, arithmetic
+ * `$((...))` / `((...))` / `$[...]`, or an unquoted heredoc body is
+ * refused outright. Shell quoting cannot make the substituted value
+ * data there — inside $() the quotes we add still run as a command
+ * argument the template author controls around, inside arithmetic the
+ * value is re-evaluated as an expression (array-subscript injection),
+ * and in an unquoted heredoc `$(...)` in the *value* executes. The
+ * template must pass the value as a plain argument / env var instead.
+ * Placeholders in ordinary position (bare, single- or double-quoted)
+ * and in quoted heredocs (`<<'EOF'`, body is literal) stay legal.
+ */
+function assertSafeStartupTemplate(startup: string): void {
+  type Ctx = 'none' | 'single' | 'double';
+  interface Frame { type: 'cmd' | 'arith' | 'backtick'; depth: number; saved: Ctx }
+  const stack: Frame[] = [];
+  let context: Ctx = 'none';
+  // Heredocs declared on the current line; bodies start after newline.
+  const pendingHeredocs: Array<{ delim: string; quoted: boolean; stripTabs: boolean }> = [];
+  let activeHeredoc: { delim: string; quoted: boolean; stripTabs: boolean } | null = null;
+  let atLineStart = true;
+  const fail = (where: string): never => {
+    throw new AgentError(400, `startup template unsafe: placeholder inside ${where} is refused (pass the value as a plain argument or env var)`);
+  };
+  let i = 0;
+  while (i < startup.length) {
+    if (activeHeredoc) {
+      // Consume one body line at a time.
+      const nl = startup.indexOf('\n', i);
+      const lineEnd = nl === -1 ? startup.length : nl;
+      let line = startup.slice(i, lineEnd);
+      if (activeHeredoc.stripTabs) line = line.replace(/^\t+/, '');
+      if (line.trimEnd() === activeHeredoc.delim) {
+        activeHeredoc = pendingHeredocs.shift() ?? null;
+      } else if (!activeHeredoc.quoted && /\{\{[^{}]+\}\}/.test(line)) {
+        fail('an unquoted heredoc');
+      }
+      i = nl === -1 ? startup.length : nl + 1;
+      atLineStart = true;
+      continue;
+    }
+    if (startup.startsWith('{{', i)) {
+      const end = startup.indexOf('}}', i + 2);
+      if (end !== -1 && /^[^{}]+$/.test(startup.slice(i + 2, end).trim())) {
+        if (stack.length) {
+          fail(stack[stack.length - 1].type === 'arith'
+            ? 'arithmetic expansion' : 'command substitution');
+        }
+        i = end + 2;
+        atLineStart = false;
+        continue;
+      }
+    }
+    const ch = startup[i];
+    const next = startup[i + 1] ?? '';
+    if (ch === '\n' && context === 'none' && !stack.length) {
+      if (pendingHeredocs.length) activeHeredoc = pendingHeredocs.shift()!;
+      atLineStart = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '\\' && context !== 'single') { i += 2; atLineStart = false; continue; }
+    if (context === 'single') {
+      if (ch === "'") context = 'none';
+      i += 1;
+      continue;
+    }
+    // Heredoc declaration (not <<< herestring, not << shift in arith).
+    if (context === 'none' && !stack.length && ch === '<' && next === '<'
+      && startup[i + 2] !== '<') {
+      const m = /^<<(-)?[ \t]*(\\?)(['"]?)([A-Za-z_][A-Za-z0-9_]*)\3/.exec(startup.slice(i));
+      if (m) {
+        pendingHeredocs.push({
+          delim: m[4],
+          quoted: Boolean(m[2] || m[3]),
+          stripTabs: Boolean(m[1]),
+        });
+        i += m[0].length;
+        atLineStart = false;
+        continue;
+      }
+    }
+    if (ch === '$' && next === '(') {
+      const arith = startup[i + 2] === '(';
+      stack.push({ type: arith ? 'arith' : 'cmd', depth: arith ? 2 : 1, saved: context });
+      context = 'none';
+      i += arith ? 3 : 2;
+      atLineStart = false;
+      continue;
+    }
+    if (ch === '$' && next === '[') {
+      stack.push({ type: 'arith', depth: 1, saved: context });
+      context = 'none';
+      i += 2;
+      atLineStart = false;
+      continue;
+    }
+    if (ch === '`') {
+      if (stack.length && stack[stack.length - 1].type === 'backtick') {
+        context = stack.pop()!.saved;
+      } else {
+        stack.push({ type: 'backtick', depth: 1, saved: context });
+        context = 'none';
+      }
+      i += 1;
+      atLineStart = false;
+      continue;
+    }
+    if (context === 'none' && (ch === '<' || ch === '>') && next === '(') {
+      stack.push({ type: 'cmd', depth: 1, saved: context });
+      i += 2;
+      atLineStart = false;
+      continue;
+    }
+    if (context === 'none' && ch === '(' && next === '('
+      && (atLineStart || /[\s;&|]/.test(startup[i - 1] ?? ' '))
+      && !(stack.length && stack[stack.length - 1].type === 'cmd')) {
+      // (( arithmetic command )) — but a nested (( inside $(...) is a
+      // subshell pair, handled by paren depth below.
+      stack.push({ type: 'arith', depth: 2, saved: context });
+      i += 2;
+      atLineStart = false;
+      continue;
+    }
+    if (stack.length && context === 'none') {
+      const top = stack[stack.length - 1];
+      if (top.type !== 'backtick') {
+        if (ch === '(') top.depth += 1;
+        else if (ch === ')') {
+          top.depth -= 1;
+          if (top.depth <= 0) context = stack.pop()!.saved;
+        } else if (ch === ']' && top.type === 'arith' && top.depth === 1) {
+          context = stack.pop()!.saved;
+        }
+      }
+    }
+    if (ch === "'" && context !== 'double') context = 'single';
+    else if (ch === '"') context = context === 'double' ? 'none' : 'double';
+    if (!/\s/.test(ch)) atLineStart = false;
+    else if (ch === '\n') atLineStart = true;
+    i += 1;
+  }
+  if (activeHeredoc && !activeHeredoc.quoted) {
+    // Unterminated unquoted heredoc: body already checked line by line;
+    // a trailing placeholder without newline was consumed above.
+  }
+}
+
 const SHELL_SAFE_VALUE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
 /** F8: a {{VAR}} placeholder inside a heredoc body cannot be quoted —
@@ -346,6 +580,7 @@ export function substituteStartup(
   env: Record<string, string>,
   primaryPort?: number,
 ): string {
+  assertSafeStartupTemplate(startup);
   if (startupHeredocPlaceholder(startup)) {
     throw new AgentError(400,
       'startup placeholder inside a heredoc cannot be quoted safely; pass the value as an argument instead');
@@ -393,6 +628,36 @@ export function substituteStartup(
     throw new AgentError(400, `startup references unknown variable(s): ${[...new Set(missing)].join(', ')}`);
   }
   return out;
+}
+
+
+/** Provision image gate — standalone copy of the policy in
+ *  server/image-pinning.ts assertProvisionImageAllowed. Game/code
+ *  (egg category minecraft/game/bot, or code limits present) must be
+ *  digest-pinned; every image must come from docker.io/ghcr.io or
+ *  MICA_AGENT_IMAGE_REGISTRY_ALLOWLIST (comma-separated hosts). */
+export function assertProvisionImage(image: string, requireDigest: boolean): void {
+  const ref = image.trim();
+  const digest = /@sha256:[a-f0-9]{64}$/i.test(ref);
+  const namePart = ref.split('@')[0];
+  const first = namePart.split('/')[0];
+  const hasRegistry = namePart.includes('/')
+    && (first.includes('.') || first.includes(':') || first === 'localhost');
+  let registry = hasRegistry ? first.toLowerCase() : 'docker.io';
+  if (['index.docker.io', 'registry-1.docker.io', 'registry.docker.io'].includes(registry)) {
+    registry = 'docker.io';
+  }
+  const allowed = new Set(['docker.io', 'ghcr.io']);
+  for (const host of (process.env.MICA_AGENT_IMAGE_REGISTRY_ALLOWLIST ?? '').split(',')) {
+    const clean = host.trim().toLowerCase();
+    if (/^[a-z0-9.-]+(?::\d+)?$/.test(clean)) allowed.add(clean);
+  }
+  if (!allowed.has(registry)) {
+    throw new AgentError(400, `image registry ${registry} is not allowlisted for provisioning`);
+  }
+  if (requireDigest && !digest) {
+    throw new AgentError(400, `unpinned Docker image: ${ref} — game/code provisioning requires a digest pin (@sha256:…)`);
+  }
 }
 
 function normalizePorts(raw: unknown): PortSpec[] {
@@ -457,6 +722,11 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     image = requestedImage;
   }
 
+  const eggCategory = str(record(egg.mica).category).toLowerCase();
+  const requireDigestPin = ['minecraft', 'game', 'bot'].includes(eggCategory)
+    || (input.limits !== undefined && input.limits !== null);
+  assertProvisionImage(image, requireDigestPin);
+
   const resourcesRaw = record(input.resources);
   const cpu = Number(resourcesRaw.cpu ?? 100); // percent: 100 = 1 core (Pterodactyl convention)
   const ramMb = Number(resourcesRaw.ramMb ?? 1024);
@@ -492,7 +762,9 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     if (ENV_KEY_RE.test(key) && isBlockedAgentEnvKey(key)) {
       throw new AgentError(400, `env ${key} is not allowed (loader/interpreter hijack)`);
     }
-    if (ENV_KEY_RE.test(key)) env[key] = str(v.defaultValue);
+    // Dangerous-env last line: egg defaults never plant loader hooks
+    // (broader shared list strips silently; blocked keys above throw).
+    if (ENV_KEY_RE.test(key) && !isDangerousEnvKey(key)) env[key] = str(v.defaultValue);
   }
   for (const [key, value] of Object.entries(record(input.env))) {
     if (!ENV_KEY_RE.test(key)) throw new AgentError(400, `invalid env name: ${key}`);
@@ -504,6 +776,10 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     }
     const text = String(value);
     if (text.length > 4096 || /[\0\r\n]/.test(text)) throw new AgentError(400, `env ${key} too long or contains NUL/newline`);
+    // Strip (not reject) dangerous keys: a legacy product config with
+    // e.g. PYTHONPATH must not strand every provision, but the value
+    // must never reach the container either.
+    if (isDangerousEnvKey(key)) continue;
     env[key] = text;
   }
   for (const item of variables) {
@@ -559,11 +835,12 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   let install: NormalizedCreate['install'] = null;
   if (installScript.trim()) {
     if (installScript.length > 256 * 1024) throw new AgentError(400, 'egg.installScript too long (max 256KB)');
-    const installContainer = str(egg.installContainer, 'alpine:3.19').trim();
+    const installContainer = str(egg.installContainer, 'alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1').trim();
     const installEntrypoint = str(egg.installEntrypoint, 'ash').trim();
     if (!installContainer || installContainer.length > 256 || /[\s\0]/.test(installContainer)) {
       throw new AgentError(400, 'egg.installContainer is invalid');
     }
+    assertProvisionImage(installContainer, requireDigestPin);
     if (!/^[a-zA-Z0-9_./-]{1,64}$/.test(installEntrypoint)) {
       throw new AgentError(400, 'egg.installEntrypoint is invalid');
     }
@@ -1494,7 +1771,8 @@ export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
  *  denylist (APIKEY, DATABASE_URL, WEBHOOK_URL, SESSION, JWT, DSN...). */
 export function installerEnv(env: Record<string, string>): Record<string, string> {
   const secretKey = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY|AUTH|LICENSE|DATABASE_URL|WEBHOOK|SESSION|COOKIE|JWT|DSN)/;
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !secretKey.test(k) && !isBlockedAgentEnvKey(k)));
+  return Object.fromEntries(Object.entries(env)
+    .filter(([k]) => !secretKey.test(k) && !isBlockedAgentEnvKey(k) && !isDangerousEnvKey(k)));
 }
 
 /** Docker create body for the throwaway egg installer container. The
@@ -5323,6 +5601,180 @@ function authorized(req: Request): boolean {
   ]);
 }
 
+/* ------------------------------------------------------------------ */
+/* Panel -> agent request signing (anti-replay)                        */
+/*                                                                     */
+/* Mirror of server/agent-signing.ts (agent is standalone, so the    */
+/* algorithm is duplicated — keep in sync; the panel test suite pins */
+/* both sides to one vector). Scheme, after the wake callback:       */
+/*   key       = SHA256("mica-agent-request-v1\0" + agentToken)      */
+/*   canonical = method "\n" path+query "\n" timestampMs "\n" nonce   */
+/*               "\n" sha256hex(body)                                 */
+/* Headers x-mica-timestamp / x-mica-nonce / x-mica-signature.       */
+/* A request carrying any signing header must verify (±120s, nonce   */
+/* claimed once); a request with none passes on bearer alone unless  */
+/* MICA_AGENT_REQUIRE_SIGNING=1. Both the current token and a live    */
+/* rotation NEXT verify, like bearer.                                 */
+/* ------------------------------------------------------------------ */
+
+export const AGENT_SIGNING_MAX_SKEW_MS = 120_000;
+const AGENT_SIGNING_NONCE_CACHE_MAX = 10_000;
+const seenSigningNonces = new Map<string, number>();
+
+function claimSigningNonce(nonce: string, now: number): boolean {
+  for (const [key, expiresAt] of seenSigningNonces) {
+    if (expiresAt <= now) seenSigningNonces.delete(key);
+    else break; // insertion order ~ expiry order
+  }
+  if (seenSigningNonces.has(nonce)) return false;
+  // Full of live nonces: fail closed rather than forgetting one.
+  if (seenSigningNonces.size >= AGENT_SIGNING_NONCE_CACHE_MAX) return false;
+  seenSigningNonces.set(nonce, now + AGENT_SIGNING_MAX_SKEW_MS * 2);
+  return true;
+}
+
+/** Test hook: forget replay state between cases. */
+export function resetAgentSigningReplayCache(): void {
+  seenSigningNonces.clear();
+}
+
+export function agentRequestBodyHash(body: Uint8Array): string {
+  return createHash('sha256').update(body).digest('hex');
+}
+
+/** Backup restore streams a multi-GB archive to a temp file, so its
+ *  bytes are not hashed: the signed body hash binds only the restore
+ *  headers (paths / byte cap / clear paths). Method, path, timestamp
+ *  and nonce are still signed (replay refused), but archive-byte
+ *  tampering in transit is NOT caught by the signature — weaker by
+ *  design for this one route; TLS/private network + archive
+ *  validation carry integrity. Mirror of server/agent-signing.ts. */
+export function isAgentStreamBodyPath(pathname: string): boolean {
+  return pathname.endsWith('/backup/restore');
+}
+
+export function agentStreamBodyHash(headers: Headers): string {
+  return createHash('sha256')
+    .update([
+      'mica-agent-stream-body-v1',
+      headers.get('x-mica-backup-paths') ?? '',
+      headers.get('x-mica-backup-max-bytes') ?? '',
+      headers.get('x-mica-backup-clear-paths') ?? '',
+    ].join('\n'))
+    .digest('hex');
+}
+
+export function expectedAgentRequestSignature(
+  token: string,
+  method: string,
+  pathWithQuery: string,
+  timestampMs: number,
+  nonce: string,
+  bodyHash: string,
+): string {
+  const key = createHash('sha256').update(`mica-agent-request-v1\0${token}`).digest();
+  return createHmac('sha256', key)
+    .update(`${method.toUpperCase()}\n${pathWithQuery}\n${timestampMs}\n${nonce}\n${bodyHash}`)
+    .digest('hex');
+}
+
+export type AgentRequestSigningResult =
+  | { ok: true; signed: boolean }
+  | { ok: false; error: string };
+
+export function verifyAgentRequestSignature(input: {
+  method: string;
+  pathWithQuery: string;
+  headers: Headers;
+  bodyHash: string;
+  tokens: string[];
+  requireSigning: boolean;
+  now?: number;
+}): AgentRequestSigningResult {
+  const now = input.now ?? Date.now();
+  const timestamp = input.headers.get('x-mica-timestamp');
+  const nonce = input.headers.get('x-mica-nonce');
+  const signature = input.headers.get('x-mica-signature');
+  if (!timestamp && !nonce && !signature) {
+    return input.requireSigning
+      ? { ok: false, error: 'request signature required' }
+      : { ok: true, signed: false };
+  }
+  if (!timestamp || !nonce || !signature) return { ok: false, error: 'missing signature headers' };
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(nonce)) return { ok: false, error: 'invalid nonce' };
+  if (!/^[a-f0-9]{64}$/i.test(signature)) return { ok: false, error: 'invalid signature' };
+  const timestampMs = Number(timestamp);
+  if (!Number.isInteger(timestampMs) || Math.abs(now - timestampMs) > AGENT_SIGNING_MAX_SKEW_MS) {
+    return { ok: false, error: 'stale timestamp' };
+  }
+  const presented = Buffer.from(signature.toLowerCase());
+  let signatureOk = false;
+  for (const token of input.tokens) {
+    if (!token) continue;
+    const wanted = Buffer.from(expectedAgentRequestSignature(
+      token, input.method, input.pathWithQuery, timestampMs, nonce, input.bodyHash));
+    if (presented.length === wanted.length && timingSafeEqual(presented, wanted)) {
+      signatureOk = true;
+    }
+  }
+  if (!signatureOk) return { ok: false, error: 'bad signature' };
+  // Claim only after the signature verifies, so an attacker cannot
+  // burn a legitimate panel nonce.
+  if (!claimSigningNonce(nonce, now)) return { ok: false, error: 'replayed nonce' };
+  return { ok: true, signed: true };
+}
+
+/** Route gate: verify signing (buffering the body to hash it, except
+ *  the streaming restore route) and hand back a request the handlers
+ *  can still read. Unsigned legacy requests pass through untouched
+ *  unless require-signing is on. Runs after the bearer check, so an
+ *  unauthenticated caller cannot force body buffering. */
+async function enforceRequestSigning(
+  req: Request,
+  url: URL,
+): Promise<{ req: Request } | { error: string }> {
+  const hasSigningHeaders = Boolean(
+    req.headers.get('x-mica-timestamp')
+    || req.headers.get('x-mica-nonce')
+    || req.headers.get('x-mica-signature'));
+  if (!hasSigningHeaders) {
+    return config.requireSigning
+      ? { error: 'request signature required' }
+      : { req };
+  }
+  const pathWithQuery = `${url.pathname}${url.search}`;
+  const tokens = [config.token, tokenNextLive() ? config.tokenNext : ''];
+  if (isAgentStreamBodyPath(url.pathname)) {
+    const verdict = verifyAgentRequestSignature({
+      method: req.method, pathWithQuery, headers: req.headers,
+      bodyHash: agentStreamBodyHash(req.headers), tokens,
+      requireSigning: config.requireSigning,
+    });
+    return verdict.ok ? { req } : { error: verdict.error };
+  }
+  const isFileWrite = req.method === 'PUT' && url.pathname.endsWith('/files/content');
+  const cap = isFileWrite
+    ? (url.searchParams.get('upload') === '1' ? MAX_UPLOAD_BYTES : MAX_FILE_BYTES)
+    : MAX_BODY_BYTES;
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > cap) throw new AgentError(413, 'request body too large');
+  const { bytes, truncated } = await readCapped(req, cap);
+  if (truncated) throw new AgentError(413, 'request body too large');
+  const verdict = verifyAgentRequestSignature({
+    method: req.method, pathWithQuery, headers: req.headers,
+    bodyHash: agentRequestBodyHash(bytes), tokens,
+    requireSigning: config.requireSigning,
+  });
+  if (!verdict.ok) return { error: verdict.error };
+  const headers = new Headers(req.headers);
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    // Body already hashed+verified; handlers never read it on GET.
+    headers.delete('content-length');
+    return { req: new Request(req.url, { method: req.method, headers }) };
+  }
+  return { req: new Request(req.url, { method: req.method, headers, body: bytes as BodyInit }) };
+}
+
 async function readJsonBody(req: Request): Promise<unknown> {
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > MAX_BODY_BYTES) throw new AgentError(413, 'request body too large');
@@ -5363,6 +5815,9 @@ async function route(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
   if (!authorized(req)) return json({ error: 'unauthorized' }, 401);
+  const signing = await enforceRequestSigning(req, url);
+  if ('error' in signing) return json({ error: signing.error }, 401);
+  req = signing.req;
 
   if (pathname === '/v1/health' && req.method === 'GET') {
     const ping = youkiMode()
@@ -5373,6 +5828,8 @@ async function route(req: Request): Promise<Response> {
       ok: ping, agent: AGENT_VERSION, protocol: AGENT_PROTOCOL,
       features: [...AGENT_FEATURES],
       tokenRotation: tokenNextLive() ? 'dual' : 'single',
+      requestSigningRequired: config.requireSigning,
+      diskQuota: config.diskQuota,
       diskQuotaEnforced: config.diskSamplerMs > 0,
       diskQuotaMode: config.diskSamplerMs > 0
         ? (config.diskQuota ? 'sampler+storageopt' : 'sampler') : 'off',

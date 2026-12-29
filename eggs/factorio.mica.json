@@ -45,7 +45,7 @@
       "name": "Mật khẩu RCON",
       "description": "Bắt buộc đổi",
       "envVariable": "RCON_PASSWORD",
-      "defaultValue": "doi-mat-khau-rcon",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:8|max:64"

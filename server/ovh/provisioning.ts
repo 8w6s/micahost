@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { database } from '../accounts';
-import { getInfraNode, saveInfraNode, type InfraNode } from '../shop';
+import { getInfraNode, getInfraNodeWithToken, saveInfraNode, type InfraNode, type InfraNodePublic } from '../shop';
 import { recordAdminAudit } from '../shop/coupons-audit';
 import { OvhProvider } from '../providers/ovh';
 import {
@@ -737,6 +737,7 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
             : `${p.providerId} ${p.region}`,
           ...specs,
           enabled: false,
+          actorId: 'system',
         });
         step({ infra_node_id: node.id, state: 'health_check' });
         break;
@@ -867,7 +868,7 @@ function disableRegisteredNode(p: OvhProvisioning, actor?: ProvisioningActor): v
       id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
       defaultNode: node.default_node, location: node.location,
       cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
-      enabled: false, actorId: actor?.id,
+      enabled: false, actorId: actor?.id ?? 'system',
     });
   }
 }
@@ -919,12 +920,12 @@ export async function enableProvisionedNode(
     actor?: ProvisioningActor;
     healthCheck: (node: InfraNode) => Promise<boolean>;
   },
-): Promise<InfraNode> {
+): Promise<InfraNodePublic> {
   const p = getProvisioning(id);
   if (!p) throw new Error('Không tìm thấy provisioning.');
   if (p.state !== 'ready') throw new Error(`Node chưa sẵn sàng (trạng thái ${p.state}).`);
   if (p.mock) throw new Error('Node mock không bao giờ được bật cho khách thật.');
-  const node = p.infraNodeId ? getInfraNode(p.infraNodeId) : null;
+  const node = p.infraNodeId ? getInfraNodeWithToken(p.infraNodeId) : null;
   if (!node) throw new Error('Chưa có node hạ tầng đã đăng ký cho provisioning này.');
   let url: URL | null = null;
   try { url = new URL(node.endpoint); } catch { /* reported below */ }
@@ -941,7 +942,7 @@ export async function enableProvisionedNode(
     id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
     defaultNode: node.default_node, location: node.location,
     cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
-    enabled: true, actorId: options.actor?.id,
+    enabled: true, actorId: options.actor?.id ?? 'system',
   });
   audit(options.actor, 'Bật node đã cấp phát', p, enabled.endpoint);
   return enabled;

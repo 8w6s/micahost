@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { RateLimiter } from './rate-limit';
+import { SqliteRateLimiter } from './rate-limit';
 import { likeContains } from './like';
 import { isValidEmailAddressSpec } from './email-address';
 import { DB_SCHEMA_VERSION } from './db-schema';
@@ -26,6 +26,18 @@ export interface Account {
    *  mandatory admin OTP) — a session minted before promotion, before
    *  enrollment, or by password alone carries null and is gated. */
   session_otp_verified_at?: number | null;
+  /** Credential epoch read together with the password hash in
+   *  authenticate() (and carried on sessions/OTP challenges). Every
+   *  credential/identity mutation bumps it, so a mint that started
+   *  before the mutation can be refused instead of reviving access
+   *  after the revoke. */
+  credential_epoch?: number;
+}
+
+/** Mint refused: credentials changed after the proof was checked. */
+export class CredentialEpochMismatchError extends Error {
+  readonly status = 401;
+  constructor() { super('credential epoch mismatch'); }
 }
 
 const sessionSeconds = 7 * 24 * 60 * 60;
@@ -131,12 +143,14 @@ export function database() {
       id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin'))
+      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY NOT NULL,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
+      expires_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -499,7 +513,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
   `);
-  type MigratedTable = 'accounts' | 'sessions' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules';
+  type MigratedTable = 'accounts' | 'sessions' | 'login_otp_challenges' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules';
   const hasColumn = (table: MigratedTable, column: string) => db!.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
   const addColumn = (table: MigratedTable, column: string, declaration: string) => {
     if (hasColumn(table, column)) return;
@@ -712,6 +726,8 @@ export function database() {
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'otp_verified_at', 'otp_verified_at INTEGER');
+  addColumn('accounts', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
+  addColumn('sessions', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
   addColumn('accounts', 'full_name', "full_name TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'username', "username TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
@@ -782,7 +798,8 @@ export function database() {
       next_path TEXT NOT NULL DEFAULT '',
       expires_at INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
     CREATE TABLE IF NOT EXISTS login_otp_failures (
@@ -801,6 +818,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
   `);
+  addColumn('login_otp_challenges', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
   // L14: ip_pool backfill runs ONCE (marker) — every-boot sync
   // resurrected admin-deleted entries for services with ip_address.
   const ipPoolSynced = db.query<{ value: string }, []>(
@@ -1441,8 +1459,26 @@ function revokeAuthArtifacts(
   accountId: number,
   keepSessionTokenHash?: string,
 ) {
+  // Credential epoch: deleting rows is not enough — a login whose
+  // password verify finished BEFORE this mutation could otherwise
+  // mint a fresh session/challenge AFTER it (startSession /
+  // createLoginOtpChallenge only saw a live, unbanned account).
+  // Bumping the epoch in the same transaction makes such a mint
+  // refuse on its stale expectedEpoch; the kept session (self
+  // password change / revoke-others / admin editing themself) is
+  // re-stamped so it is not signed out by its own action. Every
+  // caller of this helper is a credential/identity/compromise
+  // mutation (password/reset/admin-reset/email/ban/role/staff/OTP
+  // reset/OAuth pre-hijack/revoke), so the bump lives here once.
+  const bumped = db.query<{ credential_epoch: number }, [number]>(
+    'UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1 WHERE id = ? RETURNING credential_epoch',
+  ).get(accountId);
   if (keepSessionTokenHash) {
     db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?').run(accountId, keepSessionTokenHash);
+    if (bumped) {
+      db.query('UPDATE sessions SET credential_epoch = ? WHERE account_id = ? AND token_hash = ?')
+        .run(bumped.credential_epoch, accountId, keepSessionTokenHash);
+    }
   } else {
     db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
   }
@@ -1560,7 +1596,7 @@ export async function createAccount(email: string, password: string, role: Role,
     return db.query<Account, [string, string, string, Role, string, number]>(`
       INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(email) DO NOTHING
-      RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
+      RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at, COALESCE(credential_epoch, 0) AS credential_epoch
     `).get(email, cleanUsername, hash, role, cleanName, Date.now()) ?? null;
   } catch (error) {
     /* Concurrent registration with the same username (different email)
@@ -1590,7 +1626,8 @@ export async function authenticate(identifier: string, password: string): Promis
   const byEmail = clean.includes('@');
   const row = database().query<Account & { password_hash: string; banned_at: number | null }, [string]>(`
     SELECT id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name,
-      COALESCE(created_at, 0) AS created_at, banned_at, password_hash
+      COALESCE(created_at, 0) AS created_at, banned_at, password_hash,
+      COALESCE(credential_epoch, 0) AS credential_epoch
     FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}
     ORDER BY id LIMIT 1
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
@@ -1625,10 +1662,11 @@ export async function authenticate(identifier: string, password: string): Promis
     full_name: row.full_name,
     created_at: row.created_at,
     banned_at: row.banned_at,
+    credential_epoch: row.credential_epoch ?? 0,
   };
 }
 
-const changePasswordFailures = new RateLimiter();
+const changePasswordFailures = new SqliteRateLimiter(() => database());
 const CHANGE_PASSWORD_MAX_FAILURES = 5;
 const CHANGE_PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 
@@ -1754,7 +1792,7 @@ export async function purgeExpiredAuthTokensChunked(
  *  20 is far above a person's real devices. */
 export const MAX_SESSIONS_PER_ACCOUNT = 20;
 
-export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean }) {
+export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean; expectedEpoch?: number }) {
   const token = randomBytes(32).toString('hex');
   const hash = tokenHash(token);
   const now = Date.now();
@@ -1765,9 +1803,17 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     // Ban may have landed between authenticate/OTP-verify and here:
     // never mint a session for a banned (or deleted) account, or it
     // would revive after unban. Session + history are atomic (B11).
-    const acc = store.query<{ banned_at: number | null }, [number]>(
-      'SELECT banned_at FROM accounts WHERE id = ?').get(accountId);
+    const acc = store.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
+      'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?').get(accountId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    // The proof (password verify / OTP challenge) was checked against
+    // expectedEpoch; if a credential mutation landed in between, its
+    // revoke already ran and this mint must not revive access.
+    // Callers with fresh mailbox proof (OAuth) omit expectedEpoch and
+    // simply stamp the current epoch.
+    if (meta?.expectedEpoch !== undefined && meta.expectedEpoch !== acc.credential_epoch) {
+      throw new CredentialEpochMismatchError();
+    }
     // Perf3: bounded cleanup on the login path — a backlog of expired
     // sessions is the retention purge's job, not one login's latency.
     store.query(`DELETE FROM sessions WHERE token_hash IN
@@ -1782,8 +1828,8 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
         .run(accountId, now, liveSessions - MAX_SESSIONS_PER_ACCOUNT + 1);
     }
     store.query(
-      'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
+      'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at, credential_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null, acc.credential_epoch);
     store.query(
       'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
     ).run(accountId, hash, userAgent, ipAddress, now);
@@ -1821,11 +1867,12 @@ export function listAccountSessions(accountId: number, currentToken?: string): A
     user_agent: string;
     ip_address: string;
   }, [number, number, number]>(`
-    SELECT token_hash, COALESCE(created_at, 0) AS created_at, expires_at,
-      COALESCE(user_agent, '') AS user_agent, COALESCE(ip_address, '') AS ip_address
-    FROM sessions
-    WHERE account_id = ? AND expires_at > ?
-    ORDER BY created_at DESC, rowid DESC
+    SELECT sessions.token_hash, COALESCE(sessions.created_at, 0) AS created_at, sessions.expires_at,
+      COALESCE(sessions.user_agent, '') AS user_agent, COALESCE(sessions.ip_address, '') AS ip_address
+    FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+    WHERE sessions.account_id = ? AND sessions.expires_at > ?
+      AND COALESCE(sessions.credential_epoch, 0) = COALESCE(accounts.credential_epoch, 0)
+    ORDER BY sessions.created_at DESC, sessions.rowid DESC
     LIMIT ?
   `).all(accountId, now, MAX_SESSIONS_PER_ACCOUNT).map((row) => ({
     token_prefix: row.token_hash.slice(0, 12),
@@ -1907,6 +1954,16 @@ export function revokeSingleAccountSession(accountId: number, tokenPrefix: strin
       // mint a fresh session right after. Other sessions stay.
       db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
       db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
+      // Same epoch rule as revokeAuthArtifacts, but the remaining
+      // sessions stay signed in: bump + re-stamp them so only an
+      // in-flight mint carrying the old epoch is refused.
+      const bumped = db.query<{ credential_epoch: number }, [number]>(
+        'UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1 WHERE id = ? RETURNING credential_epoch',
+      ).get(accountId);
+      if (bumped) {
+        db.query('UPDATE sessions SET credential_epoch = ? WHERE account_id = ?')
+          .run(bumped.credential_epoch, accountId);
+      }
     }
     return revoked;
   });
@@ -1919,9 +1976,11 @@ export function sessionAccount(token: string | undefined) {
     SELECT accounts.id, accounts.email, COALESCE(accounts.username, '') AS username, accounts.role, COALESCE(accounts.balance, 0) AS balance,
       COALESCE(accounts.full_name, '') AS full_name, COALESCE(accounts.created_at, 0) AS created_at,
       accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason,
-      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at
+      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at,
+      COALESCE(accounts.credential_epoch, 0) AS credential_epoch
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
     WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) <= 0
+      AND COALESCE(sessions.credential_epoch, 0) = COALESCE(accounts.credential_epoch, 0)
   `).get(tokenHash(token), Date.now());
 }
 
@@ -2628,6 +2687,14 @@ export function updateSecuritySettings(input: {
         ? tokenHash(input.keepSessionToken) : '';
       db.query('DELETE FROM sessions WHERE token_hash <> ?').run(keep);
       db.query('DELETE FROM login_otp_challenges').run();
+      // A password verify that finished before the switch flipped
+      // must not mint a non-OTP session after it: bump every epoch
+      // (in-flight expectedEpoch mints refuse) and re-stamp the kept
+      // admin session so the escape hatch stays signed in.
+      db.query('UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1').run();
+      db.query(`UPDATE sessions SET credential_epoch =
+        (SELECT COALESCE(credential_epoch, 0) FROM accounts WHERE accounts.id = sessions.account_id)
+        WHERE token_hash = ?`).run(keep);
     } else if (before && !input.requireCustomerLoginOtp) {
       // A code issued under OTP must not mint a session after OTP is off.
       db.query('DELETE FROM login_otp_challenges').run();
@@ -2691,7 +2758,7 @@ function recentFailureCount(db: ReturnType<typeof database>, accountId: number, 
   ).get(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS)?.n ?? 0;
 }
 
-export function createLoginOtpChallenge(accountId: number, nextPath = '') {
+export function createLoginOtpChallenge(accountId: number, nextPath = '', expectedEpoch?: number) {
   const db = database();
   const settings = getSecuritySettings();
   const now = Date.now();
@@ -2699,29 +2766,41 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const challengeId = randomBytes(24).toString('hex');
   const code = String(randomInt(100_000, 1_000_000));
   const codeHash = otpCodeHash(challengeId, code);
+  // Epoch check + insert in one immediate transaction: a credential
+  // mutation between authenticate() and here already revoked pending
+  // challenges, and this stale proof must not mint a new one after
+  // it. OAuth (fresh mailbox proof) omits expectedEpoch and stamps
+  // the current epoch instead.
   const run = db.transaction(() => {
+    const acc = db.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
+      'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?',
+    ).get(accountId);
+    if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    if (expectedEpoch !== undefined && expectedEpoch !== acc.credential_epoch) {
+      throw new CredentialEpochMismatchError();
+    }
     if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);
     }
     db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
     db.query(
-      'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
-    ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now);
+      'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at, credential_epoch) VALUES (?, ?, ?, ?, ?, 0, ?, ?)'
+    ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now, acc.credential_epoch);
   });
   run.immediate();
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
-export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string } | null {
+export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string; credentialEpoch: number } | null {
   if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
   const db = database();
   const now = Date.now();
   // Immediate transaction: attempts/claim stay atomic even with
   // several web processes sharing the SQLite file.
-  const run = db.transaction((): { accountId: number; role: Role; nextPath: string } | null => {
+  const run = db.transaction((): { accountId: number; role: Role; nextPath: string; credentialEpoch: number } | null => {
     const row = db
-      .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
-        'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
+      .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number; credential_epoch: number }, [string]>(
+        'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts, COALESCE(credential_epoch, 0) AS credential_epoch FROM login_otp_challenges WHERE challenge_id = ?'
       )
       .get(challengeId);
     if (row && expectedAccountId !== undefined && row.account_id !== expectedAccountId) return null;
@@ -2744,17 +2823,22 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
       return null;
     }
     const acc = db
-      .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
-        'SELECT id, role, banned_at FROM accounts WHERE id = ?'
+      .query<{ id: number; role: Role; banned_at: number | null; credential_epoch: number }, [number]>(
+        'SELECT id, role, banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?'
       )
       .get(row.account_id);
     db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
+    // Challenge minted before a credential mutation: its epoch is
+    // stale even if the row somehow survived the revoke. The caller
+    // passes credentialEpoch on to startSession as expectedEpoch, so
+    // a mutation between verify and mint is refused there too.
+    if (row.credential_epoch !== acc.credential_epoch) return null;
     // Entering the emailed code proves mailbox ownership (comp22).
     db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
     // Legitimate success resets the cumulative failure budget.
     db.query('DELETE FROM login_otp_failures WHERE account_id = ?').run(acc.id);
-    return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path) };
+    return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path), credentialEpoch: acc.credential_epoch };
   });
   return run.immediate();
 }

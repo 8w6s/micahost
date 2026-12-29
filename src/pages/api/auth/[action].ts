@@ -6,6 +6,7 @@ import {
   createAccount,
   createLoginOtpChallenge,
   createPasswordReset,
+  CredentialEpochMismatchError,
   dashboard,
   loginRequiresOtp,
   recordAdminOtpEmergencyBypass,
@@ -21,7 +22,8 @@ import {
   verifyLoginOtpChallenge,
 } from '../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../server/notifications';
-import { RateLimiter } from '../../../../server/rate-limit';
+import { SqliteRateLimiter } from '../../../../server/rate-limit';
+import { database } from '../../../../server/accounts';
 import { safeAdminDestination, safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
@@ -34,7 +36,8 @@ const windowMs = 15 * 60 * 1000;
    counter: the old shared 'total' 600/15min bucket let any attacker lock
    every user out of login/register/reset (auth M1). Hash concurrency is
    capped per IP here and globally by the Argon2 semaphore in accounts.ts. */
-const attempts = new RateLimiter();
+/* SQLite counters: login/OTP/reset budgets survive restart. */
+const attempts = new SqliteRateLimiter(() => database());
 const inFlightByIp = new Map<string, number>();
 const MAX_IN_FLIGHT_PER_IP = 2;
 
@@ -134,13 +137,17 @@ export const POST: APIRoute = async (context) => {
       return redirect('/admin-otp/?error=limit', 303);
     }
     if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
-    let challenge;
+    let challenge: ReturnType<typeof createLoginOtpChallenge>;
     try {
-      challenge = createLoginOtpChallenge(account.id, '/admin/');
+      challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch);
     } catch (error) {
       if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
         return redirect('/admin-otp/?error=limit', 303);
       }
+      // Credentials changed after this session was loaded: it is no
+      // longer a live proof, send the admin back through sign-in.
+      if (error instanceof CredentialEpochMismatchError
+        || (error instanceof Error && error.message === 'account unavailable')) return redirect('/login/', 303);
       throw error;
     }
     const sent = await sendShopEmailBilingual(
@@ -174,7 +181,15 @@ export const POST: APIRoute = async (context) => {
     if (!verified) {
       return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
-    setSession(context, verified.accountId, { otpVerified: true });
+    try {
+      setSession(context, verified.accountId, { otpVerified: true, expectedEpoch: verified.credentialEpoch });
+    } catch (error) {
+      if (error instanceof CredentialEpochMismatchError
+        || (error instanceof Error && error.message === 'account unavailable')) {
+        return redirect(`${errorBase}?error=otp${nextQuery}`, 303);
+      }
+      throw error;
+    }
     const target = safeAdminDestination(input?.next ?? '')
       || safeCheckoutDestination(verified.nextPath) || next || dashboard(verified.role);
     return redirect(target, 303);
@@ -256,13 +271,17 @@ export const POST: APIRoute = async (context) => {
       // no session is issued without it (comp22: register previously
       // bypassed OTP and got a session with no mailbox proof).
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
-      let challenge;
+      let challenge: ReturnType<typeof createLoginOtpChallenge>;
       try {
-        challenge = createLoginOtpChallenge(account.id, next);
+        challenge = createLoginOtpChallenge(account.id, next, account.credential_epoch);
       } catch (error) {
         if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
           return fail('limit', input.next);
         }
+        // Password changed between verify and challenge mint: the
+        // proof is stale, fail like a wrong password.
+        if (error instanceof CredentialEpochMismatchError
+          || (error instanceof Error && error.message === 'account unavailable')) return fail('invalid', input.next);
         throw error;
       }
       const sent = await sendShopEmailBilingual(
@@ -279,7 +298,13 @@ export const POST: APIRoute = async (context) => {
     if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
       recordAdminOtpEmergencyBypass(account.id, account.email, 'password-login');
     }
-    setSession(context, account.id);
+    try {
+      setSession(context, account.id, { expectedEpoch: account.credential_epoch });
+    } catch (error) {
+      if (error instanceof CredentialEpochMismatchError
+          || (error instanceof Error && error.message === 'account unavailable')) return fail('invalid', input.next);
+      throw error;
+    }
     return redirect(next, 303);
   } finally {
     releaseHashSlot(ip);

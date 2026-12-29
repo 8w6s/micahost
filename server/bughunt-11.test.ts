@@ -348,16 +348,16 @@ test('M7: infra auth_token encrypted at rest; rotation sweep re-encrypts; decryp
   const secretBox = await import('./secret-box');
   const node = shop.saveInfraNode({
     name: 'BH11 Node', driver: 'mica-agent', endpoint: 'https://10.0.0.9:8443',
-    authToken: 'bh11-agent-token-0123456789abcdef', location,
+    authToken: 'bh11-agent-token-0123456789abcdef', location, actorId: 'system',
   });
   const raw = db.query<{ auth_token: string }, [string]>(
     'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token;
   expect(raw.startsWith('enc:v1:')).toBe(true);
   expect(raw).not.toContain('bh11-agent-token');
-  expect(shop.getInfraNode(node.id)!.auth_token).toBe('bh11-agent-token-0123456789abcdef');
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe('bh11-agent-token-0123456789abcdef');
   // Legacy plaintext row migrates on read.
   db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?').run('legacy-plain-token-0123456789abcd', node.id);
-  expect(shop.getInfraNode(node.id)!.auth_token).toBe('legacy-plain-token-0123456789abcd');
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe('legacy-plain-token-0123456789abcd');
   expect(db.query<{ auth_token: string }, [string]>(
     'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token.startsWith('enc:v1:')).toBe(true);
 

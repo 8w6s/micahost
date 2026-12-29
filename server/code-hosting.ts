@@ -5,6 +5,7 @@ import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg'
 import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
 import { CODE_TIER_HOURLY_VND } from './pricing';
 import { decryptSecret, encryptSecret } from './secret-box';
+import { isDangerousEnvKey } from './dangerous-env';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -92,30 +93,10 @@ export const CODE_TIERS: CodeTier[] = [
 /** Mọi tier seed thành draft catalog (free + trả tiền). */
 export const ALL_CODE_TIERS: CodeTier[] = [FREE_CODE_TIER, ...CODE_TIERS];
 
-/* Mirrors server/env-store.ts blocked keys (code-exec / loader hijack).
- * Duplicated on purpose: importing env-store here would pin its .env path
- * at shop import time and break env-store's own tests. Keep in sync. */
-const BLOCKED_ENV_KEYS = new Set([
-  'NODE_OPTIONS', 'NODE_PATH', 'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV',
-  'MICAHOST_UPDATE_PUBLIC_KEY',
-  // Round5: sync with agent/agent.ts BLOCKED_AGENT_ENV_KEYS — loader/
-  // interpreter hijack, TLS key-log exfil, package-manager redirection.
-  // Egg variables are fixed, but product-config/recipe env reaches the
-  // container through this list, so a planted PYTHONPATH or
-  // npm_config_script_shell must die here too.
-  'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
-  'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONEXECUTABLE',
-  'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB', 'SHELLOPTS', 'ZDOTDIR',
-  'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'SSLKEYLOGFILE', 'STARTUP',
-  'VIRTUAL_ENV', 'CONDA_PREFIX', 'GEM_HOME', 'BUNDLE_GEMFILE',
-  'CARGO_HOME', 'RUSTUP_HOME', 'GOPATH', 'DENO_DIR', 'COREPACK_HOME',
-  'PNPM_HOME',
-]);
+/* Shared dangerous-env blocklist (server/dangerous-env.ts): one list
+ * for recipe/code/product/agent surfaces so they cannot drift. */
 export function isBlockedCodeEnvKey(rawKey: string): boolean {
-  const key = rawKey.trim().toUpperCase();
-  return BLOCKED_ENV_KEYS.has(key)
-    || ['LD_', 'DYLD_', 'BUN_CONFIG_', 'NPM_CONFIG_', 'PIP_', 'UV_', 'COREPACK_']
-      .some((p) => key.startsWith(p));
+  return isDangerousEnvKey(rawKey);
 }
 
 export function codeTier(id: string | null | undefined): CodeTier {

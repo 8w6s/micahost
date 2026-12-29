@@ -5,7 +5,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { database } from './accounts';
-import { getInfraNode, isValidServiceId, type InfraNode } from './shop';
+import { getInfraNodeWithToken, isValidServiceId, type InfraNode } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
 import {
   getAgentServerStatus, readAgentFile, restoreAgentBackupArchive,
@@ -149,7 +149,7 @@ function supportInfo(ctx: WorldCtx): Support {
   if (!ctx.docker_container_id || !ctx.infra_node_id) {
     return { ...base, supported: false, reason: 'unlinked' };
   }
-  const node = getInfraNode(ctx.infra_node_id);
+  const node = getInfraNodeWithToken(ctx.infra_node_id);
   if (!node) return { ...base, supported: false, reason: 'node-missing' };
   if (!node.enabled) return { ...base, node, supported: false, reason: 'node-disabled' };
   if (node.driver !== 'mica-agent') {

@@ -4,6 +4,9 @@ import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildWakeCallbackRequest } from '../../agent/wake-proxy';
+import {
+  agentRequestBodyHash, resetAgentSigningReplayCache, verifyAgentRequestSignature,
+} from '../../agent/agent';
 
 const dbPath = join(tmpdir(), `micahost-wake-node-${crypto.randomUUID()}.sqlite`);
 const originalDbPath = process.env.MICAHOST_DB;
@@ -161,7 +164,7 @@ test('buildWakeConfigForNode: routes sleep-enabled services, excludes dup hostna
 test('pushWakeConfigToNode posts snapshot with bearer token; 409 = node opt-in missing', async () => {
   const node = database().query<import('../shop').InfraNode, [string]>(
     'SELECT * FROM infra_nodes WHERE id = ?').get(nodeId)!;
-  const seen: Array<{ url: string; auth: string | null; body: string }> = [];
+  const seen: Array<{ url: string; auth: string | null; body: string; headers: Headers }> = [];
   const ok = await wakeNode.pushWakeConfigToNode(node, {
     now: NOW + 1000,
     env: ENV,
@@ -170,6 +173,7 @@ test('pushWakeConfigToNode posts snapshot with bearer token; 409 = node opt-in m
         url,
         auth: new Headers(init.headers).get('authorization'),
         body: String(init.body),
+        headers: new Headers(init.headers),
       });
       return Response.json({ ok: true });
     }) as unknown as typeof fetch,
@@ -178,6 +182,20 @@ test('pushWakeConfigToNode posts snapshot with bearer token; 409 = node opt-in m
   expect(seen[0].url).toBe('https://node1.example.test/v1/wake/config');
   expect(seen[0].auth).toBe(`Bearer ${TOKEN}`);
   expect(JSON.parse(seen[0].body).nodeId).toBe(nodeId);
+  // The push is request-signed too (anti-replay): the agent verifier
+  // accepts it under require-signing, and a replay is refused.
+  resetAgentSigningReplayCache();
+  const verdict = verifyAgentRequestSignature({
+    method: 'POST', pathWithQuery: '/v1/wake/config', headers: seen[0].headers,
+    bodyHash: agentRequestBodyHash(new TextEncoder().encode(seen[0].body)),
+    tokens: [TOKEN], requireSigning: true,
+  });
+  expect(verdict).toEqual({ ok: true, signed: true });
+  expect(verifyAgentRequestSignature({
+    method: 'POST', pathWithQuery: '/v1/wake/config', headers: seen[0].headers,
+    bodyHash: agentRequestBodyHash(new TextEncoder().encode(seen[0].body)),
+    tokens: [TOKEN], requireSigning: true,
+  }).ok).toBe(false);
 
   const disabled = await wakeNode.pushWakeConfigToNode(node, {
     now: NOW + 2000,
@@ -592,4 +610,46 @@ test('M4/M5: build excludes bad hostname, caps at 512, expired-monthly is unavai
   expect(capped.services).toHaveLength(512);
   expect(capped.services.some((x) => x.serviceId === ids[512])).toBe(false);
   expect(capped.services.some((x) => x.serviceId === ids[0])).toBe(true);
+});
+
+test('pushWakeConfigToNode refuses metadata / plain-http public endpoint without fetching', async () => {
+  const node = database().query<import('../shop').InfraNode, [string]>(
+    'SELECT * FROM infra_nodes WHERE id = ?').get(nodeId)!;
+  for (const endpoint of [
+    'https://169.254.169.254',
+    'https://metadata.google.internal',
+    'http://node.example.test:9710',
+    'https://user:pass@node.example.test',
+  ]) {
+    let fetched = false;
+    const result = await wakeNode.pushWakeConfigToNode(
+      { ...node, endpoint },
+      {
+        now: NOW + 4000,
+        env: ENV,
+        fetchImpl: (async () => {
+          fetched = true;
+          return Response.json({ ok: true });
+        }) as unknown as typeof fetch,
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('invalid agent endpoint');
+    expect(fetched).toBe(false);
+  }
+  // Private http stays allowed (fetch is attempted).
+  let fetched = false;
+  const ok = await wakeNode.pushWakeConfigToNode(
+    { ...node, endpoint: 'http://192.168.1.10:9710' },
+    {
+      now: NOW + 5000,
+      env: ENV,
+      fetchImpl: (async () => {
+        fetched = true;
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+    },
+  );
+  expect(fetched).toBe(true);
+  expect(ok.ok).toBe(true);
 });

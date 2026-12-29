@@ -70,7 +70,9 @@ test('saveInfraNode accepts mica-agent with endpoint + >=32 token', () => {
     cpuCores: 2,
     ramGb: 12,
     diskGb: 200,
+    actorId: 'system',
   });
+  expect('auth_token' in saved).toBe(false);
   expect(saved.driver).toBe('mica-agent');
   expect(saved.endpoint).toBe('https://node1.example.test:9710');
   // Editing without re-entering the token keeps the stored one.
@@ -82,8 +84,10 @@ test('saveInfraNode accepts mica-agent with endpoint + >=32 token', () => {
     cpuCores: 2,
     ramGb: 12,
     diskGb: 200,
+    actorId: 'system',
   });
-  expect(edited.auth_token).toBe('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4');
+  expect('auth_token' in edited).toBe(false);
+  expect(shop.getInfraNodeWithToken(saved.id)!.auth_token).toBe('a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4');
 });
 
 test('saveInfraNode rejects mica-agent with short token or bad endpoint', () => {
@@ -91,12 +95,40 @@ test('saveInfraNode rejects mica-agent with short token or bad endpoint', () => 
     name: 'bad-token-node',
     driver: 'mica-agent',
     endpoint: 'https://node2.example.test:9710',
-    authToken: 'short',
+    authToken: 'short', actorId: 'system',
   })).toThrow(/at least 32/);
   expect(() => shop.saveInfraNode({
     name: 'bad-endpoint-node',
     driver: 'mica-agent',
     endpoint: 'unix:///var/run/docker.sock',
-    authToken: 'b'.repeat(48),
+    authToken: 'b'.repeat(48), actorId: 'system',
   })).toThrow(/Mica Agent endpoint/);
+});
+
+test('authz-backlog: saveInfraNode missing/invalid actor throws; list/get strip token', () => {
+  const base = {
+    name: 'actor-node', driver: 'mica-agent',
+    endpoint: 'https://actor.example.test:9710',
+    authToken: 'c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4',
+    enabled: false,
+  };
+  // Missing actor (JS caller bypassing the type) must fail closed,
+  // not silently act as a trusted internal caller.
+  expect(() => shop.saveInfraNode(base as never)).toThrow(/actorId/);
+  expect(() => shop.saveInfraNode({ ...base, actorId: undefined } as never)).toThrow(/actorId/);
+  expect(() => shop.saveInfraNode({ ...base, actorId: 0 })).toThrow(/actorId/);
+  expect(() => shop.saveInfraNode({ ...base, actorId: 'root' } as never)).toThrow(/actorId/);
+
+  const saved = shop.saveInfraNode({ ...base, actorId: 'system' });
+  expect('auth_token' in saved).toBe(false);
+  const listed = shop.listInfraNodes().find((n) => n.id === saved.id)!;
+  expect('auth_token' in listed).toBe(false);
+  expect(JSON.stringify(listed)).not.toContain(base.authToken);
+  const got = shop.getInfraNode(saved.id)!;
+  expect('auth_token' in got).toBe(false);
+  expect(JSON.stringify(got)).not.toContain(base.authToken);
+  // Explicit WithToken variants still return the decrypted token.
+  expect(shop.getInfraNodeWithToken(saved.id)!.auth_token).toBe(base.authToken);
+  expect(shop.listInfraNodesWithToken().find((n) => n.id === saved.id)!.auth_token)
+    .toBe(base.authToken);
 });

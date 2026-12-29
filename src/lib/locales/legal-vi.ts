@@ -215,7 +215,7 @@ export const legalVi = {
             ["__Host-micahost_session", "Giữ đăng nhập (HttpOnly, SameSite=Lax, Secure trên https; bản chạy http nội bộ tên micahost_session)", "Tối đa 7 ngày"],
             ["micahost_lang", "Ngôn ngữ bạn chọn: tiếng Việt hoặc English (SameSite=Lax)", "1 năm"],
             ["micahost_ui_mode", "Kiểu giao diện panel bạn chọn (SameSite=Lax)", "1 năm"],
-            ["__Host-micahost_oauth_state, __Host-micahost_oauth_next", "Chống giả mạo và nhớ trang quay lại khi đăng nhập bằng nhà cung cấp ngoài (HttpOnly, SameSite=Lax)", "10 phút"]
+            ["__Host-micahost_oauth_state, __Host-micahost_oauth_next", "Chống giả mạo và nhớ trang quay lại khi đăng nhập bằng nhà cung cấp ngoài (HttpOnly, SameSite=Lax, Secure trên https; bản chạy http nội bộ tên micahost_oauth_state/micahost_oauth_next)", "10 phút"]
           ]
         },
         "bullets": [
