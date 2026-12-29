@@ -168,7 +168,32 @@ export class CloudflareDnsProvider implements DnsProvider {
         502,
       );
     }
-    const text = (await response.text().catch(() => '')).slice(0, CF_RESPONSE_CAP);
+    /* Stream with a hard cap: response.text() buffered the ENTIRE
+       body before the slice, so the 256KiB "cap" bounded nothing —
+       a compromised/misdirected endpoint (or a zone with a huge
+       record list) could stream unbounded bytes into panel memory
+       inside the 10s timeout. Cancel as soon as the cap is crossed;
+       a truncated body then fails JSON parsing as a generic error. */
+    let text = '';
+    try {
+      const reader = response.body?.getReader();
+      if (reader) {
+        const decoder = new TextDecoder();
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > CF_RESPONSE_CAP) {
+            await reader.cancel().catch(() => {});
+            text = '';
+            break;
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+        if (text) text += decoder.decode();
+      }
+    } catch { text = ''; }
     let parsed: { success?: unknown; result?: unknown; errors?: Array<{ code?: unknown; message?: unknown }> } = {};
     try {
       parsed = JSON.parse(text) as typeof parsed;

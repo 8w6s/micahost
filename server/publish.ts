@@ -1692,7 +1692,11 @@ export async function notifyWaitlistIfSlotFree(options: {
          OR (w.status = 'notified' AND w.notify_channel IN ('mock', 'pending')
              AND COALESCE(w.notified_at, 0) <= ? AND w.hold_until > ?))
        ${options.productId ? 'AND w.product_id = ?' : ''}
-       ORDER BY w.created_at, w.rowid`;
+       ORDER BY w.created_at, w.rowid
+       LIMIT 1000`;
+    // Bounded scan: the whole waiting queue was materialized inside
+    // this immediate (write-locked) transaction on every trigger,
+    // even though at most 100 are claimed per run.
     const queue = options.productId
       ? db.query<WaitlistEntry & { banned_at: number | null }, [number, number, string]>(
           queueSql,
@@ -1748,8 +1752,19 @@ export async function notifyWaitlistIfSlotFree(options: {
   });
   const claimed = claim.immediate();
 
-  const notified: WaitlistEntry[] = [];
-  for (const entry of claimed) {
+  /* Bounded-concurrency dispatch: up to 100 claimed entries each
+     awaited an SMTP send sequentially (15s socket timeout), so a
+     dead SMTP server stalled the billing tick that called this
+     for ~25 minutes. Entries are independent post-claim. */
+  const notified: WaitlistEntry[] = new Array(claimed.length);
+  let claimIndex = 0;
+  await Promise.all(Array.from(
+    { length: Math.min(4, claimed.length) },
+    async () => {
+      for (;;) {
+        const index = claimIndex++;
+        if (index >= claimed.length) return;
+        const entry = claimed[index];
     let channel = 'mock';
     if (options.notifier) {
       channel = (await options.notifier(entry).catch(() => false)) ? 'email' : 'mock';
@@ -1793,8 +1808,10 @@ export async function notifyWaitlistIfSlotFree(options: {
     const holdHours = Math.max(0, Math.round(((finalHoldUntil ?? now) - now) / 360_000) / 10);
     recordAdminAudit(null, 'Báo slot waitlist', 'waitlist', entry.product_id,
       `${entry.email ?? entry.account_id} · ${entry.product_name} (${entry.ram_gb}GB) · kênh ${channel} · giữ slot ${holdHours}h`);
-    notified.push({ ...entry, notify_channel: channel, hold_until: finalHoldUntil });
-  }
+    notified[index] = { ...entry, notify_channel: channel, hold_until: finalHoldUntil };
+      }
+    },
+  ));
   return notified;
 }
 
@@ -2222,7 +2239,8 @@ export async function notifyInterestIfSalesOpen(options: {
          i.status = 'active'
          OR (i.status = 'notified' AND i.notify_channel IN ('mock', 'pending')
              AND COALESCE(i.notified_at, 0) <= ?))
-       ORDER BY i.created_at, i.rowid`,
+       ORDER BY i.created_at, i.rowid
+       LIMIT 1000`,
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
@@ -2253,8 +2271,15 @@ export async function notifyInterestIfSalesOpen(options: {
   });
   const claimed = claim.immediate();
 
-  const notified: InterestEntry[] = [];
-  for (const entry of claimed) {
+  const notified: InterestEntry[] = new Array(claimed.length);
+  let claimIndex = 0;
+  await Promise.all(Array.from(
+    { length: Math.min(4, claimed.length) },
+    async () => {
+      for (;;) {
+        const index = claimIndex++;
+        if (index >= claimed.length) return;
+        const entry = claimed[index];
     const orderPath = `/order/?type=${entry.panel_type}&plan=${encodeURIComponent(entry.product_id)}`;
     let channel = 'mock';
     if (options.notifier) {
@@ -2280,7 +2305,9 @@ export async function notifyInterestIfSalesOpen(options: {
     ).run(channel, Date.now(), entry.id);
     recordAdminAudit(null, 'Báo mở bán (quan tâm)', 'interest', entry.product_id,
       `${entry.email ?? entry.account_id} · ${entry.product_name} · ${entry.billing_type} · kênh ${channel}`);
-    notified.push({ ...entry, notify_channel: channel });
-  }
+    notified[index] = { ...entry, notify_channel: channel };
+      }
+    },
+  ));
   return notified;
 }

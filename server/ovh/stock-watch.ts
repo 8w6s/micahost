@@ -23,6 +23,30 @@ import { database } from '../accounts';
  * MICAHOST_OVH_ALLOW_ORDER gate in client.ts.
  */
 
+
+/** Capped JSON read: res.json() buffered the whole body unbounded.
+ *  The eco catalog is ~12MB legitimately, so its cap is generous;
+ *  availability answers are small. A misdirected/compromised
+ *  endpoint streaming gigabytes inside the fetch timeout must not
+ *  OOM the panel. Throws on overflow (callers fail closed). */
+async function readJsonCapped(res: Response, capBytes: number): Promise<unknown> {
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('empty response body');
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > capBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`response exceeds ${capBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+}
+
 export type StockStatus = 'orderable' | 'coming-soon' | 'out-of-stock' | 'unknown';
 
 export interface StockVariant {
@@ -286,7 +310,7 @@ export async function getStockWatch(options: StockWatchOptions = {}): Promise<St
         { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) },
       );
       if (res.ok) {
-        const payload = await res.json() as unknown;
+        const payload = await readJsonCapped(res, 32 * 1024 * 1024);
         for (const b of bases) {
           const price = parseCatalogPrice(payload, b.planCode);
           if (price) catalogPrices.set(b.planCode, price);
@@ -305,7 +329,7 @@ export async function getStockWatch(options: StockWatchOptions = {}): Promise<St
         { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { variants, values } = parseAvailabilities(await res.json() as unknown, base.datacenter);
+      const { variants, values } = parseAvailabilities(await readJsonCapped(res, 4 * 1024 * 1024), base.datacenter);
       const freshPrice = catalogPrices.get(base.planCode);
       const snap = PRICE_SNAPSHOT[base.planCode];
       targets.push({

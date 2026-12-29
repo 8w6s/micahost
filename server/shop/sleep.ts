@@ -1873,17 +1873,31 @@ export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDe
       `${CTX_SELECT} WHERE ss.enabled = 1 AND ss.service_id IN (${placeholders})`,
     ).all(...chunk);
     const byId = new Map(rows.map((r) => [r.service_id, r]));
-    for (const id of chunk) {
-      const ctx = byId.get(id);
-      if (!ctx) continue;
-    if (liveClock) now = Date.now();
-    try {
-      await tickOne(db, ctx, now, deps, summary);
-    } catch (error) {
-      summary.errors++;
-      log.warn('sleep.tick_failed', { serviceId: ctx.service_id, err: error });
-    }
-    }
+    /* Bounded concurrency: tickOne awaits node inspect/logs/power
+       (30s agent timeouts), so a purely sequential tick lets one
+       slow/dead node head-of-line block metering and idle-sleep for
+       every service behind it — with enough services the 60s tick
+       never finishes and auto-sleep silently stops. Services are
+       independent (per-service rows/state), so a small pool is
+       semantics-preserving; 4 matches the agent-health probe pool. */
+    const queue = chunk.filter((id) => byId.has(id));
+    const workers = Array.from(
+      { length: Math.min(4, queue.length) },
+      async () => {
+        for (;;) {
+          const id = queue.shift();
+          if (!id) return;
+          const ctx = byId.get(id)!;
+          try {
+            await tickOne(db, ctx, liveClock ? Date.now() : now, deps, summary);
+          } catch (error) {
+            summary.errors++;
+            log.warn('sleep.tick_failed', { serviceId: ctx.service_id, err: error });
+          }
+        }
+      },
+    );
+    await Promise.all(workers);
   }
   return summary;
 }

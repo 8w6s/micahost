@@ -188,6 +188,39 @@ export function buildLoginDisconnectPacket(reason: string): Buffer {
 /* Proxy server                                                        */
 /* ------------------------------------------------------------------ */
 
+/** Geometric-growth byte accumulator for pre-splice buffering.
+ *  Buffer.concat([buf, chunk]) per TCP segment is quadratic: a client
+ *  dribbling 1-byte segments up to the 64KiB handshake/hold cap forces
+ *  ~2GiB of copying (~280ms CPU measured) per connection, so a few MB
+ *  of attacker traffic saturates a core. Doubling capacity makes
+ *  appends amortized O(1); memory stays within 2x the cap. */
+export class WakeByteAccumulator {
+  private buf = Buffer.alloc(0);
+  private len = 0;
+  constructor(private readonly cap: number) {}
+  get length(): number { return this.len; }
+  /** Append; false (nothing appended) when the cap would be exceeded. */
+  push(chunk: Buffer): boolean {
+    if (this.len + chunk.length > this.cap) return false;
+    if (this.len + chunk.length > this.buf.length) {
+      let next = Math.max(1024, this.buf.length * 2);
+      while (next < this.len + chunk.length) next *= 2;
+      const grown = Buffer.alloc(Math.min(next, Math.max(this.cap, 1024)));
+      this.buf.copy(grown, 0, 0, this.len);
+      this.buf = grown;
+    }
+    chunk.copy(this.buf, this.len);
+    this.len += chunk.length;
+    return true;
+  }
+  view(): Buffer { return this.buf.subarray(0, this.len); }
+  consume(n: number): void {
+    if (n <= 0) return;
+    this.buf.copyWithin(0, n, this.len);
+    this.len = Math.max(0, this.len - n);
+  }
+}
+
 function splice(client: Socket, backend: Socket, initial: Buffer) {
   if (initial.length) backend.write(initial);
   client.pipe(backend);
@@ -210,16 +243,15 @@ function tryConnect(host: string, port: number, timeoutMs: number): Promise<Sock
 
 async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOptions, 'host' | 'motd'>> & Pick<WakeProxyOptions, 'motd'> & { heldByService: Map<string, number> }) {
   client.setNoDelay(true);
-  let buffer = Buffer.alloc(0);
+  const buffer = new WakeByteAccumulator(Math.max(65_536, opts.maxHoldBytes));
   let handshake: Handshake | null = null;
 
   const readHandshake = (): Promise<Handshake | null> => new Promise((resolve) => {
     const timer = setTimeout(() => resolve(null), opts.handshakeTimeoutMs);
     const onData = (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      if (buffer.length > 65_536) { cleanup(); resolve(null); return; }
+      if (!buffer.push(chunk)) { cleanup(); resolve(null); return; }
       try {
-        handshake = parseHandshake(buffer);
+        handshake = parseHandshake(buffer.view());
       } catch { cleanup(); resolve(null); return; }
       if (handshake) { cleanup(); resolve(handshake); }
     };
@@ -250,25 +282,26 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
     // pings never wake, bill, or leak a suspended backend (M5).
     if (state !== 'sleeping' && state !== 'blocked' && target.backendPort) {
       const backend = await tryConnect(target.backendHost, target.backendPort, 3_000);
-      if (backend) { splice(client, backend, buffer); return; }
+      if (backend) { splice(client, backend, buffer.view()); return; }
     }
     const motd = opts.motd ? opts.motd(target) : sleepingMotd(target.productName);
-    let rest = buffer.subarray(hs.packetBytes);
+    buffer.consume(hs.packetBytes);
+    const rest = buffer;
     const deadline = Date.now() + opts.handshakeTimeoutMs;
     const waitPacket = (): Promise<{ id: number; payload: Buffer; packetBytes: number } | null> =>
       new Promise((resolve) => {
         const check = () => {
           try {
-            const packet = parsePacket(rest);
-            if (packet) { rest = rest.subarray(packet.packetBytes); resolve(packet); return true; }
+            const packet = parsePacket(rest.view());
+            // Copy payload before consume() shifts the shared buffer.
+            if (packet) { const copy = { ...packet, payload: Buffer.from(packet.payload) }; rest.consume(packet.packetBytes); resolve(copy); return true; }
           } catch { resolve(null); return true; }
           return false;
         };
         if (check()) return;
         const timer = setTimeout(() => { cleanup(); resolve(null); }, Math.max(0, deadline - Date.now()));
         const onData = (chunk: Buffer) => {
-          rest = Buffer.concat([rest, chunk]);
-          if (rest.length > WAKE_PROXY_MAX_HOLD_BYTES) { cleanup(); client.destroy(); resolve(null); return; }
+          if (rest.length + chunk.length > WAKE_PROXY_MAX_HOLD_BYTES || !rest.push(chunk)) { cleanup(); client.destroy(); resolve(null); return; }
           if (check()) cleanup();
         };
         const onClose = () => { cleanup(); resolve(null); };
@@ -307,9 +340,8 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
   // Login: hold the connection while the container wakes, buffering any
   // further login bytes the client sends meanwhile.
   const onHoldData = (chunk: Buffer) => {
-    buffer = Buffer.concat([buffer, chunk]);
     // H12: never buffer unbounded login bytes while holding.
-    if (buffer.length > opts.maxHoldBytes) client.destroy();
+    if (buffer.length + chunk.length > opts.maxHoldBytes || !buffer.push(chunk)) client.destroy();
   };
   client.on('data', onHoldData);
 
@@ -330,7 +362,7 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
       ? await tryConnect(target.backendHost, target.backendPort, 3_000)
       : null;
     client.off('data', onHoldData);
-    if (backend && !client.destroyed) { splice(client, backend, buffer); return; }
+    if (backend && !client.destroyed) { splice(client, backend, buffer.view()); return; }
     if (!client.destroyed) {
       client.end(buildLoginDisconnectPacket('Server hiện không khả dụng. Thử lại sau hoặc liên hệ chủ server.'));
     }
@@ -380,7 +412,7 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
     }
     return;
   }
-  splice(client, backend, buffer);
+  splice(client, backend, buffer.view());
 }
 
 export function startWakeProxy(options: WakeProxyOptions): Promise<{ server: Server; port: number; close: () => Promise<void> }> {

@@ -552,6 +552,39 @@ const KICK_WAKING = 'Server đang thức dậy, chờ vài giây rồi vào lạ
 const KICK_DENIED_DEFAULT =
   'Server đang ngủ và chưa đánh thức được. Thử lại sau ít phút hoặc liên hệ chủ server.';
 
+/** Geometric-growth byte accumulator for pre-splice buffering.
+ *  Buffer.concat([buf, chunk]) per TCP segment is quadratic: a client
+ *  dribbling 1-byte segments up to the 64KiB handshake/hold cap forces
+ *  ~2GiB of copying (~280ms CPU measured) per connection, so a few MB
+ *  of attacker traffic saturates a core. Doubling capacity makes
+ *  appends amortized O(1); memory stays within 2x the cap. */
+export class WakeByteAccumulator {
+  private buf = Buffer.alloc(0);
+  private len = 0;
+  constructor(private readonly cap: number) {}
+  get length(): number { return this.len; }
+  /** Append; false (nothing appended) when the cap would be exceeded. */
+  push(chunk: Buffer): boolean {
+    if (this.len + chunk.length > this.cap) return false;
+    if (this.len + chunk.length > this.buf.length) {
+      let next = Math.max(1024, this.buf.length * 2);
+      while (next < this.len + chunk.length) next *= 2;
+      const grown = Buffer.alloc(Math.min(next, Math.max(this.cap, 1024)));
+      this.buf.copy(grown, 0, 0, this.len);
+      this.buf = grown;
+    }
+    chunk.copy(this.buf, this.len);
+    this.len += chunk.length;
+    return true;
+  }
+  view(): Buffer { return this.buf.subarray(0, this.len); }
+  consume(n: number): void {
+    if (n <= 0) return;
+    this.buf.copyWithin(0, n, this.len);
+    this.len = Math.max(0, this.len - n);
+  }
+}
+
 function splice(client: Socket, backend: Socket, initial: Buffer) {
   if (initial.length) backend.write(initial);
   client.pipe(backend);
@@ -791,7 +824,7 @@ export class WakeProxyManager {
 
   private async handleConnection(client: Socket, port: number, playerIp: string) {
     client.setNoDelay(true);
-    let buffer: Buffer = Buffer.alloc(0);
+    const buffer = new WakeByteAccumulator(Math.max(65_536, this.opts.maxHoldBytes));
     const hs = await new Promise<WakeHandshake | null>((resolve) => {
       const timer = setTimeout(() => resolve(null), this.opts.handshakeTimeoutMs);
       const cleanup = () => {
@@ -801,10 +834,9 @@ export class WakeProxyManager {
         client.off('error', onClose);
       };
       const onData = (chunk: Buffer) => {
-        buffer = Buffer.concat([buffer, chunk]);
-        if (buffer.length > 65_536) { cleanup(); resolve(null); return; }
+        if (!buffer.push(chunk)) { cleanup(); resolve(null); return; }
         try {
-          const parsed = parseWakeHandshake(buffer);
+          const parsed = parseWakeHandshake(buffer.view());
           if (parsed) { cleanup(); resolve(parsed); }
         } catch { cleanup(); resolve(null); }
       };
@@ -823,14 +855,14 @@ export class WakeProxyManager {
       return;
     }
     if (hs.nextState !== 2) { client.destroy(); return; }
-    await this.handleLogin(client, service, hs, playerIp, () => buffer, (next) => { buffer = next; });
+    await this.handleLogin(client, service, hs, playerIp, buffer);
   }
 
   private async handleStatus(
     client: Socket,
     service: WakeServiceConfig,
     hs: WakeHandshake,
-    initial: Buffer,
+    initial: WakeByteAccumulator,
   ) {
     // Awake servers answer themselves (real player count); sleeping and
     // unavailable ones are answered locally so pings never wake, bill,
@@ -838,24 +870,25 @@ export class WakeProxyManager {
     // unreachable changes nothing here: MOTD comes from the last config.
     if (service.state === 'awake' && service.backendPort) {
       const backend = await tryConnect(service.backendHost, service.backendPort, 3_000);
-      if (backend) { splice(client, backend, initial); return; }
+      if (backend) { splice(client, backend, initial.view()); return; }
     }
-    let rest = initial.subarray(hs.packetBytes);
+    initial.consume(hs.packetBytes);
+    const rest = initial;
     const deadline = Date.now() + this.opts.handshakeTimeoutMs;
     const waitPacket = (): Promise<{ id: number; payload: Buffer; packetBytes: number } | null> =>
       new Promise((resolve) => {
         const check = () => {
           try {
-            const packet = parseWakePacket(rest);
-            if (packet) { rest = rest.subarray(packet.packetBytes); resolve(packet); return true; }
+            const packet = parseWakePacket(rest.view());
+            // Copy payload before consume() shifts the shared buffer.
+            if (packet) { const copy = { ...packet, payload: Buffer.from(packet.payload) }; rest.consume(packet.packetBytes); resolve(copy); return true; }
           } catch { resolve(null); return true; }
           return false;
         };
         if (check()) return;
         const timer = setTimeout(() => { cleanup(); resolve(null); }, Math.max(0, deadline - Date.now()));
         const onData = (chunk: Buffer) => {
-          rest = Buffer.concat([rest, chunk]);
-          if (rest.length > WAKE_MAX_HOLD_BYTES) { cleanup(); client.destroy(); resolve(null); return; }
+          if (rest.length + chunk.length > WAKE_MAX_HOLD_BYTES || !rest.push(chunk)) { cleanup(); client.destroy(); resolve(null); return; }
           if (check()) cleanup();
         };
         const onClose = () => { cleanup(); resolve(null); };
@@ -887,8 +920,7 @@ export class WakeProxyManager {
     service: WakeServiceConfig,
     hs: WakeHandshake,
     playerIp: string,
-    getBuffer: () => Buffer,
-    setBuffer: (next: Buffer) => void,
+    buffer: WakeByteAccumulator,
   ) {
     const held = (this.heldByService.get(service.serviceId) ?? 0) + 1;
     if (held > this.opts.maxHeldPerService) { client.destroy(); return; }
@@ -908,8 +940,7 @@ export class WakeProxyManager {
 
     // Buffer login bytes while holding; never unbounded (H12).
     const onHoldData = (chunk: Buffer) => {
-      setBuffer(Buffer.concat([getBuffer(), chunk]));
-      if (getBuffer().length > this.opts.maxHoldBytes) client.destroy();
+      if (buffer.length + chunk.length > this.opts.maxHoldBytes || !buffer.push(chunk)) client.destroy();
     };
     client.on('data', onHoldData);
     const kick = (reason: string) => {
@@ -972,6 +1003,6 @@ export class WakeProxyManager {
       return;
     }
     releaseHeld();
-    splice(client, backend, getBuffer());
+    splice(client, backend, buffer.view());
   }
 }

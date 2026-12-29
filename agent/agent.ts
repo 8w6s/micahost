@@ -1523,14 +1523,36 @@ async function runInstallScript(n: NormalizedCreate, dir: string, network: strin
    cannot rm -rf under a running install, and parallel uploads cannot each
    pass the disk-quota check against the same baseline. */
 const serverLocks = new Map<string, Promise<unknown>>();
-export function withServerLock<T>(name: string, fn: () => Promise<T> | T): Promise<T> {
+/* Queue bound: the chain was unbounded, so spamming panel actions
+   for one server (each queued closure retains its parsed body, and
+   a queued restore retains its socket) grew agent memory without
+   limit behind one long operation (install waits up to the pull
+   timeout). Reject past the cap with 429 backpressure instead.
+   Internal enforcement (disk-quota stop) bypasses the cap so tenant
+   spam cannot starve it out of the queue entirely. */
+export const MAX_SERVER_LOCK_QUEUE = 64;
+const serverLockDepth = new Map<string, number>();
+export function withServerLock<T>(
+  name: string,
+  fn: () => Promise<T> | T,
+  opts: { bypassQueueCap?: boolean } = {},
+): Promise<T> {
   const key = name.slice(0, 64);
+  const depth = serverLockDepth.get(key) ?? 0;
+  if (!opts.bypassQueueCap && depth >= MAX_SERVER_LOCK_QUEUE) {
+    return Promise.reject(new AgentError(
+      429, 'too many queued operations for this server; retry shortly'));
+  }
+  serverLockDepth.set(key, depth + 1);
   const previous = serverLocks.get(key) ?? Promise.resolve();
   const run = previous.catch(() => {}).then(fn);
   const tracked = run.catch(() => {});
   serverLocks.set(key, tracked);
   void tracked.finally(() => {
     if (serverLocks.get(key) === tracked) serverLocks.delete(key);
+    const remaining = (serverLockDepth.get(key) ?? 1) - 1;
+    if (remaining <= 0) serverLockDepth.delete(key);
+    else serverLockDepth.set(key, remaining);
   });
   return run;
 }
@@ -1605,18 +1627,25 @@ async function createServer(raw: unknown): Promise<Response> {
     const [uid, gid] = n.limits.user.split(':').map((v) => Number(v));
     if (Number.isInteger(uid) && uid > 0) {
       let budget = 200_000;
-      const chownTree = (target: string) => {
-        if (budget-- <= 0) return;
+      // Iterative + capped reads: recursion over a tenant tree could
+      // stack-overflow on deep nesting, and readdirSync materialized
+      // a whole huge directory before the budget was consulted.
+      const chownStack: Array<{ target: string; depth: number }> = [{ target: dir, depth: 0 }];
+      while (chownStack.length && budget > 0) {
+        const { target, depth } = chownStack.pop()!;
+        budget -= 1;
         try {
           const lst = fs.lstatSync(target);
-          if (lst.isSymbolicLink()) return;
+          if (lst.isSymbolicLink()) continue;
           fs.lchownSync(target, uid, Number.isInteger(gid) && gid > 0 ? gid : uid);
-          if (lst.isDirectory()) {
-            for (const entry of fs.readdirSync(target)) chownTree(path.join(target, entry));
+          if (lst.isDirectory() && depth < 64) {
+            const { names } = readDirNamesCapped(target, budget + 1);
+            for (const entry of names) {
+              chownStack.push({ target: path.join(target, entry), depth: depth + 1 });
+            }
           }
         } catch { /* best-effort per entry; install surfaces real failures */ }
-      };
-      chownTree(dir);
+      }
     }
   }
 
@@ -3561,17 +3590,29 @@ function deleteAnchored(parent: AnchoredDir, name: string): void {
     names: string[];
     index: number;
     depth: number;
+    truncated: boolean;
   }
   const walk = (deleteEntries: boolean): void => {
     let seen = 0;
     const rootDir = openDirAnchored(target);
+    const rootNames = readDirNamesCapped(rootDir.path, MAX_DELETE_ENTRIES + 1);
     const stack: Frame[] = [{
       dir: rootDir, parentDir: parent, name,
-      names: fs.readdirSync(rootDir.path), index: 0, depth: 1,
+      names: rootNames.names, index: 0, depth: 1, truncated: rootNames.truncated,
     }];
     try {
       while (stack.length) {
         const frame = stack[stack.length - 1];
+        if (frame.index >= frame.names.length && frame.truncated && deleteEntries) {
+          // More entries than the capped read returned (tree grew
+          // between the counting and delete passes): refill with the
+          // next batch instead of rmdir-ing a non-empty directory.
+          const refill = readDirNamesCapped(frame.dir.path, MAX_DELETE_ENTRIES + 1);
+          frame.names = refill.names;
+          frame.index = 0;
+          frame.truncated = refill.truncated;
+          if (frame.names.length) continue;
+        }
         if (frame.index >= frame.names.length) {
           frame.dir.close();
           stack.pop();
@@ -3589,9 +3630,12 @@ function deleteAnchored(parent: AnchoredDir, name: string): void {
             throw new AgentError(413, `directory tree too deep to delete (max ${MAX_DELETE_DEPTH} levels)`);
           }
           const childDir = openDirAnchored(childPath);
+          const childNames = readDirNamesCapped(
+            childDir.path, MAX_DELETE_ENTRIES - seen + 1);
           stack.push({
             dir: childDir, parentDir: frame.dir, name: entryName,
-            names: fs.readdirSync(childDir.path), index: 0, depth: frame.depth + 1,
+            names: childNames.names, index: 0, depth: frame.depth + 1,
+            truncated: childNames.truncated,
           });
         } else if (deleteEntries) {
           fs.unlinkSync(childPath);
@@ -3685,18 +3729,45 @@ export interface DirectoryUsage {
   truncated: boolean;
 }
 
+
+/** Read at most `cap` names from a directory without materializing
+ *  the whole listing. fs.readdirSync on a tenant directory with
+ *  millions of entries (created between disk-sampler ticks, before
+ *  the inode quota stops the container) allocated the full name
+ *  array — and backup collection then localeCompare-sorted it —
+ *  synchronously on the agent event loop, stalling every tenant on
+ *  the node. Incremental opendir reads stop at the caller's budget;
+ *  `truncated` reports that more names exist beyond the cap. */
+export function readDirNamesCapped(
+  dirPath: string, cap: number,
+): { names: string[]; truncated: boolean } {
+  const names: string[] = [];
+  const handle = fs.opendirSync(dirPath);
+  try {
+    for (;;) {
+      const entry = handle.readSync();
+      if (!entry) return { names, truncated: false };
+      if (names.length >= cap) return { names, truncated: true };
+      names.push(entry.name);
+    }
+  } finally {
+    handle.closeSync();
+  }
+}
+
 /** Total bytes + entries under a server dir (bounded walk).
  *  Hardlinks counted once; sparse files count allocated blocks. */
 export function directoryUsageDetailed(base: string, maxEntries = 100_000): DirectoryUsage {
   let total = 0;
   let seen = 0;
   const hardlinks = new Set<string>();
-  const stack = [base];
+  const stack: Array<{ dir: string; depth: number }> = [{ dir: base, depth: 0 }];
   while (stack.length) {
-    const dir = stack.pop()!;
+    const { dir, depth } = stack.pop()!;
     let names: string[];
     try {
-      names = fs.readdirSync(dir);
+      // Never materialize more names than the remaining entry budget.
+      names = readDirNamesCapped(dir, maxEntries - seen + 1).names;
     } catch {
       continue;
     }
@@ -3705,7 +3776,12 @@ export function directoryUsageDetailed(base: string, maxEntries = 100_000): Dire
       const child = `${dir}/${name}`;
       try {
         const lst = fs.lstatSync(child);
-        if (lst.isDirectory() && !lst.isSymbolicLink()) stack.push(child);
+        if (lst.isDirectory() && !lst.isSymbolicLink()) {
+          // Depth bound: a tenant tree nested thousands deep would
+          // otherwise grow the stack with ever-longer path strings.
+          if (depth >= 128) return { bytes: total, entries: seen, truncated: true };
+          stack.push({ dir: child, depth: depth + 1 });
+        }
         else if (lst.isFile()) {
           if (lst.nlink > 1) {
             const key = `${lst.dev}:${lst.ino}`;
@@ -3810,6 +3886,10 @@ export async function runDiskQuotaSweep(
   const samples: DiskQuotaSample[] = [];
   for (const entry of entries) {
     if (!(entry.diskMb > 0)) continue;
+    // Each walk is synchronous (up to the inode cap in lstats);
+    // yield between servers so health/power/file ops for other
+    // tenants interleave instead of waiting out the whole sweep.
+    await new Promise((resolve) => setImmediate(resolve));
     const usage = directoryUsageDetailed(entry.dir, diskInodeLimit(entry.diskMb));
     const sample: DiskQuotaSample = {
       name: entry.name, diskMb: entry.diskMb, ...usage,
@@ -3860,7 +3940,7 @@ async function diskQuotaSweep(): Promise<void> {
         if (!server || record(server.inspect.State).Running !== true) return;
         const fresh = measureDiskQuota(server);
         if (fresh?.overQuota) await powerServer(server, 'stop');
-      });
+      }, { bypassQueueCap: true });
     });
   } finally {
     diskSweepBusy = false;
@@ -4074,6 +4154,10 @@ function collectArchiveEntries(
   const included: string[] = [];
   const skipped: string[] = [];
   let totalBytes = 0;
+  // Visited-name budget: skipped entries (symlinks, secrets,
+  // denylisted) never push, so the entry cap alone did not bound
+  // walk work on a directory of millions of symlinks.
+  let visited = 0;
 
   const push = (entry: ArchiveEntry) => {
     entries.push(entry);
@@ -4086,7 +4170,11 @@ function collectArchiveEntries(
     if (segments.length > MAX_BACKUP_DEPTH) {
       throw new AgentError(413, `backup exceeds ${MAX_BACKUP_DEPTH} directory depth`);
     }
-    for (const name of fs.readdirSync(dir.path).sort((a, b) => a.localeCompare(b))) {
+    const { names } = readDirNamesCapped(dir.path, maxEntries - visited + 1);
+    for (const name of names.sort((a, b) => a.localeCompare(b))) {
+      if (++visited > maxEntries) {
+        throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
+      }
       const childSegments = [...segments, name];
       if (SECRET_FILE_RE.test(name)) continue;
       try {

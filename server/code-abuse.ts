@@ -287,8 +287,13 @@ export async function runCodeAbuseSweep(
           : null
       : async () => null);
 
-  for (const svc of services) {
-    if (liveClock) now = Date.now();
+  /* Bounded concurrency (same head-of-line concern as the sleep
+     tick): each sample awaits inspect + egress report against a
+     node (30s timeouts); sequentially, a few dead nodes stretch
+     the 60s sweep past its interval and the tail of the 500-row
+     window is metered late or never. Per-service state is
+     independent, so a pool of 4 preserves semantics. */
+  const processOne = async (svc: CodeServiceRow, now: number): Promise<void> => {
     try {
       const nodeRow = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
         .get(svc.infra_node_id);
@@ -297,7 +302,7 @@ export async function runCodeAbuseSweep(
            while the scheduler heartbeat stayed ok. Count it. */
         summary.errors++;
         log.warn('code-abuse.node_missing', { serviceId: svc.id, nodeId: svc.infra_node_id });
-        continue;
+        return;
       }
       const node = { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) };
       let tierId: string | undefined;
@@ -640,7 +645,18 @@ export async function runCodeAbuseSweep(
       summary.errors++;
       log.warn('code-abuse.sweep_failed', { serviceId: svc.id, err: error });
     }
-  }
+  };
+  const queue = [...services];
+  await Promise.all(Array.from(
+    { length: Math.min(4, queue.length) },
+    async () => {
+      for (;;) {
+        const svc = queue.shift();
+        if (!svc) return;
+        await processOne(svc, liveClock ? Date.now() : now);
+      }
+    },
+  ));
   return summary;
 }
 

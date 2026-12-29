@@ -433,8 +433,45 @@ async function runOffsiteHook(backup: ServiceBackup, cfg: BackupConfig, deps: Ba
   }
 }
 
+/* Offsite hooks are operator shell commands (typically rclone):
+   unbounded kick-off meant every completed backup spawned one
+   immediately — a scheduled tick finishing 50 backups, or manual
+   creates across services, launched 50 concurrent uploaders
+   saturating panel CPU/bandwidth/disk for up to the hook timeout
+   (30m default). Bound concurrency with a FIFO queue; overflow
+   stays 'pending' in the DB and the scheduler re-kicks it. */
+const OFFSITE_MAX_CONCURRENT = 2;
+const OFFSITE_MAX_QUEUED = 200;
+let offsiteActive = 0;
+const offsiteWaiters: Array<() => void> = [];
+
 function kickOffsite(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps) {
-  const promise = runOffsiteHook(backup, cfg, deps).catch((error) => {
+  if (offsiteInFlight.has(backup.id)) return;
+  if (cfg.offsiteCmd && offsiteWaiters.length >= OFFSITE_MAX_QUEUED) {
+    // Leave the row pending for the scheduler's re-kick instead of
+    // growing an unbounded in-memory queue behind a dead remote.
+    try {
+      ensureBackupSchema(database());
+      database().query(
+        "UPDATE service_backups SET offsite_status = 'pending' WHERE id = ? AND status = 'ready'",
+      ).run(backup.id);
+    } catch { /* scheduler re-kick is best-effort */ }
+    return;
+  }
+  const promise = (async () => {
+    if (offsiteActive >= OFFSITE_MAX_CONCURRENT) {
+      await new Promise<void>((resolve) => offsiteWaiters.push(resolve));
+    } else {
+      offsiteActive += 1;
+    }
+    try {
+      await runOffsiteHook(backup, cfg, deps);
+    } finally {
+      const next = offsiteWaiters.shift();
+      if (next) next(); // slot transfers; offsiteActive unchanged
+      else offsiteActive -= 1;
+    }
+  })().catch((error) => {
     log.error('backup.offsite_error', { err: error });
   });
   offsiteInFlight.set(backup.id, promise);
@@ -788,18 +825,40 @@ async function createServiceBackupInner(
         /* Bytes-so-far only: the archive total is unknowable until
            the stream ends, so no percent is ever derived from this. */
         progress.update({ bytesDone: size });
-        if (kind === 'pre-restore' && size >= nextDiskCheckAt) {
+        if (size >= nextDiskCheckAt) {
           nextDiskCheckAt = size + 64 * 1024 * 1024;
+          /* Mid-stream panel-disk reserve for EVERY kind, not just
+             pre-restore: the pre-create check only required 1GiB
+             free at start, and per-service quotas do not stop many
+             concurrent creates (manual across services, scheduled
+             workers, web+API processes) from collectively filling
+             the panel disk — SQLite and the OS included — before
+             any of them finished. Abort while 256MiB remains. */
           try {
             const fsStat = statfsSync(cfg.dir);
             if (fsStat.bavail * fsStat.bsize < 256 * 1024 * 1024) {
               await reader.cancel().catch(() => {});
               throw new BackupError('quota',
-                'Đĩa máy chủ panel sắp đầy trong lúc tạo bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.', 409);
+                kind === 'pre-restore'
+                  ? 'Đĩa máy chủ panel sắp đầy trong lúc tạo bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.'
+                  : 'Đĩa máy chủ panel sắp đầy trong lúc sao lưu nên đã hủy bản sao lưu này. Vui lòng liên hệ hỗ trợ.', 409);
             }
           } catch (error) {
             if (error instanceof BackupError) throw error;
             /* statfs unavailable mid-stream: keep going */
+          }
+          /* Global cap was likewise only a pre-create check on
+             ready bytes: concurrent streams each passed it and
+             together overshot by their full archive sizes. */
+          if (kind !== 'pre-restore' && cfg.globalMaxBytes > 0) {
+            const globalUsed = db.query<{ total: number }, []>(
+              "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
+            ).get()?.total ?? 0;
+            if (globalUsed + size > cfg.globalMaxBytes) {
+              await reader.cancel().catch(() => {});
+              throw new BackupError('quota',
+                'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
+            }
           }
         }
         if (usedBytes + size > quota && kind !== 'pre-restore') {
@@ -819,6 +878,20 @@ async function createServiceBackupInner(
       throw error;
     }
     if (size === 0) throw new BackupError('failed', 'Bản sao lưu rỗng từ node.', 502);
+    /* Final global-cap check: archives under the 64MiB mid-stream
+       cadence never hit the in-loop check, and the pre-create check
+       only compared ready bytes against the cap without this
+       archive's size — many small concurrent creates could each
+       pass and collectively overshoot. */
+    if (kind !== 'pre-restore' && cfg.globalMaxBytes > 0) {
+      const globalUsed = db.query<{ total: number }, []>(
+        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
+      ).get()?.total ?? 0;
+      if (globalUsed + size > cfg.globalMaxBytes) {
+        throw new BackupError('quota',
+          'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
+      }
+    }
     renameSync(tmpPath, finalPath);
     const sha256 = hash.digest('hex');
     const completedAt = options.now ?? Date.now();

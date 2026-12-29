@@ -5895,38 +5895,77 @@ export async function runDueServerSchedules(now = Date.now()) {
   const currentDay = vnNow.getUTCDay();
   const vnTodayStart = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - offset;
 
-  const due = db.query<ServerSchedule & { proxmox_node: string; proxmox_vmid: number }, [number]>(`
-    SELECT sc.*, s.proxmox_node, s.proxmox_vmid
-    FROM server_schedules sc
-    JOIN services s ON s.id = sc.service_id
-    WHERE sc.enabled = 1
-      AND s.status = 'active'
-      AND s.expires_at > ?
-      AND s.proxmox_node IS NOT NULL
-      AND s.proxmox_vmid IS NOT NULL
-  `).all(now);
+  /* Bounded tick: this runs inside the 15-minute billing scheduler,
+     and each due schedule awaits Proxmox (15s request timeout;
+     snapshot/backup also list+prune). Loading EVERY enabled schedule
+     and firing sequentially meant a few hundred aligned schedules
+     (12 per VPS, users pick round hours) stalled the billing tick
+     for tens of minutes, delaying suspensions/waitlist/domain
+     reverify behind it. Prefilter to the catch-up window in SQL,
+     cap the tick (oldest slots first; the remainder is still inside
+     the 30-minute window on the next tick), and run a small pool —
+     grouped by service so one VPS's own actions keep their order. */
+  /* The LIMIT must apply to schedules that are actually still due:
+     filtering already-run / attempt-exhausted / not-yet-existing
+     rows only in JS would let the first 200 (already submitted)
+     rows permanently shadow the remainder on every later tick
+     inside the window. Mirror the JS guards in SQL via slot_at;
+     JS re-checks them anyway before claiming. */
+  const due = db.query<ServerSchedule & { proxmox_node: string; proxmox_vmid: number }, number[]>(`
+    WITH candidates AS (
+      SELECT sc.*, s.proxmox_node, s.proxmox_vmid,
+        CASE WHEN ? + (sc.run_hour * 60 + sc.run_minute) * 60000 <= ?
+          THEN ? + (sc.run_hour * 60 + sc.run_minute) * 60000
+          ELSE ? + (sc.run_hour * 60 + sc.run_minute) * 60000 - 86400000
+        END AS slot_at
+      FROM server_schedules sc
+      JOIN services s ON s.id = sc.service_id
+      WHERE sc.enabled = 1
+        AND s.status = 'active'
+        AND s.expires_at > ?
+        AND s.proxmox_node IS NOT NULL
+        AND s.proxmox_vmid IS NOT NULL
+    )
+    SELECT * FROM candidates
+    WHERE ? - slot_at <= ?
+      AND slot_at >= created_at
+      AND slot_at >= COALESCE(enabled_at, 0)
+      AND (frequency <> 'weekly'
+        OR weekday = CASE WHEN slot_at < ? THEN (? + 6) % 7 ELSE ? END)
+      AND (last_run_at IS NULL OR last_run_at < slot_at)
+      AND (last_attempt_at IS NULL OR last_attempt_at < slot_at
+        OR attempt_count < ?)
+    ORDER BY slot_at ASC, created_at ASC
+    LIMIT 200
+  `).all(
+    vnTodayStart, now, vnTodayStart, vnTodayStart, now,
+    now, runWindow, vnTodayStart, currentDay, currentDay,
+    maxScheduleAttempts,
+  );
 
   let submitted = 0;
-  for (const item of due) {
+  const processSchedule = async (
+    item: ServerSchedule & { proxmox_node: string; proxmox_vmid: number },
+  ): Promise<void> => {
     const scheduledMinutes = item.run_hour * 60 + item.run_minute;
     const todayRunAt = vnTodayStart + scheduledMinutes * 60 * 1000;
     const scheduledAt = todayRunAt <= now ? todayRunAt : todayRunAt - dayMs;
     const scheduledDay = scheduledAt < vnTodayStart ? (currentDay + 6) % 7 : currentDay;
 
-    if (now - scheduledAt > runWindow) continue;
+    if (now - scheduledAt > runWindow) return;
     /* Hunt60: a schedule created (or re-enabled) minutes after its slot
        must not retro-fire inside the catch-up window — a 05:00 shutdown
        created at 05:10 first runs tomorrow, not immediately. Catch-up
        still applies to schedules that already existed at the slot. */
-    if (scheduledAt < Math.max(item.created_at, item.enabled_at ?? 0)) continue;
+    if (scheduledAt < Math.max(item.created_at, item.enabled_at ?? 0)) return;
     /* Hunt60: skip without burning attempts when no Proxmox link is
        configured at all (config removed after the runner started). */
-    if (!proxmoxConfigured(item.proxmox_node)) continue;
-    if (item.frequency === 'weekly' && item.weekday !== scheduledDay) continue;
-    if (item.last_run_at !== null && item.last_run_at >= scheduledAt) continue;
+    if (!proxmoxConfigured(item.proxmox_node)) return;
+    if (item.frequency === 'weekly' && item.weekday !== scheduledDay) return;
+    if (item.last_run_at !== null && item.last_run_at >= scheduledAt) return;
     /* Cho phép thử lại trong cửa sổ 30 phút nhưng giới hạn số lần để lỗi kéo dài không gọi Proxmox liên tục. */
     const attempts = item.last_attempt_at !== null && item.last_attempt_at >= scheduledAt ? item.attempt_count : 0;
-    if (attempts >= maxScheduleAttempts) continue;
+    if (attempts >= maxScheduleAttempts) return;
     /* M6: atomic claim before awaiting Proxmox. The UPDATE only lands
        when the row still matches what we read and no other runner holds
        a fresh claim (last_status marker + 5-minute lease), so scheduler
@@ -5941,7 +5980,7 @@ export async function runDueServerSchedules(now = Date.now()) {
         AND last_attempt_at IS ?
         AND (COALESCE(last_status, '') <> 'Đang gửi task…' OR COALESCE(last_attempt_at, 0) <= ?)
     `).run(now, attempts + 1, item.id, scheduledAt, item.attempt_count, item.last_attempt_at, now - 5 * 60_000);
-    if (!claim.changes) continue;
+    if (!claim.changes) return;
 
     // Re-check the service right before firing: it may have been
     // suspended/terminated/rebuilt while earlier schedules ran.
@@ -5952,7 +5991,7 @@ export async function runDueServerSchedules(now = Date.now()) {
       || freshSvc.proxmox_node !== item.proxmox_node || freshSvc.proxmox_vmid !== item.proxmox_vmid) {
       db.query('UPDATE server_schedules SET last_status = ? WHERE id = ?')
         .run('Bỏ qua: dịch vụ không còn hoạt động hoặc đã đổi VM', item.id);
-      continue;
+      return;
     }
     let sent = false;
     let statusText = 'Đã gửi task; chưa xác nhận kết quả';
@@ -5982,7 +6021,24 @@ export async function runDueServerSchedules(now = Date.now()) {
       db.query('UPDATE server_schedules SET last_status = ? WHERE id = ?')
         .run(statusText, item.id);
     }
+  };
+  const byService = new Map<string, typeof due>();
+  for (const item of due) {
+    const group = byService.get(item.service_id) ?? [];
+    group.push(item);
+    byService.set(item.service_id, group);
   }
+  const groups = [...byService.values()];
+  await Promise.all(Array.from(
+    { length: Math.min(4, groups.length) },
+    async () => {
+      for (;;) {
+        const group = groups.shift();
+        if (!group) return;
+        for (const item of group) await processSchedule(item);
+      }
+    },
+  ));
   return submitted;
 }
 
