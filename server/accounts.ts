@@ -1227,6 +1227,14 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
       'SELECT status, account_id FROM support_tickets WHERE id = ?'
     ).get(ticketId);
     if (!ticket || (account.role === 'customer' && ticket.account_id !== account.id)) throw new Error('ticket not found');
+    // Round6: role='admin' alone was enough to reply to any customer's
+    // ticket — limited staff without the tickets bit (4) could pose as
+    // support. The route gates the section, but the mutation enforces
+    // its own bit like setSupportTicketStatus does. The ticket owner
+    // (incl. an admin's own ticket) needs no bit.
+    if (ticket.account_id !== account.id && !hasStaffPermission(account.id, 4)) {
+      throw new Error('ticket not found');
+    }
     if (ticket.status === 'closed' && account.role === 'customer') throw new Error('ticket closed');
     if (account.role === 'customer') {
       const recent = store.query<{ n: number }, [number, number]>(
@@ -1480,6 +1488,31 @@ function revokeShareArtifactsOnOwnerChange(
   if (tableExists(db, 'rental_guest_links')) {
     db.query(`UPDATE rental_guest_links SET revoked_at = ?
       WHERE created_by = ? AND revoked_at IS NULL`).run(now, accountId);
+  }
+  // Round6: revoking the link rows alone left already-issued guest QR
+  // invoices payable; sync credited them into the session (and the
+  // guest recovered the join address) after the mailbox handover.
+  // Cancel unpaid guest QRs like revokeGuestLink does; paid-but-
+  // unsynced rows stay pending for syncSessionPayments, which now
+  // holds revoked-link money in escrow instead of crediting it.
+  if (tableExists(db, 'rental_session_payments') && tableExists(db, 'rental_sessions')
+    && tableExists(db, 'gateway_payment_ledger')) {
+    db.query(`UPDATE invoices SET status = 'cancelled'
+      WHERE status = 'unpaid' AND id IN (
+        SELECT p.invoice_id FROM rental_session_payments p
+        JOIN rental_sessions s ON s.id = p.session_id
+        WHERE s.host_account_id = ? AND p.kind = 'guest_share'
+          AND p.status = 'pending' AND p.invoice_id IS NOT NULL
+      )`).run(accountId);
+    db.query(`UPDATE rental_session_payments SET status = 'expired'
+      WHERE kind = 'guest_share' AND status = 'pending'
+        AND session_id IN (SELECT id FROM rental_sessions WHERE host_account_id = ?)
+        AND (invoice_id IS NULL OR invoice_id IN (
+          SELECT id FROM invoices WHERE status = 'cancelled'))
+        AND NOT EXISTS (
+          SELECT 1 FROM gateway_payment_ledger g
+          WHERE g.invoice_id = rental_session_payments.invoice_id
+            AND g.disposition = 'partial')`).run(accountId);
   }
   if (tableExists(db, 'rental_sessions')) {
     const live = db.query<{ id: string }, [number]>(
@@ -2298,6 +2331,16 @@ export function listStaffRoles(): StaffRoleRow[] {
   `).all();
 }
 
+/* Round6: only bits 0-7 exist. A planted/legacy mask ('-1', 2^30)
+   previously granted every current AND future bit through
+   hasStaffPermission (which accepted bits up to 30); clamp every
+   mask read to the defined bits so unknown bits never grant. */
+const STAFF_MASK_ALL = 0xffn;
+function clampStaffMask(raw: string | null | undefined): bigint {
+  if (!raw) return 0n;
+  try { return BigInt(raw) & STAFF_MASK_ALL; } catch { return 0n; }
+}
+
 export function staffPermissionMask(accountId: number): bigint | null {
   const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null; banned_at: number | null }, [number]>(`
     SELECT a.role, a.staff_role_id, r.permissions_mask, a.banned_at
@@ -2310,8 +2353,38 @@ export function staffPermissionMask(accountId: number): bigint | null {
   if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return 0n;
   // Only NULL is full admin; ''/dangling legacy values fail closed.
   if (row.staff_role_id === null) return null;
-  if (!row.permissions_mask) return 0n;
-  try { return BigInt(row.permissions_mask); } catch { return 0n; }
+  return clampStaffMask(row.permissions_mask);
+}
+
+/* Round6: target-side privilege is structural, ban or not. The
+   ban-aware readers above report a banned full admin as mask 0 /
+   not-full, so limited bit-7 staff could demote/revoke a banned
+   full admin (or narrow a banned broader colleague) and the change
+   took effect on unban. Actor-side checks stay ban-aware; who the
+   TARGET is must not depend on their ban state. */
+function isFullAdminStructural(accountId: number): boolean {
+  const row = database().query<{ role: Role; staff_role_id: string | null }, [number]>(
+    'SELECT role, staff_role_id FROM accounts WHERE id = ?',
+  ).get(accountId);
+  return row?.role === 'admin' && row.staff_role_id === null;
+}
+
+function staffStructuralMask(accountId: number): bigint | null {
+  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null }, [number]>(`
+    SELECT a.role, a.staff_role_id, r.permissions_mask
+    FROM accounts a LEFT JOIN staff_roles r ON r.id = a.staff_role_id
+    WHERE a.id = ?
+  `).get(accountId);
+  if (!row || row.role !== 'admin') return 0n;
+  if (row.staff_role_id === null) return null;
+  return clampStaffMask(row.permissions_mask);
+}
+
+function accountIsBanned(accountId: number): boolean {
+  const row = database().query<{ banned_at: number | null }, [number]>(
+    'SELECT banned_at FROM accounts WHERE id = ?',
+  ).get(accountId);
+  return row != null && row.banned_at !== null && row.banned_at > 0;
 }
 
 /** Privilege-escalation guard: a non-full-admin staff actor may only grant,
@@ -2327,7 +2400,7 @@ function staffRoleMask(roleId: string): bigint | null {
   const row = database().query<{ permissions_mask: string }, [string]>(
     'SELECT permissions_mask FROM staff_roles WHERE id = ?').get(roleId);
   if (!row) return null;
-  try { return BigInt(row.permissions_mask || '0'); } catch { return 0n; }
+  return clampStaffMask(row.permissions_mask);
 }
 
 export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[]; actorAccountId: number }): StaffRoleRow {
@@ -2359,8 +2432,18 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
     }
   };
   assertSaveAllowed();
-  const name = input.name.trim();
-  const description = (input.description ?? '').trim().slice(0, 240);
+  // Round6: the role id was unbounded free text (5k chars, newlines,
+  // markup) stored verbatim and echoed into admin forms/audit. Ids are
+  // machine keys: same shape the generator mints (role-<8 hex>).
+  const requestedId = (input.id ?? '').trim();
+  if (requestedId && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(requestedId)) {
+    throw new Error('Mã nhóm quyền không hợp lệ.');
+  }
+  const stripControls = (value: string) => value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  const name = stripControls(input.name);
+  const description = stripControls(input.description ?? '').slice(0, 240);
   if (name.length < 2 || name.length > 60) throw new Error('Tên vai trò cần từ 2 đến 60 ký tự.');
 
   // B12: only defined bits 0-7; storing unknown bits would silently
@@ -2374,7 +2457,7 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
   }
   const now = Date.now();
   const db = database();
-  const cleanId = (input.id ?? '').trim() || `role-${crypto.randomUUID().slice(0, 8)}`;
+  const cleanId = requestedId || `role-${crypto.randomUUID().slice(0, 8)}`;
   const run = db.transaction(() => {
     assertSaveAllowed();
     const dup = db.query<{ id: string }, [string, string]>(
@@ -2456,10 +2539,16 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
     if (target.id === input.actorAccountId && input.staffRoleId) {
       throw new Error('Không thể tự hạ quyền của chính mình.');
     }
-    if ((!cleanRoleId || isFullAdmin(target.id)) && !isFullAdmin(input.actorAccountId)) {
+    if ((!cleanRoleId || isFullAdminStructural(target.id)) && !isFullAdmin(input.actorAccountId)) {
       throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
     }
-    const targetMask = staffPermissionMask(target.id);
+    // Round6: limited staff must not promote/reassign a banned account
+    // (power would silently go live on unban, which for admins is a
+    // full-admin action that may not notice the new role).
+    if (accountIsBanned(target.id) && !isFullAdmin(input.actorAccountId)) {
+      throw new Error('Không thể thay đổi nhân sự của tài khoản đang bị khóa.');
+    }
+    const targetMask = staffStructuralMask(target.id);
     if (targetMask === null && !isFullAdmin(input.actorAccountId)) {
       throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
     }
@@ -2471,7 +2560,7 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
       const roleRow = db.query<{ name: string; permissions_mask: string }, [string]>(
         'SELECT name, permissions_mask FROM staff_roles WHERE id = ?').get(cleanRoleId);
       if (!roleRow) throw new Error('Vai trò không tồn tại.');
-      assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
+      assertMaskWithinActor(input.actorAccountId, clampStaffMask(roleRow.permissions_mask));
       roleName = roleRow.name;
     }
   };
@@ -2494,13 +2583,13 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
   // not be revocable by limited bit-7 staff.
   const assertRevokeAllowed = () => {
     if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
-    if (isFullAdmin(input.targetAccountId) && !isFullAdmin(input.actorAccountId)) {
+    if (isFullAdminStructural(input.targetAccountId) && !isFullAdmin(input.actorAccountId)) {
       throw new Error('Không được thu hồi quyền quản trị tối cao.');
     }
     if (input.targetAccountId === input.actorAccountId) throw new Error('Không thể tự thu hồi quyền của chính mình.');
     const fresh = db.query<{ id: number; role: Role }, [number]>('SELECT id, role FROM accounts WHERE id = ?').get(input.targetAccountId);
     if (!fresh || fresh.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
-    const targetMask = staffPermissionMask(fresh.id);
+    const targetMask = staffStructuralMask(fresh.id);
     if (targetMask !== null) {
       assertMaskWithinActor(input.actorAccountId, targetMask,
         'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
@@ -2535,7 +2624,7 @@ function assertCanManageAccount(actorId: number, targetId: number) {
 }
 
 export function hasStaffPermission(accountId: number, bit: number): boolean {
-  if (!Number.isInteger(bit) || bit < 0 || bit > 30) return false;
+  if (!Number.isInteger(bit) || bit < 0 || bit > 7) return false;
   const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null; banned_at: number | null }, [number]>(`
     SELECT a.role, a.staff_role_id, r.permissions_mask, a.banned_at
     FROM accounts a
@@ -2544,8 +2633,7 @@ export function hasStaffPermission(accountId: number, bit: number): boolean {
   `).get(accountId);
   if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return false;
   if (row.staff_role_id === null) return true;
-  if (!row.permissions_mask) return false;
-  try { return (BigInt(row.permissions_mask) & (1n << BigInt(bit))) !== 0n; } catch { return false; }
+  return (clampStaffMask(row.permissions_mask) & (1n << BigInt(bit))) !== 0n;
 }
 
 export interface SecuritySettingsRow {

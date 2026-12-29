@@ -9,6 +9,7 @@ import { gameEggById, slotInfoForEgg, type SlotMode } from './games-catalog';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
 import { RateLimiter } from './rate-limit';
+import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
 import {
   getPricingConfig,
@@ -2572,18 +2573,49 @@ const GUEST_LINK_HMAC_KEY = 'internal_guest_link_hmac_secret';
 
 function guestLinkSecret(): string {
   const envSecret = (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
-  if (envSecret.length >= 16) return envSecret;
+  // Round6: >= 32 like the VNC secret + env-validation; a 16-char
+  // env secret was accepted here while every sibling refused it.
+  if (envSecret.length >= 32) return envSecret;
   const db = database();
-  const row = db.query<{ value: string }, [string]>(
-    'SELECT value FROM shop_settings WHERE key = ?',
-  ).get(GUEST_LINK_HMAC_KEY);
-  if (row?.value && row.value.length >= 32) return row.value;
+  /* Round6: the DB-stored secret was plaintext in shop_settings (the
+     VNC sibling encrypts at rest), so any settings dump/backup leak
+     forged guest links for every session. Store {secret: enc:v1:…}
+     via secret-box; a legacy plaintext row is migrated in place
+     keeping the same value, so live links survive. */
+  const readStored = (): string => {
+    const row = db.query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(GUEST_LINK_HMAC_KEY);
+    if (!row?.value) return '';
+    try {
+      const parsed = JSON.parse(row.value) as Record<string, unknown>;
+      const { value } = decryptSettingSecrets(GUEST_LINK_HMAC_KEY, parsed, ['secret']);
+      return typeof value.secret === 'string' ? value.secret : '';
+    } catch {
+      return row.value; // legacy plaintext row
+    }
+  };
+  const writeStored = (secret: string) => {
+    db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+      .run(GUEST_LINK_HMAC_KEY,
+        JSON.stringify(encryptSettingSecrets(GUEST_LINK_HMAC_KEY, { secret }, ['secret'])),
+        Date.now());
+  };
+  const existing = readStored();
+  if (existing.length >= 32) {
+    const raw = db.query<{ value: string }, [string]>(
+      'SELECT value FROM shop_settings WHERE key = ?',
+    ).get(GUEST_LINK_HMAC_KEY)?.value ?? '';
+    if (!raw.includes('enc:v1:')) {
+      try { writeStored(existing); } catch { /* keep serving the legacy value */ }
+    }
+    return existing;
+  }
   const generated = randomBytes(32).toString('hex');
-  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
-    ON CONFLICT(key) DO NOTHING`).run(GUEST_LINK_HMAC_KEY, generated, Date.now());
-  return db.query<{ value: string }, [string]>(
-    'SELECT value FROM shop_settings WHERE key = ?',
-  ).get(GUEST_LINK_HMAC_KEY)?.value || generated;
+  writeStored(generated);
+  const stored = readStored();
+  return stored.length >= 32 ? stored : generated;
 }
 
 interface GuestTokenPayload { v: 1; sid: string; jti: string; exp: number }
@@ -3069,6 +3101,32 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
         return { serviceId: null as string | null, wokeServiceId: null as string | null };
       };
       if (payment.kind === 'guest_share') {
+        /* Round6: a pending guest QR whose link was revoked outside
+           revokeGuestLink (admin email change revokes link rows only)
+           still credited the session on sync and the guest recovered
+           the join address. Revoked/missing link = escrow hold like
+           cancelPendingGuestPayments' paid-unsynced path (A1). */
+        const link = payment.link_jti
+          ? db.query<{ revoked_at: number | null }, [string]>(
+            'SELECT revoked_at FROM rental_guest_links WHERE jti = ?',
+          ).get(payment.link_jti)
+          : null;
+        if (!link || link.revoked_at) {
+          const claimed = db.query(
+            "UPDATE rental_session_payments SET status = 'refunded', credited_at = ? WHERE id = ? AND status = 'pending'",
+          ).run(now, payment.id);
+          if (claimed.changes !== 1) return null;
+          recordGuestRefundHold(db, {
+            sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+            hostAccountId: session.host_account_id, displayName: payment.display_name,
+            amount: payment.amount, reason: 'guest_link_revoked_before_credit', now,
+          });
+          if (payment.invoice_id) {
+            db.query(`UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold'
+              WHERE invoice_id = ? AND disposition = 'partial'`).run(payment.invoice_id);
+          }
+          return { serviceId: null as string | null, wokeServiceId: null as string | null };
+        }
         /* A2/A3: buổi đã qua ends_at (chưa sweep), đã đóng, hoặc service
            failed/terminated/suspended/quá cửa sổ cấp phát thì tiền khách
            vào refund hold, không cộng giờ vào quá khứ/server chết. */

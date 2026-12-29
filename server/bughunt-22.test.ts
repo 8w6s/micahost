@@ -152,8 +152,16 @@ test('free code tier converted to pay-by-run is never charged disk', async () =>
   const { serviceId } = insertCodeService({
     productId: 'h22-code-free', monthly: 0, ram: '256 MB', running: false,
   });
-  const { status } = await sleep.convertToPayByPlay(
-    serviceId, accountId, T0, fakeDeps());
+  // Round6: new free-tier conversions are refused (infinite free);
+  // a legacy row converted before that guard still never pays disk.
+  await expect(sleep.convertToPayByPlay(serviceId, accountId, T0, fakeDeps()))
+    .rejects.toThrow(/Free/);
+  sleep.ensureSleepSchema(database());
+  database().query(
+    `INSERT OR REPLACE INTO service_sleep_settings
+       (service_id, enabled, billing_type, updated_at) VALUES (?, 1, 'pay_by_play', ?)`,
+  ).run(serviceId, T0);
+  const status = sleep.getSleepStatus(serviceId, T0)!;
   expect(status.hourlyPriceVnd).toBe(0);
   expect(status.diskFeeMonthlyVnd).toBe(0);
   expect(status.diskDailyVnd).toBe(0);

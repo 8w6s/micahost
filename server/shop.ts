@@ -2099,6 +2099,36 @@ function recordServiceEvent(
     .run(serviceId, actorId, eventType, fromStatus, toStatus, note, createdAt);
 }
 
+/** Round6: true when another non-terminated service now owns this
+ *  row's container/VM mapping (reuse after termination). Core power
+ *  and container deletion must never act on a reused mapping. */
+function coreMappingOwnedByLiveService(
+  db: ReturnType<typeof database>,
+  serviceId: string,
+  svc: {
+    docker_container_id: string | null; infra_node_id: string | null;
+    proxmox_node: string | null; proxmox_vmid: number | null;
+  },
+): boolean {
+  if (svc.docker_container_id) {
+    const clash = svc.infra_node_id
+      ? db.query<{ id: string }, [string, string, string]>(
+        "SELECT id FROM services WHERE infra_node_id = ? AND docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+      ).get(svc.infra_node_id, svc.docker_container_id, serviceId)
+      : db.query<{ id: string }, [string, string]>(
+        "SELECT id FROM services WHERE docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+      ).get(svc.docker_container_id, serviceId);
+    if (clash) return true;
+  }
+  if (svc.proxmox_node && svc.proxmox_vmid) {
+    const clash = db.query<{ id: string }, [string, number, string]>(
+      "SELECT id FROM services WHERE proxmox_node = ? AND proxmox_vmid = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+    ).get(svc.proxmox_node, svc.proxmox_vmid, serviceId);
+    if (clash) return true;
+  }
+  return false;
+}
+
 /**
  * Đồng bộ trạng thái nguồn ở core thật (Docker / Proxmox) theo trạng thái
  * dịch vụ trong DB. Idempotent: kiểm tra trạng thái hiện tại trước khi gửi
@@ -2130,6 +2160,13 @@ export async function syncServiceCorePower(
      transaction gọi hàm này bị rollback hoặc trạng thái đã đổi tiếp. */
   if (mode === 'suspend' && !['suspended', 'terminated', 'failed'].includes(svc.status)) return { attempted, failures };
   if (mode === 'restore' && (svc.status !== 'active' || svc.expires_at <= Date.now())) return { attempted, failures };
+  /* Round6: a terminated service keeps its core mapping on the row,
+     and mapping-free checks ignore terminated rows — so the same
+     container/VMID can legitimately be re-attached to a new tenant.
+     The billing sweep retries core stops for terminated rows forever;
+     without this guard it would shut down the NEW tenant's VM every
+     tick. Never touch a core another live service now owns. */
+  if (coreMappingOwnedByLiveService(db, serviceId, svc)) return { attempted, failures };
 
   const attempt = async (core: string, fn: () => Promise<void>) => {
     attempted.push(core);
@@ -2598,8 +2635,8 @@ export function applyInvoicePaidTransition(
   }
 
   db.query("UPDATE orders SET status = 'paid' WHERE id = ? AND status = 'pending_payment'").run(orderId);
-  const existing = db.query<{ id: string; product_name: string; status: string; status_note: string | null; expires_at: number; ram: string }, [string]>(
-    'SELECT id, product_name, status, status_note, expires_at, ram FROM services WHERE order_id = ?'
+  const existing = db.query<{ id: string; product_name: string; status: string; status_note: string | null; expires_at: number; cpu: string; ram: string; disk: string }, [string]>(
+    'SELECT id, product_name, status, status_note, expires_at, cpu, ram, disk FROM services WHERE order_id = ?'
   ).get(order.id);
   // H1: tiền về nhưng quota tháng đầy -> cộng ví toàn bộ + vào waitlist,
   // không cấp/gia hạn/nâng cấp vượt quota node.
@@ -2840,6 +2877,18 @@ export function applyInvoicePaidTransition(
       pteroAllocations: invoiceMeta.upgrade_target_ptero_allocations ?? targetPlan.ptero_allocations,
       pteroBackups: invoiceMeta.upgrade_target_ptero_backups ?? targetPlan.ptero_backups,
     };
+    // Round6: a stale/legacy upgrade invoice whose delivered specs
+    // shrink CPU/RAM/disk below the running service is a downgrade,
+    // not an upgrade — credit the wallet instead of shrinking limits.
+    if (parseSpecMb(delivered.ram, 0) < parseSpecMb(existing.ram, 0)
+      || parseSpecCores(delivered.cpu) < parseSpecCores(existing.cpu)
+      || parseSpecMb(delivered.disk, 0) < parseSpecMb(existing.disk, 0)) {
+      return creditUpgradeRefused(
+        'Đã cộng ví: gói đích nâng cấp có cấu hình thấp hơn dịch vụ hiện tại',
+        `Cộng ví hóa đơn nâng cấp ${invoiceMeta.number} (gói đích có CPU/RAM/đĩa thấp hơn cấu hình đang chạy nên không áp dụng như nâng cấp)`,
+        `Hóa đơn nâng cấp ${invoiceMeta.number} đã được cộng vào ví vì gói ${delivered.name} có cấu hình thấp hơn dịch vụ hiện tại`,
+      );
+    }
     // M8: backfill pre-upgrade snapshot for invoices issued before the
     // snapshot columns existed, from the still-unmodified order row.
     db.query(`UPDATE invoices SET
@@ -3929,7 +3978,7 @@ function issueRenewalInvoicesChunk(
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     WHERE s.status = 'active' AND COALESCE(pref.auto_renew, 1) = 1 AND s.expires_at <= ? AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
       AND (s.expires_at > ? OR (s.expires_at = ? AND s.id > ?))
-      AND (s.panel_type <> 'vps' OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL) OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL) OR s.ip_address IS NOT NULL)
+      AND (s.panel_type <> 'vps' OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL) OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL) OR TRIM(COALESCE(s.ip_address, '')) <> '')
       ${payByPlayExclusion('s')}
       ${sessionServiceExclusion('s')}
     ORDER BY s.expires_at, s.id LIMIT ?
@@ -4651,6 +4700,10 @@ export function setServiceAutoRenewal(serviceId: string, accountId: number, enab
       .run(serviceId, enabled ? 1 : 0, now);
   });
   run.immediate();
+  // Round6: cancelling the open renewal strands any gateway partial
+  // already received for it — credit it to the wallet now (with the
+  // sweep's email), not at the next billing tick.
+  if (!enabled) sweepStrandedPartialPayments();
 }
 
 export interface AdminCommerceSummary {
@@ -7473,6 +7526,11 @@ export function listEligibleUpgradePlans(serviceId: string, accountId: number): 
       && Math.max(0, plan.setup_fee ?? 0) <= Math.max(0, service.order_setup_fee ?? 0)
       && plan.location_remaining?.[service.location] !== 0
       && parseSpecMb(plan.disk, 0) >= parseSpecMb(service.disk, 0)
+      // Round6: price alone does not make an upgrade — a pricier plan
+      // with less CPU/RAM is a downgrade that would shrink the running
+      // container's limits (OOM) while charging the prorated diff.
+      && parseSpecMb(plan.ram, 0) >= parseSpecMb(service.ram, 0)
+      && parseSpecCores(plan.cpu) >= parseSpecCores(service.cpu)
       && plan.ptero_databases >= service.order_ptero_databases
       && plan.ptero_allocations >= service.order_ptero_allocations
       && plan.ptero_backups >= service.order_ptero_backups,
@@ -7642,7 +7700,11 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
     return { id, number, amount: selected.proratedAmount, created: true };
   });
 
-  return run.immediate();
+  const outcome = run.immediate();
+  // Round6: replacing a different-target open upgrade cancels it; any
+  // gateway partial already received for it goes to the wallet now.
+  sweepStrandedPartialPayments();
+  return outcome;
 }
 
 export function adminRefundInvoiceToWallet(
@@ -7926,6 +7988,14 @@ function adminRefundInvoice(
           recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
             `Hoàn tiền hóa đơn nâng cấp ${invoice.number} (không có snapshot cấu hình cũ): tạm ngưng dịch vụ, admin hạ cấu hình thủ công trước khi mở lại`, now);
         }
+      } else if (nonMonthlyBillingReason(db, svc.id, invoice.product_id)) {
+        // Round6: a converted pay-by-play (or session) service has no
+        // monthly clock — revoking the old invoice period from its
+        // stale expires_at suspended it even when the admin did not
+        // tick suspend. The refund amount already excludes the
+        // conversion credit via diff_credited_amount.
+        recordServiceEvent(db, svc.id, adminId, 'status', svc.status, svc.status,
+          `Hoàn tiền ${invoice.number}: dịch vụ không tính theo tháng nên không thu hồi kỳ hạn/tạm ngưng`, now);
       } else {
         const periodMs = Math.max(0, invoice.period_end - invoice.period_start);
         if (periodMs > 0) {
@@ -8432,26 +8502,58 @@ export function adminAdjustServiceExpiry(
     if (!svc || isLegacyDemoProduct(svc.product_id, svc.product_name) || svc.status === 'terminated') {
       throw new Error('Dịch vụ không thể điều chỉnh hạn dùng.');
     }
+    // Round6: session expiry lives in rental_sessions.ends_at and
+    // pay-by-play has no monthly clock — shifting services.expires_at
+    // alone desyncs both lifecycles (free session time / phantom term).
+    const nonMonthly = nonMonthlyBillingReason(db, serviceId, svc.product_id);
+    if (nonMonthly === 'session') {
+      throw new Error('Dịch vụ buổi chơi không điều chỉnh hạn theo tháng được; gia hạn buổi qua trang buổi chơi.');
+    }
+    if (nonMonthly === 'pay_by_play') {
+      throw new Error('Gói trả theo giờ chơi không có hạn tháng để điều chỉnh.');
+    }
 
     const nextExpiresAt = svc.expires_at + deltaDays * 86_400_000;
     if (nextExpiresAt < now - 3650 * 86_400_000) throw new Error('Ngày hết hạn sau điều chỉnh không hợp lệ.');
 
-    // Auto-unsuspend only expiry suspensions; an abuse/admin hold
-    // needs its own explicit unlock, not a side effect of +days.
-    const expiryHold = !svc.status_note || /hết hạn/i.test(svc.status_note);
-    const shouldUnsuspend = Boolean(unsuspendIfActive && svc.status === 'suspended' && nextExpiresAt > now && expiryHold);
-    const nextStatus = shouldUnsuspend ? 'active' : svc.status;
+    // Auto-unsuspend only the expiry sweep's exact suspension; an
+    // abuse/admin hold (including a null legacy note, or a note that
+    // merely mentions expiry) needs its own explicit unlock, not a
+    // side effect of +days. Round6: the old loose /hết hạn/ + null
+    // match unsuspended abuse holds.
+    const shouldUnsuspend = Boolean(unsuspendIfActive && svc.status === 'suspended'
+      && nextExpiresAt > now && isExpirySuspensionNote(svc.status_note));
+    // Round6: shortening an active service past now suspends it in the
+    // same transaction — the core-stop sync refuses to stop an 'active'
+    // row, so the old code left it running until the expiry sweep's
+    // grace cutoff.
+    const shouldSuspend = svc.status === 'active' && nextExpiresAt <= now;
+    const nextStatus = shouldUnsuspend ? 'active' : shouldSuspend ? 'suspended' : svc.status;
 
-    db.query('UPDATE services SET expires_at = ?, status = ?, status_note = CASE WHEN ? = 1 THEN NULL ELSE status_note END WHERE id = ?')
-      .run(nextExpiresAt, nextStatus, shouldUnsuspend ? 1 : 0, serviceId);
-    // Only shift an unpaid renewal invoice's period; rewriting the
-    // latest paid/upgrade invoice corrupts billing history.
+    db.query(`UPDATE services SET expires_at = ?, status = ?,
+        status_note = CASE WHEN ? = 1 THEN NULL WHEN ? = 1 THEN ? ELSE status_note END
+      WHERE id = ?`)
+      .run(nextExpiresAt, nextStatus, shouldUnsuspend ? 1 : 0,
+        shouldSuspend ? 1 : 0, EXPIRY_SUSPENSION_NOTE, serviceId);
+    if (shouldUnsuspend) {
+      db.query("UPDATE orders SET status = 'active' WHERE id = ?").run(svc.order_id);
+    }
+    // Shift the open renewal invoice's whole period by the same delta;
+    // rewriting only period_end (old code) shrank/stretched the billed
+    // period against its amount. Paid/upgrade history stays untouched,
+    // and a period_start collision with another invoice skips the shift
+    // (payment recomputes the period from the service expiry anyway).
+    const deltaMs = deltaDays * 86_400_000;
     db.query(`
-      UPDATE invoices SET period_end = ?
+      UPDATE invoices
+      SET period_start = period_start + ?, period_end = period_end + ?, due_at = due_at + ?
       WHERE id = (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid'
         AND COALESCE(invoice_type, 'service') IN ('service', 'renewal')
         ORDER BY period_start DESC LIMIT 1)
-    `).run(nextExpiresAt, svc.order_id);
+        AND NOT EXISTS (SELECT 1 FROM invoices other
+          WHERE other.order_id = invoices.order_id AND other.id <> invoices.id
+            AND other.period_start = invoices.period_start + ?)
+    `).run(deltaMs, deltaMs, deltaMs, svc.order_id, deltaMs);
 
     const sign = deltaDays > 0 ? `+${deltaDays}` : String(deltaDays);
     recordServiceEvent(
@@ -8461,7 +8563,7 @@ export function adminAdjustServiceExpiry(
       'renewal',
       svc.status,
       nextStatus,
-      `Admin điều chỉnh hạn dùng ${sign} ngày (${note})${shouldUnsuspend ? ' · tự động mở lại dịch vụ' : ''}`,
+      `Admin điều chỉnh hạn dùng ${sign} ngày (${note})${shouldUnsuspend ? ' · tự động mở lại dịch vụ' : ''}${shouldSuspend ? ' · tạm ngưng do hạn đã qua' : ''}`,
       now,
     );
     return { accountId: svc.account_id, productName: svc.product_name, nextExpiresAt, nextStatus, deltaDays };
@@ -8918,6 +9020,7 @@ function dispatchSuspendedCoreStops(cutoff: number, limit: number, offset: numbe
     FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.status IN ('suspended', 'terminated', 'failed')
+      AND s.container_deleted_at IS NULL
       AND (? >= 0)
       AND (s.panel_type = 'game'
         OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL)
@@ -9129,6 +9232,17 @@ export async function deleteTerminatedServiceContainers(
     if (!fresh || fresh.status !== 'terminated'
       || fresh.docker_container_id !== svc.docker_container_id
       || fresh.container_deleted_at !== null) continue;
+    // Round6: the container may have been re-attached to a live
+    // service after this termination (mapping checks ignore
+    // terminated rows) — deleting it would destroy that tenant.
+    if (coreMappingOwnedByLiveService(db, svc.id, {
+      docker_container_id: svc.docker_container_id,
+      infra_node_id: svc.infra_node_id,
+      proxmox_node: null, proxmox_vmid: null,
+    })) {
+      log.warn('terminated_container_delete.mapping_reused', { serviceId: svc.id });
+      continue;
+    }
     const node = getInfraNode(svc.infra_node_id);
     try {
       if (!node) throw new Error('infra node missing');

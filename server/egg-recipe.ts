@@ -555,6 +555,13 @@ export interface ParseRecipeOptions {
   allowLegacyHangar?: boolean;
 }
 
+/* Round6: recipe display strings render in the public gallery next
+   to the author name; bidi/zero-width/control characters let a name
+   or attribution visually pose as another author/official pack. */
+const cleanDisplayText = (value: string): string => value
+  .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+  .replace(/\s+/g, ' ').trim();
+
 export function parseRecipe(
   raw: unknown, opts: ParseRecipeOptions = {},
 ): MicaRecipe {
@@ -564,9 +571,9 @@ export function parseRecipe(
   if (input.schema !== undefined && input.schema !== RECIPE_SCHEMA) {
     throw new Error('invalid recipe: schema must be mica-recipe/1');
   }
-  const name = str(input.name).trim().replace(/\s+/g, ' ').slice(0, 80);
+  const name = cleanDisplayText(str(input.name)).slice(0, 80);
   if (name.length < 3 || /[<>]/.test(name)) throw new Error('invalid recipe: name');
-  const description = str(input.description).trim().slice(0, 1000);
+  const description = cleanDisplayText(str(input.description)).slice(0, 1000);
   if (/[<>]/.test(description)) throw new Error('invalid recipe: description');
   const baseEggId = str(input.baseEggId ?? input.base_egg_id).trim();
   if (!baseEggById(baseEggId)) throw new Error('invalid recipe: unknown base egg');
@@ -597,7 +604,7 @@ export function parseRecipe(
     if (!kindAllowed) {
       throw new Error(`invalid recipe: artifact[${index}].kind ${kind} not supported by ${baseEggId}`);
     }
-    const artifactName = str(a.name).trim().replace(/\s+/g, ' ').slice(0, 80);
+    const artifactName = cleanDisplayText(str(a.name)).slice(0, 80);
     if (!artifactName || /[<>]/.test(artifactName)) throw new Error(`invalid recipe: artifact[${index}].name`);
     const fileName = str(a.fileName ?? a.file_name).trim();
     if (!FILE_NAME_RE.test(fileName) || fileName.includes('..')) {
@@ -706,8 +713,8 @@ export function parseRecipe(
   const rawAttribution = record(input.attribution);
   if (str(rawAttribution.forkedFromName).trim()) {
     attribution = {
-      forkedFromName: str(rawAttribution.forkedFromName).trim().slice(0, 80),
-      forkedFromAuthor: str(rawAttribution.forkedFromAuthor).trim().slice(0, 80) || 'Ẩn danh',
+      forkedFromName: cleanDisplayText(str(rawAttribution.forkedFromName)).slice(0, 80),
+      forkedFromAuthor: cleanDisplayText(str(rawAttribution.forkedFromAuthor)).slice(0, 80) || 'Ẩn danh',
       ...(str(rawAttribution.forkedFromRecipeId) ? { forkedFromRecipeId: str(rawAttribution.forkedFromRecipeId).slice(0, 64) } : {}),
       ...(typeof rawAttribution.forkedFromVersion === 'number'
         ? { forkedFromVersion: Math.max(1, Math.trunc(rawAttribution.forkedFromVersion)) } : {}),
