@@ -242,7 +242,7 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
   else if (egg.startup.length > EGG_LIMITS.startup) errors.push('startup command too long');
   if (typeof egg.stopCommand === 'string'
     && (egg.stopCommand.length > EGG_LIMITS.stopCommand
-      || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(egg.stopCommand))) {
+      || /[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(egg.stopCommand))) {
     errors.push('stopCommand must be a single console line (max 500)');
   }
   if (typeof egg.installScript === 'string' && egg.installScript.length > EGG_LIMITS.installScript) {

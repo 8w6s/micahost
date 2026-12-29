@@ -1300,7 +1300,34 @@ async function downloadArtifactDefault(
   return downloadHangarArtifact(artifact, fetchHttp, deadlineAt);
 }
 
-function mergeConfigContent(path: string, existing: string, values: Record<string, string>): string {
+/** YAML scalar for a recipe value. Plain-safe scalars (words, bools,
+ *  numbers) stay plain so their YAML type is preserved; anything that
+ *  could change structure — flow mapping/sequence, comment, anchor/
+ *  alias/tag, nested mapping, leading indicator — is double-quoted
+ *  (JSON string syntax is a valid YAML double-quoted scalar), so a
+ *  shared recipe value can never inject config structure. */
+function yamlScalar(value: string): string {
+  const plainSafe = value.length > 0
+    && value === value.trim()
+    && !/^[-?:,[\]{}#&*!|>'"%@`]/.test(value)
+    && !/:(\s|$)/.test(value)
+    && !/\s#/.test(value)
+    && !/[\[\]{},]/.test(value)
+    && !/[\u0000-\u001f\u007f]/.test(value);
+  return plainSafe ? value : JSON.stringify(value);
+}
+
+/** Java-properties value: backslashes are escapes there (a trailing
+ *  one continues the value onto the next line, swallowing that key),
+ *  so literal backslashes are doubled and a leading space/#/! —
+ *  which the parser would trim or read as a comment — is escaped. */
+function propertiesValue(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/^([ #!])/, '\\$1');
+}
+
+export function mergeConfigContent(path: string, existing: string, values: Record<string, string>): string {
   if (path.endsWith('.json')) {
     let obj: Record<string, unknown> = {};
     try {
@@ -1312,6 +1339,10 @@ function mergeConfigContent(path: string, existing: string, values: Record<strin
   }
   const isYaml = path.endsWith('.yml') || path.endsWith('.yaml');
   const isToml = path.endsWith('.toml');
+  const render = (k: string, v: string) => isYaml ? `${k}: ${yamlScalar(v)}`
+    : isToml ? `${k} = ${JSON.stringify(v)}`
+    : path.endsWith('.properties') ? `${k}=${propertiesValue(v)}`
+    : `${k}=${v}`;
   const lines = existing ? existing.split(/\r?\n/) : [];
   const seen = new Set<string>();
   const out = lines.map((line) => {
@@ -1320,16 +1351,12 @@ function mergeConfigContent(path: string, existing: string, values: Record<strin
       : line.match(/^\s*([A-Za-z0-9._-]+)\s*=/);
     if (match && match[1] in values) {
       seen.add(match[1]);
-      return isYaml ? `${match[1]}: ${values[match[1]]}`
-        : isToml ? `${match[1]} = ${JSON.stringify(values[match[1]])}`
-        : `${match[1]}=${values[match[1]]}`;
+      return render(match[1], values[match[1]]);
     }
     return line;
   });
   for (const [k, v] of Object.entries(values)) {
-    if (!seen.has(k)) {
-      out.push(isYaml ? `${k}: ${v}` : isToml ? `${k} = ${JSON.stringify(v)}` : `${k}=${v}`);
-    }
+    if (!seen.has(k)) out.push(render(k, v));
   }
   return `${out.join('\n').replace(/\n+$/, '')}\n`;
 }

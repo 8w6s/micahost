@@ -522,7 +522,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   }
   if (action === 'command') {
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
-    if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(command)) {
+    if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(command)) {
       return errJson(m, 'cmdLength', 400);
     }
     /* Game commands go to the server process stdin via Docker attach

@@ -228,6 +228,13 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   const egressCycleAnchorDay = clampInt(input.egressCycleAnchorDay ?? 1, 1, 28, 'egressCycleAnchorDay');
   const labels: Record<string, string> = {};
   for (const [key, value] of Object.entries(record(input.labels)).slice(0, 16)) {
+    /* Identity labels are agent-authoritative: resolveManaged trusts
+       mica.server for the server directory, so a caller-supplied
+       mica.server/mica.managed/mica.installer/mica.egg would point
+       file/backup/power ops at another server's directory. Only the
+       descriptive mica.tier/mica.inbound may ride along. */
+    if (key.toLowerCase().startsWith('mica.')
+      && key !== 'mica.tier' && key !== 'mica.inbound') continue;
     if (LIMIT_LABEL_RE.test(key) && typeof value === 'string' && value.length <= 64) labels[key] = value;
   }
   return {
@@ -499,7 +506,7 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   }
   if (str(egg.startup).length > 4096) throw new AgentError(400, 'egg.startup too long (max 4096)');
   const stopCommand = str(egg.stopCommand).trim();
-  if (stopCommand.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(stopCommand)) {
+  if (stopCommand.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(stopCommand)) {
     throw new AgentError(400, 'egg.stopCommand must be a single console line (max 500)');
   }
   const installScript = str(egg.installScript);
@@ -567,11 +574,19 @@ export function buildContainerSpec(
     Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
     WorkingDir: CONTAINER_HOME,
     Labels: {
+      // Caller labels first, identity labels below always win, even if
+      // a NormalizedCreate was built without normalizeLimits. Reserved
+      // mica.* keys other than the descriptive/egress set are dropped
+      // outright (a planted mica.stop-signal/mica.installer must not
+      // survive just because the authoritative value is absent).
+      ...Object.fromEntries(Object.entries(n.limits?.labels ?? {})
+        .filter(([key]) => !key.toLowerCase().startsWith('mica.')
+          || ['mica.tier', 'mica.inbound', 'mica.line',
+            'mica.egress-mbps', 'mica.egress-quota-gb'].includes(key))),
       'mica.managed': 'true',
       'mica.server': n.name,
       'mica.egg': n.eggId,
       ...(isInterruptStopCommand(n.stopCommand) ? { 'mica.stop-signal': 'SIGINT' } : {}),
-      ...(n.limits?.labels ?? {}),
     },
     ...(n.limits ? { User: n.limits.user } : {}),
     ExposedPorts: exposedPorts,
@@ -3001,7 +3016,7 @@ async function egressSweep(reconcile: boolean): Promise<void> {
  *  command; there is deliberately no exec endpoint. */
 async function sendCommand(server: ManagedServer, rawCommand: string): Promise<Response> {
   const command = rawCommand.trim();
-  if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(command)) {
+  if (!command || command.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(command)) {
     throw new AgentError(400, 'command must be 1-500 characters without control characters');
   }
   const state = record(server.inspect.State);

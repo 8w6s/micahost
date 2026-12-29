@@ -136,7 +136,9 @@ export function isSecretSnapPath(path: string): boolean {
    ($password =, 'token' =>, const apiKey =) and used to ride
    unredacted; .env.example-style files are allowed to ride but may
    hold real values pasted into the template. */
-const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt|php|lua|js|mjs|cjs|ts|mts|cts|env)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+/* Python/Ruby bot configs, .NET web.config, JSONC/JSON5 and plist
+   carry the same credentials in the same key=value shapes. */
+const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|jsonc|json5|cfg|conf|config|ini|xml|plist|txt|php|lua|py|rb|js|mjs|cjs|ts|mts|cts|env)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
 const REDACTABLE_ENV_TEMPLATE_RE = /(^|\/)\.env\.(example|sample|template)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
 function isRedactableSnapPath(path: string): boolean {
   return REDACTABLE_CONFIG_RE.test(path) || REDACTABLE_ENV_TEMPLATE_RE.test(path);
@@ -186,7 +188,18 @@ const ARRAY_ASSIGN_RE = /(\[\s*["'])([A-Za-z0-9_.-]+)(["']\s*\]\s*=\s*)("[^"]*"|
 /** Code-file assignments anywhere on the line (multi-statement PHP/JS):
  *  $password = '...'; config.token = "..."; const apiKey = `...`; */
 const CODE_ASSIGN_RE = /(\$?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*)("[^"]*"|'[^']*'|`[^`]*`)/g;
-const CODE_CONFIG_RE = /\.(php|lua|js|mjs|cjs|ts|mts|cts)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+const CODE_CONFIG_RE = /\.(php|lua|py|rb|js|mjs|cjs|ts|mts|cts)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+/** TOML inline table / Lua-style pairs with bare keys and `=`:
+ *  db = { password = "...", host = "..." } — the anchored line test
+ *  only ever sees the outer key. */
+const INLINE_ASSIGN_RE = /([{,]\s*)([A-Za-z0-9_.-]+)(\s*=\s*)("[^"]*"|'[^']*'|[^,\s}\]]+)/g;
+/** XML attribute secret: <server password="..."/> — the key is the
+ *  attribute name, so neither element-text nor name/value forms see it. */
+const XML_ATTR_RE = /(\s)([A-Za-z0-9_.-]+)(\s*=\s*)(["'])([^"']*)\4/g;
+/** Secret assignment opening a multiline string (TOML/Python triple
+ *  quote, JS template literal) that does not close on the same line.
+ *  Optional Python type annotation: token: str = """... */
+const MULTILINE_OPEN_RE = /([A-Za-z0-9_.-]+)(?:\s*:\s*[A-Za-z0-9_.\[\]]+)?\s*(?:[:=]|=>)\s*("""|'''|`)/g;
 /** XML element text: <ServerPassword>...</ServerPassword> (attrs ok). */
 const XML_ELEMENT_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)<\/\1\s*>/g;
 const XML_OPEN_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)$/;
@@ -195,9 +208,30 @@ const EXEMPT_VALUE_RE = /^(true|false|null|none|changeme|example)$/i;
 
 function bareValue(value: string): string {
   const trimmed = value.trim();
+  // Triple-quoted opener (TOML/Python multiline) is a real value, not
+  // an already-blanked "" — only the empty """""" / '''''' is exempt.
+  if (/^("""|''')/.test(trimmed)) {
+    return /^("""|''')\1/.test(trimmed) ? '' : 'x';
+  }
   // Already-blanked value with trailing statements: $password = ""; ...
   if (/^""|^''/.test(trimmed)) return '';
   return trimmed.replace(/,$/, '').replace(/^["']|["']$/g, '');
+}
+
+/** Java-properties key decoding: \uXXXX and \x escapes name the same
+ *  key (rcon\.password, server\-port), so key tests must decode. */
+function decodePropertiesKey(raw: string): string {
+  return raw
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/\\(.)/g, '$1');
+}
+
+/** Odd trailing backslashes = line continuation (properties). */
+function endsWithContinuation(value: string): boolean {
+  let count = 0;
+  for (let i = value.length - 1; i >= 0 && value[i] === '\\'; i--) count++;
+  return count % 2 === 1;
 }
 function isExemptValue(value: string): boolean {
   const bare = bareValue(value);
@@ -242,6 +276,9 @@ export function redactSnapConfigText(
   let xmlCloseTag: string | null = null;
   let quoteClose: string | null = null;
   let pendingScalarIndent: number | null = null; // empty value, value may follow
+  let continuation = false; // properties backslash-continued secret value
+  let plistPending = false; // <key>secret</key> seen, <string> follows
+  let yamlExplicitKeyPending = false; // `? token` seen, `: value` follows
 
   const scrubUrls = (line: string): string => line
     .replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
@@ -269,10 +306,36 @@ export function redactSnapConfigText(
     if (quoteClose !== null) {
       const at = rawLine.indexOf(quoteClose);
       if (at === -1) { lines.push(''); continue; }
+      const suffix = rawLine.slice(at + quoteClose.length).trim();
       quoteClose = null;
-      const suffix = rawLine.slice(at + 1).trim();
-      lines.push(/^[,}\]]*$/.test(suffix) ? suffix : '');
+      lines.push(/^[,}\];]*$/.test(suffix) ? suffix : '');
       continue;
+    }
+    if (continuation) {
+      // Properties value continued with a trailing backslash: this
+      // whole line is still the secret value.
+      continuation = endsWithContinuation(rawLine);
+      lines.push('');
+      continue;
+    }
+    if (plistPending) {
+      plistPending = false;
+      if (/<string>/.test(rawLine)) {
+        redactions += 1;
+        lines.push(rawLine.replace(/<string>[^<]*<\/string>/, '<string></string>'));
+        continue;
+      }
+      // Not a string value: fall through and process this line.
+    }
+    if (yamlExplicitKeyPending) {
+      yamlExplicitKeyPending = false;
+      const valueLine = /^(\s*:\s*).*$/.exec(rawLine);
+      if (valueLine) {
+        redactions += 1;
+        lines.push(valueLine[1]);
+        continue;
+      }
+      // Not the value line: fall through and process this line.
     }
     if (blockIndent !== null) {
       if (!rawLine.trim() || indent > blockIndent) { lines.push(''); continue; }
@@ -297,6 +360,74 @@ export function redactSnapConfigText(
     }
 
     let line = rawLine;
+    /* Multiline string opener under a secret key (TOML/Python triple
+       quote, JS template literal): the value runs until the closing
+       delimiter on a later line. Blank from the opener and consume
+       continuation lines via quoteClose. A closer on the same line
+       is left to the ordinary passes below. */
+    let multilineHandled = false;
+    for (const open of line.matchAll(MULTILINE_OPEN_RE)) {
+      if (!isSecretConfigKey(open[1])) continue;
+      const opener = open[2];
+      // Only dialects that actually have these strings: template
+      // literals in code configs, triple quotes in TOML/Python.
+      if (opener === '`' ? !CODE_CONFIG_RE.test(path)
+        : !/\.(toml|py)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)) continue;
+      const rest = line.slice(open.index + open[0].length);
+      if (rest.includes(opener)) continue;
+      redactions += 1;
+      quoteClose = opener;
+      lines.push(scrubUrls(`${line.slice(0, open.index + open[0].length - opener.length)}""`));
+      multilineHandled = true;
+      break;
+    }
+    if (multilineHandled) continue;
+    /* plist: <key>password</key> then <string>value</string>, same
+       line or the next. The element-text pass sees tag `string`,
+       never the key. */
+    if (line.includes('<key>')) {
+      let plistSameLine = false;
+      line = line.replace(
+        /(<key>\s*)([^<]+?)(\s*<\/key>\s*<string>)([^<]*)(<\/string>)/gi,
+        (whole, pre: string, key: string, mid: string, value: string, post: string) => {
+          if (!value || !isSecretConfigKey(key.trim())) return whole;
+          redactions += 1;
+          plistSameLine = true;
+          return `${pre}${key}${mid}${post}`;
+        });
+      if (!plistSameLine) {
+        const keyMatch = /<key>\s*([^<]+?)\s*<\/key>/i.exec(line);
+        if (keyMatch && isSecretConfigKey(keyMatch[1].trim())
+          && !line.includes('<string>')) plistPending = true;
+      }
+    }
+    /* YAML explicit key: `? token` on one line, `: value` on the
+       next — neither line alone looks like a key=value entry. */
+    if (/\.ya?ml(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)) {
+      const explicit = /^\s*\?\s+["']?([A-Za-z0-9_.-]+)["']?\s*$/.exec(line);
+      if (explicit && isSecretConfigKey(explicit[1])) {
+        yamlExplicitKeyPending = true;
+        lines.push(scrubUrls(line));
+        continue;
+      }
+    }
+    /* Java properties dialect: `key value` / `key:value` / `key=value`
+       are all the same entry, keys carry \. and \uXXXX escapes, and
+       a trailing backslash continues the value onto the next line.
+       The anchored CONFIG_LINE test sees none of those forms. */
+    if (/\.properties(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)
+      && !/^\s*[#!]/.test(line)) {
+      const prop = /^(\s*)([^\s=:]+)(\s*(?:[:=]\s*|\s+))(.*)$/.exec(line);
+      if (prop && isSecretConfigKey(decodePropertiesKey(prop[2]))) {
+        const value = prop[4].trim();
+        if (!isExemptValue(value)) {
+          redactions += 1;
+          continuation = endsWithContinuation(prop[4]);
+          lines.push(`${prop[1]}${prop[2]}=`);
+          continue;
+        }
+      }
+    }
     /* Hunt73: XML property form (7DTD myserver.xml):
        <property name="ServerPassword" value="..."/> — the key lives in
        the name attribute, so the key=value line test never sees it.
@@ -308,6 +439,15 @@ export function redactSnapConfigText(
         redactions += 1;
         return `${pre}${q1}${key}${q1}${mid}${q2}${q2}`;
       });
+    // XML attribute secret: <server password="..."/>
+    if (line.includes('<')) {
+      line = line.replace(XML_ATTR_RE,
+        (whole, space: string, attr: string, mid: string, quote: string, value: string) => {
+          if (!value || isExemptValue(value) || !isSecretConfigKey(attr)) return whole;
+          redactions += 1;
+          return `${space}${attr}${mid}${quote}${quote}`;
+        });
+    }
     // XML element text, same line: <password>...</password>
     line = line.replace(XML_ELEMENT_RE,
       (whole, tag: string, attrs: string, value: string) => {
@@ -361,6 +501,13 @@ export function redactSnapConfigText(
         return `${pre}${key}${mid}""`;
       });
     if (line.includes('{')) {
+      // TOML inline table: { password = "...", host = "..." }
+      line = line.replace(INLINE_ASSIGN_RE,
+        (whole, pre: string, key: string, mid: string, value: string) => {
+          if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
+          redactions += 1;
+          return `${pre}${key}${mid}""`;
+        });
       line = line.replace(FLOW_PAIR_RE,
         (whole, pre: string, key: string, mid: string, value: string) => {
           if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
@@ -395,6 +542,14 @@ export function redactSnapConfigText(
         if ((quote === '"' || quote === "'") && !value.slice(1).includes(quote)) {
           quoteClose = quote;
         }
+        /* YAML plain scalar: token: abcdef followed by more-indented
+           lines is ONE scalar (abcdef ghijsecret) — the continuation
+           lines are part of the secret. Quoted/flow values cannot
+           continue that way. */
+        if (/\.ya?ml(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)
+          && !quoted && !/^[[{]/.test(value)) {
+          blockIndent = keyIndent;
+        }
         lines.push(`${match[1]}${match[2]}${match[3]}${quoted ? '""' : ''}${comma}`);
         continue;
       }
@@ -405,7 +560,7 @@ export function redactSnapConfigText(
   /* JSON parse attempt: catches values the line pass cannot see
      (next-line values at same indent, escaped keys). Scrub the exact
      secret values (raw + JSON-escaped spelling) from the output. */
-  if (/\.json(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)) {
+  if (/\.jsonc?(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)) {
     try {
       const secrets: string[] = [];
       collectJsonSecretValues(JSON.parse(text) as unknown, secrets);
@@ -551,8 +706,11 @@ export function normalizeSnapServerProperties(
   let sawServerPort = false;
   const kept: string[] = [];
   for (const line of text.split('\n')) {
-    const match = /^\s*([A-Za-z0-9_.-]+)\s*[:=]/.exec(line);
-    const key = match?.[1].toLowerCase();
+    /* Java properties accepts `key value`, `key:value` and
+       `key=value`, and keys carry \. / \uXXXX escapes — allocation
+       keys in any of those forms belong to the old service. */
+    const match = /^\s*([^\s=:]+)(?:\s*[:=]|\s+|$)/.exec(line);
+    const key = match ? decodePropertiesKey(match[1]).toLowerCase() : undefined;
     if (key === 'server-port') {
       if (validPort !== null && !sawServerPort) {
         kept.push(`server-port=${validPort}`);

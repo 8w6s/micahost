@@ -382,7 +382,10 @@ export async function provisionDockerContainer(
           'mica.managed': 'true',
           'mica.name': input.name,
           ...(isInterruptStopCommand(input.stopCommand) ? { 'mica.stop-signal': 'SIGINT' } : {}),
-          ...Object.fromEntries(Object.entries(input.hardening?.labels ?? {}).filter(([k]) => !['mica.managed', 'mica.name', 'mica.stop-signal'].includes(k))),
+          // Identity labels are authoritative here too: mica.server/
+          // mica.installer are the agent's resolution keys, so a
+          // docker-direct container must not plant them either.
+          ...Object.fromEntries(Object.entries(input.hardening?.labels ?? {}).filter(([k]) => !['mica.managed', 'mica.name', 'mica.stop-signal', 'mica.server', 'mica.installer'].includes(k.toLowerCase()))),
         },
         HostConfig: {
           Memory: memoryBytes,
@@ -932,9 +935,12 @@ export function isInterruptStopCommand(stopCommand: string | undefined | null): 
   return /^(\^c\s*)+$/i.test((stopCommand ?? '').trim());
 }
 
+/* One console line only: U+0085/U+2028/U+2029 are line breaks to
+   some runtimes' line readers, so they are refused like \n. Mirrored
+   in agent/agent.ts sendCommand/stopCommand and the panel action. */
 export function validateConsoleCommand(command: string): string {
   const clean = command.trim();
-  if (!clean || clean.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(clean)) {
+  if (!clean || clean.length > 500 || /[\u0000-\u0008\u000a-\u001f\u007f\u0085\u2028\u2029]/.test(clean)) {
     throw new DockerEngineError('Lệnh console cần từ 1 đến 500 ký tự và không chứa ký tự điều khiển.', 400);
   }
   return clean;
