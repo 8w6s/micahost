@@ -3,6 +3,7 @@ import '../styles/global.css';
 import '../styles/server-panel.css';
 import '../styles/game-server-panel.css';
 import Icon from './Icon.astro';
+import { siteConfig, template } from '../lib/site-config';
 import PanelWorkspaceFrame from './PanelWorkspaceFrame.astro';
 import Badge from './ui/Badge.astro';
 import Notice from './ui/Notice.astro';
@@ -638,7 +639,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? (lang === 'en' ? '1h 12m · 125 ₫' : '1 giờ 12 phút · 125 ₫') : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? (lang === 'en' ? '18h 30m · 1,850 ₫' : '18 giờ 30 phút · 1.850 ₫') : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? (lang === 'en' ? '50,000 ₫' : '50.000 ₫') : '—'}</strong></div>
-            <div class="gp-sleep-stat"><span data-sleep-disk-label>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? (lang === 'en' ? '267 ₫/day · max 8,000 ₫/month' : '267 ₫/ngày · tối đa 8.000 ₫/tháng') : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span data-sleep-disk-label>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? template(lang === 'en' ? '${fee} ₫/day · max ${cap} ₫/month' : '${fee} ₫/ngày · tối đa ${cap} ₫/tháng', { fee: siteConfig.sleepPreview.diskFeePerDayVnd, cap: lang === 'en' ? siteConfig.sleepPreview.diskFeeMonthlyCapVnd.toLocaleString('en-US') : siteConfig.sleepPreview.diskFeeMonthlyCapVnd.toLocaleString('vi-VN') }) : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk, last 30 days' : 'Phí đĩa 30 ngày qua'}</span><strong data-sleep-disk30>{preview ? (lang === 'en' ? '3,204 ₫' : '3.204 ₫') : '—'}</strong></div>
           </div>
           <div class="gp-sleep-convert" data-sleep-convert-wrap hidden>
@@ -1126,7 +1127,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'This session' : 'Buổi này'}</span><strong data-sleep-session>{preview ? (lang === 'en' ? '1h 12m · 125 ₫' : '1 giờ 12 phút · 125 ₫') : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Last 30 days' : '30 ngày qua'}</span><strong data-sleep-usage>{preview ? (lang === 'en' ? '18h 30m · 1,850 ₫' : '18 giờ 30 phút · 1.850 ₫') : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Wallet' : 'Số dư ví'}</span><strong data-sleep-balance>{preview ? (lang === 'en' ? '50,000 ₫' : '50.000 ₫') : '—'}</strong></div>
-            <div class="gp-sleep-stat"><span data-sleep-disk-label>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? (lang === 'en' ? '267 ₫/day · max 8,000 ₫/month' : '267 ₫/ngày · tối đa 8.000 ₫/tháng') : '—'}</strong></div>
+            <div class="gp-sleep-stat"><span data-sleep-disk-label>{lang === 'en' ? 'Disk fee while asleep' : 'Phí đĩa khi ngủ'}</span><strong data-sleep-disk>{preview ? template(lang === 'en' ? '${fee} ₫/day · max ${cap} ₫/month' : '${fee} ₫/ngày · tối đa ${cap} ₫/tháng', { fee: siteConfig.sleepPreview.diskFeePerDayVnd, cap: lang === 'en' ? siteConfig.sleepPreview.diskFeeMonthlyCapVnd.toLocaleString('en-US') : siteConfig.sleepPreview.diskFeeMonthlyCapVnd.toLocaleString('vi-VN') }) : '—'}</strong></div>
             <div class="gp-sleep-stat"><span>{lang === 'en' ? 'Disk, last 30 days' : 'Phí đĩa 30 ngày qua'}</span><strong data-sleep-disk30>{preview ? (lang === 'en' ? '3,204 ₫' : '3.204 ₫') : '—'}</strong></div>
           </div>
           <div class="gp-sleep-convert" data-sleep-convert-wrap hidden>
