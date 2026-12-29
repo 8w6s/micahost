@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { redactFields } from './logger';
+import { healthTokenMatches } from './health';
+import { isAllowedVncOrigin } from './vnc-bridge';
 
 const index = readFileSync(join(import.meta.dir, 'index.ts'), 'utf8');
 
@@ -13,10 +15,42 @@ describe('external review server/index.ts', () => {
     expect(shutdown.indexOf('app.stop()')).toBeLessThan(shutdown.indexOf('process.exit(0)'));
     expect(shutdown).not.toContain('void app.stop()');
   });
-  test('rental sweep has watchdog + generation guard', () => {
+  test('I1: rental sweep flag held until settle, watchdog only warns', () => {
     expect(index).toContain('RENTAL_SWEEP_TIMEOUT_MS = 50_000');
-    expect(index).toContain('Promise.race');
-    expect(index).toContain('generation === rentalSweepGeneration');
+    expect(index).not.toContain('Promise.race([');
+    const sweep = index.slice(index.indexOf('const rentalSweep'));
+    // Flag released only in the settle finally, never by the watchdog.
+    expect(sweep.indexOf('rentalSweepRunning = false')).toBeGreaterThan(sweep.indexOf('.finally'));
+    expect(sweep).toContain('next tick skipped until it settles');
+  });
+  test('I2: VNC max age, session recheck, idle counts client input only', () => {
+    expect(index).toContain('VNC_MAX_AGE_MS = 60 * 60_000');
+    expect(index).toContain('sessionAccount(state.sessionToken)?.id !== state.accountId');
+    const toClient = index.slice(index.indexOf('toClient: (chunk)'), index.indexOf('toUpstream: sendUpstream'));
+    expect(toClient).not.toContain('state.lastActivityAt = Date.now()');
+  });
+  test('I3: upstream.send wrapped, teardown on throw', () => {
+    const send = index.slice(index.indexOf('const sendUpstream'), index.indexOf('const bridge = new RfbAuthBridge'));
+    expect(send).toContain('try {');
+    expect(send).toContain('upstream.send(');
+    expect(index).toContain('for (const chunk of state.pending) upstream.send(');
+    expect(index.slice(index.indexOf('upstream.onopen'))).toContain('catch {');
+  });
+  test('I4: VNC open rate-limited per IP and per account before token work', () => {
+    expect(index).toContain('vnc-open:${remoteIp}');
+    expect(index).toContain('vnc-open-account:${account.id}');
+    expect(index.indexOf('vnc-open:${remoteIp}')).toBeLessThan(index.indexOf('const peeked = verifyVncWsToken'));
+  });
+  test('health token: empty/unset never matches (verified)', () => {
+    expect(healthTokenMatches(undefined, undefined)).toBe(false);
+    expect(healthTokenMatches('', '')).toBe(false);
+    expect(healthTokenMatches('x', undefined)).toBe(false);
+    expect(healthTokenMatches(undefined, 'x')).toBe(false);
+  });
+  test('VNC origin: configured origin is sole allowlist, host spoof fails', () => {
+    expect(isAllowedVncOrigin('https://evil.example', 'evil.example', 'https://micahost.space')).toBe(false);
+    expect(isAllowedVncOrigin('https://micahost.space', 'evil.example', 'https://micahost.space')).toBe(true);
+    expect(isAllowedVncOrigin(null, 'micahost.space', 'https://micahost.space')).toBe(false);
   });
   test('metrics: no non-null assertion, empty auth header falls back', () => {
     expect(index).not.toContain('account!.id');

@@ -1,4 +1,5 @@
 import { createCipheriv } from 'node:crypto';
+import { isProductionEnv } from './env-validation';
 
 /**
  * M11: server-side RFB (VNC) authentication bridge.
@@ -202,6 +203,9 @@ export function isAllowedVncOrigin(
   // L8: when a public origin is configured it is the ONLY allowed origin;
   // the Host-header fallback is for unconfigured dev only.
   if (configuredOrigin) return origin === configuredOrigin;
+  // Host header is client-controlled: never trust it as the origin
+  // allowlist in production (MICAHOST_ORIGIN is required there anyway).
+  if (isProductionEnv()) return false;
   if (host && parsed.host === host) return true;
   const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'];
   if (loopback.includes(parsed.hostname) && host) {

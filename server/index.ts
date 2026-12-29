@@ -60,7 +60,11 @@ type VncBridgeState = {
   pendingBytes: number;
   accountId: number;
   client?: { close: (code?: number, reason?: string) => void };
+  /** Client input only — upstream framebuffer frames must not keep an
+      abandoned console alive forever (index review I2). */
   lastActivityAt: number;
+  openedAt: number;
+  sessionToken?: string;
   handshakeTimer?: ReturnType<typeof setTimeout>;
 };
 
@@ -71,6 +75,7 @@ const VNC_MAX_PER_ACCOUNT = 3;
 const VNC_MAX_TOTAL = 50;
 const VNC_HANDSHAKE_TIMEOUT_MS = 15_000;
 const VNC_IDLE_TIMEOUT_MS = 2 * 60 * 60_000;
+const VNC_MAX_AGE_MS = 60 * 60_000;
 const VNC_BACKPRESSURE_CAP_BYTES = 4 * 1024 * 1024;
 
 const vncBridges = new Map<string, VncBridgeState>();
@@ -215,6 +220,16 @@ const app = new Elysia()
         request?: Request;
       };
       const headers = data.request?.headers ?? data.headers;
+      // I4: rate-limit connection opens per IP before any DB/token work,
+      // so open/close churn cannot burn CPU or squat all 50 bridge slots.
+      const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
+        ? headerValue(headers, 'cf-connecting-ip') : null;
+      const remoteIp = (cfIp && isIP(cfIp) ? cfIp : null)
+        ?? (ws as unknown as { remoteAddress?: string }).remoteAddress ?? 'unknown';
+      if (!apiLimiter.allow(`vnc-open:${remoteIp}`, 10, 60_000)) {
+        ws.close(4029, 'Mở console quá nhanh. Hãy đợi một phút.');
+        return;
+      }
       // M11: origin check (CSWSH) before consuming the single-use token.
       if (!isAllowedVncOrigin(headerValue(headers, 'origin'), headerValue(headers, 'host'))) {
         ws.close(4003, 'Origin không hợp lệ.');
@@ -224,6 +239,10 @@ const app = new Elysia()
       const account = sessionAccount(sessionCookieValue(headerValue(headers, 'cookie')));
       if (!account) {
         ws.close(4001, 'Cần đăng nhập lại.');
+        return;
+      }
+      if (!apiLimiter.allow(`vnc-open-account:${account.id}`, 10, 60_000)) {
+        ws.close(4029, 'Mở console quá nhanh. Hãy đợi một phút.');
         return;
       }
       const rawToken = typeof data.query?.token === 'string' ? data.query.token : '';
@@ -255,6 +274,8 @@ const app = new Elysia()
       const upstreamUrl = `${wsOrigin}/api2/json/nodes/${encodeURIComponent(vnc.node)}/qemu/${vnc.vmid}/vncwebsocket?port=${encodeURIComponent(vnc.port)}&vncticket=${encodeURIComponent(vnc.ticket)}`;
       const state: VncBridgeState = {
         pending: [], pendingBytes: 0, accountId: account.id, lastActivityAt: Date.now(),
+        openedAt: Date.now(),
+        sessionToken: sessionCookieValue(headerValue(headers, 'cookie')),
       };
       state.client = ws;
       vncBridges.set(ws.id, state);
@@ -286,7 +307,16 @@ const app = new Elysia()
           }
           // TS7: Buffer<ArrayBufferLike> is not a BufferSource; a view
           // over the same pool bytes is (Buffer pools are ArrayBuffer).
-          upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
+          // I3: upstream can close between readyState check and send;
+          // an uncaught throw here would take the whole API process.
+          try {
+            upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
+          } catch {
+            clearVncState(state);
+            vncBridges.delete(ws.id);
+            try { ws.close(1011, 'Lỗi kết nối Proxmox VNC.'); } catch { /* closed */ }
+            try { upstream.close(); } catch { /* closed */ }
+          }
         } else if (upstream.readyState === WebSocket.CONNECTING) {
           state.pending.push(chunk);
           state.pendingBytes += chunk.length;
@@ -302,7 +332,8 @@ const app = new Elysia()
       // the browser only ever sees security type None.
       const bridge = new RfbAuthBridge(vnc.ticket, {
         toClient: (chunk) => {
-          state.lastActivityAt = Date.now();
+          // No lastActivityAt update: upstream frames are not client
+          // activity (I2).
           // L8 backpressure: slow client + fast framebuffer must not grow
           // memory without bound.
           const buffered = (ws as unknown as { bufferedAmount?: number }).bufferedAmount ?? 0;
@@ -324,7 +355,15 @@ const app = new Elysia()
 
       upstream.onopen = () => {
         if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
-        for (const chunk of state.pending) upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
+        try {
+          for (const chunk of state.pending) upstream.send(new Uint8Array(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength));
+        } catch {
+          clearVncState(state);
+          vncBridges.delete(ws.id);
+          try { ws.close(1011, 'Lỗi kết nối Proxmox VNC.'); } catch { /* closed */ }
+          try { upstream.close(); } catch { /* closed */ }
+          return;
+        }
         state.pending.length = 0;
         state.pendingBytes = 0;
       };
@@ -339,7 +378,10 @@ const app = new Elysia()
       };
       upstream.onerror = () => {
         log.warn('vnc.upstream-error', { node: vnc.node, vmid: vnc.vmid });
-        ws.close(1011, 'Lỗi kết nối Proxmox VNC.');
+        clearVncState(state);
+        vncBridges.delete(ws.id);
+        try { ws.close(1011, 'Lỗi kết nối Proxmox VNC.'); } catch { /* closed */ }
+        try { upstream.close(); } catch { /* closed */ }
       };
       upstream.onclose = () => {
         clearVncState(state);
@@ -380,11 +422,19 @@ const app = new Elysia()
 log.info('api.listening', { host: app.server?.hostname, port: app.server?.port });
 // L8: idle VNC bridges are torn down instead of living forever.
 setInterval(() => {
-  const cutoff = Date.now() - VNC_IDLE_TIMEOUT_MS;
+  const now = Date.now();
+  const cutoff = now - VNC_IDLE_TIMEOUT_MS;
   for (const [id, state] of vncBridges) {
-    if (state.lastActivityAt < cutoff) {
+    // I2: absolute max age + periodic session recheck — password change,
+    // ban, or session revocation must end console control, not just login.
+    const expired = state.lastActivityAt < cutoff || state.openedAt + VNC_MAX_AGE_MS < now;
+    const sessionGone = !expired
+      && sessionAccount(state.sessionToken)?.id !== state.accountId;
+    if (expired || sessionGone) {
       clearVncState(state);
-      try { state.client?.close(1001, 'VNC idle timeout'); } catch { /* closed */ }
+      try {
+        state.client?.close(1001, sessionGone ? 'Phiên đăng nhập đã kết thúc' : 'VNC timeout');
+      } catch { /* closed */ }
       try { state.upstream?.close(); } catch { /* closed */ }
       vncBridges.delete(id);
     }
@@ -394,35 +444,30 @@ startShopScheduler();
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
 let rentalSweepRunning = false;
-let rentalSweepGeneration = 0;
 const RENTAL_SWEEP_TIMEOUT_MS = 50_000;
 const rentalSweep = () => {
-  // M6: a sweep lasting >60s must not overlap the next tick. Watchdog:
-  // a sweep promise that never settles must not wedge the scheduler
-  // forever (review bug 2); generation stops a late settle from
-  // clearing a newer sweep's flag.
+  // I1: the running flag is held until the sweep promise actually
+  // settles. Promise.race timeout only stopped waiting — the old sweep
+  // kept refunding/stopping containers while a new one started, so the
+  // same session could be processed twice. The watchdog now only warns
+  // (heartbeat error) and never releases the flag early.
   if (rentalSweepRunning) return;
   rentalSweepRunning = true;
-  const generation = ++rentalSweepGeneration;
   recordHeartbeat('rental-sweep', 60 * 1000);
   const sweepStarted = performance.now();
-  let watchdog: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    watchdog = setTimeout(
-      () => reject(new Error(`rental-sweep timeout after ${RENTAL_SWEEP_TIMEOUT_MS}ms`)),
-      RENTAL_SWEEP_TIMEOUT_MS,
-    );
-    watchdog.unref?.();
-  });
+  const watchdog = setTimeout(() => {
+    recordHeartbeatError('rental-sweep', 60 * 1000);
+    log.error('rental-sweep.slow', {
+      err: new Error(`rental-sweep still running after ${RENTAL_SWEEP_TIMEOUT_MS}ms; next tick skipped until it settles`),
+    });
+  }, RENTAL_SWEEP_TIMEOUT_MS);
+  watchdog.unref?.();
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
-  void Promise.race([
-    (async () => {
-      syncSessionSharePayments();
-      await sweepRentalSessionsAsync();
-    })(),
-    timeout,
-  ])
+  void (async () => {
+    syncSessionSharePayments();
+    await sweepRentalSessionsAsync();
+  })()
     .then(() => recordSchedulerRun('rental-sweep', 'ok', (performance.now() - sweepStarted) / 1000))
     .catch((error) => {
       recordHeartbeatError('rental-sweep', 60 * 1000);
@@ -430,8 +475,8 @@ const rentalSweep = () => {
       log.error('rental-sweep.failed', { err: error });
     })
     .finally(() => {
-      if (watchdog) clearTimeout(watchdog);
-      if (generation === rentalSweepGeneration) rentalSweepRunning = false;
+      clearTimeout(watchdog);
+      rentalSweepRunning = false;
     });
 };
 rentalSweep();
