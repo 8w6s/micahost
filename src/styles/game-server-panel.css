@@ -2324,3 +2324,78 @@ body:has(.mica-tray:not([hidden])) .mp-editor-reopen { bottom: 86px; }
   .gp-settings-action-row .game-power-button,
   .gp-code-firstrun .game-power-button { flex: 1 1 100%; }
 }
+
+/* File toolbar alignment pass (user 2026-12-29): one baseline, one
+   control height, icons optically centred with their labels. */
+.mp-files-head { gap: 8px; padding: 10px 12px; }
+.mp-files-crumb {
+  display: inline-flex; align-items: stretch; gap: 0;
+  height: 36px; padding-right: 0; border-right: 0;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-raised); overflow: hidden;
+}
+.mp-files-crumb .ide-icon-btn {
+  width: 36px; height: auto; min-width: 36px; min-height: 0;
+  border: 0; border-right: 1px solid var(--border); border-radius: 0;
+}
+.mp-files-crumb .ide-icon-btn .icon { width: 16px; height: 16px; }
+.mp-files-crumb code {
+  display: inline-flex; align-items: center; min-height: 0;
+  padding: 0 12px; border: 0; border-radius: 0; background: transparent;
+  line-height: 1;
+}
+.mp-files-search { position: relative; display: flex; align-items: center; }
+.mp-files-search > .icon {
+  position: absolute; left: 11px; width: 16px; height: 16px;
+  color: var(--dim); pointer-events: none;
+}
+.mp-files-search input {
+  height: 36px; padding: 0 12px 0 34px;
+  font-size: 13px; font-weight: 500; line-height: 1;
+}
+.mp-files-search input::placeholder { color: var(--dim); font-weight: 500; }
+.mp-files-head .game-file-actions { align-items: stretch; gap: 8px; }
+.mp-files-head .game-file-actions .ide-icon-btn {
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.mp-files-head .game-file-actions .ide-icon-btn .icon { width: 16px; height: 16px; }
+.mp-files-head .game-power-button {
+  height: 36px; min-height: 36px; gap: 7px; padding: 0 13px;
+  font-size: 13px; line-height: 1;
+}
+.mp-files-head .game-power-button .icon { width: 16px; height: 16px; }
+/* Disabled toolbar buttons: solid muted surface, no dashed outline. */
+.mp-files-head .game-power-button:disabled,
+.mp-files-head .ide-icon-btn:disabled {
+  border-style: solid; opacity: .55; filter: none;
+}
+.game-file-name-cell .game-file-icon { align-self: center; }
+.game-file-name-cell .game-file-icon .icon { display: block; }
+
+@media (max-width: 800px) {
+  .mp-files-head {
+    display: grid; grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch; gap: 8px; padding: 10px;
+  }
+  .mp-files-crumb { height: 44px; }
+  .mp-files-crumb .ide-icon-btn { width: 42px; min-width: 42px; }
+  .mp-files-crumb code { padding: 0 10px; }
+  .mp-files-search { max-width: none; min-width: 0; }
+  .mp-files-search input { height: 44px; min-height: 44px; font-size: 16px; }
+  .mp-files-head .game-file-actions {
+    grid-column: 1 / -1; display: grid; margin-left: 0;
+    grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
+  }
+  .mp-files-head .game-file-actions .ide-icon-btn {
+    width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+  }
+  .mp-files-head .game-power-button {
+    width: 100%; height: 44px; min-height: 44px; min-width: 0;
+    padding: 0 10px; justify-content: center;
+  }
+  /* Import + upload share the last row evenly instead of orphaning. */
+  .mp-files-head .game-file-actions:has(> :nth-child(5)) > :nth-child(4) { grid-column: 1 / 3; }
+  .mp-files-head .game-file-actions > :nth-child(5) { grid-column: 3; }
+}
