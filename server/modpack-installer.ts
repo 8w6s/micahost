@@ -52,6 +52,9 @@ import {
 } from './docker';
 import { getInfraNodeWithToken, isPayByPlayService, type InfraNode } from './shop';
 import { parseSpecMb } from './pricing';
+import {
+  isNestedPackPath, validateNestedZipBytes,
+} from './micasnap-format';
 
 /**
  * One-click modpack/plugin installer for the Minecraft panel.
@@ -1735,6 +1738,15 @@ async function resolveModrinthInstall(
   if (bytes.byteLength !== size
     || createHash('sha512').update(bytes).digest('hex') !== sha512) {
     fail('hash-mismatch', 'File tải về không khớp sha512/kích thước trên Modrinth; chưa ghi vào server.', 502);
+  }
+  /* Round8 nested archive: datapack/resourcepack zips are inflated
+     by the game at load; validate inner entries before staging. */
+  if (kind === 'datapack' || kind === 'resourcepack') {
+    const problem = validateNestedZipBytes(bytes);
+    if (problem) {
+      fail('invalid-pack',
+        `File pack không an toàn: ${problem}; chưa ghi vào server.`, 422);
+    }
   }
   const parsed = parseModrinthVersions([json], profile, kind, projectId)[0];
   const artwork = await artworkWithinBudget(artworkPending);
@@ -3609,6 +3621,16 @@ async function installModpackBody(
           bytes = sanitizePackServerProperties(bytes);
         }
         overrideFiles++;
+      }
+      /* Round8 nested archive: datapack/resourcepack entries inside
+         a modpack get the same inner-zip validation before staging. */
+      if (isNestedPackPath(planFile.path)) {
+        const problem = validateNestedZipBytes(bytes);
+        if (problem) {
+          throw new InstallerError('invalid-pack',
+            `Datapack/resourcepack ${planFile.path} trong modpack không an toàn: ${problem}; chưa ghi vào server.`,
+            422, { path: planFile.path });
+        }
       }
       fileSha256.set(planFile.path, createHash('sha256').update(bytes).digest('hex'));
       await ensureParent(`${stagingDir}/${planFile.path}`);

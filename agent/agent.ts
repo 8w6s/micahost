@@ -44,7 +44,7 @@ export const AGENT_VERSION = 'mica-agent/0.5';
 export const AGENT_PROTOCOL = 1;
 export const AGENT_FEATURES = [
   'egress', 'wake', 'backup-archive', 'resources', 'files', 'token-rotation',
-  'container-runtime', 'request-signing', 'restore-sha256',
+  'container-runtime', 'request-signing', 'restore-sha256', 'file-version',
 ] as const;
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -1662,7 +1662,12 @@ export function canonicalSegments(rel: string): string[] {
   const segments: string[] = [];
   for (const segment of rel.split('/')) {
     // M12: bound depth/segment size so mkdir/delete walks stay finite.
-    if (segment.length > 255) throw new AgentError(400, 'path segment too long');
+    // Round8: segment cap is in BYTES (the filesystem limit) — 255
+    // multibyte characters passed the old char check and then failed
+    // ENAMETOOLONG mid-restore, after the clear pass.
+    if (Buffer.byteLength(segment, 'utf8') > 255) {
+      throw new AgentError(400, 'path segment too long');
+    }
     if (!segment || segment === '.') continue;
     if (segment === '..') {
       if (!segments.length) throw new AgentError(400, 'path escapes server directory');
@@ -4220,8 +4225,26 @@ export function readFileWithin(base: string, rel: string, opts: FileOpOptions = 
       if (!stat.isFile()) throw new AgentError(400, 'path is not a file');
       if (stat.size > MAX_FILE_BYTES) throw new AgentError(413, `file exceeds ${MAX_FILE_BYTES} bytes`);
       const buf = Buffer.alloc(stat.size);
-      fs.readSync(fd, buf, 0, stat.size, 0);
-      return { content: buf, size: stat.size, modifiedAt: Math.round(stat.mtimeMs) };
+      // Round8: read in a loop and report the bytes actually read —
+      // a single readSync could short-read, and a file shrinking
+      // mid-read returned zero-padded content the editor would then
+      // save back over the real file. The sha256 is the editor
+      // version token: a later save must present it (see
+      // writeFileWithin expectedSha256) so a stale tab cannot
+      // clobber a newer save or a game rewrite.
+      let read = 0;
+      while (read < stat.size) {
+        const n = fs.readSync(fd, buf, read, stat.size - read, read);
+        if (n === 0) break;
+        read += n;
+      }
+      const content = read === stat.size ? buf : buf.subarray(0, read);
+      return {
+        content,
+        size: read,
+        modifiedAt: Math.round(stat.mtimeMs),
+        sha256: createHash('sha256').update(content).digest('hex'),
+      };
     } finally {
       fs.closeSync(fd);
     }
@@ -4234,10 +4257,23 @@ export function writeFileWithin(
   base: string,
   rel: string,
   body: Uint8Array,
-  opts: FileOpOptions & { exclusive?: boolean; maxBytes?: number } = {},
+  opts: FileOpOptions & {
+    exclusive?: boolean;
+    maxBytes?: number;
+    /** Round8 editor stale-overwrite guard: sha256 of the content
+     *  the editor opened. The write only lands when the file on
+     *  disk still hashes to exactly this — a stale tab (another
+     *  tab/staff/the game saved meanwhile) gets 409 instead of
+     *  silently clobbering, and a deleted file is not resurrected. */
+    expectedSha256?: string;
+  } = {},
 ) {
   const maxBytes = opts.maxBytes ?? MAX_FILE_BYTES;
   if (body.length > maxBytes) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
+  if (opts.expectedSha256 !== undefined
+    && !/^[a-f0-9]{64}$/.test(opts.expectedSha256)) {
+    throw new AgentError(400, 'expected file version is malformed');
+  }
   const segments = fileSegments(rel);
   assertNotDenied(opts.denylist, segments);
   const parent = anchorSegments(base, segments.slice(0, -1), {
@@ -4248,11 +4284,13 @@ export function writeFileWithin(
   const target = `${parent.path}/${name}`;
   let existingMode: number | null = null;
   let existingOwner: { uid: number; gid: number } | null = null;
+  let existingSize: number | null = null;
   try {
     try {
       const lst = fs.lstatSync(target);
       existingMode = lst.mode & 0o777;
       existingOwner = { uid: lst.uid, gid: lst.gid };
+      existingSize = lst.size;
       if (opts.exclusive) throw new AgentError(409, 'file already exists');
       if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to write through a symlink');
       if (!lst.isFile()) throw new AgentError(400, 'path exists and is not a file');
@@ -4260,6 +4298,39 @@ export function writeFileWithin(
       if (error instanceof AgentError) throw error;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       /* does not exist yet: fine */
+    }
+    if (opts.expectedSha256 !== undefined) {
+      // Round8: compare against the file as it is NOW, inside the
+      // per-server lock the route holds. Missing (deleted/renamed
+      // since the editor opened it) or grown past the editor cap
+      // can never match the opened version.
+      const stale = () => new AgentError(409,
+        'file has changed since it was opened; reload it before saving');
+      if (existingSize === null || existingSize > maxBytes) throw stale();
+      let fd: number;
+      try {
+        fd = fs.openSync(target,
+          fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      } catch {
+        throw stale();
+      }
+      try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.size > maxBytes) throw stale();
+        const hash = createHash('sha256');
+        const chunk = Buffer.alloc(256 * 1024);
+        let offset = 0;
+        for (;;) {
+          const n = fs.readSync(fd, chunk, 0, chunk.length, offset);
+          if (n === 0) break;
+          hash.update(chunk.subarray(0, n));
+          offset += n;
+          if (offset > maxBytes) throw stale();
+        }
+        if (hash.digest('hex') !== opts.expectedSha256) throw stale();
+      } finally {
+        fs.closeSync(fd);
+      }
     }
     // Atomic replace via a temp file created inside the anchored parent;
     // rename through the same anchor cannot be redirected by a symlink
@@ -4277,7 +4348,11 @@ export function writeFileWithin(
       fs.rmSync(tmp, { force: true });
       throw error;
     }
-    return { path: segments.join('/'), size: body.length };
+    return {
+      path: segments.join('/'),
+      size: body.length,
+      sha256: createHash('sha256').update(body).digest('hex'),
+    };
   } finally {
     parent.close();
   }
@@ -4802,17 +4877,27 @@ function listFiles(server: ManagedServer, rel: string): Response {
 }
 
 function readFile(server: ManagedServer, rel: string): Response {
-  const { content, size, modifiedAt } = readFileWithin(server.dir, rel, fileOpts(server));
+  const { content, size, modifiedAt, sha256 } = readFileWithin(server.dir, rel, fileOpts(server));
   return new Response(content, {
     headers: {
       'content-type': 'application/octet-stream',
       'x-file-size': String(size),
       'x-file-modified-at': String(modifiedAt),
+      // Round8 editor version token (see writeFileWithin).
+      'x-file-sha256': sha256,
     },
   });
 }
 
-async function writeFile(server: ManagedServer, rel: string, req: Request, upload = false): Promise<Response> {
+async function writeFile(
+  server: ManagedServer,
+  rel: string,
+  req: Request,
+  upload = false,
+  // Round8: editor precondition, carried in the query string so the
+  // request signature (method + path?query + body hash) covers it.
+  precondition: { expectedSha256?: string; createOnly?: boolean } = {},
+): Promise<Response> {
   const maxBytes = upload ? MAX_UPLOAD_BYTES : MAX_FILE_BYTES;
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > maxBytes) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
@@ -4842,9 +4927,15 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
       throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
     }
   }
-  const result = writeFileWithin(server.dir, rel, bytes, { ...opts, maxBytes });
+  const result = writeFileWithin(server.dir, rel, bytes, {
+    ...opts,
+    maxBytes,
+    ...(precondition.expectedSha256
+      ? { expectedSha256: precondition.expectedSha256 } : {}),
+    ...(precondition.createOnly ? { exclusive: true } : {}),
+  });
   if (diskMb > 0) diskUsageCache.applyWrite(server.name, bytes.length - replacedBytes);
-  return json({ ok: true, path: result.path, size: result.size });
+  return json({ ok: true, path: result.path, size: result.size, sha256: result.sha256 });
 }
 
 /* ------------------------------------------------------------------ */
@@ -5211,11 +5302,54 @@ function parseTarNumber(buf: Buffer, offset: number, length: number): number {
   return Number.parseInt(text, 8);
 }
 
+/** Round8: pax records that may ride along without changing what
+ *  extraction does. Anything else — size=, linkpath=, GNU.sparse.*,
+ *  hdrcharset=, xattr records — makes other tar tools extract a
+ *  different file than this reader validated (parser differential),
+ *  so it is refused. Panel/agent writers only ever emit path=. */
+const PAX_ALLOWED_KEYS = new Set(['path', 'mtime', 'atime', 'ctime', 'comment']);
+const MAX_TAR_EXTENDED_HEADER_BYTES = 1024 * 1024;
+
+export function parsePaxRecords(data: Buffer, global: boolean): string | null {
+  let offset = 0;
+  let pendingPath: string | null = null;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space < 0 || space === offset) {
+      throw new AgentError(400, 'corrupt archive (bad pax record)');
+    }
+    const lengthText = data.toString('ascii', offset, space);
+    if (!/^[0-9]+$/.test(lengthText)) {
+      throw new AgentError(400, 'corrupt archive (bad pax record)');
+    }
+    const length = Number(lengthText);
+    if (length < space - offset + 2 || offset + length > data.length
+      || data[offset + length - 1] !== 0x0a) {
+      throw new AgentError(400, 'corrupt archive (bad pax record)');
+    }
+    const record = data.toString('utf8', space + 1, offset + length - 1);
+    const eq = record.indexOf('=');
+    if (eq <= 0) throw new AgentError(400, 'corrupt archive (bad pax record)');
+    const key = record.slice(0, eq);
+    if (!PAX_ALLOWED_KEYS.has(key) || (global && key === 'path')) {
+      throw new AgentError(400, `archive pax record not allowed: ${key.slice(0, 40)}`);
+    }
+    if (key === 'path') pendingPath = record.slice(eq + 1);
+    offset += length;
+  }
+  return pendingPath;
+}
+
 /** Sequential tar reader over an already-gunzipped temp file. */
 class TarReader {
   private offset = 0;
   private pendingName: string | null = null;
-  constructor(private fd: number, private fileSize: number) {}
+  private extendedHeaders = 0;
+  constructor(
+    private fd: number,
+    private fileSize: number,
+    private maxEntries = MAX_BACKUP_ENTRIES,
+  ) {}
 
   private readExact(length: number): Buffer {
     if (this.offset + length > this.fileSize) throw new AgentError(400, 'truncated archive');
@@ -5249,12 +5383,24 @@ class TarReader {
       const mode = parseTarNumber(header, 100, 8) & 0o777;
       const typeflag = String.fromCharCode(header[156] || 0x30);
       if (typeflag === 'x' || typeflag === 'g' || typeflag === 'L') {
+        // Round8: extended headers are buffered whole, so cap their
+        // size (a multi-GB pax header was a RAM bomb bounded only by
+        // the gunzip cap) and count them toward the entry cap (a
+        // flood of pax headers was unbounded walk work). Mirrors the
+        // panel reader in server/micasnap-format.ts.
+        this.extendedHeaders += 1;
+        if (this.extendedHeaders > this.maxEntries) {
+          throw new AgentError(413, `backup exceeds ${this.maxEntries} entries`);
+        }
+        if (size > MAX_TAR_EXTENDED_HEADER_BYTES) {
+          throw new AgentError(400, 'archive extended header too large');
+        }
         const data = this.readData(size);
         if (typeflag === 'L') {
           this.pendingName = data.toString('utf8').replace(/\0.*$/, '');
-        } else if (typeflag === 'x') {
-          const match = /(?:^|\n)\d+ path=([^\n]*)/.exec(data.toString('utf8'));
-          if (match) this.pendingName = match[1];
+        } else {
+          const paxPath = parsePaxRecords(data, typeflag === 'g');
+          if (paxPath !== null) this.pendingName = paxPath;
         }
         continue;
       }
@@ -5355,6 +5501,11 @@ export async function restoreBackupArchiveFileWithin(
       }
       const segments = canonicalSegments(head.name.replace(/\/$/, ''));
       if (!segments.length) throw new AgentError(400, 'archive entry has empty path');
+      // Round8: control characters in entry names corrupt logs and
+      // panel listings; no legitimate game file carries them.
+      if (/[\u0000-\u001f\u007f]/.test(segments.join('/'))) {
+        throw new AgentError(400, 'archive entry path contains control characters');
+      }
       const inside = [...allowed, ...clearOnly].some((parent) =>
         parent.length <= segments.length
         && parent.every((segment, i) => segment === segments[i]));
@@ -5373,7 +5524,7 @@ export async function restoreBackupArchiveFileWithin(
     {
       const fd = fs.openSync(tarPath, fs.constants.O_RDONLY);
       try {
-        const reader = new TarReader(fd, tarSize);
+        const reader = new TarReader(fd, tarSize, maxEntries);
         let head: TarEntryHead | null;
         let count = 0;
         // L6: detect file/dir path conflicts in pass 1 so pass 2 cannot
@@ -5395,6 +5546,13 @@ export async function restoreBackupArchiveFileWithin(
           const prior = seenTypes.get(key);
           if (prior && prior !== type) {
             throw new AgentError(400, `archive path is both file and directory: ${key.slice(0, 80)}`);
+          }
+          // Round8: duplicate entries made extraction last-wins
+          // while byte/entry accounting counted both — a repeated
+          // path could mask what the preview/manifest promised.
+          // Panel writers (backup/world/snap) never emit duplicates.
+          if (prior) {
+            throw new AgentError(400, `archive contains duplicate path: ${key.slice(0, 80)}`);
           }
           for (let i = 1; i < segments.length; i++) {
             if (seenTypes.get(segments.slice(0, i).join('/')) === 'file') {
@@ -5456,7 +5614,7 @@ export async function restoreBackupArchiveFileWithin(
     }
     const fd = fs.openSync(tarPath, fs.constants.O_RDONLY);
     try {
-      const reader = new TarReader(fd, tarSize);
+      const reader = new TarReader(fd, tarSize, maxEntries);
       let head: TarEntryHead | null;
       while ((head = reader.next()) !== null) {
         const segments = validateEntry(head);
@@ -6156,6 +6314,10 @@ async function route(req: Request): Promise<Response> {
         url.searchParams.get('path') ?? '',
         req,
         url.searchParams.get('upload') === '1',
+        {
+          expectedSha256: url.searchParams.get('expectedSha256') ?? undefined,
+          createOnly: url.searchParams.get('createOnly') === '1',
+        },
       ));
     }
     if (rest === '/files/chmod' && req.method === 'POST') {

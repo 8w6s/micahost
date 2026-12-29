@@ -1825,6 +1825,9 @@ import { slugifySubdomain } from '../lib/addon-ux';
       name: string;
       content: string;
       savedContent: string;
+      /* Round8: content version the tab opened / last saved. Sent
+         back on save so a stale tab cannot clobber a newer write. */
+      version?: string;
       demo: boolean;
       readOnly: boolean;
       cursorLine: number;
@@ -2221,6 +2224,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
       contents: string;
       demo: boolean;
       readOnly: boolean;
+      version?: string;
     }) => {
       const path = editorTabs.normalizeEditorPath(options.path);
       if (isEditorTabOpen(path)) {
@@ -2239,6 +2243,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
         name: options.name,
         content: options.contents,
         savedContent: options.contents,
+        version: options.version,
         demo: options.demo,
         readOnly: options.readOnly,
         cursorLine: 1,
@@ -2912,6 +2917,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
                 contents: String(res.contents ?? ''),
                 demo: false,
                 readOnly: !active,
+                version: typeof res.version === 'string' ? res.version : undefined,
               });
             }).catch((error) => showFeedback(error instanceof Error ? error.message : g.jsFileReadErr, true))
               .finally(() => openingPaths.delete(path));
@@ -3330,8 +3336,14 @@ import { slugifySubdomain } from '../lib/addon-ux';
       buttons.forEach((button) => { button.disabled = true; });
       fileCreateForm.setAttribute('aria-busy', 'true');
       try {
+        let createdVersion: string | undefined;
         if (kind === 'folder') await postJson(endpoint('file-folder'), { directory, name });
-        else await postJson(endpoint('file'), { file: pathFor(name), contents: '' });
+        else {
+          // Round8 create-only: never truncate an existing file.
+          const created = await postJson(endpoint('file'),
+            { file: pathFor(name), contents: '', createOnly: true });
+          createdVersion = typeof created?.version === 'string' ? created.version : undefined;
+        }
         fileCreateInput.value = '';
         closeFileCreate(true);
         showFeedback(kind === 'folder' ? g.jsFolderCreated : (fileLocale === 'en-GB' ? `Created “${name}”.` : `Đã tạo tệp “${name}”.`));
@@ -3343,6 +3355,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             contents: '',
             demo: false,
             readOnly: !active,
+            version: createdVersion,
           });
         }
       } catch (error) {
@@ -3663,8 +3676,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
       if (!name || !mode) return;
       if (submit) submit.disabled = true;
       try {
+        let createdVersion: string | undefined;
         if (mode === 'folder') await postJson(endpoint('file-folder'), { directory, name });
-        else if (mode === 'file') await postJson(endpoint('file'), { file: pathFor(name), contents: '' });
+        else if (mode === 'file') {
+          const created = await postJson(endpoint('file'),
+            { file: pathFor(name), contents: '', createOnly: true });
+          createdVersion = typeof created?.version === 'string' ? created.version : undefined;
+        }
         else if (mode === 'chmod') await postJson(endpoint('file-chmod'), { directory, files: [{ file: fileNameForm.dataset.from, mode: name }] });
         else await postJson(endpoint('file-rename'), { directory, from: fileNameForm.dataset.from, to: name });
         if (mode === 'rename' && fileNameForm.dataset.from) {
@@ -3688,6 +3706,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
             contents: '',
             demo: false,
             readOnly: !active,
+            version: createdVersion,
           });
         }
       } catch (error) {
@@ -3707,7 +3726,11 @@ import { slugifySubdomain } from '../lib/addon-ux';
       editorSaving = true;
       updateEditorHeader();
       try {
-        await postJson(endpoint('file'), { file: savePath, contents });
+        const saved = await postJson(endpoint('file'), {
+          file: savePath,
+          contents,
+          ...(record.version ? { expectedVersion: record.version } : {}),
+        });
         if (record.path !== savePath) {
           tabsState = editorTabs.setTabDirty(tabsState, record.path, true);
           const message = editorIsEn()
@@ -3718,6 +3741,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
           return;
         }
         record.savedContent = contents;
+        if (typeof saved?.version === 'string') record.version = saved.version;
         // The user may have typed while the save was in flight.
         tabsState = editorTabs.setTabDirty(
           tabsState, record.path, record.content !== record.savedContent,

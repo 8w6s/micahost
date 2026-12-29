@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   DockerEngineError,
   getDockerContainerLogs,
@@ -629,7 +630,7 @@ export async function readAgentFile(
   node: InfraNode,
   containerId: string,
   relPath: string,
-): Promise<{ path: string; content: string }> {
+): Promise<{ path: string; content: string; version: string }> {
   const response = await agentFetch(
     node,
     serverPath(containerId, `/files/content?path=${encodeURIComponent(relPath)}`),
@@ -647,7 +648,23 @@ export async function readAgentFile(
   }
   const { bytes, truncated } = await readResponseCapped(response, AGENT_FILE_CAP_BYTES);
   if (truncated) throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
-  return { path: relPath, content: new TextDecoder().decode(bytes) };
+  // Round8 editor version token. New agents report it; older agents
+  // do not, so compute it panel-side from the exact bytes either way
+  // (and verify the header when present — a mismatch means the body
+  // was altered in transit).
+  const version = createHash('sha256').update(bytes).digest('hex');
+  const reported = response.headers.get('x-file-sha256');
+  if (reported && reported !== version) {
+    throw new DockerEngineError('Nội dung tệp từ node không khớp checksum.', 502);
+  }
+  return { path: relPath, content: new TextDecoder().decode(bytes), version };
+}
+
+export interface AgentFileWriteOptions {
+  /** Round8 editor stale-overwrite guard (see agent writeFileWithin). */
+  expectedVersion?: string;
+  /** Round8 create-only: refuse instead of truncating an existing file. */
+  createOnly?: boolean;
 }
 
 export async function writeAgentFile(
@@ -655,14 +672,46 @@ export async function writeAgentFile(
   containerId: string,
   relPath: string,
   content: string,
-): Promise<{ path: string }> {
+  opts: AgentFileWriteOptions = {},
+): Promise<{ path: string; version: string }> {
   const bytes = new TextEncoder().encode(content);
   if (bytes.length > AGENT_FILE_CAP_BYTES) {
     throw new DockerEngineError('Tệp vượt quá 1MB.', 413);
   }
-  const result = await agentJson<{ path: string }>(
+  if (opts.expectedVersion !== undefined
+    && !/^[a-f0-9]{64}$/.test(opts.expectedVersion)) {
+    throw new DockerEngineError('Phiên bản tệp kỳ vọng không hợp lệ.', 400);
+  }
+  if ((opts.expectedVersion || opts.createOnly)
+    && !agentSupportsFeature(
+      node.agent_version, parseAgentFeatures(node.agent_features), 'file-version')) {
+    /* Agent too old to enforce the precondition itself (it would
+       ignore the query params): check panel-side right before the
+       write. The window shrinks from "tab open for hours" to one
+       round trip, and the query params still ride along so an
+       agent that was upgraded since its last health probe enforces
+       atomically. */
+    let current: { version: string } | null = null;
+    try {
+      current = await readAgentFile(node, containerId, relPath);
+    } catch (error) {
+      if (!(error instanceof DockerEngineError) || error.status !== 404) throw error;
+    }
+    if (opts.createOnly && current) {
+      throw new DockerEngineError('Tệp đã tồn tại.', 409);
+    }
+    if (opts.expectedVersion
+      && (!current || current.version !== opts.expectedVersion)) {
+      throw new DockerEngineError(
+        'Tệp đã thay đổi kể từ lúc mở. Hãy tải lại tệp trước khi lưu.', 409);
+    }
+  }
+  const query = new URLSearchParams({ path: relPath });
+  if (opts.expectedVersion) query.set('expectedSha256', opts.expectedVersion);
+  if (opts.createOnly) query.set('createOnly', '1');
+  const result = await agentJson<{ path: string; sha256?: string }>(
     node,
-    serverPath(containerId, `/files/content?path=${encodeURIComponent(relPath)}`),
+    serverPath(containerId, `/files/content?${query.toString()}`),
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream' },
@@ -670,7 +719,12 @@ export async function writeAgentFile(
     },
     30_000,
   );
-  return { path: result.path ?? relPath };
+  return {
+    path: result.path ?? relPath,
+    version: result.sha256 && /^[a-f0-9]{64}$/.test(result.sha256)
+      ? result.sha256
+      : createHash('sha256').update(bytes).digest('hex'),
+  };
 }
 
 export async function writeAgentFileBytes(

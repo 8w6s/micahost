@@ -1199,6 +1199,14 @@ export interface DockerFileOpOptions {
    *  refuses an existing destination; replace never overwrites a
    *  directory or a symlink. */
   replace?: boolean;
+  /** Round8 editor stale-overwrite guard: sha256 of the content the
+   *  editor opened. Enforced inside the staging-rename script
+   *  (sha256sum of the destination in the same exec as the mv), so
+   *  a stale tab gets 409 instead of clobbering a newer save. */
+  expectedSha256?: string;
+  /** Round8: create-only write — refuse when the destination
+   *  already exists instead of truncating it (create-file flow). */
+  createOnly?: boolean;
 }
 
 /* Symlink-guard TOCTOU: the guard used to run as its own exec, then the
@@ -1275,6 +1283,18 @@ export const DOCKER_RENAME_REPLACE_SCRIPT = [
   'if [ -L "$1" ] || [ ! -f "$1" ]; then echo __NOT_FILE__; exit 0; fi',
   'if [ -L "$2" ]; then echo __NOT_FILE__; exit 0; fi',
   'if [ -e "$2" ] && [ ! -f "$2" ]; then echo __NOT_FILE__; exit 0; fi',
+  /* Round8: $4 = expected sha256 of the destination (editor
+     version), $5 = 1 for create-only. Both are checked in the same
+     exec as the mv, so the check-then-replace window is the
+     microseconds inside one script run. A missing sha256sum fails
+     closed (__NO_HASH__) rather than silently dropping the guard. */
+  'if [ "$5" = "1" ] && [ -e "$2" ]; then echo __EXISTS__; exit 0; fi',
+  'if [ -n "$4" ]; then',
+  '  if [ ! -f "$2" ]; then echo __STALE__; exit 0; fi',
+  '  _sum=$(sha256sum -- "$2" 2>/dev/null) || { echo __NO_HASH__; exit 0; }',
+  '  _sum=${_sum%% *}',
+  '  if [ "$_sum" != "$4" ]; then echo __STALE__; exit 0; fi',
+  'fi',
   'mv -- "$1" "$2" && echo __OK__',
 ].join('\n');
 
@@ -1499,31 +1519,71 @@ export function buildTarArchive(fileName: string, content: Uint8Array): Uint8Arr
   return archive;
 }
 
-/** Extract the first regular file from a tar archive (Docker archive GET). */
-export function parseTarFirstFile(archive: Uint8Array): Uint8Array | null {
+/** Extract the first regular file from a tar archive (Docker archive GET).
+ *  Round8: strict — a truncated entry must not yield partial content
+ *  (the editor would save it back and truncate the real file), a
+ *  symlink/hardlink/device first entry must not yield the NEXT file,
+ *  header checksums are verified, base-256 sizes parse, and when
+ *  `expectedName` is given the entry name must match it. */
+export function parseTarFirstFile(
+  archive: Uint8Array,
+  expectedName?: string,
+): Uint8Array | null {
+  const parseNumber = (header: Uint8Array, at: number, length: number): number | null => {
+    if (header[at] & 0x80) {
+      let value = 0n;
+      for (let i = at; i < at + length; i++) {
+        value = (value << 8n) | BigInt(i === at ? header[i] & 0x7f : header[i]);
+      }
+      return value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
+    }
+    const text = new TextDecoder().decode(header.subarray(at, at + length))
+      .replace(/\0.*$/, '').trim();
+    if (!text) return 0;
+    if (!/^[0-7]+$/.test(text)) return null;
+    return Number.parseInt(text, 8);
+  };
   let offset = 0;
+  let pendingName: string | null = null;
   while (offset + 512 <= archive.length) {
     const header = archive.subarray(offset, offset + 512);
     if (header.every((byte) => byte === 0)) return null;
-    const sizeText = new TextDecoder().decode(header.subarray(124, 136)).replace(/\0.*$/, '').trim();
-    const size = Number.parseInt(sizeText, 8);
-    if (!Number.isFinite(size) || size < 0) return null;
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 0x20 : header[i];
+    if (parseNumber(header, 148, 8) !== sum) return null;
+    const size = parseNumber(header, 124, 12);
+    if (size === null || size < 0) return null;
+    const dataStart = offset + 512;
+    if (dataStart + size > archive.length) return null; // truncated entry
     const type = String.fromCharCode(header[156] || 48);
     // GNU longname / pax headers precede the real file entry.
     if (type === 'L' || type === 'x' || type === 'g') {
-      offset += 512 + Math.ceil(size / 512) * 512;
+      if (size > 1024 * 1024) return null;
+      const data = archive.subarray(dataStart, dataStart + size);
+      if (type === 'L') {
+        pendingName = new TextDecoder().decode(data).replace(/\0.*$/, '');
+      } else if (type === 'x') {
+        const text = new TextDecoder().decode(data);
+        // size/linkpath pax records change what other tools extract.
+        if (/(?:^|\n)\d+ (?:size|linkpath|GNU\.sparse\.[^=]*)=/.test(text)) return null;
+        const match = /(?:^|\n)\d+ path=([^\n]*)/.exec(text);
+        if (match) pendingName = match[1];
+      }
+      offset = dataStart + Math.ceil(size / 512) * 512;
       continue;
     }
-    if (type === '5') return null; // directory archive, not a file
-    if (type === '0' || type === '\0') {
-      return archive.subarray(offset + 512, offset + 512 + size);
+    if (type !== '0' && type !== '\0') return null; // dir/link/device/…
+    if (expectedName !== undefined) {
+      const name = pendingName
+        ?? new TextDecoder().decode(header.subarray(0, 100)).replace(/\0.*$/, '');
+      if (name.split('/').pop() !== expectedName) return null;
     }
-    offset += 512 + Math.ceil(size / 512) * 512;
+    return archive.subarray(dataStart, dataStart + size);
   }
   return null;
 }
 
-export async function readDockerFile(node: InfraNode, containerId: string, filePath: string, opts?: DockerFileOpOptions): Promise<{ path: string; content: string }> {
+export async function readDockerFile(node: InfraNode, containerId: string, filePath: string, opts?: DockerFileOpOptions): Promise<{ path: string; content: string; version: string }> {
   const clean = cleanContainerPath(filePath);
   if (clean === '/' || clean === '/root' || clean === '/app') {
     throw new DockerEngineError('Đường dẫn là thư mục, không phải tệp.', 400);
@@ -1547,9 +1607,14 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   );
   if (response.ok) {
     const { bytes, truncated } = await readResponseCapped(response, DOCKER_FILE_CAP_BYTES + 65_536);
-    const fileBytes = parseTarFirstFile(bytes);
+    const fileBytes = parseTarFirstFile(bytes, clean.split('/').pop());
     if (fileBytes && !truncated) {
-      return { path: clean, content: new TextDecoder().decode(fileBytes) };
+      return {
+        path: clean,
+        content: new TextDecoder().decode(fileBytes),
+        // Round8 editor version token: hash of the exact bytes.
+        version: createHash('sha256').update(fileBytes).digest('hex'),
+      };
     }
     if (truncated) throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
   } else {
@@ -1574,19 +1639,27 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   if (new TextEncoder().encode(output).length > DOCKER_FILE_CAP_BYTES) {
     throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
   }
-  return { path: clean, content: output };
+  return {
+    path: clean,
+    content: output,
+    version: createHash('sha256').update(output, 'utf8').digest('hex'),
+  };
 }
 
-export async function writeDockerFile(node: InfraNode, containerId: string, filePath: string, content: string, opts?: DockerFileOpOptions): Promise<{ path: string }> {
+export async function writeDockerFile(node: InfraNode, containerId: string, filePath: string, content: string, opts?: DockerFileOpOptions): Promise<{ path: string; version: string }> {
   return writeDockerFileBytes(node, containerId, filePath, new TextEncoder().encode(content), opts);
 }
 
-export async function writeDockerFileBytes(node: InfraNode, containerId: string, filePath: string, bytes: Uint8Array, opts?: DockerFileOpOptions): Promise<{ path: string }> {
+export async function writeDockerFileBytes(node: InfraNode, containerId: string, filePath: string, bytes: Uint8Array, opts?: DockerFileOpOptions): Promise<{ path: string; version: string }> {
   const clean = cleanContainerPath(filePath);
   if (clean === '/') throw new DockerEngineError('Đường dẫn tệp không hợp lệ.', 400);
   const maxBytes = opts?.maxBytes ?? DOCKER_FILE_CAP_BYTES;
   if (bytes.length > maxBytes) {
     throw new DockerEngineError(`Tệp vượt quá giới hạn ${Math.round(maxBytes / (1024 * 1024))}MB.`, 413);
+  }
+  if (opts?.expectedSha256 !== undefined
+    && !/^[a-f0-9]{64}$/.test(opts.expectedSha256)) {
+    throw new DockerEngineError('Phiên bản tệp kỳ vọng không hợp lệ.', 400);
   }
   const root = confineRootOf(opts);
   assertLexicallyConfined(clean, root);
@@ -1625,17 +1698,31 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
     : `${parent === '/' ? '' : parent}/${stagingName}`;
   const cleanupStaging = () => execDockerArgv(
     node, containerId, ['rm', '-f', '--', stagingPath]).catch(() => {});
+  const precondition = Boolean(opts?.expectedSha256 || opts?.createOnly);
   const moveStagingIntoPlace = async (): Promise<void> => {
-    if (!root) {
+    if (!root && !precondition) {
       await execDockerArgv(
         node, containerId, ['mv', '--', stagingPath, clean],
         { requireSuccess: true });
       return;
     }
     const { output, exitCode } = await execDockerArgv(node, containerId, [
-      '/bin/sh', '-c', DOCKER_RENAME_REPLACE_SCRIPT, 'sh', stagingPath, clean, root,
+      '/bin/sh', '-c', DOCKER_RENAME_REPLACE_SCRIPT, 'sh',
+      stagingPath, clean, root, opts?.expectedSha256 ?? '',
+      opts?.createOnly ? '1' : '',
     ]);
     throwIfGuardFailed(output, exitCode);
+    if (output.includes('__STALE__')) {
+      throw new DockerEngineError(
+        'Tệp đã thay đổi kể từ lúc mở. Hãy tải lại tệp trước khi lưu.', 409);
+    }
+    if (output.includes('__EXISTS__')) {
+      throw new DockerEngineError('Tệp đã tồn tại.', 409);
+    }
+    if (output.includes('__NO_HASH__')) {
+      throw new DockerEngineError(
+        'Container không kiểm tra được phiên bản tệp. Hãy tải lại tệp rồi thử lưu lại.', 409);
+    }
     if (output.includes('__NOT_FILE__')) {
       throw new DockerEngineError('Chỉ ghi đè được tệp thường bằng tệp thường.', 409);
     }
@@ -1646,7 +1733,10 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
   /* Archive API: content travels as tar bytes, not embedded in a shell
      command, so files up to 1MB save fine (H1). */
   const archiveTarget = root || parent;
-  const archiveName = root ? stagingName : fileName;
+  // Round8: a precondition write stages like a confined write even
+  // on unconfined nodes, so the rename script can check the
+  // destination version before the swap.
+  const archiveName = root || precondition ? stagingName : fileName;
   const response = await dockerFetch(
     node,
     `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(archiveTarget)}`,
@@ -1657,21 +1747,22 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
     },
     bytes.length > DOCKER_FILE_CAP_BYTES ? 180_000 : 30_000,
   );
+  const version = createHash('sha256').update(bytes).digest('hex');
   if (response.ok) {
     await drainResponse(response).catch(() => {});
-    if (!root) return { path: clean };
+    if (!root && !precondition) return { path: clean, version };
     try {
       await moveStagingIntoPlace();
     } catch (error) {
       await cleanupStaging();
       throw error;
     }
-    return { path: clean };
+    return { path: clean, version };
   }
   const status = response.status;
   await readResponseCapped(response, 8192).catch(() => {});
   if (status !== 404 && status !== 405 && status !== 501) {
-    if (root) await cleanupStaging();
+    if (root || precondition) await cleanupStaging();
     throw new DockerEngineError(`Không ghi được tệp qua Docker archive API (${status}).`, 502);
   }
   /* Fallback for daemons without archive support: fixed scripts, base64
@@ -1707,7 +1798,7 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
     await cleanupStaging();
     throw error;
   }
-  return { path: clean };
+  return { path: clean, version };
 }
 
 export async function mkdirDockerPath(node: InfraNode, containerId: string, dirPath: string, opts?: DockerFileOpOptions): Promise<{ path: string }> {
