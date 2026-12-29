@@ -635,7 +635,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                 emailErr={emailErr}
               />
             )}
-            {settingsTab === 'database' && <AdminDbBackend />}
+            {settingsTab === 'database' && <AdminDbBackend lang={wsLang} />}
             {settingsTab === 'security' && (
               <AdminSecuritySettings
                 smtpReady={(smtpSettings?.source ?? 'none') !== 'none'}
