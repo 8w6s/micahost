@@ -55,6 +55,39 @@ export interface YoukiBundleOptions {
   };
 }
 
+/** F3 seccomp: Docker-default-style denylist profile. Default-allow
+ *  with the dangerous syscalls Docker blocks (mount/ptrace/bpf/keyctl/
+ *  module loading/clock+hostname setting/…) returning EPERM, so game
+ *  servers keep working while container-escape primitives are cut.
+ *  Architecture is the host arch only — a mismatched arch entry can
+ *  make libseccomp refuse the whole profile. */
+export function defaultSeccompProfile(
+  arch: string = process.arch,
+): Record<string, unknown> {
+  const ociArch = arch === 'arm64' ? 'SCMP_ARCH_AARCH64' : 'SCMP_ARCH_X86_64';
+  return {
+    defaultAction: 'SCMP_ACT_ALLOW',
+    architectures: [ociArch],
+    syscalls: [{
+      names: [
+        'mount', 'umount', 'umount2', 'pivot_root',
+        'ptrace', 'process_vm_readv', 'process_vm_writev',
+        'bpf', 'perf_event_open', 'keyctl', 'add_key', 'request_key',
+        'init_module', 'finit_module', 'delete_module',
+        'kexec_load', 'kexec_file_load', 'reboot', 'swapon', 'swapoff',
+        'sethostname', 'setdomainname', 'settimeofday', 'clock_settime',
+        'adjtimex', 'clock_adjtime', 'iopl', 'ioperm', 'open_by_handle_at',
+        'name_to_handle_at', 'fanotify_init', 'lookup_dcookie',
+        'quotactl', 'nfsservctl', 'create_module', 'get_kernel_syms',
+        'query_module', 'sysfs', 'uselib', 'acct', 'vhangup',
+        'setns', 'unshare', 'stime', 'ustat', 'vm86', 'vm86old', '_sysctl',
+      ],
+      action: 'SCMP_ACT_ERRNO',
+      errnoRet: 1, // EPERM
+    }],
+  };
+}
+
 const CAPS = [
   'CAP_AUDIT_WRITE', 'CAP_CHOWN', 'CAP_DAC_OVERRIDE', 'CAP_FOWNER',
   'CAP_KILL', 'CAP_NET_BIND_SERVICE', 'CAP_SETGID', 'CAP_SETUID',
@@ -157,6 +190,7 @@ export function buildOciConfig(opts: YoukiBundleOptions): Record<string, unknown
           devices: [{ allow: false, access: 'rwm' }],
         },
       } : {}),
+      seccomp: defaultSeccompProfile(),
       maskedPaths: [
         '/proc/acpi', '/proc/asound', '/proc/kcore', '/proc/keys',
         '/proc/latency_stats', '/proc/timer_list', '/proc/timer_stats',

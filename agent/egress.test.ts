@@ -233,10 +233,15 @@ describe('monthly accounting', () => {
     r = accumulateEgress(state, { txBytes: 3000, rxBytes: 900 }, t0 + 60_000);
     expect(r.txDelta).toBe(2000);
     expect(r.state.txBytesPeriod).toBe(2000);
-    // Container recreated: counter drops -> current counter is the delta.
+    // F6: unexplained counter reset (recreate/crash without a clean
+    // sample-on-exit) charges at least elapsed x shaped rate
+    // (60s x 5Mbps), never just the new counter — restart-cycling
+    // must not be a quota dodge.
     r = accumulateEgress(r.state, { txBytes: 700, rxBytes: 100 }, t0 + 120_000);
-    expect(r.txDelta).toBe(700);
-    expect(r.state.txBytesPeriod).toBe(2700);
+    expect(r.counterReset).toBe(true);
+    expect(r.txDelta).toBe(37_500_000);
+    expect(r.state.txBytesPeriod).toBe(2000 + 37_500_000);
+    expect(r.state.counterResets).toBe(1);
   });
 
   test('period rollover resets totals and clears throttle', () => {

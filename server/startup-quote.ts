@@ -28,6 +28,59 @@ export function hasShellMetacharacters(value: string): boolean {
   return SHELL_METACHARACTERS.test(value);
 }
 
+/** F8: a {{VAR}} placeholder inside a heredoc body cannot be quoted —
+ *  heredoc lines undergo no quote processing, so the quoting layer
+ *  would emit literal quotes and a value equal to the delimiter could
+ *  terminate the heredoc early. Such templates are rejected.
+ *  agent/agent.ts carries a standalone copy — keep in sync. */
+export function startupHeredocPlaceholder(startup: string): boolean {
+  const heredoc = /<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*['"]?/.exec(startup);
+  if (!heredoc) return false;
+  return startup.indexOf('{{', heredoc.index) !== -1;
+}
+
+/** F5: game-level option injection survives shell quoting. ARK parses
+ *  ?Key=Value inside one argv word (SessionName={{SERVER_NAME}}?Port=…),
+ *  Source-engine games parse +command words (+map {{MAP}}), and a
+ *  leading dash turns a value into a flag. Recipe/snap variables are
+ *  third-party input, so MAP/SERVER_NAME-class variables get a charset
+ *  allowlist, not just shell-metacharacter rejection.
+ *  Returns an error string, or null when the value is clean. */
+const TOKEN_VARIABLES = new Set([
+  'MAP', 'GAMEMODE', 'MODE', 'LOADER',
+  'SERVER_SOFTWARE', 'MINECRAFT_VERSION', 'DISCORD_CLIENT_ID',
+]);
+const TOKEN_VALUE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** Display names: unicode letters/digits, spaces and light punctuation.
+ *  No ?, +, =, /, \\ or leading -/+ — those are option syntax. */
+const NAME_VALUE_RE = /^[\p{L}\p{N}[][\p{L}\p{N} ._'!()#:\[\]-]*$/u;
+
+export function validateStartupVariableValue(
+  key: string, value: string,
+): string | null {
+  if (value === '') return null; // required/nullable is the caller's rule
+  if (TOKEN_VARIABLES.has(key)) {
+    return TOKEN_VALUE_RE.test(value)
+      ? null
+      : `variable ${key} must be a single token [A-Za-z0-9._-] not starting with '-' or '.'`;
+  }
+  if (key === 'SERVER_NAME' || key.endsWith('_NAME')) {
+    return NAME_VALUE_RE.test(value)
+      ? null
+      : `variable ${key} must not contain '?', '+', '=', '/' or start with '-'`;
+  }
+  if (/^\s*[-+]/.test(value)) {
+    return `variable ${key} must not start with '-' or '+' (option injection)`;
+  }
+  if (/\?[A-Za-z][A-Za-z0-9_.]*=/.test(value)) {
+    return `variable ${key} must not contain '?Key=Value' option injection`;
+  }
+  if (/(^|\s)\+[A-Za-z]/.test(value)) {
+    return `variable ${key} must not contain '+command' option injection`;
+  }
+  return null;
+}
+
 function quoteValue(value: string, context: 'none' | 'single' | 'double'): string {
   if (SHELL_SAFE_VALUE.test(value)) return value;
   const escaped = value.replace(/'/g, `'\\''`);
@@ -48,6 +101,10 @@ export function substituteStartupCommand(
   env: Record<string, string>,
   options: SubstituteStartupOptions = {},
 ): string {
+  if (startupHeredocPlaceholder(startup)) {
+    throw new Error(
+      'startup placeholder inside a heredoc cannot be quoted safely; pass the value as an argument instead');
+  }
   const missing: string[] = [];
   let out = '';
   let context: 'none' | 'single' | 'double' = 'none';

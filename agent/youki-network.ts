@@ -78,6 +78,10 @@ export function ipCommands(plan: NetworkPlan): string[][] {
     ['ip', 'link', 'add', plan.vethHost, 'type', 'veth', 'peer', 'name', plan.vethPeer],
     ['ip', 'link', 'set', plan.vethPeer, 'netns', `mica-${plan.name}`],
     ['ip', 'link', 'set', plan.vethHost, 'master', plan.bridge],
+    // F3: bridge port isolation — the kernel itself refuses to forward
+    // frames between isolated ports, so tenant-to-tenant L2 traffic
+    // dies even if nft/br_netfilter is misconfigured. Set before up.
+    ['ip', 'link', 'set', 'dev', plan.vethHost, 'isolated', 'on'],
     ['ip', 'link', 'set', plan.vethHost, 'up'],
     ['ip', '-n', `mica-${plan.name}`, 'link', 'set', 'lo', 'up'],
     ['ip', '-n', `mica-${plan.name}`, 'link', 'set', plan.vethPeer, 'name', 'eth0'],
@@ -124,6 +128,21 @@ export function nftRules(plan: NetworkPlan, wanIface: string): string[] {
   return rules.filter(Boolean);
 }
 
+/** F3: bridged frames do not traverse the inet forward hook unless
+ *  br_netfilter is loaded (bridge-nf-call-iptables=1). The bridge
+ *  family hook always sees them, so customer isolation is enforced
+ *  there too — belt and braces with port isolation above. */
+export const NFT_BRIDGE_SETUP = [
+  'add table bridge mica_bridge',
+  'add chain bridge mica_bridge forward { type filter hook forward priority -10; policy accept; }',
+];
+
+export function nftBridgeRules(plan: NetworkPlan): string[] {
+  return [
+    `add rule bridge mica_bridge forward iifname "${plan.bridge}" oifname "${plan.bridge}" drop comment "mica-${plan.name}-bridge-isolation"`,
+  ];
+}
+
 export const NFT_TABLE_SETUP = [
   'add table inet mica',
   'add chain inet mica forward { type filter hook forward priority -10; policy accept; }',
@@ -155,6 +174,10 @@ export interface NodeCapabilities {
   cgroupControllers: string[];
   cgroupWritable: boolean;
   systemdCgroup: boolean;
+  /** br_netfilter loaded + bridge-nf-call-iptables=1 (inet forward
+   *  hook sees bridged frames). Not required when nft bridge-family
+   *  rules + port isolation are applied, but reported honestly. */
+  brNetfilter: boolean;
   degraded: string[];
 }
 
@@ -197,9 +220,11 @@ export function probeCapabilities(
   } catch { /* read-only or absent */ }
   if (cgroupV2 && !cgroupWritable) degraded.push('/sys/fs/cgroup not writable');
   const systemdCgroup = exists('/run/systemd/system');
+  const brNetfilter = (readFile('/proc/sys/net/bridge/bridge-nf-call-iptables') ?? '').trim() === '1';
   return {
     root, capNetAdmin, capSysAdmin, ipBinary, nftBinary,
-    cgroupV2, cgroupControllers, cgroupWritable, systemdCgroup, degraded,
+    cgroupV2, cgroupControllers, cgroupWritable, systemdCgroup,
+    brNetfilter, degraded,
   };
 }
 
@@ -212,27 +237,67 @@ export function canEnforceCgroup(caps: NodeCapabilities): boolean {
     && ['cpu', 'memory', 'pids'].every((c) => caps.cgroupControllers.includes(c));
 }
 
+/** Verify the isolation rules actually landed (F3): port isolation
+ *  is in ipCommands, but a kernel without bridge port isolation or
+ *  an nft without the bridge family must fail closed, not silently
+ *  run tenants on a shared L2. */
+export async function verifyNetworkIsolation(
+  plan: NetworkPlan, exec: ExecFn = defaultExec,
+): Promise<void> {
+  const bridge = await exec(['nft', '-a', 'list', 'table', 'bridge', 'mica_bridge']);
+  if (bridge.code !== 0 || !bridge.stdout.includes(`mica-${plan.name}-bridge-isolation`)) {
+    throw new Error(
+      'network isolation verification failed: bridge-family drop rule missing '
+      + '(nft bridge family unavailable and br_netfilter not proven)');
+  }
+  const inet = await exec(['nft', '-a', 'list', 'table', 'inet', 'mica']);
+  if (inet.code !== 0 || !inet.stdout.includes(`mica-${plan.name}-isolation`)) {
+    throw new Error('network isolation verification failed: inet isolation rule missing');
+  }
+  const link = await exec(['ip', '-d', 'link', 'show', 'dev', plan.vethHost]);
+  if (link.code !== 0 || !/isolated on/.test(link.stdout)) {
+    throw new Error(
+      `network isolation verification failed: ${plan.vethHost} is not an isolated bridge port`);
+  }
+}
+
 /** Apply a network plan. Throws with the failing command on error —
- *  isolated mode must fail closed, never silently fall back. */
+ *  isolated mode must fail closed, never silently fall back. On any
+ *  failure the veth is torn down so a half-configured (potentially
+ *  un-isolated) port never stays attached to the bridge. */
 export async function applyNetwork(
   plan: NetworkPlan, wanIface: string, exec: ExecFn = defaultExec,
 ): Promise<void> {
-  for (const argv of ipCommands(plan)) {
-    const r = await exec(argv);
-    // "File exists" is convergence, not failure (bridge/addr/netns).
-    if (r.code !== 0 && !/File exists|already exists/i.test(r.stderr)) {
-      throw new Error(`network setup failed: ${argv.join(' ')}: ${r.stderr.trim()}`);
+  try {
+    for (const argv of ipCommands(plan)) {
+      const r = await exec(argv);
+      // "File exists" is convergence, not failure (bridge/addr/netns).
+      if (r.code !== 0 && !/File exists|already exists/i.test(r.stderr)) {
+        throw new Error(`network setup failed: ${argv.join(' ')}: ${r.stderr.trim()}`);
+      }
     }
-  }
-  for (const line of NFT_TABLE_SETUP) {
-    const r = await exec(['nft', ...line.split(' ')]);
-    if (r.code !== 0 && !/File exists/i.test(r.stderr)) {
-      throw new Error(`nft setup failed: ${line}: ${r.stderr.trim()}`);
+    for (const line of [...NFT_TABLE_SETUP, ...NFT_BRIDGE_SETUP]) {
+      const r = await exec(['nft', ...splitNft(line)]);
+      if (r.code !== 0 && !/File exists/i.test(r.stderr)) {
+        throw new Error(`nft setup failed: ${line}: ${r.stderr.trim()}`);
+      }
     }
-  }
-  for (const line of nftRules(plan, wanIface)) {
-    const r = await exec(['nft', ...splitNft(line)]);
-    if (r.code !== 0) throw new Error(`nft rule failed: ${line}: ${r.stderr.trim()}`);
+    // De-dupe on re-apply (crash convergence): drop this server's old
+    // rules first so restarts do not stack duplicates.
+    await teardownNetworkRules(plan, exec).catch(() => null);
+    for (const line of [...nftRules(plan, wanIface), ...nftBridgeRules(plan)]) {
+      const r = await exec(['nft', ...splitNft(line)]);
+      if (r.code !== 0) throw new Error(`nft rule failed: ${line}: ${r.stderr.trim()}`);
+    }
+    await verifyNetworkIsolation(plan, exec);
+  } catch (error) {
+    // Fail closed: isolate + down + delete the host veth and netns.
+    await exec(['ip', 'link', 'set', 'dev', plan.vethHost, 'isolated', 'on']).catch(() => null);
+    await exec(['ip', 'link', 'set', 'dev', plan.vethHost, 'down']).catch(() => null);
+    for (const argv of ipTeardownCommands(plan)) {
+      await exec(argv).catch(() => null);
+    }
+    throw error;
   }
 }
 
@@ -245,10 +310,22 @@ export function splitNft(line: string): string[] {
   return out;
 }
 
-/** Remove this server's nft rules (by comment tag) + netns/veth. */
-export async function teardownNetwork(
+/** Remove this server's nft rules (inet + bridge tables, by exact
+ *  comment tag). Used by teardown and by applyNetwork de-dupe. */
+export async function teardownNetworkRules(
   plan: NetworkPlan, exec: ExecFn = defaultExec,
 ): Promise<void> {
+  const bridgeListed = await exec(['nft', '-a', 'list', 'table', 'bridge', 'mica_bridge']);
+  if (bridgeListed.code === 0) {
+    for (const line of bridgeListed.stdout.split('\n')) {
+      if (!line.includes(`comment "mica-${plan.name}-bridge-isolation"`)) continue;
+      const handle = /# handle (\d+)/.exec(line)?.[1];
+      if (handle) {
+        await exec(['nft', 'delete', 'rule', 'bridge', 'mica_bridge', 'forward', 'handle', handle])
+          .catch(() => null);
+      }
+    }
+  }
   const listed = await exec(['nft', '-a', 'list', 'table', 'inet', 'mica']);
   if (listed.code === 0) {
     for (const line of listed.stdout.split('\n')) {
@@ -269,6 +346,13 @@ export async function teardownNetwork(
       }
     }
   }
+}
+
+/** Remove this server's nft rules (by comment tag) + netns/veth. */
+export async function teardownNetwork(
+  plan: NetworkPlan, exec: ExecFn = defaultExec,
+): Promise<void> {
+  await teardownNetworkRules(plan, exec);
   for (const argv of ipTeardownCommands(plan)) {
     await exec(argv).catch(() => null);
   }

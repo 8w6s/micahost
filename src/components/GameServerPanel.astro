@@ -5231,6 +5231,8 @@ import { slugifySubdomain } from '../lib/addon-ux';
         if (sum.secretFiles || sum.redactedFiles) lines.push(String(g.msnapPreviewSecrets)
           .replace('{secretFiles}', String(sum.secretFiles ?? 0))
           .replace('{redactedFiles}', String(sum.redactedFiles ?? 0)));
+        if (sum.trustWarnings?.length) lines.push(String(g.msnapPreviewTrust)
+          .replace('{files}', sum.trustWarnings.flatMap((w: any) => w.paths ?? []).join(', ')));
         if (sum.unmanagedJars?.length) lines.push(String(g.msnapPreviewUnmanaged)
           .replace('{count}', String(sum.unmanagedJars.length))
           .replace('{names}', sum.unmanagedJars.join(', ')));

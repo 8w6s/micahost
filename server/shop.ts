@@ -6741,7 +6741,7 @@ export async function autoProvisionService(
         // agent rejects invalid limits and provisioning fails closed.
         ...(row.panel_type === 'code' ? { limits: codeAgentLimits } : {}),
       });
-      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort, limitsEnforced: agentCreated.limitsEnforced };
+      created = { containerId: agentCreated.containerId, ipAddress: '', hostPort: agentCreated.hostPort, limitsEnforced: agentCreated.limitsEnforced, diskQuotaEnforced: agentCreated.diskQuotaEnforced };
     } else {
       /* H1 Docker-direct: pre-substitute STARTUP with shell-quoted values
          so the image entrypoint's eval can never turn a recipe/env value
@@ -6790,7 +6790,7 @@ export async function autoProvisionService(
       try {
         recordServiceEvent(
           db, row.id, actorId, 'status', 'provisioning', 'provisioning',
-          `Cảnh báo: quota đĩa ${Math.round(diskMb / 1024)}GB chưa được áp dụng trên node ${targetNode.name} (StorageOpt không khả dụng); cần kiểm tra dung lượng node thủ công`,
+          `Cảnh báo: quota đĩa ${Math.round(diskMb / 1024)}GB chưa được áp dụng trên node ${targetNode.name} (sampler/StorageOpt không khả dụng); cần kiểm tra dung lượng node thủ công`,
           Date.now(),
         );
       } catch { /* event log is best-effort */ }

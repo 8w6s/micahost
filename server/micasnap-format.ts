@@ -3,6 +3,7 @@ import {
   createReadStream, createWriteStream, statSync,
 } from 'node:fs';
 import { createGunzip, createGzip } from 'node:zlib';
+import { validateStartupVariableValue } from './startup-quote';
 
 /**
  * .micasnap portable server snapshot format v1 (docs/micasnap.md).
@@ -275,6 +276,51 @@ export function isSnapAllocationVariable(key: string): boolean {
   return key === 'PORT' || key.endsWith('_PORT');
 }
 
+/** F8: trust-bearing files in a snapshot. ops/whitelist/banned/
+ *  permissions decide who has power on the target server, and plugin/
+ *  mod configs can point at external databases/webhooks or grant
+ *  roles — importing someone else's snapshot imports their trust
+ *  decisions. Preview must name them so the importer confirms with
+ *  eyes open (they are not blocked: restoring your own server needs
+ *  them). Returns sorted warning codes with example paths. */
+export interface SnapTrustWarning {
+  code: 'ops' | 'whitelist' | 'banned' | 'permissions' | 'plugin-config' | 'mod-config';
+  paths: string[];
+}
+
+const TRUST_BASENAMES: Record<string, SnapTrustWarning['code']> = {
+  'ops.json': 'ops',
+  'whitelist.json': 'whitelist',
+  'banned-players.json': 'banned',
+  'banned-ips.json': 'banned',
+  'permissions.json': 'permissions',
+  'permissions.yml': 'permissions',
+};
+const PLUGIN_CONFIG_PATH_RE = /^plugins\/[^/]+\/.+\.(ya?ml|json|toml|cfg|conf|properties)$/i;
+const MOD_CONFIG_PATH_RE = /^config\/.+\.(ya?ml|json|toml|cfg|conf)$/i;
+
+export function snapTrustWarnings(
+  files: Array<{ path: string; type: 'file' | 'dir' }>,
+): SnapTrustWarning[] {
+  const byCode = new Map<SnapTrustWarning['code'], string[]>();
+  const add = (code: SnapTrustWarning['code'], path: string) => {
+    const list = byCode.get(code) ?? [];
+    if (list.length < 8) list.push(path);
+    byCode.set(code, list);
+  };
+  for (const file of files) {
+    if (file.type !== 'file') continue;
+    const base = (file.path.split('/').pop() ?? '').toLowerCase();
+    const trustCode = TRUST_BASENAMES[base];
+    if (trustCode) { add(trustCode, file.path); continue; }
+    if (PLUGIN_CONFIG_PATH_RE.test(file.path)) add('plugin-config', file.path);
+    else if (MOD_CONFIG_PATH_RE.test(file.path)) add('mod-config', file.path);
+  }
+  return [...byCode.entries()]
+    .map(([code, paths]) => ({ code, paths }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+}
+
 export function isAddonJarPath(path: string): boolean {
   return /^(plugins|mods)\/[^/]+\.jar$/i.test(path);
 }
@@ -461,7 +507,10 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
          at apply time. Export never emits either. */
       if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key) || typeof value !== 'string'
         || value.length > 512 || /[\0-\x1f\x7f]/.test(value)
-        || /[;&|`$<>\n\r\\'"]/.test(value) || /^\s*--?[A-Za-z]/.test(value)) {
+        || /[;&|`$<>\n\r\\'"]/.test(value) || /^\s*--?[A-Za-z]/.test(value)
+        // F5: ?Key=Value / +command / leading-dash injection via
+        // MAP/SERVER_NAME-class variables (charset allowlist).
+        || validateStartupVariableValue(key, value) !== null) {
         throw invalid('Manifest có biến cấu hình không hợp lệ.');
       }
       if (!isSnapAllocationVariable(key)) variables[key] = value;

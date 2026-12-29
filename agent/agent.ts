@@ -115,6 +115,18 @@ const config = {
   // StorageOpt size quotas only work on overlay2+xfs(pquota); opt-in so
   // creating a server never fails on nodes without quota support.
   diskQuota: process.env.MICA_AGENT_DISK_QUOTA === '1',
+  // F1: the server dir is a bind mount, so StorageOpt (writable layer
+  // only) never capped it. A periodic sampler measures dir bytes/inodes
+  // and stops containers over their meta diskMb quota. Default on;
+  // MICA_AGENT_DISK_SAMPLER_MS=0 disables (then diskQuotaEnforced=false).
+  diskSamplerMs: (() => {
+    const raw = Number(process.env.MICA_AGENT_DISK_SAMPLER_MS ?? 60_000);
+    return Number.isFinite(raw) && raw >= 0 ? Math.min(raw, 3_600_000) : 60_000;
+  })(),
+  // F3: sold/production services must never run youki host-network
+  // (no tenant isolation). Operator sets this on selling nodes.
+  soldServices: process.env.MICA_AGENT_SOLD_SERVICES === '1'
+    || process.env.MICA_AGENT_PRODUCTION === '1',
   // Egress shaping (tc HTB via IFB, nft policer fallback) touches host
   // networking and needs CAP_NET_ADMIN + iproute2/nftables on the node.
   // Default OFF until the node is verified (see docs/code-hosting.md);
@@ -246,11 +258,55 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
  *  exactly one word with the literal value. Standalone copy of
  *  server/startup-quote.ts — keep in sync. */
 const SHELL_SAFE_VALUE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** F8: a {{VAR}} placeholder inside a heredoc body cannot be quoted —
+ *  heredoc lines undergo no quote processing, so the quoting layer
+ *  would emit literal quotes / a value containing the delimiter line
+ *  could terminate the heredoc early. Reject such startup templates.
+ *  Standalone copy of server/startup-quote.ts — keep in sync. */
+export function startupHeredocPlaceholder(startup: string): boolean {
+  const heredoc = /<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*['"]?/.exec(startup);
+  if (!heredoc) return false;
+  return startup.indexOf('{{', heredoc.index) !== -1;
+}
+
+/** F7: env keys that turn a container env into loader/interpreter
+ *  code execution. Rejected from egg defaults AND caller env; the
+ *  agent sets HOME/STARTUP itself after this check. */
+const BLOCKED_AGENT_ENV_KEYS = new Set([
+  'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'LD_DEBUG', 'LD_PROFILE',
+  'NODE_OPTIONS', 'NODE_PATH', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS',
+  'JDK_JAVA_OPTIONS', 'PYTHONSTARTUP', 'PYTHONPATH', 'RUBYOPT',
+  'RUBYLIB', 'PERL5OPT', 'PERL5LIB', 'BASH_ENV', 'ENV', 'SHELLOPTS',
+  'ZDOTDIR', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'SHELL',
+  'IFS', 'STARTUP', 'HOME',
+]);
+export function isBlockedAgentEnvKey(key: string): boolean {
+  const upper = key.trim().toUpperCase();
+  return BLOCKED_AGENT_ENV_KEYS.has(upper)
+    || upper.startsWith('LD_') || upper.startsWith('DYLD_')
+    || upper.startsWith('BUN_CONFIG_');
+}
+
+/** F7: host ports a customer container must never squat: privileged,
+ *  this agent, Docker, panel/dev, databases and node infra. */
+export const RESERVED_HOST_PORTS = new Set([
+  2375, 2376, 2379, 2380, 3000, 3001, 3306, 4321, 4328, 5432, 6379,
+  6443, 8080, 8443, 9200, 9710, 10250, 11211, 27017,
+]);
+export function isReservedHostPort(port: number, agentPort = config.port): boolean {
+  return !Number.isInteger(port) || port < 1024 || port > 65535
+    || port === agentPort || RESERVED_HOST_PORTS.has(port);
+}
 export function substituteStartup(
   startup: string,
   env: Record<string, string>,
   primaryPort?: number,
 ): string {
+  if (startupHeredocPlaceholder(startup)) {
+    throw new AgentError(400,
+      'startup placeholder inside a heredoc cannot be quoted safely; pass the value as an argument instead');
+  }
   const quote = (value: string, context: 'none' | 'single' | 'double'): string => {
     if (SHELL_SAFE_VALUE.test(value)) return value;
     const escaped = value.replace(/'/g, `'\\''`);
@@ -319,8 +375,7 @@ function normalizePorts(raw: unknown): PortSpec[] {
     // Bughunt19: the agent is the last line of defense if the panel is
     // buggy/compromised — a customer container must never squat host
     // service ports (SSH, panel, docker, this agent) or privileged ports.
-    if (hostPortRaw !== undefined && (hostPortRaw < 1024
-      || [2375, 2376, 3001, 4321, config.port].includes(hostPortRaw))) {
+    if (hostPortRaw !== undefined && isReservedHostPort(hostPortRaw)) {
       throw new AgentError(400, `hostPort is reserved: ${hostPortRaw}`);
     }
     const key = `${containerPort}/${protocol}`;
@@ -381,10 +436,16 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   for (const item of variables) {
     const v = record(item);
     const key = str(v.envVariable);
+    if (ENV_KEY_RE.test(key) && isBlockedAgentEnvKey(key)) {
+      throw new AgentError(400, `env ${key} is not allowed (loader/interpreter hijack)`);
+    }
     if (ENV_KEY_RE.test(key)) env[key] = str(v.defaultValue);
   }
   for (const [key, value] of Object.entries(record(input.env))) {
     if (!ENV_KEY_RE.test(key)) throw new AgentError(400, `invalid env name: ${key}`);
+    if (isBlockedAgentEnvKey(key)) {
+      throw new AgentError(400, `env ${key} is not allowed (loader/interpreter hijack)`);
+    }
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
       throw new AgentError(400, `env ${key} must be a string`);
     }
@@ -775,6 +836,19 @@ function readMeta(name: string): ServerMeta | null {
 /* ------------------------------------------------------------------ */
 
 const youkiMode = () => config.containerRuntime === 'youki';
+
+/** F3: host-network youki has no tenant isolation (shared netns, host
+ *  ports, metadata/LAN reachable). It is a VM/test degradation only:
+ *  on a node flagged as selling services it is refused outright. */
+export function assertYoukiNetworkAllowed(
+  networkMode: 'host' | 'isolated', soldServices: boolean,
+): void {
+  if (networkMode === 'host' && soldServices) {
+    throw new AgentError(500,
+      'youki host-network mode is refused on a sold-services node '
+      + '(MICA_AGENT_SOLD_SERVICES=1); set MICA_AGENT_YOUKI_NETWORK=isolated');
+  }
+}
 let youkiRunner: YoukiRunner | null = null;
 function youki(): YoukiRunner {
   if (!config.youkiRootfs) {
@@ -816,7 +890,18 @@ export function allocateYoukiHostPorts(
       (p) => p.containerPort === port.containerPort && p.protocol === port.protocol,
     );
     let hostPort = port.hostPort ?? previous?.hostPort;
+    // F7: explicit/previous host ports obey the same denylist as the
+    // Docker path; in host-network mode the container port IS the
+    // host port, so it is checked there too.
+    if (hostPort !== undefined && opts.isolated && isReservedHostPort(hostPort)) {
+      if (port.hostPort) throw new AgentError(400, `hostPort is reserved: ${hostPort}`);
+      hostPort = undefined; // stale previous claim on a now-reserved port
+    }
     if (!opts.isolated) {
+      if (isReservedHostPort(port.containerPort)) {
+        throw new AgentError(400,
+          `host port ${port.containerPort}/${port.protocol} is reserved on this node (youki host-network mode cannot remap it)`);
+      }
       hostPort = port.containerPort;
       const key = `${port.protocol}:${hostPort}`;
       if (taken.has(key)) {
@@ -941,6 +1026,9 @@ async function resolveYouki(idOrName: string): Promise<ManagedServer> {
 }
 
 async function startYoukiServer(server: ManagedServer): Promise<void> {
+  assertYoukiNetworkAllowed(
+    server.meta?.runtime?.networkMode ?? (config.youkiNetwork === 'isolated' ? 'isolated' : 'host'),
+    config.soldServices);
   const meta = server.meta;
   if (!meta?.runtime) throw new AgentError(500, 'youki runtime snapshot missing; recreate the server');
   const plan = youkiPlan(server);
@@ -1600,7 +1688,7 @@ async function createServer(raw: unknown): Promise<Response> {
     running,
     network,
     resources: n.resources,
-    diskQuotaEnforced: config.diskQuota && n.resources.diskMb > 0,
+    diskQuotaEnforced: diskQuotaEnforcedFor(n.resources.diskMb),
     egress,
     // Requested order (primary first), not numeric: the panel picks the
     // first published host port as the service's main port.
@@ -1630,6 +1718,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
   }
   youki(); // validates rootfs config early
   const isolated = config.youkiNetwork === 'isolated';
+  assertYoukiNetworkAllowed(isolated ? 'isolated' : 'host', config.soldServices);
   if (isolated && !canIsolateNetwork(nodeCaps())) {
     throw new AgentError(500,
       `isolated network required but node cannot: ${nodeCaps().degraded.join('; ')}`);
@@ -1727,7 +1816,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     containerIp: plan?.containerIp ?? null,
     limitsEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
     degraded: nodeCaps().degraded,
-    resources: n.resources, diskQuotaEnforced: false, egress: null,
+    resources: n.resources, diskQuotaEnforced: diskQuotaEnforcedFor(n.resources.diskMb), egress: null,
     ports: allocatedPorts.map((port) => ({
       containerPort: port.containerPort, protocol: port.protocol,
       hostPort: port.hostPort ?? port.containerPort,
@@ -1753,6 +1842,7 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
       setDesiredRunning(server, false);
     }
     youkiRestartTimes.delete(name);
+    lastDiskSamples.delete(name);
     return json({ ok: true, name, filesKept: keepFiles });
   }
   let server: ManagedServer | null = null;
@@ -1769,7 +1859,7 @@ async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Respo
     // Final counter sample before the container (and its counters) go
     // away; the .egress state file is kept across delete/recreate so a
     // reinstall cannot reset the monthly quota meter.
-    await sampleEgress(server).catch(() => null);
+    await sampleEgress(server, Date.now(), true).catch(() => null);
     await (isInterruptStopCommand(server.meta?.stopCommand) ? interruptContainer(server.id) : docker(`/containers/${encodeURIComponent(server.id)}/stop?t=10`, { method: 'POST' }, 20_000)).catch(() => {});
     await dockerJson(`/containers/${encodeURIComponent(server.id)}?force=1&v=0`, { method: 'DELETE' })
       .catch((error: unknown) => {
@@ -1833,6 +1923,16 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
   if (!['start', 'stop', 'restart', 'kill'].includes(action)) {
     throw new AgentError(400, 'action must be start|stop|restart|kill');
   }
+  // F1: a server stopped by the disk sampler (or downgraded under its
+  // usage) must not simply be started again to keep filling the node;
+  // file deletion works while stopped.
+  if (action === 'start' || action === 'restart') {
+    const sample = measureDiskQuota(server);
+    if (sample?.overQuota) {
+      throw new AgentError(413,
+        `disk quota exceeded (${sample.diskMb}MB plan, ${sample.entries} entries); delete files before starting`);
+    }
+  }
   if (youkiMode()) {
     // Bughunt54: record desired state first so a crash during the
     // action still restores to what the customer asked for; explicit
@@ -1851,6 +1951,12 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
   }
   const stopCommand = server.meta?.stopCommand?.trim();
   const running = record(server.inspect.State).Running === true;
+  // F6: sample counters BEFORE the graceful stop: after the process
+  // exits the Docker counters are gone and the tail traffic since the
+  // last sweep would be lost (then look like an unexplained reset).
+  if ((action === 'stop' || action === 'kill' || action === 'restart') && running) {
+    await sampleEgress(server, Date.now(), true).catch(() => null);
+  }
   let gracefullyStopped = false;
   if ((action === 'stop' || action === 'restart') && running && isInterruptStopCommand(stopCommand)) {
     // ^C egg: SIGINT + grace + Docker-stop fallback (M3). Every caller
@@ -1864,7 +1970,7 @@ async function powerServer(server: ManagedServer, action: string): Promise<Respo
     } catch { /* fall through to Docker stop */ }
   }
   if (action === 'stop' || action === 'kill' || action === 'restart') {
-    await sampleEgress(server).catch(() => null);
+    await sampleEgress(server, Date.now(), true).catch(() => null);
   }
   if (action === 'restart') {
     if (!gracefullyStopped) await powerContainer(server.id, 'stop').catch(() => {});
@@ -1924,11 +2030,21 @@ async function containerLogs(server: ManagedServer, tailParam: string | null): P
 
 async function serverStats(server: ManagedServer): Promise<Response> {
   const running = record(server.inspect.State).Running === true;
+  const disk = diskSampleForStats(server);
+  const diskFields = {
+    diskUsedBytes: disk?.bytes ?? null,
+    diskEntries: disk?.entries ?? null,
+    diskQuotaBytes: disk?.quotaBytes ?? 0,
+    diskInodeLimit: disk?.inodeLimit ?? 0,
+    diskOverQuota: disk?.overQuota ?? false,
+    diskQuotaEnforced: diskQuotaEnforcedFor(server.meta?.resources.diskMb ?? 0),
+  };
   if (!running) {
     return json({
       running: false, cpuPercent: 0, onlineCpus: 0, memoryUsedBytes: 0,
       memoryLimitBytes: server.meta ? server.meta.resources.ramMb * 1024 * 1024 : 0,
       memoryPercent: 0, networkRxBytes: 0, networkTxBytes: 0, networks: {}, pids: 0,
+      ...diskFields,
     });
   }
   if (youkiMode()) {
@@ -1942,12 +2058,13 @@ async function serverStats(server: ManagedServer): Promise<Response> {
       memoryLimitEnforced: config.youkiCgroup !== 'off' && canEnforceCgroup(nodeCaps()),
       memoryPercent: limit ? Math.round((stats.rssBytes / limit) * 10000) / 100 : 0,
       networkRxBytes: 0, networkTxBytes: 0, networks: {}, pids: stats.pids,
+      ...diskFields,
     });
   }
   const raw = await dockerJson<Record<string, any>>(
     `/containers/${encodeURIComponent(server.id)}/stats?stream=false`, undefined, 10_000,
   );
-  return json({ running: true, ...computeStats(raw) });
+  return json({ running: true, ...computeStats(raw), ...diskFields });
 }
 
 
@@ -2258,6 +2375,12 @@ export interface EgressState {
    *  Kept even when shaping is unavailable so enabling the flag later
    *  reconciles to the throttled rate, not the full rate. */
   throttledMbps: number | null;
+  /** F6: unexplained counter resets seen this period (charged at the
+   *  minimum below, never free). Absent on pre-F6 state files. */
+  counterResets?: number;
+  /** F6: next counter reset is explained (we sampled on clean
+   *  stop/delete), so no minimum charge applies to it. */
+  resetExpected?: boolean;
   shaping: EgressShapingStatus;
   updatedAt: number;
 }
@@ -2292,13 +2415,39 @@ export function egressPeriodFor(now: number, anchorDay: number): { key: string; 
 
 const MAX_COUNTER_DELTA = 1024 ** 4; // 1 TiB per sample sanity cap
 
-function counterDelta(current: number, previous: number | null): number {
-  if (previous === null || !Number.isFinite(current) || current < 0) return 0;
-  // Counter reset (container recreated / iface rebuilt): the current
-  // counter is the delta. A genuine 64-bit wrap is indistinguishable and
-  // handled the same way; the sanity cap bounds any bogus jump.
-  const delta = current >= previous ? current - previous : current;
-  return Math.min(delta, MAX_COUNTER_DELTA);
+function counterDelta(
+  current: number, previous: number | null,
+  resetMinimumBytes = 0,
+): { delta: number; reset: boolean } {
+  if (previous === null || !Number.isFinite(current) || current < 0) {
+    return { delta: 0, reset: false };
+  }
+  if (current >= previous) {
+    return { delta: Math.min(current - previous, MAX_COUNTER_DELTA), reset: false };
+  }
+  // F6 counter reset (container restarted/recreated, iface rebuilt):
+  // traffic between the last sample and the reset is invisible, so
+  // charging only the new counter made restart-cycling a quota dodge.
+  // Charge at least the minimum the shaped rate allows over the
+  // elapsed window (capped in accumulateEgress); a genuine 64-bit
+  // wrap is indistinguishable and handled the same way.
+  return {
+    delta: Math.min(Math.max(current, resetMinimumBytes), MAX_COUNTER_DELTA),
+    reset: true,
+  };
+}
+
+/** Minimum bytes charged for an unexplained reset: elapsed time at
+ *  the effective shaped rate, elapsed capped at 5 minutes so a long
+ *  panel/agent outage does not turn one reset into a huge bill. The
+ *  30s sweep bounds the normal window; power/delete sample on exit
+ *  first, so a clean stop rarely reaches this path. */
+export function egressResetMinimumBytes(
+  mbps: number, lastSampleAt: number | null, now: number,
+): number {
+  if (!lastSampleAt || !(mbps > 0) || now <= lastSampleAt) return 0;
+  const elapsedMs = Math.min(now - lastSampleAt, 5 * 60_000);
+  return Math.ceil((elapsedMs / 1000) * (mbps * 1_000_000 / 8));
 }
 
 /** Pure accumulation step: period rollover resets totals + throttle,
@@ -2307,16 +2456,21 @@ export function accumulateEgress(
   prev: EgressState,
   sample: { txBytes: number; rxBytes: number },
   now: number,
-): { state: EgressState; periodRolled: boolean; txDelta: number; rxDelta: number } {
+): { state: EgressState; periodRolled: boolean; txDelta: number; rxDelta: number; counterReset: boolean } {
   const period = egressPeriodFor(now, prev.cycleAnchorDay);
   const periodRolled = period.key !== prev.periodKey;
-  const txDelta = counterDelta(sample.txBytes, prev.lastTxCounter);
-  const rxDelta = counterDelta(sample.rxBytes, prev.lastRxCounter);
+  const resetMinimum = prev.resetExpected ? 0 : egressResetMinimumBytes(
+    prev.throttledMbps ?? prev.mbps, prev.lastSampleAt, now);
+  const tx = counterDelta(sample.txBytes, prev.lastTxCounter, resetMinimum);
+  const rx = counterDelta(sample.rxBytes, prev.lastRxCounter, resetMinimum);
+  const txDelta = tx.delta;
+  const rxDelta = rx.delta;
   const saturate = (value: number) => Math.min(value, Number.MAX_SAFE_INTEGER);
   return {
     periodRolled,
     txDelta,
     rxDelta,
+    counterReset: tx.reset || rx.reset,
     state: {
       ...prev,
       periodKey: period.key,
@@ -2330,6 +2484,9 @@ export function accumulateEgress(
       lastRxCounter: Number.isFinite(sample.rxBytes) ? sample.rxBytes : prev.lastRxCounter,
       lastSampleAt: now,
       throttledMbps: periodRolled ? null : prev.throttledMbps,
+      counterResets: periodRolled
+        ? 0 : (prev.counterResets ?? 0) + ((tx.reset || rx.reset) && !prev.resetExpected ? 1 : 0),
+      resetExpected: false,
       updatedAt: now,
     },
   };
@@ -2353,6 +2510,7 @@ export function freshEgressState(input: {
     lastRxCounter: null,
     lastSampleAt: null,
     throttledMbps: null,
+    counterResets: 0,
     shaping: { applied: false, method: null, rateMbps: null, reason: 'not-applied', veth: null, ifb: null, pid: null, ip: null, updatedAt: input.now },
     updatedAt: input.now,
   };
@@ -2667,7 +2825,7 @@ function containerPidIp(
 
 /** Sample Docker counters into the persisted state (running containers
  *  only; a stopped container's counters are gone, the last sample stands). */
-async function sampleEgress(server: ManagedServer, now = Date.now()): Promise<EgressState | null> {
+async function sampleEgress(server: ManagedServer, now = Date.now(), expectReset = false): Promise<EgressState | null> {
   let state = loadOrCreateEgressState(server, now);
   if (!state) return null;
   if (record(server.inspect.State).Running !== true) {
@@ -2677,7 +2835,7 @@ async function sampleEgress(server: ManagedServer, now = Date.now()): Promise<Eg
     if (period.key !== state.periodKey) {
       state = {
         ...state, periodKey: period.key, periodStart: period.start, periodEnd: period.end,
-        txBytesPeriod: 0, rxBytesPeriod: 0, throttledMbps: null, updatedAt: now,
+        txBytesPeriod: 0, rxBytesPeriod: 0, throttledMbps: null, counterResets: 0, updatedAt: now,
       };
       writeEgressState(state);
     }
@@ -2692,7 +2850,7 @@ async function sampleEgress(server: ManagedServer, now = Date.now()): Promise<Eg
       txBytes: Number(stats.networkTxBytes ?? 0),
       rxBytes: Number(stats.networkRxBytes ?? 0),
     }, now);
-    state = next;
+    state = expectReset ? { ...next, resetExpected: true } : next;
     writeEgressState(state);
     if (periodRolled && state.shaping.applied && state.shaping.rateMbps !== state.mbps) {
       // New cycle: restore the full tier rate automatically.
@@ -2762,6 +2920,7 @@ function egressReport(state: EgressState) {
     percent,
     verdict: percent >= 100 ? 'exceeded' : percent >= 80 ? 'warn' : 'ok',
     throttledMbps: state.throttledMbps,
+    counterResets: state.counterResets ?? 0,
     shaping: state.shaping,
     lastSampleAt: state.lastSampleAt,
     updatedAt: state.updatedAt,
@@ -2973,7 +3132,7 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
       writeMeta(server.meta);
       diskUsageCache.invalidate(server.name);
     }
-    return json({ ok: true, cpu, ramMb, diskPending: false, limitsEnforced: true });
+    return json({ ok: true, cpu, ramMb, diskPending: false, limitsEnforced: true, diskQuotaEnforced: diskQuotaEnforcedFor(server.meta?.resources.diskMb ?? 0) });
   }
   const input = record(raw);
   const cpu = Number(input.cpu);
@@ -3017,6 +3176,7 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
     ok: true,
     resources: { cpu, ramMb: Math.round(ramMb), diskMb: nextDiskMb },
     diskPending: false,
+    diskQuotaEnforced: diskQuotaEnforcedFor(nextDiskMb),
   });
 }
 
@@ -3484,12 +3644,24 @@ export function chmodWithin(
   }
 }
 
-/** Total bytes under a server dir (bounded walk), for disk-usage quota
- *  enforcement when StorageOpt quotas are unavailable. Returns Infinity
- *  when the entry cap is exceeded (M4): an under-count would silently
- *  disable the quota exactly for the trees that abuse it. Hardlinks are
- *  counted once; sparse files count allocated blocks. */
-export function directoryUsageBytes(base: string, maxEntries = 100_000): number {
+/** F1: inode budget derived from the byte quota (avg 16KiB/entry,
+ *  floored so small code plans still hold a node_modules, capped so
+ *  the sampler walk stays bounded). */
+export function diskInodeLimit(diskMb: number): number {
+  if (!(diskMb > 0)) return 0;
+  return Math.min(250_000, Math.max(20_000, Math.round(diskMb * 64)));
+}
+
+export interface DirectoryUsage {
+  bytes: number;
+  entries: number;
+  /** Walk hit the entry cap: true usage is at least this much. */
+  truncated: boolean;
+}
+
+/** Total bytes + entries under a server dir (bounded walk).
+ *  Hardlinks counted once; sparse files count allocated blocks. */
+export function directoryUsageDetailed(base: string, maxEntries = 100_000): DirectoryUsage {
   let total = 0;
   let seen = 0;
   const hardlinks = new Set<string>();
@@ -3503,7 +3675,7 @@ export function directoryUsageBytes(base: string, maxEntries = 100_000): number 
       continue;
     }
     for (const name of names) {
-      if (++seen > maxEntries) return Number.POSITIVE_INFINITY;
+      if (++seen > maxEntries) return { bytes: total, entries: seen, truncated: true };
       const child = `${dir}/${name}`;
       try {
         const lst = fs.lstatSync(child);
@@ -3522,7 +3694,151 @@ export function directoryUsageBytes(base: string, maxEntries = 100_000): number 
       } catch { /* vanished mid-walk */ }
     }
   }
-  return total;
+  return { bytes: total, entries: seen, truncated: false };
+}
+
+/** Back-compat wrapper: Infinity when the entry cap is exceeded (M4):
+ *  an under-count would silently disable the quota exactly for the
+ *  trees that abuse it. */
+export function directoryUsageBytes(base: string, maxEntries = 100_000): number {
+  const usage = directoryUsageDetailed(base, maxEntries);
+  return usage.truncated ? Number.POSITIVE_INFINITY : usage.bytes;
+}
+
+export interface DiskQuotaSample extends DirectoryUsage {
+  name: string;
+  diskMb: number;
+  quotaBytes: number;
+  inodeLimit: number;
+  overQuota: boolean;
+  reason: 'bytes' | 'inodes' | null;
+  at: number;
+}
+
+/** Pure quota verdict (unit-tested). A truncated walk is over quota:
+ *  the entry cap is the inode limit, so truncation means inodes blown. */
+export function diskQuotaVerdict(
+  usage: DirectoryUsage, diskMb: number,
+): { overQuota: boolean; reason: 'bytes' | 'inodes' | null; quotaBytes: number; inodeLimit: number } {
+  const quotaBytes = diskMb > 0 ? diskMb * 1024 * 1024 : 0;
+  const inodeLimit = diskInodeLimit(diskMb);
+  if (!(diskMb > 0)) return { overQuota: false, reason: null, quotaBytes, inodeLimit };
+  if (usage.truncated || usage.entries > inodeLimit) {
+    return { overQuota: true, reason: 'inodes', quotaBytes, inodeLimit };
+  }
+  if (usage.bytes > quotaBytes) return { overQuota: true, reason: 'bytes', quotaBytes, inodeLimit };
+  return { overQuota: false, reason: null, quotaBytes, inodeLimit };
+}
+
+/** Honest enforcement flag: the bind-mounted server dir is capped by
+ *  the sampler (StorageOpt only sizes the writable layer), so quota
+ *  is enforced exactly when the sampler runs and a quota is set. */
+export function diskQuotaEnforcedFor(diskMb: number, samplerMs = config.diskSamplerMs): boolean {
+  return diskMb > 0 && samplerMs > 0;
+}
+
+const lastDiskSamples = new Map<string, DiskQuotaSample>();
+
+/** Measure one server dir against its meta quota and remember the
+ *  sample for /stats. Returns null when no quota is set. */
+export function measureDiskQuota(
+  server: { name: string; dir: string; meta: ServerMeta | null },
+  now = Date.now(),
+): DiskQuotaSample | null {
+  const diskMb = server.meta?.resources.diskMb ?? 0;
+  if (!(diskMb > 0)) return null;
+  const usage = directoryUsageDetailed(server.dir, diskInodeLimit(diskMb));
+  const verdict = diskQuotaVerdict(usage, diskMb);
+  const sample: DiskQuotaSample = {
+    name: server.name, diskMb, ...usage, ...verdict, at: now,
+  };
+  lastDiskSamples.set(server.name, sample);
+  if (!usage.truncated) diskUsageCache.setWalked(server.name, usage.bytes, now);
+  return sample;
+}
+
+/** Cached sample for /stats, re-measuring when stale (>30s) so the
+ *  panel sees current usage without a walk on every poll. */
+function diskSampleForStats(server: ManagedServer): DiskQuotaSample | null {
+  const cached = lastDiskSamples.get(server.name);
+  if (cached && Date.now() - cached.at < 30_000
+    && cached.diskMb === (server.meta?.resources.diskMb ?? 0)) return cached;
+  return measureDiskQuota(server);
+}
+
+export interface DiskSweepEntry {
+  name: string;
+  dir: string;
+  diskMb: number;
+  running: boolean;
+}
+
+/** F1 sampler core (injectable stop for tests): measure every quota'd
+ *  server; stop running containers over quota. Stopped servers are
+ *  only sampled — start is refused while over quota (powerServer). */
+export async function runDiskQuotaSweep(
+  entries: DiskSweepEntry[],
+  stop: (entry: DiskSweepEntry, sample: DiskQuotaSample) => Promise<void>,
+  now = Date.now(),
+): Promise<DiskQuotaSample[]> {
+  const samples: DiskQuotaSample[] = [];
+  for (const entry of entries) {
+    if (!(entry.diskMb > 0)) continue;
+    const usage = directoryUsageDetailed(entry.dir, diskInodeLimit(entry.diskMb));
+    const sample: DiskQuotaSample = {
+      name: entry.name, diskMb: entry.diskMb, ...usage,
+      ...diskQuotaVerdict(usage, entry.diskMb), at: now,
+    };
+    lastDiskSamples.set(entry.name, sample);
+    if (!usage.truncated) diskUsageCache.setWalked(entry.name, usage.bytes, now);
+    samples.push(sample);
+    if (sample.overQuota && entry.running) {
+      console.warn(
+        `mica-agent disk quota: stopping ${entry.name} `
+        + `(${sample.reason}: ${sample.bytes} bytes, ${sample.entries} entries, plan ${entry.diskMb}MB)`);
+      await stop(entry, sample).catch((error) =>
+        console.warn(`mica-agent disk quota: stop failed for ${entry.name}:`,
+          error instanceof Error ? error.message : String(error)));
+    }
+  }
+  return samples;
+}
+
+let diskSweepBusy = false;
+/** Periodic sampler over every server meta on this node. */
+async function diskQuotaSweep(): Promise<void> {
+  if (diskSweepBusy || config.diskSamplerMs <= 0) return;
+  diskSweepBusy = true;
+  try {
+    let files: string[] = [];
+    try { files = fs.readdirSync(path.join(config.dataDir, '.meta')); } catch { return; }
+    const entries: DiskSweepEntry[] = [];
+    for (const file of files) {
+      if (!file.endsWith('.json')) continue;
+      const name = file.slice(0, -5);
+      if (!NAME_RE.test(name)) continue;
+      const meta = readMeta(name);
+      if (!meta || !(meta.resources.diskMb > 0)) continue;
+      const server = await resolveManaged(name).catch(() => null);
+      entries.push({
+        name, dir: serverDir(name), diskMb: meta.resources.diskMb,
+        running: server !== null
+          && record(server.inspect.State).Running === true,
+      });
+    }
+    await runDiskQuotaSweep(entries, async (entry) => {
+      // Serialize with panel power/file ops for this server, and
+      // re-resolve inside the lock (state may have changed).
+      await withServerLock(entry.name, async () => {
+        const server = await resolveManaged(entry.name).catch(() => null);
+        if (!server || record(server.inspect.State).Running !== true) return;
+        const fresh = measureDiskQuota(server);
+        if (fresh?.overQuota) await powerServer(server, 'stop');
+      });
+    });
+  } finally {
+    diskSweepBusy = false;
+  }
 }
 
 /** Size of an existing file inside the server dir (0 when absent), for
@@ -4580,7 +4896,11 @@ async function route(req: Request): Promise<Response> {
       ok: ping, agent: AGENT_VERSION, protocol: AGENT_PROTOCOL,
       features: [...AGENT_FEATURES],
       tokenRotation: tokenNextLive() ? 'dual' : 'single',
-      diskQuotaEnforced: config.diskQuota,
+      diskQuotaEnforced: config.diskSamplerMs > 0,
+      diskQuotaMode: config.diskSamplerMs > 0
+        ? (config.diskQuota ? 'sampler+storageopt' : 'sampler') : 'off',
+      diskSamplerMs: config.diskSamplerMs,
+      soldServices: config.soldServices,
       containerRuntime: config.containerRuntime || 'default',
       ...(youkiMode() ? {
         youkiVersion: await youki().version().catch(() => null),
@@ -4807,6 +5127,13 @@ if (import.meta.main) {
     setInterval(() => {
       void youkiRestoreSweep().catch((error) => console.warn('mica-agent youki restore sweep failed:', error));
     }, 30_000);
+  }
+  // F1 disk sampler (both backends): bind-mount quota enforcement.
+  if (config.diskSamplerMs > 0) {
+    void diskQuotaSweep().catch((error) => console.warn('mica-agent disk quota boot sweep failed:', error));
+    setInterval(() => {
+      void diskQuotaSweep().catch((error) => console.warn('mica-agent disk quota sweep failed:', error));
+    }, config.diskSamplerMs);
   }
   if (!youkiMode()) void egressSweep(true).catch((error) => console.warn('mica-agent egress boot reconcile failed:', error));
   if (!youkiMode()) setInterval(() => {
