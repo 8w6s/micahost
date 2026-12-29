@@ -86,9 +86,9 @@
 .game-panel-nav-item.active {
   background: var(--surface-hover);
   color: var(--ink);
-  box-shadow: inset 2px 0 0 var(--ink), inset 0 0 0 1px var(--border-strong);
+  background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--accent-border);
 }
-.game-panel-nav-item.active svg { color: var(--ink); }
+.game-panel-nav-item.active svg { color: var(--accent); }
 
 .game-panel-sidebar-foot {
   display: flex;
@@ -234,7 +234,7 @@
   overflow: hidden;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: #000000;
+  background: #0b2545;
   min-width: 0;
   min-height: clamp(320px, 46vh, 440px);
 }
@@ -242,7 +242,7 @@
   flex: 1 1 0;
   border: 0;
   border-radius: 0;
-  background: #000000;
+  background: #0b2545;
   min-height: 0;
   max-height: none;
   padding: 16px 18px;
@@ -385,7 +385,7 @@
 .game-card-heading > a { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-size: 11px; text-decoration: none; white-space: nowrap; }
 .game-card-heading > a svg { width: 15px; height: 15px; }
 .game-panel-eyebrow { color: var(--muted); font-size: 11px; letter-spacing: .1em; }
-.game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: var(--radius-sm); background: #080a0d; color: #c3cedd; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+.game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: var(--radius-sm); background: #0b2545; color: #c3cedd; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 .game-console-placeholder { margin: 0; color: var(--muted); font-family: inherit; }
 .game-console-empty { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 440px; padding: 24px 16px; text-align: center; }
 .game-console-empty-icon { display: grid; place-items: center; color: var(--dim); }
@@ -936,7 +936,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #000000;
+  background: #0b2545;
 }
 .mp-monaco-host[hidden] { display: none; }
 .mp-monaco-host .minimap {
