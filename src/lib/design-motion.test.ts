@@ -52,15 +52,15 @@ describe('design1 motion guards', () => {
     }
   });
 
-  test('light theme keeps --dim at the Color2 value', () => {
+  test('dark theme tokens everywhere', () => {
     const global = read('src/styles/global.css');
     expect(global).not.toContain('--dim: #8f8f9a');
-    expect(global).toContain('--dim: #24486b');
-    expect(global).toContain('--bg: #e0e3e6');
-    expect(global).toContain('--surface: #f2f3f4');
-    expect(global).toContain('--header-surface: #ccd4da');
+    expect(global).toContain('--dim: #a7aeb8');
+    expect(global).toContain('--bg: #0a0b0d');
+    expect(global).toContain('--surface: #141619');
+    expect(global).toContain('--header-surface: #0d0e10');
     expect(global).not.toContain('background: #eef3f8');
-    expect(global).toContain('color-scheme: light');
+    expect(global).toContain('color-scheme: dark');
   });
 
   test('easing tokens defined once in :root', () => {

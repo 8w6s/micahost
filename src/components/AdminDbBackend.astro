@@ -81,17 +81,17 @@ const t = en ? {
   <p class="hint">{t.attack}</p>
 </section>
 <style>
-  .db-backend { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--border, #ccd4da); border-radius: 16px; background: var(--surface, #f2f3f4); }
+  .db-backend { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
   .db-backend h2 { margin: 0; font-size: 18px; }
   .hint { margin: 0; color: var(--muted, #1a3a5c); line-height: 1.55; }
-  .ok { color: #166534; font-weight: 700; }
+  .ok { color: var(--success); font-weight: 700; }
   .err { color: #b91c1c; font-weight: 700; }
   dl { display: grid; gap: 8px; margin: 0; }
   dl div { display: grid; grid-template-columns: 180px 1fr; gap: 12px; }
   dt { font-weight: 700; }
   dd { margin: 0; overflow-wrap: anywhere; }
   form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border, #ccd4da); background: #075985; color: #fff; font-weight: 700; cursor: pointer; }
+  button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border); background: #075985; color: #fff; font-weight: 700; cursor: pointer; }
   button:disabled { opacity: .45; cursor: not-allowed; }
   @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 2px; } }
 </style>
