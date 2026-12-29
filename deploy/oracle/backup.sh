@@ -21,8 +21,17 @@ TARGET="$BACKUP_DIR/micahost-$STAMP.sqlite"
 EGGS_TARGET="$BACKUP_DIR/micahost-eggs-$STAMP.tar.gz"
 MANIFEST="$BACKUP_DIR/micahost-$STAMP.sha256"
 RETENTION_DAYS="${MICAHOST_BACKUP_RETENTION_DAYS:-14}"
+# Round4: retention feeds find -mtime; a non-integer/zero value must
+# fail before any backup/prune, never prune with a guessed window.
+case "$RETENTION_DAYS" in
+  ''|*[!0-9]*) echo "ERROR: MICAHOST_BACKUP_RETENTION_DAYS must be an integer 1-3650" >&2; exit 1 ;;
+esac
+if [ "$RETENTION_DAYS" -lt 1 ] || [ "$RETENTION_DAYS" -gt 3650 ]; then
+  echo "ERROR: MICAHOST_BACKUP_RETENTION_DAYS must be an integer 1-3650" >&2; exit 1
+fi
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 cd "$APP_DIR"
 read_env_key() {
   local key="$1" line val
@@ -43,7 +52,16 @@ if [ -z "${MICAHOST_BACKUP_OFFSITE_CMD:-}" ]; then
   [ -n "$OFFSITE_VAL" ] && export MICAHOST_BACKUP_OFFSITE_CMD="$OFFSITE_VAL"
 fi
 
-/usr/local/bin/bun run db:backup -- "$TARGET"
+# Round4: this script runs from root cron, but app code must never
+# execute as root and root-created WAL/SHM files would break the
+# service's next DB open — snapshot as the service user. The offsite
+# hook below still runs as the cron user with the operator's command
+# from the root-owned .env (deploy.sh normalize_app).
+if [ "$(id -u)" -eq 0 ]; then
+  runuser -u micahost -- env HOME=/tmp MICAHOST_DB="${MICAHOST_DB:-}" /usr/local/bin/bun run db:backup -- "$TARGET"
+else
+  /usr/local/bin/bun run db:backup -- "$TARGET"
+fi
 chmod 600 "$TARGET"
 
 if [ -d "$APP_DIR/eggs" ]; then

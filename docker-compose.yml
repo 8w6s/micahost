@@ -17,6 +17,12 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      # Round4: pin production mode here — env_file (.env) overrides
+      # the image ENV, so a copied dev template (NODE_ENV=development)
+      # would otherwise boot the panel with every production env
+      # check, Secure-cookie and demo-flag guard switched off.
+      NODE_ENV: production
+      MICAHOST_LOG_FORMAT: json
       # Container-network binds; no host ports are published for these.
       HOST: 0.0.0.0
       PORT: "4321"
@@ -40,7 +46,7 @@ services:
     pids_limit: 256
     read_only: true
     tmpfs:
-      - /tmp:size=128m
+      - /tmp:size=128m,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -70,7 +76,11 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     mem_limit: 256m
+    cpus: 1.0
     pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
     security_opt:
       - no-new-privileges:true
     cap_drop:

@@ -51,8 +51,13 @@ function seriesKey(name: string, labels: MetricLabels): string {
   return `${name}{${parts.join(',')}}`;
 }
 
+const METRIC_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
+
 export function incCounter(name: string, labels: MetricLabels = {}, by = 1): void {
-  if (!Number.isFinite(by) || by === 0) return;
+  // Round4: counters are monotonic (a negative increment corrupts
+  // rate()) and an invalid metric name would break the whole
+  // exposition — refuse both instead of emitting them.
+  if (!METRIC_NAME_RE.test(name) || !Number.isFinite(by) || by <= 0) return;
   let key = seriesKey(name, labels);
   let existing = counters.get(key);
   if (!existing && counters.size >= MAX_METRIC_SERIES) {
@@ -71,7 +76,7 @@ export function incCounter(name: string, labels: MetricLabels = {}, by = 1): voi
 }
 
 export function observeHistogram(name: string, labels: MetricLabels, seconds: number): void {
-  if (!Number.isFinite(seconds) || seconds < 0) return;
+  if (!METRIC_NAME_RE.test(name) || !Number.isFinite(seconds) || seconds < 0) return;
   let key = seriesKey(name, labels);
   let series = histograms.get(key);
   if (!series && histograms.size >= MAX_METRIC_SERIES) {
@@ -230,7 +235,12 @@ export function recordAgentProbe(outcome: 'up' | 'degraded' | 'down'): void {
 /* ------------------------------------------------------------------ */
 
 function escapeLabel(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+  // Round4: a raw CR (or other C0 control) in a label value splits
+  // the exposition line and can forge extra samples; Prometheus
+  // label escapes only define \\, \" and \n, so other controls
+  // are dropped rather than emitted.
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
 }
 
 function formatLabels(labels: MetricLabels): string {
@@ -240,6 +250,10 @@ function formatLabels(labels: MetricLabels): string {
 }
 
 function formatNumber(value: number): string {
+  // Prometheus spellings; JS 'Infinity' is a scrape parse error.
+  if (Number.isNaN(value)) return 'NaN';
+  if (value === Number.POSITIVE_INFINITY) return '+Inf';
+  if (value === Number.NEGATIVE_INFINITY) return '-Inf';
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 1e6) / 1e6);
 }
 
@@ -273,12 +287,19 @@ export function renderPrometheus(gauges: GaugeSample[] = []): string {
       lines.push(`${name}_count${formatLabels(s.labels)} ${s.count}`);
     }
   }
-  const gaugeNames = [...new Set(gauges.map((g) => g.name))].sort();
+  // Round4: duplicate gauge series (same name+labels from two gauge
+  // sources) make Prometheus reject the whole scrape; last wins.
+  // Invalid names are skipped and HELP text cannot break lines.
+  const dedupedGauges = [...new Map(
+    gauges.filter((g) => METRIC_NAME_RE.test(g.name))
+      .map((g) => [seriesKey(g.name, g.labels ?? {}), g]),
+  ).values()];
+  const gaugeNames = [...new Set(dedupedGauges.map((g) => g.name))].sort();
   for (const name of gaugeNames) {
-    const help = gauges.find((g) => g.name === name)?.help;
-    if (help) lines.push(`# HELP ${name} ${help}`);
+    const help = dedupedGauges.find((g) => g.name === name)?.help;
+    if (help) lines.push(`# HELP ${name} ${help.replace(/[\r\n]+/g, ' ')}`);
     lines.push(`# TYPE ${name} gauge`);
-    for (const gauge of gauges.filter((g) => g.name === name)) {
+    for (const gauge of dedupedGauges.filter((g) => g.name === name)) {
       lines.push(`${name}${formatLabels(gauge.labels ?? {})} ${formatNumber(gauge.value)}`);
     }
   }

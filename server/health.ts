@@ -192,7 +192,9 @@ export function publicHealthReport(report: HealthReport) {
             ok: !report.checks.nodes.agents
               || (report.checks.nodes.agents.down === 0 && report.checks.nodes.agents.degraded === 0
               && report.checks.nodes.agents.stale === 0),
-            agents: report.checks.nodes.agents,
+            // Clone: the cached report object is shared across
+            // requests; callers must not mutate each other's view.
+            agents: report.checks.nodes.agents ? { ...report.checks.nodes.agents } : null,
           }
         : null,
     },

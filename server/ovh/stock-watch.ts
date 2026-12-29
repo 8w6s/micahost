@@ -263,7 +263,20 @@ export async function getStockWatch(options: StockWatchOptions = {}): Promise<St
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now();
   const bases = resolveTargets(env);
+  // Round4: the public base was fetched verbatim — a typo or a
+  // panel-planted env value turned the stock watch into an SSRF
+  // client (cloud metadata included). Only real OVH hosts, ever;
+  // anything else reports unknown without fetching.
   const baseUrl = (env.MICAHOST_OVH_PUBLIC_API_BASE?.trim() || 'https://ca.api.ovh.com/v1').replace(/\/+$/, '');
+  if (!['https://eu.api.ovh.com/v1', 'https://ca.api.ovh.com/v1',
+    'https://api.us.ovhcloud.com/v1'].includes(baseUrl)) {
+    return {
+      targets: bases.map((b) => unknownTarget(b, 'MICAHOST_OVH_PUBLIC_API_BASE is not an OVH public API base; refusing to fetch it')),
+      anyOrderable: false,
+      checkedAt: null,
+      source: 'invalid MICAHOST_OVH_PUBLIC_API_BASE (not fetched)',
+    };
+  }
   const subsidiary = env.MICAHOST_OVH_SUBSIDIARY?.trim() || 'SG';
   const source = `${baseUrl}/dedicated/server/datacenter/availabilities + /order/catalog/public/eco?ovhSubsidiary=${subsidiary} (public, no auth)`;
   const cacheKey = bases.map((b) => `${b.planCode}@${b.datacenter}`).join(',');
@@ -307,7 +320,7 @@ export async function getStockWatch(options: StockWatchOptions = {}): Promise<St
     try {
       const res = await fetchImpl(
         `${baseUrl}/order/catalog/public/eco?ovhSubsidiary=${encodeURIComponent(subsidiary)}`,
-        { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) },
+        { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15_000) },
       );
       if (res.ok) {
         const payload = await readJsonCapped(res, 32 * 1024 * 1024);
@@ -326,7 +339,7 @@ export async function getStockWatch(options: StockWatchOptions = {}): Promise<St
     try {
       const res = await fetchImpl(
         `${baseUrl}/dedicated/server/datacenter/availabilities?planCode=${encodeURIComponent(base.planCode)}`,
-        { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) },
+        { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8_000) },
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { variants, values } = parseAvailabilities(await readJsonCapped(res, 4 * 1024 * 1024), base.datacenter);

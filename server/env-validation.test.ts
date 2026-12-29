@@ -10,7 +10,7 @@ const validProd = {
   MICAHOST_SESSION_SECRET: 'xK9mQ2vLp7Rt4Zw8Nb3Hs6Yd1Fj5Gc0AeuV',
   SEPAY_BANK_CODE: 'ICB',
   SEPAY_ACCOUNT_NUMBER: '123456789',
-  SEPAY_WEBHOOK_TOKEN: 't'.repeat(32),
+  SEPAY_WEBHOOK_TOKEN: 'k7f2m9x4q8w1e6r3t5y0u2i9o4p7a1s6'.repeat(32),
   TURNSTILE_SITE_KEY: 'site',
   TURNSTILE_SECRET_KEY: 'secret',
   MICAHOST_SMTP_URL: 'smtps://user:pass@smtp.example.com:465',

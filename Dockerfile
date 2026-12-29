@@ -60,8 +60,13 @@ COPY --chown=micahost:micahost eggs ./eggs
 COPY --chown=micahost:micahost scripts ./scripts
 COPY --chown=micahost:micahost agent ./agent
 COPY --chown=micahost:micahost deploy/docker/entrypoint.sh /usr/local/bin/micahost-entrypoint
-# Tests/fixtures never ship; keep the image lean and the surface small.
-RUN find server scripts agent -name '*.test.ts' -delete \
+# Tests/fixtures/dev tooling never ship; keep the image lean and the
+# surface small. Ops scripts that stay: check-env, rotate-secrets,
+# smoke-prod. The overnight dev loop and host-only generators go.
+RUN find server scripts agent \( -name '*.test.ts' -o -name '*.spec.ts' \) -delete \
+ && rm -f scripts/overnight.ts scripts/icon-preview.ts \
+      scripts/generate-schema.ts scripts/pin-images.ts \
+      agent/smoke-test.ts agent/acceptance-test.ts \
  && chmod 0755 /usr/local/bin/micahost-entrypoint
 USER micahost
 VOLUME ["/data"]

@@ -94,8 +94,28 @@ const BLOCKED_ENV_KEYS = new Set([
   'MICAHOST_BACKUP_DIR', 'MICAHOST_AGE_POLICY_ENFORCED',
   'MICAHOST_PROXMOX_URL', 'MICAHOST_DIRECTADMIN_URL',
   'MICAHOST_CARD_PROVIDER_URL', 'MICAHOST_SMTP_URL',
+  // Round4: same classes, missed keys — provider endpoint overrides
+  // (OVH public base was an SSRF fetch, VNC WS URL receives the
+  // single-use console token, Discord webhook is a credential),
+  // observability gate tokens, one-shot bootstrap confirms/password,
+  // the update-signing private key, proxy-trust list, Caddy domain,
+  // bind ports, customer-facing panel/NAT addresses, game-subdomain
+  // namespace, and log verbosity are all server-side changes.
+  'MICAHOST_OVH_ENDPOINT', 'MICAHOST_OVH_PUBLIC_API_BASE',
+  'MICAHOST_VNC_WS_URL', 'MICAHOST_DISCORD_WAKE_WEBHOOK_URL',
+  'MICAHOST_HEALTH_TOKEN', 'MICAHOST_METRICS_TOKEN',
+  'MICAHOST_ADMIN_PASSWORD', 'MICAHOST_ADMIN_CREATE_CONFIRM',
+  'MICAHOST_ADMIN_OTP_RESET_CONFIRM', 'MICAHOST_UPDATE_PRIVATE_KEY',
+  'MICAHOST_TRUSTED_PROXY_IPS', 'MICAHOST_DOMAIN',
+  'MICAHOST_API_PORT', 'MICAHOST_WAKE_PROXY_PORT', 'MICAHOST_WAKE_NODE_PORT',
+  'MICAHOST_SERVER_PANEL_URL', 'MICAHOST_NAT_PUBLIC_HOST',
+  'MICAHOST_GAME_DOMAIN', 'MICAHOST_CLOUDFLARE_ZONE_ID',
+  'MICAHOST_LOG_LEVEL', 'MICAHOST_LOG_FORMAT',
 ]);
-const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'MICAHOST_CUSTOM_'];
+const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'MICAHOST_CUSTOM_',
+  // Agent/Docker settings live on game nodes, never in the panel .env;
+  // planting them here only creates a false sense of configuration.
+  'MICA_AGENT_', 'MICA_DOCKER_'];
 
 export function isBlockedEnvKey(rawKey: string): boolean {
   const key = rawKey.trim().toUpperCase();

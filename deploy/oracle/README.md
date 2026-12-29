@@ -28,9 +28,9 @@ tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs tsconfig
 
 # Upload lên Oracle VPS rồi cài đặt
 scp micahost-release.tar.gz ubuntu@<VPS_IP>:/tmp/
-ssh ubuntu@<VPS_IP> "sudo mkdir -p /opt/micahost/app && sudo tar -xzf /tmp/micahost-release.tar.gz -C /opt/micahost/app && sudo cp /opt/micahost/app/deploy/oracle/.env.production.example /opt/micahost/app/.env && sudo chmod 600 /opt/micahost/app/.env"
+ssh ubuntu@<VPS_IP> "mkdir -p /tmp/micahost-bootstrap && tar -xzf /tmp/micahost-release.tar.gz -C /tmp/micahost-bootstrap && sudo bash /tmp/micahost-bootstrap/deploy/oracle/deploy.sh /tmp/micahost-release.tar.gz; sudo cp /opt/micahost/app/deploy/oracle/.env.production.example /opt/micahost/app/.env"
 ```
-Điền đủ biến trong `/opt/micahost/app/.env` (đặc biệt `MICAHOST_CONFIG_ENCRYPTION_KEY`, `MICAHOST_SESSION_SECRET`, `SEPAY_*`, `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*`; checklist: `docs/deploy.md` mục 1), sau đó:
+Lần chạy deploy đầu dừng ở `env:check` vì chưa có `.env` (dự kiến; deploy.sh tự validate + extract tarball, không extract bằng root). Điền đủ biến trong `/opt/micahost/app/.env` (đặc biệt `MICAHOST_CONFIG_ENCRYPTION_KEY`, `MICAHOST_SESSION_SECRET`, `SEPAY_*`, `TURNSTILE_*`, `GOOGLE_*`, `DISCORD_*`; checklist: `docs/deploy.md` mục 1), sau đó:
 ```bash
 sudo bash /opt/micahost/app/deploy/oracle/deploy.sh /tmp/micahost-release.tar.gz
 sudo cp /opt/micahost/app/deploy/oracle/Caddyfile /etc/caddy/Caddyfile

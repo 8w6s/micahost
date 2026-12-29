@@ -32,7 +32,9 @@ describe('bughunt13 index: client IP behind Caddy (B1)', () => {
     expect(index).toContain('resolveClientIp(socket, request.headers)');
     for (const file of ['../deploy/oracle/Caddyfile', '../deploy/docker/Caddyfile']) {
       const caddy = readFileSync(new URL(file, import.meta.url), 'utf8');
-      expect(caddy.split('header_up X-Real-IP').length - 1).toBe(5);
+      // 6 handlers: health/metrics/catalog/vnc/_astro/catch-all
+      // (round4 added the _astro overwrite).
+      expect(caddy.split('header_up X-Real-IP').length - 1).toBe(6);
     }
   });
 });
