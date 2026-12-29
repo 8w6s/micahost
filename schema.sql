@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 81 tables, 104 indexes.
+-- Objects: 82 tables, 105 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS accounts (
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
       credential_epoch INTEGER NOT NULL DEFAULT 0
-    , staff_role_id TEXT, balance INTEGER NOT NULL DEFAULT 0, full_name TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, banned_at INTEGER, ban_reason TEXT NOT NULL DEFAULT '', email_verified_at INTEGER, password_set INTEGER NOT NULL DEFAULT 1);
+    , staff_role_id TEXT, balance INTEGER NOT NULL DEFAULT 0, full_name TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, banned_at INTEGER, ban_reason TEXT NOT NULL DEFAULT '', email_verified_at INTEGER, otp_enrolled_at INTEGER, password_set INTEGER NOT NULL DEFAULT 1);
 
 CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -221,6 +221,12 @@ CREATE TABLE IF NOT EXISTS egg_recipes (
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     , appeal_at INTEGER);
+
+CREATE TABLE IF NOT EXISTS email_budget_claims (
+      id INTEGER PRIMARY KEY,
+      priority TEXT NOT NULL CHECK (priority IN ('critical', 'reset', 'normal', 'bulk')),
+      created_at INTEGER NOT NULL
+    );
 
 CREATE TABLE IF NOT EXISTS email_logs (
       id INTEGER PRIMARY KEY,
@@ -1098,6 +1104,8 @@ CREATE INDEX IF NOT EXISTS egg_recipes_gallery
 
 CREATE INDEX IF NOT EXISTS egg_recipes_owner
       ON egg_recipes(owner_account_id, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS email_budget_claims_created ON email_budget_claims(created_at);
 
 CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
 

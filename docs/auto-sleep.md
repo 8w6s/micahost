@@ -1,6 +1,11 @@
-# Tự ngủ + trả theo giờ chơi (prototype, roadmap #2)
+# Tự ngủ + trả theo giờ chơi (roadmap #2)
 
-Trạng thái: prototype chạy thật trong panel game (Docker core). Bật/tắt theo
+> Vòng 1 dưới đây là ghi chép prototype gốc và đã bị vòng 2/3 ở cuối
+> file thay thế ở các điểm: phí đĩa khi ngủ, loại gói trả-theo-giờ
+> riêng, tính theo phút và wake-on-join proxy đều **đã có**. Giá/trần
+> hiện hành: `docs/pricing.md`.
+
+Trạng thái: chạy thật trong panel game (Docker core). Bật/tắt theo
 từng server, mặc định tắt. Code: `server/shop/sleep.ts`, UI card trong
 GameServerPanel (tab Console + Cài đặt), API `sleep` / `sleep-toggle` /
 `sleep-wake` / `sleep-now` trong panel API, scheduler 60s trong API process.
@@ -92,7 +97,7 @@ chờ để vào game.
   tháng, chỉ giữ phí đĩa khi ngủ như KingHost) hoặc hoàn phần tháng còn lại
   khi chuyển đổi. Prototype để chủ server tự bật/tắt và ghi rõ trong panel.
 
-## Wake-on-join (hook đã có, proxy chưa làm)
+## Wake-on-join (hook vòng 1; proxy đã làm ở vòng 2/3)
 
 `requestWakeOnJoin(serviceId, source)` trong `sleep.ts` là hook nội bộ cho
 proxy kiểu lazymc + trang start công khai:
@@ -103,9 +108,8 @@ proxy kiểu lazymc + trang start công khai:
 - Hook dùng chung mọi guard với nút Đánh thức: suspended/hết hạn/ví rỗng/
   chạm trần đều không thức. Caller phải xác thực trước (link start ký theo
   service cho trang công khai; proxy chạy trên node với token agent).
-- Chưa làm trong prototype: proxy giữ kết nối, trang start công khai, ký
-  link. Lý do: cần chạy trên node thật cạnh Mica Agent và kiểm chứng với
-  client Minecraft thật.
+- Vòng 1 chưa làm proxy/trang start/ký link; vòng 2/3 dưới đây đã làm
+  cả ba (vẫn cần kiểm chứng đầu-cuối với client thật trên node thật).
 
 ## Vận hành: rủi ro Oracle thu hồi máy trống
 
@@ -123,7 +127,7 @@ phải lý do giữ server khách chạy không người.
 - Query cần egg bật `enable-query`; chưa có thì dựa log + mạng.
 - Scheduler chạy trong API process (như shop scheduler); panel actions chạy
   ở Astro process, dùng chung SQLite WAL.
-- Chưa có phí đĩa khi ngủ, chưa có loại gói trả-theo-giờ riêng (xem trên).
+- (Prototype vòng 1 chưa có phí đĩa/gói trả-theo-giờ riêng; cả hai đã có ở vòng 2 dưới đây.)
 
 ---
 
@@ -147,20 +151,24 @@ Mỗi dịch vụ thuộc một trong hai loại (`service_sleep_settings.billin
      xóa; dịch vụ bị tạm ngưng (suspended) không tích phí đĩa và không
      đánh thức được.
 
-**Chuyển đổi** (`convertToPayByPlay`, nút trong panel): hoàn phần phí tháng
-chưa dùng vào ví theo ngày (`giá tháng × thời gian còn lại / 30 ngày`, làm
-tròn xuống, trần 12 tháng), hủy hóa đơn gia hạn chưa thanh toán, bật tự ngủ
+**Chuyển đổi** (`convertToPayByPlay`, nút trong panel): hoàn vào ví phần
+**đã trả thật** cho thời gian chưa dùng (không hoàn theo giá niêm yết:
+gói giảm kỳ hạn/coupon chỉ hoàn phần đã trả của thời gian còn lại;
+hóa đơn đã hoàn hoặc admin cấp miễn phí không hoàn; trần tổng đã trả
+và 12× giá tháng), hủy hóa đơn gia hạn chưa thanh toán, bật tự ngủ
 luôn. Chuyển hai lần bị chặn (không hoàn trùng). Gói trả theo giờ chơi không
 tắt tự ngủ được trong panel (tránh thành server miễn phí); quay lại gói tháng
-là thao tác hỗ trợ thủ công. Trần chi tiêu 30 ngày mặc định vẫn bằng giá
-tháng tham chiếu và chỉ áp cho giờ chơi, không áp phí đĩa.
+là thao tác hỗ trợ thủ công. Trần chi tiêu 30 ngày mặc định bằng giá
+tháng tham chiếu và áp cho **tổng giờ chơi + phí đĩa** (chạm trần
+mặc định thì ngừng tính cả hai, chơi tiếp; xem `docs/pricing.md`).
 
 **Cờ theo sản phẩm**: admin đặt trong form gói game (provision_config):
 `billingType: 'pay_by_play'`, `diskFeeMonthlyVnd`, `hourlyPriceVnd`,
 `meteringMinutes`. Card gói trên web hiện giá/giờ chơi + phí đĩa + trần thay
 vì giá/tháng. Khách mua gói này vẫn thanh toán kỳ đầu như thường; khi bật tự
 ngủ lần đầu hệ thống tự chuyển đổi và hoàn phần còn lại vào ví (số tiền đầu
-kỳ thành số dư chơi). Chưa làm: checkout 0 ₫/nạp ví trực tiếp cho gói này.
+kỳ thành số dư chơi — tiền trả ở checkout là đặt cọc vào ví, trừ dần
+theo giờ chơi/phí đĩa, không phải phí tháng).
 
 ## Wake-on-join proxy + link đánh thức + Discord
 

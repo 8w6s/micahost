@@ -15,8 +15,8 @@ configurator trước khi mua.
 |---|---|---|---|---|---|---|---|
 | Rise-Game-1 | Ryzen 5 5600X 6c/12t 3.7/4.6 GHz | 32–64 GB | 2×512 GB NVMe | 1 Gbps, quota ra 25 TB | **US$72** | **US$72** | Có (SGP/SYD/YNM) |
 | Rise-Game-2 | Ryzen 7 5800X 8c/16t 3.8/4.7 GHz | 64–128 GB | 2×960 GB NVMe | 1 Gbps, quota ra 25 TB | **US$100** | **US$100** | Có |
-| SYS-GAME-1 | Ryzen 5 3600X 6c/12t 3.8/4.4 GHz | 32–64 GB | 2×512 GB NVMe | 500 Mbps | **US$55.30** | chưa kiểm chứng riêng | **Chưa xác nhận** (trang bán hiện 1/6 region) |
-| SYS-GAME-2 | Ryzen 7 3800X 8c/16t 3.9/4.5 GHz | 64 GB | 2×960 GB NVMe | 500 Mbps | **US$72** | chưa kiểm chứng riêng | **Chưa xác nhận** |
+| SYS-GAME-1 | Ryzen 5 3600X 6c/12t 3.8/4.4 GHz | 32–64 GB | 2×512 GB NVMe | 500 Mbps | **US$55.30** | chưa kiểm chứng riêng | **Không có variant Singapore** trong catalog SG (kiểm chứng 2026-12-28, mục Stock watch) |
+| SYS-GAME-2 | Ryzen 7 3800X 8c/16t 3.9/4.5 GHz | 64 GB | 2×960 GB NVMe | 500 Mbps | **US$72** | chưa kiểm chứng riêng | **Không có variant Singapore** trong catalog SG (kiểm chứng 2026-12-28) |
 
 Nguồn:
 - https://www.ovhcloud.com/asia/lp/baremetal/game/ (SYS-GAME-1 US$55.30,

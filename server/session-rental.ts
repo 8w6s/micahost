@@ -38,7 +38,7 @@ const log = createLogger({ component: 'session-rental' });
  * Mô hình:
  * - Host tạo "buổi chơi" từ một gói game đang bật: chọn số giờ (1–12) và số
  *   người chia (1–10, gồm host). Giá buổi cố định theo RAM của gói (server/pricing.ts, nghiên cứu 2026-12-26:
- *   buổi 3h ≤4GB 20k sàn / 6–8GB 25k / 12GB 35k / 16GB 45k, 5h = 1,5×;
+ *   buổi 3h ≤4GB 8k / 6–8GB 14k / 12GB 20k / 16GB 26k, 5h = 1,5×;
  *   override theo sản phẩm trong provision_config thắng mặc định).
  * - Host nhận mã mời/link chia sẻ; bạn bè đăng nhập rồi tham gia bằng mã.
  * - Mỗi người trả phần của mình bằng ví, hoặc quét VietQR: QR nạp đúng số

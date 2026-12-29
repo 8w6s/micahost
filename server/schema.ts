@@ -10,7 +10,7 @@ import { ensureIdempotencySchema } from './idempotency';
 import { ensurePendingImportSchema } from './micasnap';
 import { ensureAddonTables } from './modpack-installer';
 import { ensureModrinthImageCacheSchema } from './modrinth-images';
-import { ensureEmailOutboxSchema } from './notifications';
+import { ensureEmailBudgetSchema, ensureEmailOutboxSchema } from './notifications';
 import { ensureOvhProvisioningSchema } from './ovh/provisioning';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { ensureVncTokenUses } from './proxmox';
@@ -63,6 +63,7 @@ export function ensureAllSchema() {
   ensureVncTokenUses(db);
   ensureUpdatesSchema();
   ensureEmailOutboxSchema();
+  ensureEmailBudgetSchema();
   ensureSupportMailSchema();
   ensureTelemetrySchema();
   ensureServiceLockSchema(db);

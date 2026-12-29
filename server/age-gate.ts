@@ -18,6 +18,11 @@
  *   the decided policy is actually enforced in code + public copy.
  *   Setting the ages alone never claims enforcement (launch checklist
  *   stays warn until the ack; undecided blocks in production).
+ *   Round12 wiring safety: the ack alone must never fake-green the
+ *   checklist while no live path calls evaluateAgeGate — AGE_GATE_WIRED
+ *   below is the code-side truth, flipped only in the same change that
+ *   wires register/purchase. Ack set while unwired = invalid config
+ *   (env:check error + checklist block), not "enforced".
  * - A pure evaluator for the future register/purchase gate points.
  *
  * Data minimisation (design decision, revisit with legal): when the
@@ -57,11 +62,27 @@ export type AgeGateDecision =
 const MIN_PLAUSIBLE_AGE = 5;
 const MAX_PLAUSIBLE_AGE = 25;
 
+/** Code-side truth: is evaluateAgeGate called from the live
+ *  register/purchase paths? Flip to true ONLY in the change that
+ *  actually wires those paths (plus public copy); until then an
+ *  operator ack cannot verdict the launch checklist green. */
+export const AGE_GATE_WIRED = false;
+
+/** Attestations before this are planted/corrupt rows, not real proofs
+ *  (the shop did not exist; a 1970 timestamp must not satisfy a gate). */
+export const AGE_ATTESTATION_EARLIEST_MS = Date.UTC(2020, 0, 1);
+
 function parseMinAge(
   env: Record<string, string | undefined>, key: string, invalid: string[],
 ): number | null {
   const raw = (env[key] ?? '').trim();
   if (!raw) return null;
+  // Strict decimal only: Number() also accepts '0xD' (=13), '1e1',
+  // '+13' — a config typo must read invalid, never as a decided age.
+  if (!/^\d{1,3}$/.test(raw)) {
+    invalid.push(key);
+    return null;
+  }
   const value = Number(raw);
   if (!Number.isInteger(value) || value < MIN_PLAUSIBLE_AGE || value > MAX_PLAUSIBLE_AGE) {
     invalid.push(key);
@@ -76,8 +97,18 @@ export function readAgeGateConfig(
   const invalid: string[] = [];
   const registerMinAge = parseMinAge(env, 'MICAHOST_MIN_AGE_REGISTER', invalid);
   const purchaseMinAge = parseMinAge(env, 'MICAHOST_MIN_AGE_PURCHASE', invalid);
-  const enforcedAck = ['1', 'true', 'yes']
-    .includes((env.MICAHOST_AGE_POLICY_ENFORCED ?? '').trim().toLowerCase());
+  const ackRaw = (env.MICAHOST_AGE_POLICY_ENFORCED ?? '').trim().toLowerCase();
+  const enforcedAck = ['1', 'true', 'yes'].includes(ackRaw);
+  // A set-but-unrecognised ack ('on', 'ture', 'enabled') is a typo the
+  // operator believes enforced the policy — invalid, never silently off.
+  if (ackRaw && !enforcedAck && !['0', 'false', 'no'].includes(ackRaw)) {
+    invalid.push('MICAHOST_AGE_POLICY_ENFORCED');
+  }
+  if (enforcedAck && !AGE_GATE_WIRED) {
+    // Round12: acking enforcement that does not exist in code is the
+    // one way this gate could fake-green a launch. Fail loud instead.
+    invalid.push('MICAHOST_AGE_POLICY_ENFORCED (gate not wired in code yet)');
+  }
   // Buying below the registration age makes no sense in any of the
   // candidate policies; treat it as a misconfiguration, not a policy.
   if (registerMinAge !== null && purchaseMinAge !== null && purchaseMinAge < registerMinAge) {
@@ -117,7 +148,7 @@ export function evaluateAgeGate(
     || !Number.isInteger(attestation.attestedMinAge)
     || attestation.attestedMinAge < MIN_PLAUSIBLE_AGE
     || attestation.attestedMinAge > MAX_PLAUSIBLE_AGE
-    || !Number.isFinite(attestation.attestedAt) || attestation.attestedAt < 0
+    || !Number.isFinite(attestation.attestedAt) || attestation.attestedAt < AGE_ATTESTATION_EARLIEST_MS
     // Round7: a future-dated attestation (planted row, clock skew
     // far beyond any real device) must not pre-satisfy the gate.
     || attestation.attestedAt > now + 5 * 60_000) {

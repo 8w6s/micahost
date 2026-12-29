@@ -92,18 +92,21 @@ test('age-prep: checklist blocks undecided in production, warns in dev', () => {
   expect(ageCheck(snapshot()).detailVi).toContain('Chưa mở bán rộng');
 });
 
-test('age-prep: configured ages alone only warn; ok needs enforcement ack', () => {
+test('age-prep: configured ages alone only warn; ack cannot fake-green while gate unwired', () => {
   const decided = readAgeGateConfig({
     MICAHOST_MIN_AGE_REGISTER: '13', MICAHOST_MIN_AGE_PURCHASE: '18',
   });
   const warn = ageCheck(snapshot({ agePolicy: decided }));
   expect(warn.status).toBe('warn');
   expect(warn.detailVi).toContain('cấu hình chưa phải thực thi');
+  // Round12: the ack alone must not verdict ok while no live path
+  // calls the gate — it is invalid config and blocks in production.
   const acked = readAgeGateConfig({
     MICAHOST_MIN_AGE_REGISTER: '13', MICAHOST_MIN_AGE_PURCHASE: '18',
     MICAHOST_AGE_POLICY_ENFORCED: '1',
   });
-  expect(ageCheck(snapshot({ agePolicy: acked })).status).toBe('ok');
+  expect(acked.invalid.length).toBeGreaterThan(0);
+  expect(ageCheck(snapshot({ agePolicy: acked })).status).toBe('block');
   const invalid = readAgeGateConfig({ MICAHOST_MIN_AGE_REGISTER: 'x' });
   expect(ageCheck(snapshot({ agePolicy: invalid })).status).toBe('block');
 });

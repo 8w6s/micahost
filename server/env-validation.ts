@@ -235,7 +235,7 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   // never silently read as "policy decided" or "gate off".
   const ageGate = readAgeGateConfig(env);
   if (ageGate.invalid.length) {
-    errors.push(`Minimum-age config invalid (${ageGate.invalid.join(', ')}): MICAHOST_MIN_AGE_REGISTER/MICAHOST_MIN_AGE_PURCHASE must be integer ages with purchase >= register, and MICAHOST_AGE_POLICY_ENFORCED=1 only once both are set. See docs/launch-checklist.md section 0.`);
+    errors.push(`Minimum-age config invalid (${ageGate.invalid.join(', ')}): MICAHOST_MIN_AGE_REGISTER/MICAHOST_MIN_AGE_PURCHASE must be decimal integer ages with purchase >= register, and MICAHOST_AGE_POLICY_ENFORCED=1 only once both are set AND the gate is wired into register/purchase in code (ack alone never counts as enforcement). See docs/launch-checklist.md section 0.`);
   }
   if (!wakeModeRaw) {
     warnings.push('MICAHOST_WAKE_MODE unset: wake-on-join is OFF (sleeping servers will not wake on player join). Set node/panel, or off to silence.');
@@ -431,6 +431,16 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     errors.push('MICAHOST_EMAIL_FROM must be a single address or "Name <address>" that the mailer accepts (no fully quoted address, no address as display name).');
   }
   if (!smtp) warnings.push('SMTP not configured: password-reset and notification email will not send.');
+  // Round12 Resend cap: email budget limits must be plain non-negative
+  // integers (0 = unlimited); a typo must fail loud here instead of
+  // silently uncapping (or over-capping) OTP/reset mail at runtime.
+  for (const key of ['MICAHOST_EMAIL_DAILY_LIMIT', 'MICAHOST_EMAIL_MONTHLY_LIMIT',
+    'MICAHOST_EMAIL_CRITICAL_RESERVE_DAILY', 'MICAHOST_EMAIL_CRITICAL_RESERVE_MONTHLY']) {
+    const raw = get(env, key);
+    if (raw && !/^\d{1,7}$/.test(raw)) {
+      errors.push(`${key} must be a non-negative integer (0 = unlimited); it caps transactional email so bulk mail cannot starve admin OTP/password-reset on a capped provider (Resend Free: 100/day, 3000/month).`);
+    }
+  }
 
   checkGroup(env, 'Proxmox', ['MICAHOST_PROXMOX_URL', 'MICAHOST_PROXMOX_TOKEN_ID', 'MICAHOST_PROXMOX_TOKEN_SECRET'], [], errors);
   checkGroup(env, 'DirectAdmin', ['MICAHOST_DIRECTADMIN_URL', 'MICAHOST_DIRECTADMIN_USERNAME', 'MICAHOST_DIRECTADMIN_LOGIN_KEY'], [], errors);

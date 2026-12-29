@@ -98,7 +98,7 @@ const hasBit = (maskStr: string, bit: number) => {
                   <td>
                     <div class="ws-cell-main">{member.full_name || member.email}</div>
                     <div class="ws-cell-sub">{member.email} · #{member.id}</div>
-                    <div class="ws-cell-sub">{member.email_verified_at
+                    <div class="ws-cell-sub">{member.otp_enrolled_at
                       ? (lang === 'en' ? 'OTP enrollment: done' : 'Đăng ký OTP: đã xong')
                       : (lang === 'en' ? 'OTP enrollment: pending — must enter the emailed code at next sign-in' : 'Đăng ký OTP: chưa xong — phải nhập mã qua email ở lần đăng nhập tới')}</div>
                   </td>

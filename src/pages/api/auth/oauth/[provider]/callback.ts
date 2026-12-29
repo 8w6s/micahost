@@ -3,7 +3,7 @@ import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthCl
 import { isProductionEnv } from '../../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../../server/public-origin';
 import { LOGIN_OTP_RATE_LIMITED, adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
-import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../../../server/notifications';
+import { emailBudgetAvailable, emailDeliveryReady, sendShopEmailBilingual } from '../../../../../../server/notifications';
 import { safeCheckoutDestination } from '../../../../../lib/checkout';
 import { setSession } from '../../../../../lib/session';
 
@@ -63,7 +63,7 @@ export const GET: APIRoute = async (context) => {
     // Admin/staff OAuth sign-in passes the same mandatory emailed OTP
     // as password sign-in, switch on or off; customers follow the switch.
     if (loginRequiresOtp(account.role)) {
-      if (!emailDeliveryReady()) return redirect('/login/?error=otp-unavailable', 303);
+      if (!emailDeliveryReady() || !emailBudgetAvailable('critical')) return redirect('/login/?error=otp-unavailable', 303);
       let challenge;
       try {
         challenge = createLoginOtpChallenge(account.id, target, undefined, account.authBinding);
@@ -75,7 +75,7 @@ export const GET: APIRoute = async (context) => {
       }
       const sent = await sendShopEmailBilingual(account.email, 'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',
         `Mã OTP đăng nhập của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút.`,
-        `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`, '/login/');
+        `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`, '/login/', { priority: 'critical' });
       if (!sent) return redirect('/login/?error=otp-unavailable', 303);
       return redirect(`/login/?otp_challenge=${encodeURIComponent(challenge.challengeId)}`, 303);
     }

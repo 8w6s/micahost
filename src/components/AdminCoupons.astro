@@ -46,7 +46,6 @@ const pricingFormValues = {
   promo_first_session: pricing.promo.firstSessionVnd,
   promo_first_month_percent: pricing.promo.firstMonthDiscountPercent,
   promo_code_mini: pricing.promo.codeMiniFirstMonthVnd,
-  promo_code_trial_days: pricing.promo.codeMiniTrialDays,
   promo_first_session_enabled: pricing.promo.firstSessionEnabled ? 1 : 0,
 };
 const approved = DEFAULT_PRICING_CONFIG;
@@ -68,7 +67,9 @@ const pricingPresets = {
     promo_first_session: approved.promo.firstSessionVnd,
     promo_first_month_percent: approved.promo.firstMonthDiscountPercent,
     promo_code_mini: approved.promo.codeMiniFirstMonthVnd,
-    promo_code_trial_days: approved.promo.codeMiniTrialDays,
+    monthly_quota_percent: approved.monthlyQuotaPercentOfNode,
+    topup_bonus_min: approved.topupBonusMinVnd, topup_bonus_percent: approved.topupBonusBps / 100,
+    card_credit_percent: approved.cardTopupCreditBps / 100,
     promo_first_session_enabled: 1,
   },
   session: {
@@ -259,10 +260,10 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <label>{pricingCopy.session3h68}<input name="session_3h_6_8" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb6To8} /></label>
         <label>{pricingCopy.session3h12}<input name="session_3h_12" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb12} /></label>
         <label>{pricingCopy.session3h16}<input name="session_3h_16" type="number" min="1000" step="1000" value={pricing.session3hVnd.gb16} /></label>
-        <label>{pricingCopy.extendLe4}<input name="extend_le4" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
-        <label>{pricingCopy.extend68}<input name="extend_6_8" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
-        <label>{pricingCopy.extend12}<input name="extend_12" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
-        <label>{pricingCopy.extend16}<input name="extend_16" type="number" min="0" step="500" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
+        <label>{pricingCopy.extendLe4}<input name="extend_le4" type="number" min="1" step="500" value={pricing.sessionExtendHourlyVnd.le4Gb} /></label>
+        <label>{pricingCopy.extend68}<input name="extend_6_8" type="number" min="1" step="500" value={pricing.sessionExtendHourlyVnd.gb6To8} /></label>
+        <label>{pricingCopy.extend12}<input name="extend_12" type="number" min="1" step="500" value={pricing.sessionExtendHourlyVnd.gb12} /></label>
+        <label>{pricingCopy.extend16}<input name="extend_16" type="number" min="1" step="500" value={pricing.sessionExtendHourlyVnd.gb16} /></label>
         <label>{pricingCopy.bundle5}<input name="bundle5_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions5 / 100} /></label>
         <label>{pricingCopy.bundle10}<input name="bundle10_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions10 / 100} /></label>
         <label>{pricingCopy.bundle20}<input name="bundle20_percent" type="number" min="0" max="90" step="1" value={pricing.bundleDiscountBps.sessions20 / 100} /></label>
@@ -276,14 +277,13 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
         <label>{pricingCopy.diskPerGb}<input name="disk_per_gb" type="number" min="0" step="500" value={pricing.diskFeePerGbMonthlyVnd} /></label>
         <label>{pricingCopy.diskWaiver}<input name="disk_waiver_hours" type="number" min="0" max="744" step="1" value={pricing.diskWaiverAwakeHoursMonthly} /></label>
         <label>{pricingCopy.monthlyQuota}<input name="monthly_quota_percent" type="number" min="1" max="100" step="1" value={pricing.monthlyQuotaPercentOfNode} /></label>
-        <label>{pricingCopy.topupBonusMin}<input name="topup_bonus_min" type="number" min="0" step="10000" value={pricing.topupBonusMinVnd} /></label>
-        <label>{pricingCopy.topupBonusPercent}<input name="topup_bonus_percent" type="number" min="0" max="50" step="0.5" value={pricing.topupBonusBps / 100} /></label>
+        <label>{pricingCopy.topupBonusMin}<input name="topup_bonus_min" type="number" min="1000" step="10000" value={pricing.topupBonusMinVnd} /></label>
+        <label>{pricingCopy.topupBonusPercent}<input name="topup_bonus_percent" type="number" min="0" max="10" step="0.5" value={pricing.topupBonusBps / 100} /></label>
         <label>{pricingCopy.cardCredit}<input name="card_credit_percent" type="number" min="1" max="100" step="1" value={pricing.cardTopupCreditBps / 100} /></label>
         <label>{pricingCopy.splitTopupPush}<input name="split_topup_push" type="number" min="0" step="10000" value={pricing.splitBillTopupPushVnd} /></label>
         <label>{pricingCopy.promoFirstSession}<input name="promo_first_session" type="number" min="1000" step="1000" value={pricing.promo.firstSessionVnd} /></label>
         <label>{pricingCopy.promoFirstMonth}<input name="promo_first_month_percent" type="number" min="1" max="90" step="1" value={pricing.promo.firstMonthDiscountPercent} /></label>
         <label>{pricingCopy.promoCodeMini}<input name="promo_code_mini" type="number" min="500" step="500" value={pricing.promo.codeMiniFirstMonthVnd} /></label>
-        <label>{pricingCopy.promoCodeTrial}<input name="promo_code_trial_days" type="number" min="0" max="90" step="1" value={pricing.promo.codeMiniTrialDays} /></label>
       </div>
       <label class="gateway-wallet-toggle">
         <input type="checkbox" name="promo_first_session_enabled" value="1" checked={pricing.promo.firstSessionEnabled} />

@@ -70,11 +70,13 @@ const heroTitleWords = m.landing.heroTitleTop.split(' ');
 const heroTitleBefore = heroTitleWords.slice(0, -2).join(' ');
 const heroTitleHighlight = heroTitleWords.slice(-2).join(' ');
 // Copywriting pass (2026-12-29, diagnosis B/C): scene + price anchor +
-// differentiator (auto-sleep at 0₫), no hype. Prices come from the same
+// differentiator (auto-sleep: play-hour meter 0₫ while asleep, disk/
+// world-keeping fee still applies by the day — never claim sleep is
+// free overall). Prices come from the same
 // entry-price source as the facts row; draft state stays labeled below.
 const heroDesc = lang === 'en'
-  ? `Game servers, Discord/Telegram bots, web/API and code run from one panel. Games bill by session or play hours (${siteConfig.landing.sessionHours} hours from ${fmtVnd(heroSessionVnd)}, sleep hours ${fmtVnd(siteConfig.landing.sleepHourlyVnd)}); bots, web and code bill by month. If you only need to run an API, pick a code plan and open the app's HTTP port.`
-  : `Server game, bot Discord/Telegram, web/API và code chạy chung một panel. Game tính theo buổi hoặc giờ chơi (${siteConfig.landing.sessionHours} giờ từ ${fmtVnd(heroSessionVnd)}, giờ ngủ ${fmtVnd(siteConfig.landing.sleepHourlyVnd)}); bot, web và code tính theo tháng. Nếu bạn chỉ cần chạy API, chọn gói code rồi mở cổng HTTP của app là được.`;
+  ? `Game servers, Discord/Telegram bots, web/API and code run from one panel. Games bill by session or play hours (${siteConfig.landing.sessionHours} hours from ${fmtVnd(heroSessionVnd)}, no play-hour charge while asleep, world-keeping fee by the day); bots, web and code bill by month. If you only need to run an API, pick a code plan and open the app's HTTP port.`
+  : `Server game, bot Discord/Telegram, web/API và code chạy chung một panel. Game tính theo buổi hoặc giờ chơi (${siteConfig.landing.sessionHours} giờ từ ${fmtVnd(heroSessionVnd)}, ngủ không tính giờ chơi, phí giữ world tính theo ngày); bot, web và code tính theo tháng. Nếu bạn chỉ cần chạy API, chọn gói code rồi mở cổng HTTP của app là được.`;
 
 
 ---
@@ -107,7 +109,7 @@ const heroDesc = lang === 'en'
           <dl class="hero-facts" data-hero-facts>
             <div><dt>{m.landing.heroFactHourly}</dt><dd>{fmtVnd(heroHourlyVnd)}<small>{m.landing.heroFactPerHour}</small></dd></div>
             <div><dt>{m.landing.heroFactSession}</dt><dd>{fmtVnd(heroSessionVnd)}</dd></div>
-            <div><dt>{m.landing.heroPreviewAutoSleep}</dt><dd>{fmtVnd(siteConfig.landing.sleepHourlyVnd)}</dd></div>
+            <div><dt>{m.landing.heroPreviewAutoSleep}</dt><dd>{fmtVnd(siteConfig.landing.sleepHourlyVnd)}<small>{lang === 'en' ? ' play-hours' : ' giờ chơi'}</small></dd></div>
           </dl>
           <p class="hero-split-note">{m.landing.heroSplitNote}</p>
         </div>

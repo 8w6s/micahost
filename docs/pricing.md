@@ -136,8 +136,11 @@ gợi ý giờ chơi/buổi. Preset 32GB không xuất bản tháng trên node 3
 
 ## Kinh tế node và cổng đặt node đầu tiên
 
-Node Rise-Game-1 32GB Singapore ~US$72/tháng + US$72 cài đặt
-(`docs/ovh-source.md`, kiểm chứng 2026-12-26) ≈ 2,07tr ₫/tháng gồm
+Node Rise-Game-1 32GB Singapore ~US$72/tháng + US$72 cài đặt theo
+bảng giá USD Asia (catalog SG niêm yết S$96,24 + S$96,24 cài đặt;
+checkout SG tính theo SGD/thuế thật lúc đặt — cổng cứng dưới đây
+vẫn dùng mốc USD quy đổi cho tới khi chủ shop chốt số checkout)
+(`docs/ovh-source.md`, kiểm chứng 2026-12-26/28) ≈ 2,07tr ₫/tháng gồm
 phân bổ phí cài đặt 12 tháng ở 26.500₫/USD; RAM bán được 28GB sau dự
 phòng host → chi phí ~73,8k/GB-tháng khi đầy 100%.
 

@@ -4,7 +4,7 @@ import { adminOtpEmergencyDisabled, countUnenrolledAdmins, database } from './ac
 import { summarizeAgentHealth, type AgentHealthSummary } from './agent-health';
 import { isProductionEnv, validateProductionEnv } from './env-validation';
 import { isPinnedDockerImage } from './games-catalog';
-import { emailDeliveryReady } from './notifications';
+import { emailBudgetUsage, emailDeliveryReady, type EmailBudgetUsage } from './notifications';
 import { ovhInfraEnabled, readOvhApiConfig } from './ovh/client';
 import { getPaymentAvailability, type PaymentAvailability } from './payment-availability';
 import { DEFAULT_PRICING_CONFIG, PRICING_CONFIG_KEY } from './pricing';
@@ -90,6 +90,8 @@ export interface LaunchSnapshot {
   backupDirWritable: boolean;
   backupOffsiteConfigured: boolean;
   smtpReady: boolean;
+  /** Round12 Resend cap usage (optional for hand-built snapshots). */
+  emailBudget?: EmailBudgetUsage | null;
   /** Admin/staff without completed OTP enrollment (optional for
    *  hand-built snapshots in tests; collector always sets it). */
   unenrolledAdminCount?: number;
@@ -246,8 +248,8 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   if (age && age.invalid.length) {
     checks.push(check('age-policy', 'core', s.production ? 'block' : 'warn',
       'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
-      `Cấu hình tuổi không hợp lệ: ${age.invalid.join(', ')}. Sửa env (số nguyên, tuổi mua ≥ tuổi đăng ký, ack thực thi chỉ khi đã chốt cả hai mốc) — cấu hình sai không được coi là đã quyết. Brief phương án: docs/launch-checklist.md mục 0.`,
-      `Invalid age config: ${age.invalid.join(', ')}. Fix the env (integers, purchase age >= register age, enforcement ack only once both thresholds are decided) — a broken config never counts as decided. Options brief: docs/launch-checklist.md section 0.`));
+      `Cấu hình tuổi không hợp lệ: ${age.invalid.join(', ')}. Sửa env (số nguyên thập phân, tuổi mua ≥ tuổi đăng ký; ack MICAHOST_AGE_POLICY_ENFORCED chỉ đặt sau khi gate đã nối vào đăng ký/mua trong code + copy công khai + legal review — ack một mình không làm checklist xanh khi code chưa nối gate) — cấu hình sai không được coi là đã quyết. Brief phương án: docs/launch-checklist.md mục 0.`,
+      `Invalid age config: ${age.invalid.join(', ')}. Fix the env (decimal integer ages, purchase age >= register age; set the MICAHOST_AGE_POLICY_ENFORCED ack only after the gate is wired into register/purchase in code + public copy + legal review — the ack alone never greens the checklist while the code gate is unwired) — a broken config never counts as decided. Options brief: docs/launch-checklist.md section 0.`));
   } else if (!age || !agePolicyDecided(age)) {
     checks.push(check('age-policy', 'core', s.production ? 'block' : 'warn',
       'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
@@ -256,8 +258,8 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   } else if (!age.enforcedAck) {
     checks.push(check('age-policy', 'core', 'warn',
       'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
-      `Đã cấu hình mốc đăng ký ${age.registerMinAge}+ / mua ${age.purchaseMinAge}+ nhưng gate CHƯA nối vào đăng ký/mua và copy công khai (FAQ q34/Terms/Privacy) vẫn nói chưa có độ tuổi tối thiểu — cấu hình chưa phải thực thi. Nối gate + cập nhật copy + legal review xong mới đặt MICAHOST_AGE_POLICY_ENFORCED=1.`,
-      `Register ${age.registerMinAge}+ / purchase ${age.purchaseMinAge}+ configured, but the gate is NOT wired into register/purchase yet and public copy (FAQ q34/Terms/Privacy) still says there is no minimum age — configured is not enforced. Wire the gate, update copy and finish legal review before setting MICAHOST_AGE_POLICY_ENFORCED=1.`));
+      `Đã cấu hình mốc đăng ký ${age.registerMinAge}+ / mua ${age.purchaseMinAge}+ nhưng gate CHƯA nối vào đăng ký/mua và copy công khai (FAQ q34/Terms/Privacy) vẫn nói chưa có độ tuổi tối thiểu — cấu hình chưa phải thực thi. Nối gate trong code + cập nhật copy + legal review xong mới đặt MICAHOST_AGE_POLICY_ENFORCED=1 (đặt sớm = cấu hình không hợp lệ, checklist block).`,
+      `Register ${age.registerMinAge}+ / purchase ${age.purchaseMinAge}+ configured, but the gate is NOT wired into register/purchase yet and public copy (FAQ q34/Terms/Privacy) still says there is no minimum age — configured is not enforced. Wire the gate in code, update copy and finish legal review before setting MICAHOST_AGE_POLICY_ENFORCED=1 (setting it early is invalid config and blocks the checklist).`));
   } else {
     checks.push(check('age-policy', 'core', 'ok',
       'Chính sách độ tuổi tối thiểu', 'Minimum-age policy',
@@ -472,7 +474,21 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Backup directory is writable, the offsite hook is configured and a backup succeeded recently. A restore drill is still required (manual item).'));
   }
 
-  checks.push(s.smtpReady && recentlyVerified(s.smtpVerifiedAt, s.now ?? Date.now())
+  const budget = s.emailBudget;
+  if (s.smtpReady && budget && budget.criticalExhausted) {
+    checks.push(check('smtp', 'ops', s.production ? 'block' : 'warn',
+      'Email (SMTP)', 'Email (SMTP)',
+      `Ngân sách email đã hết trong cửa sổ hiện tại (${budget.sentToday}/${budget.config.dailyLimit || '∞'} hôm nay, ${budget.sentThisMonth}/${budget.config.monthlyLimit || '∞'} tháng này — giới hạn nhà cung cấp như Resend Free 100/ngày): OTP quản trị/đặt lại mật khẩu không gửi được tới khi cửa sổ lăn qua. Mail thường/buổi quét đã bị giữ lại để dành phần dự trữ cho OTP, nhưng phần dự trữ cũng đã dùng hết.`,
+      `Email budget is spent for the current window (${budget.sentToday}/${budget.config.dailyLimit || '∞'} today, ${budget.sentThisMonth}/${budget.config.monthlyLimit || '∞'} this month — provider cap such as Resend Free 100/day): admin OTP/password-reset mail cannot send until the rolling window frees budget. Normal/bulk mail is already held back behind the critical reserve, and the reserve is spent too.`,
+      '/admin/settings/?tab=mail'));
+  } else if (s.smtpReady && budget && budget.config.dailyLimit > 0
+    && budget.sentToday >= Math.ceil(budget.config.dailyLimit * 0.8)) {
+    checks.push(check('smtp', 'ops', 'warn',
+      'Email (SMTP)', 'Email (SMTP)',
+      `Đã dùng ${budget.sentToday}/${budget.config.dailyLimit} email hôm nay (giới hạn nhà cung cấp như Resend Free 100/ngày, còn ${budget.criticalRemainingToday} cho OTP/đặt lại mật khẩu; mail thường còn ${budget.nonCriticalRemainingToday} trước phần dự trữ OTP). Cân nhắc nâng gói email trước khi mở bán rộng.`,
+      `Used ${budget.sentToday}/${budget.config.dailyLimit} emails today (provider cap such as Resend Free 100/day; ${budget.criticalRemainingToday} left for OTP/password-reset, normal mail has ${budget.nonCriticalRemainingToday} before the OTP reserve). Consider upgrading the email plan before wide launch.`,
+      '/admin/settings/?tab=mail'));
+  } else checks.push(s.smtpReady && recentlyVerified(s.smtpVerifiedAt, s.now ?? Date.now())
     ? check('smtp', 'ops', 'ok',
       'Email (SMTP)', 'Email (SMTP)',
       'SMTP đã cấu hình và có email gửi thành công gần đây (bằng chứng verify trong 7 ngày).',
@@ -874,6 +890,7 @@ export function collectLaunchSnapshot(
     backupDirWritable: backupDirWritable(backup.dir),
     backupOffsiteConfigured: Boolean(backup.offsiteCmd),
     smtpReady: emailDeliveryReady(),
+    emailBudget: (() => { try { return emailBudgetUsage(); } catch { snapshotErrors.push('email budget'); return null; } })(),
     smtpVerifiedAt: (() => {
       try {
         return database().query<{ t: number | null }, []>(
