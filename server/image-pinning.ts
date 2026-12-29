@@ -329,6 +329,28 @@ export class RegistryClient {
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
   private readonly tokens = new Map<string, string>();
+  /* Round9 memory bound: token/host caches keyed by registry-supplied
+     realm/scope/host strings grew without limit in a long-lived
+     client. FIFO-cap both; eviction only costs a re-fetch/re-lookup. */
+  private static readonly CACHE_CAP = 512;
+  private setTokenCapped(key: string, token: string): void {
+    this.tokens.delete(key);
+    while (this.tokens.size >= RegistryClient.CACHE_CAP) {
+      const oldest = this.tokens.keys().next().value;
+      if (oldest === undefined) break;
+      this.tokens.delete(oldest);
+    }
+    this.tokens.set(key, token);
+  }
+  private addPublicHostCapped(host: string): void {
+    this.publicHosts.delete(host);
+    while (this.publicHosts.size >= RegistryClient.CACHE_CAP) {
+      const oldest = this.publicHosts.values().next().value;
+      if (oldest === undefined) break;
+      this.publicHosts.delete(oldest);
+    }
+    this.publicHosts.add(host);
+  }
   private readonly lookupFn: (host: string) => Promise<Array<{ address: string }>>;
   private readonly publicHosts = new Set<string>();
 
@@ -358,7 +380,7 @@ export class RegistryClient {
         return false;
       }
     }
-    this.publicHosts.add(host);
+    this.addPublicHostCapped(host);
     return true;
   }
 
@@ -414,7 +436,7 @@ export class RegistryClient {
     const rawToken = typeof body?.token === 'string' ? body.token
       : typeof body?.access_token === 'string' ? body.access_token : null;
     const token = rawToken && rawToken.length <= 16_384 ? rawToken : null;
-    if (token) this.tokens.set(cacheKey, token);
+    if (token) this.setTokenCapped(cacheKey, token);
     return token;
   }
 

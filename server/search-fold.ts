@@ -12,6 +12,13 @@ import { escapeLikePattern } from './like';
  * the way the FAQ filter already does.
  */
 export function foldSearchText(value: string): string {
+  /* Round9 hot path: mica_fold runs per row × per column in admin
+     search, and most stored values (emails, ids, hostnames, product
+     codes) are pure ASCII, where folding is exactly lowercase —
+     NFD + three regex passes per value was pure overhead. Any
+     non-ASCII code unit (diacritics, combining marks, đ) takes the
+     full path, so results are identical. */
+  if (!/[^\x00-\x7f]/.test(value)) return value.toLowerCase();
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')

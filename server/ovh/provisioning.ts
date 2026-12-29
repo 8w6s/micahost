@@ -62,7 +62,13 @@ export interface OvhProvisioning {
   updatedAt: number;
 }
 
+/* Round9: full DDL + PRAGMA + column checks ran on every
+   provisioning read (get/list/assert). Per-DB ready guard, same
+   pattern as ensurePublishSchema; the token sweep below already
+   had its own once-per-DB guard. */
+const ovhProvisioningSchemaReadyFor = new WeakSet<object>();
 export function ensureOvhProvisioningSchema(): void {
+  if (ovhProvisioningSchemaReadyFor.has(database())) return;
   database().run(`CREATE TABLE IF NOT EXISTS ovh_provisioning (
     id TEXT PRIMARY KEY,
     plan_id TEXT NOT NULL,
@@ -117,6 +123,7 @@ export function ensureOvhProvisioningSchema(): void {
       }
     }
   }
+  ovhProvisioningSchemaReadyFor.add(db);
 }
 
 const tokenSweepDoneFor = new WeakSet<object>();

@@ -457,12 +457,37 @@ function currencyFromSubsidiary(sub: OvhSubsidiary): OvhSourceCurrency {
   return 'USD';
 }
 
-export async function fetchOvhPublicVpsCatalog(options?: { live?: boolean }): Promise<{
+export type OvhPublicCatalogResult = {
   plans: OvhCatalogPlan[];
   source: 'live' | 'cache' | 'curated';
   fetchedAt: number;
   warning?: string;
-}> {
+};
+
+/* Round9 cache stampede: a live catalog read downloads and parses up
+   to 16MB of OVH JSON; concurrent admin renders / price syncs each
+   paid that in full. Join one in-flight live fetch per
+   endpoint+subsidiary+currency; non-live (DB cache) reads are cheap
+   and stay unjoined so they never wait on the network. */
+const ovhCatalogInFlight = new Map<string, Promise<OvhPublicCatalogResult>>();
+export async function fetchOvhPublicVpsCatalog(
+  options?: { live?: boolean },
+): Promise<OvhPublicCatalogResult> {
+  if (!options?.live) return fetchOvhPublicVpsCatalogUncached(options);
+  const settings = getOvhCloudSettings();
+  const key = `${settings.endpoint}|${settings.subsidiary}|${settings.sourceCurrency}`;
+  const joined = ovhCatalogInFlight.get(key);
+  if (joined) return joined;
+  const run = fetchOvhPublicVpsCatalogUncached(options);
+  ovhCatalogInFlight.set(key, run);
+  const settle = () => {
+    if (ovhCatalogInFlight.get(key) === run) ovhCatalogInFlight.delete(key);
+  };
+  run.then(settle, settle);
+  return run;
+}
+
+async function fetchOvhPublicVpsCatalogUncached(options?: { live?: boolean }): Promise<OvhPublicCatalogResult> {
   const settings = getOvhCloudSettings();
   const fallbackCatalog = CURATED_OVH_VPS_CATALOG_MAP(settings.sourceCurrency);
 

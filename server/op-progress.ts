@@ -66,6 +66,31 @@ const stacks = new Map<string, OpProgressRecord[]>();
 const outcomes = new Map<string, OpProgressRecord>();
 let seq = 0;
 
+/* Round9 memory bound: expiry was only applied when the SAME service
+   was read again, so outcomes/stacks for services that finished (or
+   were deleted) and never polled again accumulated for the life of
+   the process — one entry per service ever operated on. Sweep
+   opportunistically once either map grows past a small threshold;
+   only already-expired outcomes and fully-stale stacks are dropped,
+   never a live record. */
+const SWEEP_THRESHOLD = 512;
+function sweepExpired(now: number): void {
+  if (outcomes.size > SWEEP_THRESHOLD) {
+    for (const [serviceId, outcome] of outcomes) {
+      if (now - (outcome.finishedAt ?? 0) > OP_OUTCOME_TTL_MS) {
+        outcomes.delete(serviceId);
+      }
+    }
+  }
+  if (stacks.size > SWEEP_THRESHOLD) {
+    for (const [serviceId, stack] of stacks) {
+      const live = stack.filter((record) => now - record.updatedAt <= STALE_MS);
+      if (!live.length) stacks.delete(serviceId);
+      else if (live.length !== stack.length) stacks.set(serviceId, live);
+    }
+  }
+}
+
 function removeFromStack(serviceId: string, record: OpProgressRecord): void {
   const current = stacks.get(serviceId);
   if (!current) return;
@@ -95,6 +120,7 @@ export function beginOpProgress(
   options: { deferUntilUpdate?: boolean } = {},
 ): OpProgressHandle {
   const now = Date.now();
+  sweepExpired(now);
   seq += 1;
   const record: OpProgressRecord = {
     ...init,

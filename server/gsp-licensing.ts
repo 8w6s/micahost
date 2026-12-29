@@ -320,8 +320,30 @@ export function gspWarningVi(eggId: string | null | undefined): string | null {
   return (eggId ? GSP_REGISTRY[eggId]?.adminWarningVi : undefined) ?? policy.adminReasonVi;
 }
 
+/* Round9: gate/quota scans call this per waitlist/interest/service
+   row with the same handful of product provision_config strings —
+   JSON.parse per row was the cost. Bounded memo keyed by the raw
+   string (oversized configs are never cached). */
+const eggIdCache = new Map<string, string>();
+const EGG_ID_CACHE_CAP = 256;
+
 /** Egg id from a provision_config JSON string/object, '' when absent. */
 export function eggIdFromProvisionConfig(raw: unknown): string {
+  if (typeof raw === 'string' && raw.length <= 8192) {
+    const cached = eggIdCache.get(raw);
+    if (cached !== undefined) return cached;
+    const value = eggIdFromProvisionConfigUncached(raw);
+    if (eggIdCache.size >= EGG_ID_CACHE_CAP) {
+      const oldest = eggIdCache.keys().next().value;
+      if (oldest !== undefined) eggIdCache.delete(oldest);
+    }
+    eggIdCache.set(raw, value);
+    return value;
+  }
+  return eggIdFromProvisionConfigUncached(raw);
+}
+
+function eggIdFromProvisionConfigUncached(raw: unknown): string {
   let cfg: Record<string, unknown> = {};
   if (typeof raw === 'string') {
     try { cfg = JSON.parse(raw || '{}') ?? {}; } catch { cfg = {}; }

@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { database } from './accounts';
 import { parseSpecMb } from './pricing';
 import { getInfraNodeWithToken, isValidServiceId, type InfraNode } from './shop';
-import { ensureSleepSchema, isPayByPlayService, noteExternalPower } from './shop/sleep';
+import { ensureSleepSchema, isPayByPlayService, noteExternalPower, parseProductBilling } from './shop/sleep';
 import { loadGameEggs } from './games-catalog';
 import { codeEggById } from './code-hosting';
 import {
@@ -1551,14 +1551,32 @@ async function runBackupSchedulerTickInner(
     log.error('backup.terminated_purge_failed', { err: error });
   }
 
+  /* Round9 N+1: this tick used to run serviceCtx() +
+     isPayByPlayService() + supportInfo()'s node lookup PER active
+     service (3 extra queries × every game/code service, every
+     15 min). Fold every column those helpers read into the one
+     scan and derive the same booleans in JS:
+     - supported = supportInfo(): panel/docker/infra are already
+       filtered below; node must exist (UUID-shaped id, as
+       getInfraNodeWithToken requires), be enabled, driver
+       mica-agent, and the egg must declare backup paths. A service
+       whose order row is gone had ctx=null → unsupported, kept via
+       has_order.
+     - payByPlay = isPayByPlayService(): sleep billing_type or the
+       product config's billingType. */
   const rows = db.query<{
     id: string; status: string; expires_at: number; created_at: number;
-    sleep_state: string | null;
+    sleep_state: string | null; billing_type: string | null;
+    provision_config: string | null; has_order: number;
+    infra_node_id: string; node_enabled: number | null;
+    node_driver: string | null;
     last_scheduled_at: number | null; last_scheduled_status: string | null;
     last_ready_at: number | null; running_count: number;
   }, []>(`
-    SELECT s.id, s.status, s.expires_at, s.created_at,
-      ss.state AS sleep_state,
+    SELECT s.id, s.status, s.expires_at, s.created_at, s.infra_node_id,
+      ss.state AS sleep_state, ss.billing_type,
+      cp.provision_config, (o.id IS NOT NULL) AS has_order,
+      n.enabled AS node_enabled, n.driver AS node_driver,
       (SELECT MAX(created_at) FROM service_backups b WHERE b.service_id = s.id AND b.kind = 'scheduled') AS last_scheduled_at,
       (SELECT status FROM service_backups b WHERE b.service_id = s.id AND b.kind = 'scheduled'
         ORDER BY created_at DESC LIMIT 1) AS last_scheduled_status,
@@ -1567,26 +1585,32 @@ async function runBackupSchedulerTickInner(
       (SELECT COUNT(*) FROM service_backups b WHERE b.service_id = s.id AND b.status = 'running') AS running_count
     FROM services s
     LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id
+    LEFT JOIN orders o ON o.id = s.order_id
+    LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
     WHERE s.panel_type IN ('game', 'code') AND s.status = 'active'
       AND s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL
   `).all();
 
-  const candidates = selectDueBackups(rows.map((row) => {
-    const ctx = serviceCtx(db, row.id);
-    return {
-      serviceId: row.id,
-      status: row.status,
-      expiresAt: row.expires_at,
-      payByPlay: isPayByPlayService(row.id),
-      supported: ctx ? supportInfo(ctx).supported : false,
-      sleepState: row.sleep_state,
-      createdAt: row.created_at,
-      lastScheduledAt: row.last_scheduled_at,
-      lastScheduledStatus: row.last_scheduled_status,
-      lastReadyScheduledAt: row.last_ready_at,
-      running: row.running_count > 0 || inFlightServices.has(row.id),
-    };
-  }), now, cfg).filter((c) => c.due);
+  const candidates = selectDueBackups(rows.map((row) => ({
+    serviceId: row.id,
+    status: row.status,
+    expiresAt: row.expires_at,
+    payByPlay: isValidServiceId(row.id)
+      && (row.billing_type === 'pay_by_play'
+        || parseProductBilling(row.provision_config).billingType === 'pay_by_play'),
+    supported: row.has_order === 1
+      && /^[0-9a-f-]{36}$/i.test(row.infra_node_id)
+      && row.node_enabled !== null && row.node_enabled !== 0
+      && row.node_driver === 'mica-agent'
+      && eggBackupPaths({ provision_config: row.provision_config }).paths.length > 0,
+    sleepState: row.sleep_state,
+    createdAt: row.created_at,
+    lastScheduledAt: row.last_scheduled_at,
+    lastScheduledStatus: row.last_scheduled_status,
+    lastReadyScheduledAt: row.last_ready_at,
+    running: row.running_count > 0 || inFlightServices.has(row.id),
+  })), now, cfg).filter((c) => c.due);
 
   let attempted = 0;
   let succeeded = 0;

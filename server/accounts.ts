@@ -639,6 +639,12 @@ export function database() {
   // the (account_id, created_at) owner index cannot serve that, so
   // every purge scanned the whole append-only table.
   db!.run('CREATE INDEX IF NOT EXISTS login_history_created ON login_history(created_at)');
+  // Round9 hot paths: analytics revenue window filters paid invoices
+  // by COALESCE(paid_at, period_start) and looks up each invoice's
+  // latest confirmed payment method; node allocation scans filter
+  // infra_node_id+status inside the reserve transaction.
+  db!.run('CREATE INDEX IF NOT EXISTS invoices_paid_window ON invoices(status, (COALESCE(paid_at, period_start)))');
+  db!.run('CREATE INDEX IF NOT EXISTS payments_invoice_confirmed ON payments(invoice_id, status, reviewed_at DESC)');
   addColumn('orders', 'billing_anchor_at', 'billing_anchor_at INTEGER');
   addColumn('orders', 'ssh_public_key', 'ssh_public_key TEXT');
   addColumn('services', 'ssh_username', 'ssh_username TEXT');
@@ -651,6 +657,7 @@ export function database() {
   addColumn('server_schedules', 'enabled_at', 'enabled_at INTEGER');
   addColumn('services', 'infra_driver', 'infra_driver TEXT');
   addColumn('services', 'infra_node_id', 'infra_node_id TEXT');
+  db!.run('CREATE INDEX IF NOT EXISTS services_node_status ON services(infra_node_id, status)');
   addColumn('services', 'nat_public_host', 'nat_public_host TEXT');
   addColumn('services', 'published_host_port', 'published_host_port INTEGER');
   addColumn('services', 'nat_port_start', 'nat_port_start INTEGER');
@@ -2411,12 +2418,33 @@ export function countAdminAccountStats(): AdminAccountCounts {
 /** Light account list for admin selects (perf 2026-12-27): the
  *  services page only needs id/email/name for the direct-create
  *  picker, not listAccountsWithStats' per-account aggregates. */
-export function listAdminAccountOptions(): Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>[] {
-  return database().query(
+export function listAdminAccountOptions(
+  opts: { limit?: number; query?: string } = {},
+): Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>[] {
+  /* Round9 unbounded: every account was rendered as a <select>
+     option on the admin services page, so page weight grew with
+     total signups forever. Newest-first cap (direct-create targets
+     recent customers) with the same folded search the customers
+     page uses to reach older accounts. */
+  const db = database();
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  if (opts.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(opts.query);
+    where.push(`(mica_fold(email) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(full_name, '')) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(username, '')) LIKE ? ESCAPE '\\'
+      OR CAST(id AS TEXT) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  params.push(clampLimit(opts.limit ?? 500, 500, 2000));
+  return db.query<Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>, Array<string | number>>(
     `SELECT id, email, COALESCE(username, '') AS username,
        COALESCE(full_name, '') AS full_name, role
-     FROM accounts ORDER BY id DESC`,
-  ).all() as Pick<AdminAccountRow, 'id' | 'email' | 'username' | 'full_name' | 'role'>[];
+     FROM accounts ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+     ORDER BY id DESC LIMIT ?`,
+  ).all(...params);
 }
 
 export function updateAccountSelfProfile(accountId: number, fullName: string) {
