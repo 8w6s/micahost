@@ -197,7 +197,11 @@ export function evaluateCoupon(
     // first promo order burned the code forever.
     const usedBefore = db.query<{ n: number }, [number, string]>(
       `SELECT COUNT(*) AS n FROM orders o
-       WHERE o.account_id = ? AND o.coupon_code = ? AND o.status <> 'cancelled'
+       WHERE o.account_id = ? AND o.coupon_code = ?
+         AND (o.status <> 'cancelled' OR EXISTS (
+           SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'paid'
+             AND i.refunded_at IS NULL
+             AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade')))
          AND NOT (
            EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'paid')
            AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id
@@ -238,7 +242,11 @@ export function evaluateCoupon(
       `SELECT COUNT(*) AS n FROM orders o
        LEFT JOIN catalog_products cp ON cp.id = o.product_id
        WHERE o.account_id = ? AND o.panel_type IN ('game', 'code')
-         AND o.status IN ('paid', 'provisioning', 'active')
+         AND (o.status IN ('paid', 'provisioning', 'active')
+           OR (o.status = 'cancelled' AND EXISTS (
+             SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'paid'
+               AND i.refunded_at IS NULL
+               AND COALESCE(i.invoice_type, 'service') IN ('service', 'upgrade'))))
          AND o.amount > 0 AND o.monthly_price > 0
          AND COALESCE(json_extract(cp.provision_config, '$.billingType'), '') <> 'pay_by_play'
          ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.order_id = o.id)' : ''}

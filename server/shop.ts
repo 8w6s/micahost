@@ -1691,31 +1691,46 @@ export function releaseExpiredCouponHolds(
 ): ReleasedCouponHold[] {
   if (!normalizedCode) return [];
   const db = database();
-  const stale = db.query<{ invoice_id: string; order_id: string; account_id: number; number: string; product_id: string }, [string, number]>(`
-    SELECT i.id AS invoice_id, i.order_id, i.account_id, i.number, o.product_id
-    FROM invoices i JOIN orders o ON o.id = i.order_id
-    WHERE o.coupon_code = ? AND o.status = 'pending_payment'
-      AND i.status = 'unpaid' AND i.due_at < ?
-      AND NOT EXISTS (SELECT 1 FROM services s WHERE s.order_id = o.id)
-      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending')
-    ORDER BY i.due_at LIMIT 50
-  `).all(normalizedCode, now);
   const released: ReleasedCouponHold[] = [];
-  for (const row of stale) {
-    const claimed = db.query(
-      "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'",
-    ).run(row.order_id);
-    if (claimed.changes !== 1) continue;
-    db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-      .run(normalizedCode);
-    db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'")
-      .run(row.order_id);
-    restoreWaitlistAfterOrderCancel(row.account_id, row.product_id);
-    released.push({
-      invoiceId: row.invoice_id, orderId: row.order_id,
-      accountId: row.account_id, number: row.number, productId: row.product_id,
-    });
-  }
+  const releaseBatch = (): number => {
+    const stale = db.query<{ invoice_id: string; order_id: string; account_id: number; number: string; product_id: string }, [string, number]>(`
+      SELECT i.id AS invoice_id, i.order_id, i.account_id, i.number, o.product_id
+      FROM invoices i JOIN orders o ON o.id = i.order_id
+      WHERE o.coupon_code = ? AND o.status = 'pending_payment'
+        AND i.status = 'unpaid' AND i.due_at < ?
+        AND NOT EXISTS (SELECT 1 FROM services s WHERE s.order_id = o.id)
+        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id AND p.status = 'pending')
+      ORDER BY i.due_at LIMIT 50
+    `).all(normalizedCode, now);
+    for (const row of stale) {
+      const claimed = db.query(
+        "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'",
+      ).run(row.order_id);
+      if (claimed.changes !== 1) continue;
+      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
+        .run(normalizedCode);
+      db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'")
+        .run(row.order_id);
+      restoreWaitlistAfterOrderCancel(row.account_id, row.product_id);
+      released.push({
+        invoiceId: row.invoice_id, orderId: row.order_id,
+        accountId: row.account_id, number: row.number, productId: row.product_id,
+      });
+    }
+    return stale.length;
+  };
+  // Money bughunt: claim + slot return + invoice cancel must be one
+  // atomic unit (a crash between the loose statements skewed
+  // used_count), and a backlog over one batch must not keep blocking
+  // max_uses. Inside a caller transaction the caller's atomicity
+  // already covers us; standalone we take our own immediate txn.
+  const runAll = () => {
+    for (let batch = 0; batch < 100; batch++) {
+      if (releaseBatch() < 50) break;
+    }
+  };
+  if ((db as unknown as { inTransaction?: boolean }).inTransaction) runAll();
+  else db.transaction(runAll).immediate();
   return released;
 }
 
@@ -2228,7 +2243,13 @@ export function applyInvoicePaidTransition(
   },
 ) {
   const { invoiceId, orderId, actorId, now, sourceLabel = 'Đã xác nhận thanh toán; dịch vụ chờ cấp phát' } = input;
-  db.query("UPDATE invoices SET status = 'paid', paid_at = ? WHERE id = ?").run(now, invoiceId);
+  // Money bughunt: CAS on the unpaid state so a second direct call
+  // (new route/retry forgetting its own guard) cannot credit the
+  // wallet / extend the term / refund an upgrade twice.
+  const claimed = db.query(
+    "UPDATE invoices SET status = 'paid', paid_at = ? WHERE id = ? AND status = 'unpaid'",
+  ).run(now, invoiceId);
+  if (claimed.changes !== 1) throw new Error('invoice already settled');
   const order = db.query<ShopOrder, [string]>('SELECT * FROM orders WHERE id = ?').get(orderId);
   if (!order) throw new Error('order missing');
   const invoiceMeta = db.query<{
@@ -2844,12 +2865,24 @@ export function reviewPayment(
   if (!approve && (reviewNote.length < 4 || reviewNote.length > 240 || /[<>\r\n]/.test(reviewNote))) throw new Error('invalid review note');
   const db = database();
   const run = db.transaction(() => {
-    const payment = db.query<{ id: string; account_id: number; order_id: string; amount: number; number: string; status: string; reference: string; method: string; product_id: string; product_name: string }, [string]>(`
-      SELECT p.id, p.account_id, i.order_id, i.amount, i.number, p.status, p.reference, p.method, o.product_id, o.product_name
+    const payment = db.query<{ id: string; account_id: number; order_id: string; amount: number; number: string; status: string; reference: string; method: string; metadata: string | null; product_id: string; product_name: string }, [string]>(`
+      SELECT p.id, p.account_id, i.order_id, i.amount, i.number, p.status, p.reference, p.method, p.metadata, o.product_id, o.product_name
       FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN orders o ON o.id = i.order_id
       WHERE p.invoice_id = ? ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
     `).get(invoiceId);
     if (!payment || payment.status !== 'pending') throw new Error('payment not pending');
+    // Money bughunt: a NOWPayments attempt (incl. an unpaid
+    // NOWPAY-RESERVE reservation) is gateway money, not a manual
+    // transfer. Approving it here would activate/top up with no coin
+    // received; only the IPN webhook may settle it. Rejecting stays
+    // allowed so admins can clear a stuck reservation.
+    if (approve && payment.method === 'crypto') {
+      let gateway = '';
+      try { gateway = String(JSON.parse(payment.metadata ?? '{}').gateway ?? ''); } catch { /* manual crypto */ }
+      if (gateway === 'nowpayments' || payment.reference.startsWith('NOWPAY-RESERVE-')) {
+        throw new Error('Thanh toán crypto qua NOWPayments chỉ được chốt tự động qua webhook, không duyệt tay được.');
+      }
+    }
     if (isLegacyDemoProduct(payment.product_id, payment.product_name) || payment.reference.startsWith('DEMO-')) throw new Error('legacy demo payment is read-only');
     /* Gateway underpayments already received for this invoice. Approving
        a manual reference without deciding what happens to that money let
@@ -3472,8 +3505,8 @@ function issueRenewalInvoicesChunk(
   let issued = 0;
   const notifications: { accountId: number; invoiceId: string; number: string; amount: number }[] = [];
   const create = db.query(`INSERT OR IGNORE INTO invoices
-    (id, order_id, account_id, number, amount, status, due_at, period_start, period_end)
-    VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)`);
+    (id, order_id, account_id, number, amount, status, due_at, period_start, period_end, term_months, invoice_type)
+    VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, 'service')`);
   const run = db.transaction(() => {
     for (const service of due) {
       // Bughunt24: never issue a renewal invoice for a licensing-held
@@ -3497,18 +3530,28 @@ function issueRenewalInvoicesChunk(
           AND period_start < ? AND period_end > ? LIMIT 1`,
       ).get(service.order_id, end, start);
       if (overlappingOpen) continue;
-      const previous = db.query<{ id: string; number: string; status: string }, [string, number]>(
-        'SELECT id, number, status FROM invoices WHERE order_id = ? AND period_start = ?'
+      const previous = db.query<{ id: string; number: string; status: string; refunded_at: number | null }, [string, number]>(
+        'SELECT id, number, status, refunded_at FROM invoices WHERE order_id = ? AND period_start = ?'
       ).get(service.order_id, start);
-      if (previous?.status === 'cancelled') {
+      // Money bughunt: a refunded paid invoice for this period also
+      // reopens (its UNIQUE(order_id, period_start) row otherwise
+      // silently swallows every new invoice and the service expires
+      // with auto-renew on). The refund itself stays in the ledger.
+      if (previous?.status === 'cancelled' || (previous?.status === 'paid' && previous.refunded_at)) {
         /*
          * Cho mở lại hóa đơn nếu khách bật gia hạn trước ngày hết hạn.
          * Hóa đơn quá hạn đã đóng phải giữ nguyên trạng thái đã hủy.
          */
         if (service.expires_at <= now) continue;
         // L14: reopen with CURRENT amount/period, not the stale snapshot.
-        db.query("UPDATE invoices SET status = 'unpaid', due_at = ?, paid_at = NULL, amount = ?, period_end = ? WHERE id = ?")
-          .run(now + 24 * 60 * 60 * 1000, amount, end, previous.id);
+        // Money bughunt: reopen must sync term_months/type and clear
+        // refund stamps — a cancelled 12-month manual invoice reopened
+        // at the 1-month amount previously still granted 12 months.
+        db.query(`UPDATE invoices SET status = 'unpaid', due_at = ?, paid_at = NULL, amount = ?,
+            period_end = ?, term_months = ?, invoice_type = 'service',
+            refunded_at = NULL, refund_note = NULL, refund_destination = NULL
+          WHERE id = ?`)
+          .run(Math.max(start, now + 24 * 60 * 60 * 1000), amount, end, service.term_months, previous.id);
         snapshotInvoicePaymentDetails(db, previous.id);
         recordServiceEvent(db, service.id, null, 'renewal_invoice', service.status, service.status, `Đã mở lại hóa đơn gia hạn ${previous.number}`, now);
         issued++;
@@ -3520,7 +3563,7 @@ function issueRenewalInvoicesChunk(
       // past-due invoice that the same run cancels (double email):
       // due date gets at least 24h from issue.
       const dueAt = Math.max(start, now + 24 * 60 * 60 * 1000);
-      const result = create.run(invoiceId, service.order_id, service.account_id, number, amount, dueAt, start, end);
+      const result = create.run(invoiceId, service.order_id, service.account_id, number, amount, dueAt, start, end, service.term_months);
       if (result.changes) {
         snapshotInvoicePaymentDetails(db, invoiceId);
         issued++;
@@ -6950,6 +6993,7 @@ function adminRefundInvoice(
       upgrade_from_ram: string | null;
       upgrade_from_disk: string | null;
       upgrade_from_monthly_price: number | null;
+      upgrade_target_product_id: string | null;
       upgrade_from_ptero_databases: number | null;
       upgrade_from_ptero_allocations: number | null;
       upgrade_from_ptero_backups: number | null;
@@ -6960,7 +7004,7 @@ function adminRefundInvoice(
     }, [string]>(`
       SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name, o.coupon_code,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
-        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, i.paid_at, o.term_months AS order_term_months
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, i.upgrade_target_product_id, i.paid_at, o.term_months AS order_term_months
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -6981,6 +7025,22 @@ function adminRefundInvoice(
     if (invoice.invoice_type === 'session' || invoice.invoice_type === 'session_share') {
       throw new Error('Hóa đơn buổi chơi hoàn qua luồng buổi chơi (hoàn từng phần chia), không hoàn trực tiếp về ví chủ buổi.');
     }
+    // Money bughunt: a paid_free comp invoice carries the full list
+    // charge with an admin_direct payment — refunding it paid out
+    // real wallet/bank money the customer never paid.
+    const compPayment = db.query<{ id: string }, [string]>(
+      "SELECT id FROM payments WHERE invoice_id = ? AND method = 'admin_direct' AND status = 'confirmed' LIMIT 1",
+    ).get(invoice.id);
+    if (compPayment) {
+      throw new Error('Hóa đơn cấp miễn phí (admin cấp trực tiếp) không hoàn tiền được vì khách chưa từng thanh toán. Hãy thu hồi dịch vụ/kỳ hạn thay vì hoàn tiền.');
+    }
+    // Money bughunt: refunding an older upgrade after a newer one
+    // downgraded straight past the newer paid upgrade (A->B refund
+    // after B->C landed the service on A and ate the B->C money).
+    if (invoice.invoice_type === 'upgrade' && invoice.upgrade_target_product_id
+      && invoice.product_id !== invoice.upgrade_target_product_id) {
+      throw new Error('Dịch vụ đã nâng cấp tiếp lên gói khác sau hóa đơn này. Hãy hoàn lần nâng cấp mới nhất trước (theo thứ tự ngược), không hoàn trực tiếp hóa đơn nâng cấp cũ.');
+    }
 
     /* Hunt75 double-dip guard: a pending PayPal dispute/refund/reversal
        hold for this invoice means money may already have left (or be
@@ -6991,9 +7051,11 @@ function adminRefundInvoice(
     ensurePaymentReconciliationSchema(db);
     const disputeHolds = db.query<{ reason: string; invoice_numbers: string }, [string]>(
       `SELECT reason, invoice_numbers FROM payment_reconciliation_holds
-       WHERE status = 'pending' AND provider = 'paypal'
-         AND reason IN ('paypal_dispute_created', 'paypal_dispute_updated',
-           'paypal_dispute_resolved', 'paypal_capture_refunded', 'paypal_capture_reversed')
+       WHERE status = 'pending'
+         AND ((provider = 'paypal'
+           AND reason IN ('paypal_dispute_created', 'paypal_dispute_updated',
+             'paypal_dispute_resolved', 'paypal_capture_refunded', 'paypal_capture_reversed'))
+           OR (provider = 'crypto' AND reason = 'crypto_refunded_after_settle'))
          AND invoice_numbers LIKE ?`,
     ).all(`%${invoice.number}%`);
     const hasPendingDispute = disputeHolds.some((hold) => {
@@ -7003,7 +7065,7 @@ function adminRefundInvoice(
       } catch { return false; }
     });
     if (hasPendingDispute) {
-      throw new Error('Hóa đơn này đang có tranh chấp/hoàn tiền/đảo tiền PayPal chờ đối soát trong Hàng cần xử lý. Hãy đối soát và đánh dấu đã xử lý khoản đó trước, tránh hoàn tiền hai lần.');
+      throw new Error('Hóa đơn này đang có tranh chấp/hoàn tiền/đảo tiền từ cổng thanh toán chờ đối soát trong Hàng cần xử lý. Hãy đối soát và đánh dấu đã xử lý khoản đó trước, tránh hoàn tiền hai lần.');
     }
 
     const currentBal = db.query<{ balance: number }, [number]>(
@@ -7056,7 +7118,7 @@ function adminRefundInvoice(
         // are re-applied after commit. Legacy invoices without a snapshot
         // force-suspend so upgraded specs are not kept usable for free.
         if (invoice.upgrade_from_product_id && invoice.upgrade_from_cpu && invoice.upgrade_from_ram
-          && invoice.upgrade_from_disk && invoice.upgrade_from_monthly_price) {
+          && invoice.upgrade_from_disk && invoice.upgrade_from_monthly_price !== null) {
           db.query(`UPDATE orders SET product_id = ?, product_name = ?, cpu = ?, ram = ?, disk = ?,
               monthly_price = ?, ptero_databases = ?, ptero_allocations = ?, ptero_backups = ?
             WHERE id = ?`)
@@ -8937,6 +8999,9 @@ export function getAdminFinancialReport(): AdminFinancialReport {
     FROM invoices i
     JOIN orders o ON o.id = i.order_id
     WHERE i.status = 'paid' AND i.refunded_at IS NULL AND o.product_id <> ? AND o.product_name NOT LIKE 'DEMO %'
+      AND COALESCE(i.invoice_type, 'service') <> 'topup' AND o.product_id <> '${walletTopupProductId}'
+      AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.invoice_id = i.id
+        AND p.method = 'admin_direct' AND p.status = 'confirmed')
   `).all(demoProductId);
 
   const unpaidRow = db.query<{ cnt: number; total: number }, [string]>(`
