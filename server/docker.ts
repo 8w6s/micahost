@@ -1257,7 +1257,7 @@ const SYMLINK_GUARD_FN = [
   '}',
 ].join('\n');
 
-/** Standalone guard (archive read re-guard): $1=path $2=root. */
+/** Standalone guard script: $1=path $2=root. */
 export const SYMLINK_GUARD_SCRIPT = [
   SYMLINK_GUARD_FN,
   'mica_guard "$1" "$2" || exit 42',
@@ -1331,13 +1331,32 @@ export const DOCKER_LIST_SCRIPT = [
     + ' else echo __NOT_DIR__; exit 43; fi',
 ].join('\n');
 
-/** Archive-read fallback: $1=path $2=root. Guard + regular-file check +
- *  head in one exec, so a FIFO/symlink swap cannot hang or redirect it. */
+/** Confined read: $1=path $2=root. Final residual audit:
+ *  the archive API resolves the path daemon-side, so a component
+ *  swapped for a symlink between the guard exec and the daemon
+ *  opening it (one HTTP round trip, tenant-controlled timing) could
+ *  redirect a confined editor read outside the root (image files,
+ *  /proc/<pid>/environ). Confined reads therefore never use the
+ *  archive API. This script guards, opens the file ONCE, then
+ *  verifies the opened inode itself via /proc/self/fd/3 — a swap
+ *  landing after the guard walk is caught by the fd target check,
+ *  and a swap after the open cannot redirect the fd. Bytes ride
+ *  base64 so content/version stay exact (the old plain-text fallback
+ *  hashed the lossy decoded string). Missing readlink//proc fails
+ *  closed (__NO_FD__, exit 44), never falls back to the archive.
+ *  Residual: a swap to a FIFO between the -f check and the open can
+ *  block the exec until its timeout kills it (no O_NONBLOCK in
+ *  POSIX sh); it cannot redirect the read. */
 export const DOCKER_READ_SCRIPT = [
   SYMLINK_GUARD_FN,
   'mica_guard "$1" "$2" || exit 42',
-  'if [ -f "$1" ] && [ ! -L "$1" ]; then head -c 1048577 -- "$1";'
-    + ' else echo __NOT_FILE__; exit 43; fi',
+  'if [ ! -f "$1" ] || [ -L "$1" ]; then echo __NOT_FILE__; exit 43; fi',
+  'exec 3<"$1" || { echo __NOT_FILE__; exit 43; }',
+  'if [ -n "$2" ] && [ "$2" != "/" ]; then',
+  '  _t=$(readlink /proc/self/fd/3 2>/dev/null) || { echo __NO_FD__; exit 44; }',
+  '  case "$_t" in "$2"/*) ;; *) echo __ESCAPE__; exit 42;; esac',
+  'fi',
+  'base64 <&3',
 ].join('\n');
 
 /** Archive-write parent prep: $1=destination $2=parent $3=root. Guards
@@ -1391,27 +1410,6 @@ function guardFailed(output: string, exitCode: number | null): boolean {
 function throwIfGuardFailed(output: string, exitCode: number | null): void {
   if (guardFailed(output, exitCode)) {
     throw new DockerEngineError('Không thể thao tác qua liên kết tượng trưng (symlink) ra ngoài thư mục máy chủ.', 403);
-  }
-}
-
-async function assertConfinedNoSymlink(
-  node: InfraNode,
-  containerId: string,
-  cleanPath: string,
-  opts: DockerFileOpOptions | undefined,
-  includeSelf = true,
-): Promise<void> {
-  const root = confineRootOf(opts);
-  if (!root) return;
-  assertLexicallyConfined(cleanPath, root);
-  const target = includeSelf ? cleanPath : (cleanPath.slice(0, cleanPath.lastIndexOf('/')) || root);
-  if (target === root) return;
-  const { output, exitCode } = await execDockerArgv(node, containerId, [
-    '/bin/sh', '-c', SYMLINK_GUARD_SCRIPT, 'sh', target, root,
-  ]);
-  throwIfGuardFailed(output, exitCode);
-  if (!output.includes('__OK__')) {
-    throw new DockerEngineError('Không kiểm tra được đường dẫn trong container.', 502);
   }
 }
 
@@ -1588,61 +1586,79 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   if (clean === '/' || clean === '/root' || clean === '/app') {
     throw new DockerEngineError('Đường dẫn là thư mục, không phải tệp.', 400);
   }
-  /* Re-guard immediately before the archive GET, with nothing between
-     the guard exec and the daemon opening the path. Residual TOCTOU:
-     the archive API resolves the path daemon-side, so a component
-     swapped for a symlink after the guard but before the daemon opens
-     it (one HTTP round trip) could still redirect the read; there is
-     no daemon API to open relative to a pinned directory. The exec
-     fallback below folds guard+head into one script and does not have
-     that gap. Accepting the residual for the archive path keeps exact
-     bytes without a staging copy inside the customer's root. */
-  await assertConfinedNoSymlink(node, containerId, clean, opts);
-  /* Archive API first: exact bytes up to the 1MB editor cap, no shell. */
-  const response = await dockerFetch(
-    node,
-    `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(clean)}`,
-    {},
-    15_000,
-  );
-  if (response.ok) {
-    const { bytes, truncated } = await readResponseCapped(response, DOCKER_FILE_CAP_BYTES + 65_536);
-    const fileBytes = parseTarFirstFile(bytes, clean.split('/').pop());
-    if (fileBytes && !truncated) {
-      return {
-        path: clean,
-        content: new TextDecoder().decode(fileBytes),
-        // Round8 editor version token: hash of the exact bytes.
-        version: createHash('sha256').update(fileBytes).digest('hex'),
-      };
-    }
-    if (truncated) throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
-  } else {
-    const { bytes } = await readResponseCapped(response, 8192).catch(() => ({ bytes: new Uint8Array() }));
-    const detail = new TextDecoder().decode(bytes);
-    if (response.status === 404 && /could not find|no such file/i.test(detail)) {
-      throw new DockerEngineError('Tệp không tồn tại.', 404);
-    }
-    /* Fall through to exec read for daemons without the archive API. */
-  }
   const root = confineRootOf(opts);
-  const { output, exitCode } = await execDockerArgv(node, containerId, [
+  /* Final residual audit: confined reads never touch the archive API — the daemon
+     resolves its path after our guard, so a tenant racing a symlink
+     swap into that round-trip gap could read outside the root.
+     They go through the fd-pinned DOCKER_READ_SCRIPT instead
+     (guard + open + /proc/self/fd target verify in one exec).
+     Unconfined reads (customer owns the whole container; no
+     boundary to escape) keep the archive API first so shell-less
+     images still open in the editor. */
+  if (root) {
+    assertLexicallyConfined(clean, root);
+  } else {
+    const response = await dockerFetch(
+      node,
+      `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(clean)}`,
+      {},
+      15_000,
+    );
+    if (response.ok) {
+      const { bytes, truncated } = await readResponseCapped(response, DOCKER_FILE_CAP_BYTES + 65_536);
+      const fileBytes = parseTarFirstFile(bytes, clean.split('/').pop());
+      if (fileBytes && !truncated) {
+        return {
+          path: clean,
+          content: new TextDecoder().decode(fileBytes),
+          // Round8 editor version token: hash of the exact bytes.
+          version: createHash('sha256').update(fileBytes).digest('hex'),
+        };
+      }
+      if (truncated) throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
+    } else {
+      const { bytes } = await readResponseCapped(response, 8192).catch(() => ({ bytes: new Uint8Array() }));
+      const detail = new TextDecoder().decode(bytes);
+      if (response.status === 404 && /could not find|no such file/i.test(detail)) {
+        throw new DockerEngineError('Tệp không tồn tại.', 404);
+      }
+      /* Fall through to exec read for daemons without the archive API. */
+    }
+  }
+  const { output, truncated, exitCode } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c', DOCKER_READ_SCRIPT, 'sh', clean, root,
-  ], { maxOutputBytes: DOCKER_FILE_CAP_BYTES + 65_536 });
+  ], {
+    // Base64 of cap+1 bytes (plus line wrapping) — anything larger is
+    // truncated by the cap and reported as 413 below, never partial.
+    maxOutputBytes: Math.ceil((DOCKER_FILE_CAP_BYTES + 1) / 3) * 4 + 65_536,
+  });
   throwIfGuardFailed(output, exitCode);
   if (exitCode === 43 || (exitCode === null && output.trim() === '__NOT_FILE__')) {
     throw new DockerEngineError('Tệp không tồn tại.', 404);
   }
+  if (exitCode === 44 || (exitCode === null && output.trim() === '__NO_FD__')) {
+    // Confined read could not verify the opened fd (no readlink or
+    // /proc in the image): fail closed instead of trusting the path.
+    throw new DockerEngineError('Không kiểm tra được đường dẫn trong container.', 502);
+  }
   if (exitCode !== null && exitCode !== 0) {
     throw new DockerEngineError('Không đọc được tệp trong container.', 502);
   }
-  if (new TextEncoder().encode(output).length > DOCKER_FILE_CAP_BYTES) {
+  if (truncated) {
+    throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
+  }
+  const encoded = output.replace(/\s+/g, '');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length % 4 !== 0) {
+    throw new DockerEngineError('Không đọc được tệp trong container.', 502);
+  }
+  const fileBytes = Buffer.from(encoded, 'base64');
+  if (fileBytes.length > DOCKER_FILE_CAP_BYTES) {
     throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
   }
   return {
     path: clean,
-    content: output,
-    version: createHash('sha256').update(output, 'utf8').digest('hex'),
+    content: new TextDecoder().decode(fileBytes),
+    version: createHash('sha256').update(fileBytes).digest('hex'),
   };
 }
 

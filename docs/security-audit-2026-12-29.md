@@ -44,10 +44,49 @@ upload validation, console command injection, VNC tokens, backup download IDOR,
 micasnap traversal/zip-bomb caps, egg import privileged/mount injection,
 command injection, CORS/open redirect, secret leakage in public catalog.
 
-## Residuals (known, documented)
-- Disk sampler is reactive (<=60s); hard quota needs xfs project quotas.
-- Image-pinning DNS-rebinding TOCTOU (validate then fetch re-resolves).
-- Docker archive-read daemon resolution race (one round trip).
-- Seccomp is denylist, not allowlist (Wine/Java compat).
-- Bridge isolation parsing should be confirmed on first real root node;
-  failure mode is fail-closed.
+## Rounds 2-8 (patched after this audit, summary)
+Auth/OTP/session binding, admin/support permissions, DB/deploy,
+frontend, domain/eggs/startup/modpack/world, billing lifecycle,
+multi-tenancy/team/sharing, observability/telemetry/analytics/SEO/i18n,
+race/concurrency/idempotency, time/money/pagination,
+dependencies/supply-chain/scripts, privacy/retention/export,
+files/archives/media, and regression/CI hardening. Each round landed
+with its own `server/sec-*.test.ts` guard tests; commit messages carry
+the per-round detail.
+
+## Final residual audit (2026-12-30)
+Re-ranked the residuals below by tenant-triggerability. Highest was
+the docker archive-read race: a confined tenant controls swap timing
+and could loop a symlink swap against editor reads to land in the
+guard-to-daemon round-trip gap and read outside the confine root
+(image files, `/proc/<pid>/environ`). Patched: confined
+`readDockerFile` never uses the archive API; it runs one fd-pinned
+exec (component guard + open once + `/proc/self/fd/3` target verified
+under the root + base64 exact bytes, so the editor version hash is
+over exact bytes on every path). Missing readlink//proc fails closed
+(502), never falls back to the archive. Unconfined own-container
+reads (no boundary to escape) keep the archive API so shell-less
+images still open. Guard tests: `server/sec-final-residual.test.ts`
+(swap-after-open, fd-escape, unverifiable-fd, cap/missing/symlink,
+unconfined archive preserved).
+
+## Residuals (known, documented, ranked)
+1. Disk sampler is reactive (<=60s); hard quota needs xfs project
+   quotas. A tenant can fill node disk inside one sampler interval;
+   the sampler then stops the container. Needs node filesystem work,
+   not a panel patch.
+2. Image-pinning DNS-rebinding TOCTOU (validate then fetch
+   re-resolves; validated hosts are also cached for the client
+   lifetime). Exploitation needs DNS control of an allowlisted
+   registry (docker.io/ghcr.io or operator-added) or its token realm,
+   which is why it ranks below the tenant-triggerable items. Fix is
+   the egg-recipes DNS-pinned HTTPS pattern applied to
+   `RegistryClient`, preserving the proxy-env path.
+3. Seccomp is denylist, not allowlist (Wine/Java compat).
+4. Bridge isolation parsing should be confirmed on first real root
+   node; failure mode is fail-closed.
+5. Confined docker file ops still fold guard+operation into one exec
+   script (microsecond in-script swap window; POSIX sh has no
+   openat), and a FIFO swap between the read script's `-f` check and
+   its open can block that exec until timeout. Neither redirects a
+   read/write outside the root after the fd verification above.

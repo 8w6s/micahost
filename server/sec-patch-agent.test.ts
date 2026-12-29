@@ -298,7 +298,8 @@ describe('docker-direct guard folded into the operation exec', () => {
       expect(r.code).toBe(42);
       expect(r.out).not.toContain('secret');
       r = f.run(DOCKER_READ_SCRIPT, path.join(f.app, 'world', 'level.dat'), f.app);
-      expect(r.out).toContain('level');
+      // Fd-pinned read returns base64 of the exact bytes.
+      expect(Buffer.from(r.out.trim(), 'base64').toString()).toBe('level');
 
       // Spaces/glob characters in the root and components stay literal.
       const spacedApp = path.join(f.root, 'app * dir');
@@ -511,7 +512,7 @@ describe('docker-direct confined archive write/read (mock daemon)', () => {
     }
   });
 
-  test('read re-guards immediately before the archive GET', async () => {
+  test('confined read never uses the archive API (fd-pinned exec)', async () => {
     const f = fixture();
     const app = path.join(f.root, 'app');
     fs.mkdirSync(path.join(app, 'world'), { recursive: true });
@@ -521,9 +522,12 @@ describe('docker-direct confined archive write/read (mock daemon)', () => {
       const result = await readDockerFile(
         mock.node, 'c1', '/app/world/config.yml', { confineRoot: '/app' });
       expect(result.content).toBe('a: 1');
-      const getIndex = mock.calls.findIndex((c) => c.startsWith('archive-get:'));
-      expect(getIndex).toBeGreaterThan(0);
-      expect(mock.calls[getIndex - 1]).toBe('exec');
+      expect(result.version).toBe(
+        createHash('sha256').update('a: 1').digest('hex'));
+      // No archive GET at all: the daemon-side path resolution was
+      // the symlink-swap TOCTOU window.
+      expect(mock.calls.some((c) => c.startsWith('archive-get:'))).toBe(false);
+      expect(mock.calls).toContain('exec');
       // Symlinked read is refused by the guard, archive never touched.
       const outside = path.join(f.root, 'outside');
       fs.mkdirSync(outside, { recursive: true });
