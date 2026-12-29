@@ -5,7 +5,7 @@ import { deriveDiskFeeMonthlyVnd, deriveHourlyPriceVnd, diskDailyVnd, type Catal
 import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
 import { provisionedVersionLabel } from '../../server/version-profile';
 import { codeEgressForTierId } from '../../server/code-hosting';
-import { describeProductCode } from '../lib/product-codes';
+import { describeProductCode } from '../lib/id';
 
 interface Props { plan: CatalogProduct; filterable?: boolean; orderable?: boolean; defaultKind?: 'hosting' | 'vps' | 'game'; }
 const { plan, filterable = true, orderable = true, defaultKind = 'hosting' } = Astro.props;
