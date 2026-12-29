@@ -35,11 +35,21 @@ const hashOptions = PASSWORD_HASH_OPTIONS;
 // does not depend on password length. Cap how many run at once so a burst of
 // auth requests cannot exhaust RAM; extra callers queue instead of allocating.
 const maxConcurrentHashes = 4;
+const maxHashWaiters = 32;
 let activeHashes = 0;
 const hashWaiters: Array<() => void> = [];
 
+/** Auth burst beyond the bounded hash queue: caller should retry (503). */
+export class HashQueueBusyError extends Error {
+  readonly status = 503;
+  constructor() { super('Hệ thống đang bận xử lý đăng nhập, hãy thử lại sau ít giây.'); }
+}
+
 async function withHashSlot<T>(run: () => Promise<T>): Promise<T> {
-  if (activeHashes >= maxConcurrentHashes) {
+  // While, not if: a woken waiter must re-check, a caller arriving in the
+  // microtask gap can otherwise steal the slot and exceed the cap.
+  while (activeHashes >= maxConcurrentHashes) {
+    if (hashWaiters.length >= maxHashWaiters) throw new HashQueueBusyError();
     await new Promise<void>((resolveWait) => hashWaiters.push(resolveWait));
   }
   activeHashes += 1;
@@ -140,6 +150,7 @@ export function database() {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS support_replies_ticket ON support_replies(ticket_id, created_at);
+    CREATE INDEX IF NOT EXISTS support_replies_account_created ON support_replies(account_id, created_at);
     CREATE TABLE IF NOT EXISTS catalog_products (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL CHECK (kind IN ('hosting', 'vps')),
@@ -717,8 +728,17 @@ export function database() {
   // resurrected admin-deleted entries for services with ip_address.
   const ipPoolSynced = db.query<{ value: string }, []>(
     "SELECT value FROM shop_settings WHERE key = 'ip_pool_synced_v1'").get();
-  db!.run(`
-    INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
+  // External review 2026-12-29: NOT EXISTS on token_hash without an index
+  // scanned ~all history per live session at every boot (79s at 5k/200k).
+  // Dedupe, add UNIQUE index, and run the backfill once (marker) since
+  // startSession always writes history now.
+  db!.run(`DELETE FROM login_history WHERE id NOT IN
+    (SELECT MIN(id) FROM login_history GROUP BY token_hash);
+    CREATE UNIQUE INDEX IF NOT EXISTS login_history_token ON login_history(token_hash);`);
+  const loginHistoryBackfilled = db.query<{ value: string }, []>(
+    "SELECT value FROM shop_settings WHERE key = 'login_history_backfilled_v1'").get();
+  if (!loginHistoryBackfilled) db!.run(`
+    INSERT OR IGNORE INTO login_history (account_id, token_hash, user_agent, ip_address, created_at)
     SELECT
       s.account_id,
       s.token_hash,
@@ -728,6 +748,8 @@ export function database() {
     FROM sessions s
     WHERE s.token_hash <> ''
       AND NOT EXISTS (SELECT 1 FROM login_history h WHERE h.token_hash = s.token_hash);
+    INSERT OR IGNORE INTO shop_settings (key, value, updated_at)
+    VALUES ('login_history_backfilled_v1', '1', 0);
   `);
   if (!ipPoolSynced) db!.run(`
     INSERT OR IGNORE INTO ip_pool
@@ -1046,14 +1068,27 @@ export function createPasswordReset(email: string) {
  * still get the character strip.
  */
 export function cleanDisplayName(value: string): string {
+  // Whitelist Latin (incl. Vietnamese \u1e00-\u1eff) letters, digits and a
+  // few punctuation marks. Anything else (Cyrillic/Greek homoglyphs like
+  // \u0456 in "M\u0456cahost", bidi/zero-width/control, emoji) becomes a
+  // space, so reserved-name folding cannot be bypassed by lookalikes.
   return value
-    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, ' ')
+    .replace(/[^A-Za-z0-9\u00c0-\u024f\u1e00-\u1eff ._'-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+const homoglyphFold: Record<string, string> = {
+  '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c',
+  '\u0445': 'x', '\u0443': 'y', '\u0456': 'i', '\u0458': 'j', '\u0455': 's',
+  '\u04bb': 'h', '\u0131': 'i', '\u0391': 'a', '\u0392': 'b', '\u0395': 'e',
+  '\u0397': 'h', '\u0399': 'i', '\u039a': 'k', '\u039c': 'm', '\u039d': 'n',
+  '\u039f': 'o', '\u03a1': 'p', '\u03a4': 't', '\u03a7': 'x', '\u03bf': 'o',
+};
 export function isReservedDisplayName(value: string): boolean {
-  const folded = cleanDisplayName(value)
+  const folded = cleanDisplayName(
+    value.replace(/[\u0405\u0406\u0408\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04bb\u0131\u0391\u0392\u0395\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a7\u03bf]/g,
+      (ch) => homoglyphFold[ch.toLowerCase()] ?? ch))
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/gi, 'd')
     .toLowerCase()
@@ -1306,6 +1341,7 @@ function purgeTargets(now: number): PurgeTarget[] {
   return [
     { sql: 'DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM password_reset_tokens WHERE token_hash IN (SELECT token_hash FROM password_reset_tokens WHERE expires_at <= ? LIMIT ?)', cutoff: now },
+    { sql: 'DELETE FROM login_otp_challenges WHERE challenge_id IN (SELECT challenge_id FROM login_otp_challenges WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM login_history WHERE id IN (SELECT id FROM login_history WHERE created_at < ? LIMIT ?)', cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM email_logs WHERE id IN (SELECT id FROM email_logs WHERE created_at < ? LIMIT ?)', cutoff: now - EMAIL_LOG_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM admin_audit_logs WHERE id IN (SELECT id FROM admin_audit_logs WHERE created_at < ? LIMIT ?)', cutoff: now - ADMIN_AUDIT_RETENTION_DAYS * dayMs },
