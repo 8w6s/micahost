@@ -1,9 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-labelledby="feat-app-title">
   <title id="feat-app-title">Hosting ung dung</title>
   <rect x="1" y="1" width="46" height="46" rx="12" fill="#111318" stroke="#262b35" stroke-width="1" />
-  <g stroke="#f2f3f5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M24 12.5 34 18.2v11.6L24 35.5l-10-5.7V18.2L24 12.5Z" />
-    <path d="M14.3 18.4 24 24l9.7-5.6" />
-    <path d="M24 24v11.5" />
+  <!-- Original mica block: an open capsule-block with its lid lifted and
+       offset, a seam down the front and a small core diamond on the right
+       face. Hand-drawn for micahost; not a stock cube/package glyph. -->
+  <g stroke="#f2f3f5" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15.8 14.6 24.4 10.2l8.7 4.4-8.5 4.3-8.8-4.3Z" />
+    <path d="M13.6 20.1 24 25.2l10.4-5.1v11.3L24 36.8l-10.4-5.4V20.1Z" />
+    <path d="M24 25.2v11.6" />
+    <path d="M17.2 27.4l3.4 1.8M17.2 31l3.4 1.8" stroke-width="1.7" />
   </g>
+  <path d="M29.2 25.9l2.3 2.5-2.3 2.5-2.3-2.5 2.3-2.5Z" fill="#7dd3fc" />
 </svg>
