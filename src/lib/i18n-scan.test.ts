@@ -82,6 +82,9 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['CustomerWorkspace.astro', 'EXPIRY_TERMINATED_NOTE', 'matches stored VI window-expiry termination note to classify the banner (ux25)'],
   ['HostingPanel.astro', 'isOverdueHold', 'matches stored VI expiry suspension note to classify the hold (ux22)'],
   ['AdminDbBackend.astro', '', 'VI half of bilingual copy object (EN half above it)'],
+  // Stored catalog location names matched to a product-code region
+  // (display labels live in locales/product-code.ts).
+  ['src/lib/id.ts', 'locations:', 'stored catalog location names matched for region coding'],
 ];
 
 function* walk(dir: string): Generator<string> {

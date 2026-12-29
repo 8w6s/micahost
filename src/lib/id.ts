@@ -17,6 +17,8 @@
  * tiếp theo — không nơi nào khác được tự ghép chuỗi mã.
  */
 
+import { productRegionLabels, productServiceLabels } from './locales/product-code';
+
 export const PRODUCT_CODE_PATTERN = /^M([GCHV])-([0-9])([0-9]{2})([0-9])$/;
 /** Định dạng cũ M*-xX (chưa có vùng); chỉ để migrate, không cấp mới. */
 export const LEGACY_PRODUCT_CODE_PATTERN = /^M([GCHV])-([0-9])([0-9])$/;
@@ -40,12 +42,7 @@ export const PRODUCT_SERVICE_LETTERS: Record<string, ProductServiceLetter> = {
   vps: 'V',
 };
 
-export const PRODUCT_SERVICE_LABELS: Record<ProductServiceLetter, { vi: string; en: string }> = {
-  G: { vi: 'Server game', en: 'Game server' },
-  C: { vi: 'Code / Bot', en: 'Code / Bot' },
-  H: { vi: 'Hosting ứng dụng', en: 'App hosting' },
-  V: { vi: 'VPS', en: 'VPS' },
-};
+export const PRODUCT_SERVICE_LABELS: Record<ProductServiceLetter, { vi: string; en: string }> = productServiceLabels;
 
 export interface ProductRegion {
   /** Chữ số khu vực: 8 châu Á, 1 Bắc Mỹ, 4 châu Âu. */
@@ -61,31 +58,11 @@ export interface ProductRegion {
  * Thêm vùng mới chỉ sửa bảng này (và danh sách location nếu cần).
  */
 export const PRODUCT_REGIONS: Record<string, ProductRegion> = {
-  '81': {
-    area: '8', areaLabel: { vi: 'châu Á', en: 'Asia' },
-    city: { vi: 'Singapore', en: 'Singapore' },
-    locations: ['Singapore, SG', 'Singapore'],
-  },
-  '82': {
-    area: '8', areaLabel: { vi: 'châu Á', en: 'Asia' },
-    city: { vi: 'Tokyo', en: 'Tokyo' },
-    locations: ['Tokyo, JP', 'Tokyo'],
-  },
-  '83': {
-    area: '8', areaLabel: { vi: 'châu Á', en: 'Asia' },
-    city: { vi: 'Hà Nội', en: 'Hanoi' },
-    locations: ['Hà Nội, VN', 'Hà Nội', 'Hanoi, VN', 'Hanoi'],
-  },
-  '11': {
-    area: '1', areaLabel: { vi: 'Bắc Mỹ', en: 'North America' },
-    city: { vi: 'Los Angeles', en: 'Los Angeles' },
-    locations: ['Los Angeles, US', 'Los Angeles'],
-  },
-  '41': {
-    area: '4', areaLabel: { vi: 'châu Âu', en: 'Europe' },
-    city: { vi: 'Frankfurt', en: 'Frankfurt' },
-    locations: ['Frankfurt, DE', 'Frankfurt'],
-  },
+  '81': { area: '8', ...productRegionLabels['81'], locations: ['Singapore, SG', 'Singapore'] },
+  '82': { area: '8', ...productRegionLabels['82'], locations: ['Tokyo, JP', 'Tokyo'] },
+  '83': { area: '8', ...productRegionLabels['83'], locations: ['Hà Nội, VN', 'Hà Nội', 'Hanoi, VN', 'Hanoi'] },
+  '11': { area: '1', ...productRegionLabels['11'], locations: ['Los Angeles, US', 'Los Angeles'] },
+  '41': { area: '4', ...productRegionLabels['41'], locations: ['Frankfurt, DE', 'Frankfurt'] },
 };
 
 /** Vùng mặc định khi sản phẩm chưa gắn location: Singapore (node đầu). */

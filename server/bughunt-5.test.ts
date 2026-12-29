@@ -399,21 +399,27 @@ test('L6/L12: orphan sweep, failed manual keeps cooldown free, download size fro
 /* ---------------- M7 ---------------- */
 
 test('M7: endpoint change is full-admin only and needs token re-entry', () => {
+  // Weak-token guard: agent tokens need >=8 distinct characters.
+  const tokenA = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+  const tokenB = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const node = shop.saveInfraNode({
     name: 'bh5-node-1', driver: 'mica-agent',
-    endpoint: 'https://node1.example.test:9710', authToken: 'a'.repeat(48),
-    actorId: staffId, // creation by infra staff still allowed
+    endpoint: 'https://node1.example.test:9710', authToken: tokenA,
+    // Enabling is full-admin only; staff-created nodes stay disabled.
+    enabled: false,
+    actorId: staffId,
   });
+  expect(node.enabled).toBe(0);
   // Staff bit 2 cannot repoint it (token harvest).
   expect(() => shop.saveInfraNode({
     id: node.id, name: node.name, driver: 'mica-agent',
-    endpoint: 'https://attacker.example.test', authToken: 'b'.repeat(48),
+    endpoint: 'https://attacker.example.test', authToken: tokenB,
     actorId: staffId,
   })).toThrow('quản trị tối cao');
   // Staff cannot rotate the token either.
   expect(() => shop.saveInfraNode({
     id: node.id, name: node.name, driver: 'mica-agent',
-    endpoint: node.endpoint, authToken: 'b'.repeat(48), actorId: staffId,
+    endpoint: node.endpoint, authToken: tokenB, actorId: staffId,
   })).toThrow('quản trị tối cao');
   // Full admin changing endpoint without re-entering token is refused:
   // the stored token must not silently move to the new endpoint.
@@ -427,7 +433,7 @@ test('M7: endpoint change is full-admin only and needs token re-entry', () => {
     .run(Date.now() + 900_000, node.id);
   const moved = shop.saveInfraNode({
     id: node.id, name: node.name, driver: 'mica-agent',
-    endpoint: 'https://node2.example.test:9710', authToken: 'a'.repeat(48),
+    endpoint: 'https://node2.example.test:9710', authToken: tokenA,
     actorId: adminId,
   });
   expect(moved.endpoint).toBe('https://node2.example.test:9710');
@@ -438,7 +444,7 @@ test('M7: endpoint change is full-admin only and needs token re-entry', () => {
     id: node.id, name: 'bh5-node-1-renamed', driver: 'mica-agent',
     endpoint: moved.endpoint, actorId: staffId,
   });
-  expect(renamed.auth_token).toBe('a'.repeat(48));
+  expect(renamed.auth_token).toBe(tokenA);
 });
 
 test('M7: endpoint validation rejects http-public, userinfo, metadata', () => {

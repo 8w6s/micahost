@@ -1458,6 +1458,8 @@ test('Admin IPAM, Infra Nodes, Direct VPS Provision, Lifecycle & CSV Export', as
       selected_os: 'Rocky Linux 9',
       hostname: 'e2e-quick.micahost.vn',
       proxmox_node: 'pve-sg-test',
+      // Quick provision attaches an existing VM: node + VMID required.
+      proxmox_vmid: '101',
       ssh_username: 'ubuntu',
       ssh_port: '2222',
     }),
@@ -1544,6 +1546,12 @@ test('Admin IPAM, Infra Nodes, Direct VPS Provision, Lifecycle & CSV Export', as
 
   // 10. Kiểm thử Cloud-Init & Rebuild OS trên /admin/services/ + mock Proxmox API requests
   const quickSvcId = pendingSvcMatch![1];
+  // Quick provision attached a real VMID, so Cloud-Init would sync to
+  // the node's example endpoint. Disable the node for this step to
+  // cover the profile-only save path; the synced API calls are covered
+  // by the mocked-fetch calls below.
+  const { database: testDatabase } = await import('./accounts');
+  testDatabase().query("UPDATE infra_nodes SET enabled = 0 WHERE name = 'pve-sg-test'").run();
   const ciRes = await fetch(origin + '/admin/services/', {
     method: 'POST',
     redirect: 'manual',
@@ -1557,6 +1565,7 @@ test('Admin IPAM, Infra Nodes, Direct VPS Provision, Lifecycle & CSV Export', as
   });
   expect(ciRes.status).toBe(303);
   expect(ciRes.headers.get('location')).toBe('/admin/services/?saved=proxmox-cloudinit');
+  testDatabase().query("UPDATE infra_nodes SET enabled = 1 WHERE name = 'pve-sg-test'").run();
 
   const rebuildRes = await fetch(origin + '/admin/services/', {
     method: 'POST',
@@ -2041,7 +2050,10 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
 
   const infraAfterSaveHtml = await (await get('/admin/infrastructure/?proxmox_saved=1', adminCookie)).text();
   expect(infraAfterSaveHtml).toContain('Nguồn: Panel DB');
-  expect(infraAfterSaveHtml).toContain('secr••••3456');
+  // Full mask (••••••••): head/tail of the token must not leak to
+  // limited staff who can view this page (bughunt-proxmox-agent).
+  expect(infraAfterSaveHtml).toContain('value="••••••••"');
+  expect(infraAfterSaveHtml).not.toContain('secr••••3456');
   expect(infraAfterSaveHtml).not.toContain('secret-panel-123456');
 
   const clearProxmoxRes = await fetch(origin + '/admin/infrastructure/', {

@@ -4,10 +4,7 @@
 export const siteConfig = {
   faq: {
     essentialQuestionIds: [2, 15, 4, 6, 16] as const,
-    moreLabel: {
-      vi: 'Xem ${qna_quantity} câu hỏi khác',
-      en: 'See ${qna_quantity} more questions',
-    },
+    // Copy lives in locales (landing.faqMoreLabel, ${qna_quantity}).
   },
   landing: { sessionHours: 3, sleepHourlyVnd: 0 },
   wallet: {

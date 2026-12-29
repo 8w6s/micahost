@@ -402,7 +402,7 @@ export function evaluateSustainedCpu(samples: CpuSample[]): {
      flagged on first-last span alone. Require a real sample density
      and a sustained share of hot samples instead. */
   const hotShare = sorted.filter((s) => s.cpuPercentOfCap >= 50).length / sorted.length;
-  const flagged = windowMinutes >= 30 && sorted.length >= 10 && avg >= 90 && hotShare >= 0.8;
+  const flagged = windowMinutes >= 30 && avg >= 90 && sorted.length >= 10 && hotShare >= 0.8;
   return {
     flagged,
     avgPercentOfCap: Math.round(avg * 10) / 10,

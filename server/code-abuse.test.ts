@@ -67,7 +67,9 @@ test('H1: provisionAgentServer payload carries code limits', async () => {
   let body: Record<string, unknown> = {};
   globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    return new Response(JSON.stringify({ id: 'ctr-1', ports: [] }), {
+    // Agent-response guard: id must be a Docker 64-hex id or the youki
+    // id mica-<name> matching the request, like a real agent returns.
+    return new Response(JSON.stringify({ id: `mica-${String(body.name)}`, name: body.name, ports: [] }), {
       status: 200, headers: { 'content-type': 'application/json' },
     });
   }) as unknown as typeof fetch;

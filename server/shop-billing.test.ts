@@ -304,6 +304,8 @@ test('upgrade on Docker core applies new CPU/RAM limits to the container', async
 });
 
 test('mica-agent node provisions game service and applies upgrade limits', async () => {
+  // Agent-response guard accepts a Docker 64-hex id (or mica-<name>).
+  const containerId = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '');
   const calls: Array<{ method: string; path: string; auth: string | null; body: any }> = [];
   const server = Bun.serve({
     port: 0,
@@ -313,7 +315,7 @@ test('mica-agent node provisions game service and applies upgrade limits', async
       calls.push({ method: req.method, path: url.pathname, auth: req.headers.get('authorization'), body });
       if (url.pathname === '/v1/servers') {
         return Response.json({
-          id: 'agent-container-1', name: body.name, running: true,
+          id: containerId, name: body.name, running: true,
           ports: [{ containerPort: 25565, hostPort: 31001, protocol: 'tcp' }],
         }, { status: 201 });
       }
@@ -346,7 +348,7 @@ test('mica-agent node provisions game service and applies upgrade limits', async
       'SELECT status, infra_driver, infra_node_id, docker_container_id, workspace_root FROM services WHERE id = ?').get(serviceId);
     expect(svc).toMatchObject({
       status: 'active', infra_driver: 'mica-agent', infra_node_id: nodeId,
-      docker_container_id: 'agent-container-1', workspace_root: '/home/container',
+      docker_container_id: containerId, workspace_root: '/home/container',
     });
     const create = calls.find((c) => c.path === '/v1/servers');
     expect(create?.auth).toBe(`Bearer ${token}`);

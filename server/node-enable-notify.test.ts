@@ -68,7 +68,8 @@ afterAll(() => {
 test('node-enable: lưu node tắt không báo; bật node báo interest + waitlist, có audit', async () => {
   const nodeInput = {
     name: 'Node NE', driver: 'mica-agent', endpoint: 'https://node-ne.example.test',
-    authToken: 'x'.repeat(40), location: 'Singapore', cpuCores: 8, ramGb: 32, diskGb: 500,
+    // Weak-token guard: agent tokens need >=8 distinct characters.
+    authToken: `${randomUUID()}${randomUUID()}`, location: 'Singapore', cpuCores: 8, ramGb: 32, diskGb: 500,
   };
   const disabled = shop.saveInfraNode({ ...nodeInput, enabled: false });
   expect(disabled.enabled).toBe(0);

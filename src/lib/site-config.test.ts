@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { siteConfig, template } from './site-config';
+import { template } from './site-config';
+import { vi } from './locales/vi';
+import { en } from './locales/en';
 
 describe('no-hardcode rule', () => {
   test('template fills ${qna_quantity}', () => {
-    expect(template(siteConfig.faq.moreLabel.vi, { qna_quantity: 30 })).toBe('Xem 30 câu hỏi khác');
+    expect(template(vi.landing.faqMoreLabel, { qna_quantity: 30 })).toBe('Xem 30 câu hỏi khác');
+    expect(template(en.landing.faqMoreLabel, { qna_quantity: 30 })).toBe('See 30 more questions');
   });
   test('FAQ count is derived, never a literal', () => {
     const src = readFileSync('src/components/FaqSection.astro', 'utf8');

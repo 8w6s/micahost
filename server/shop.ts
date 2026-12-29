@@ -621,7 +621,14 @@ export async function createPaymentQr(invoice: Pick<InvoiceRow, 'number' | 'amou
   return result.data.code === '00' ? result.data.data.qrDataURL : null;
 }
 
-let seeded = false;
+/* Keyed by Database instance, not a bare boolean: database() reopens
+ * when MICAHOST_DB changes (accounts.ts bughunt51), and a stale `true`
+ * from the previous file would skip seeding the fresh DB entirely —
+ * in the test suite that left later files with an empty catalog
+ * (product-codes seed tests saw 0 products). Re-seeding the same file
+ * after a reopen is safe: catalogSeededOnce + INSERT OR IGNORE +
+ * backfill are all idempotent. */
+let seededDb: ReturnType<typeof database> | undefined;
 
 /**
  * L4 (bughunt11): seed-once marker. Deleted promo coupons / draft
@@ -652,7 +659,7 @@ function markCatalogSeeded(db: ReturnType<typeof database>) {
 
 export function seedCatalog() {
   const db = database();
-  if (seeded) return;
+  if (seededDb === db) return;
   const alreadySeeded = catalogSeededOnce(db);
   const insert = db.query(`
     INSERT OR IGNORE INTO catalog_products
@@ -676,7 +683,7 @@ export function seedCatalog() {
     markCatalogSeeded(db);
   }
   backfillProductCodes(db);
-  seeded = true;
+  seededDb = db;
 }
 
 /**
@@ -5648,7 +5655,7 @@ export async function runDueServerSchedules(now = Date.now()) {
     const freshSvc = db.query<{ status: string; expires_at: number; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
       'SELECT status, expires_at, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
     ).get(item.service_id);
-    if (!freshSvc || freshSvc.status !== 'active' || freshSvc.expires_at <= Date.now()
+    if (!freshSvc || freshSvc.status !== 'active' || freshSvc.expires_at <= now
       || freshSvc.proxmox_node !== item.proxmox_node || freshSvc.proxmox_vmid !== item.proxmox_vmid) {
       db.query('UPDATE server_schedules SET last_status = ? WHERE id = ?')
         .run('Bỏ qua: dịch vụ không còn hoạt động hoặc đã đổi VM', item.id);
