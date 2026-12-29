@@ -97,6 +97,12 @@ export const CARD_SUBMIT_LIMIT_PER_IP = 20;
 export const CARD_SUBMIT_WINDOW_MS = 10 * 60_000;
 export const CARD_SUBMIT_MAX_PER_DAY = 20;
 export const CARD_REJECTED_MAX_PER_HOUR = 5;
+/** Trần dò PIN theo serial (mọi tài khoản/IP): serial thật chỉ có một
+ *  PIN đúng, rejected lặp lại trên cùng serial là dấu hiệu đoán PIN. */
+export const CARD_SERIAL_REJECTED_MAX_PER_DAY = 5;
+export const CARD_SERIAL_SUBMIT_MAX_PER_DAY = 10;
+/** Pending quá tuổi này chuyển admin duyệt, ngừng auto-poll vô hạn. */
+export const CARD_PENDING_MAX_AGE_MS = 72 * 3_600_000;
 
 const limiter = new RateLimiter();
 /** Test hook: xoá bucket rate-limit giữa các test. */
@@ -230,6 +236,11 @@ export function resolveCardProviderConfig(
   env: Env = process.env,
   settings: CardTopupSettings = getCardTopupSettings(),
 ): CardProviderConfig | null {
+  // Kill-switch sự cố: MICAHOST_CARD_ENABLED=0/false/no tắt mọi đường
+  // (env URL/mock từng thắng cả settings.enabled=false trong Admin).
+  if (['0', 'false', 'no'].includes((env.MICAHOST_CARD_ENABLED ?? '').trim().toLowerCase())) {
+    return null;
+  }
   const baseUrl = (env.MICAHOST_CARD_PROVIDER_URL?.trim() || settings.base_url).replace(/\/+$/, '');
   const partnerId = env.MICAHOST_CARD_PARTNER_ID?.trim() || settings.partner_id;
   const apiKey = env.MICAHOST_CARD_API_KEY?.trim() || settings.api_key;
@@ -397,7 +408,13 @@ export class HttpCardProvider implements CardProvider {
     if (!res.ok) throw new Error(`card provider http ${res.status}`);
     // L7: bounded response read (provider JSON is tiny).
     const text = await readBoundedText(res, 64 * 1024).catch(() => null);
-    const data = (text ? JSON.parse(text) as Record<string, unknown> : null);
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = text ? JSON.parse(text) as Record<string, unknown> : null;
+    } catch {
+      // Không để SyntaxError thô (có thể kèm đoạn body) lọt vào log.
+      throw new Error('card provider bad response');
+    }
     if (!data || typeof data !== 'object') throw new Error('card provider bad response');
     return data;
   }
@@ -478,21 +495,26 @@ function dbCardPepper(): string {
   const db = database();
   const cached = pepperCache.get(db);
   if (cached) return cached;
-  const read = () => {
+  const read = (): { exists: boolean; pepper: string } => {
     const row = db.query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?').get(PEPPER_KEY);
-    if (!row) return '';
+    if (!row) return { exists: false, pepper: '' };
     try {
       const parsed = decryptSettingSecrets(PEPPER_KEY, JSON.parse(row.value) as Record<string, unknown>, ['pepper']);
-      return typeof parsed.value.pepper === 'string' ? parsed.value.pepper : '';
-    } catch { return ''; }
+      return { exists: true, pepper: typeof parsed.value.pepper === 'string' ? parsed.value.pepper : '' };
+    } catch { return { exists: true, pepper: '' }; }
   };
-  let pepper = read();
+  let { exists, pepper } = read();
   if (pepper.length < 32) {
+    // Row pepper tồn tại nhưng không đọc được (xoay khóa thiếu khóa cũ/
+    // hỏng dữ liệu): sinh pepper tạm không lưu sẽ làm hash đổi mỗi
+    // restart và chống trùng thẻ vỡ. Fail-closed thay vì âm thầm.
+    if (exists) throw new Error('card hash pepper unavailable');
     const generated = randomBytes(32).toString('hex');
     db.query(`INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)`)
       .run(PEPPER_KEY, JSON.stringify(encryptSettingSecrets(PEPPER_KEY, { pepper: generated }, ['pepper'])), Date.now());
-    pepper = read() || generated;
+    ({ pepper } = read());
+    if (pepper.length < 32) throw new Error('card hash pepper unavailable');
   }
   pepperCache.set(db, pepper);
   return pepper;
@@ -627,12 +649,12 @@ export function applyCardProviderResult(
       || (result.actualDenominationVnd !== undefined
         && result.actualDenominationVnd !== row.denomination_vnd
         && opts.creditVndOverride === undefined)
-      // Mệnh giá thực tế đã ghi nhận trước đó (sai mệnh giá) mà callback
-      // sau báo amount khác — kể cả bằng mệnh giá khai báo — là mâu thuẫn
-      // phía cổng, không tự credit đủ theo khai báo.
+      // Mệnh giá thực tế đã ghi nhận trước đó khác mệnh giá khai báo:
+      // callback sau báo amount khác, bằng khai báo, hay KHÔNG kèm
+      // amount đều không được tự credit theo khai báo (thẻ 10k khai
+      // 100k từng credit 82k qua callback credited thiếu amount).
       || (row.actual_denomination_vnd !== null
-        && result.actualDenominationVnd !== undefined
-        && result.actualDenominationVnd !== row.actual_denomination_vnd
+        && row.actual_denomination_vnd !== row.denomination_vnd
         && opts.creditVndOverride === undefined)
       // L1: success without an amount must not credit the declared
       // share blind — park in needs_review for a human / later poll.
@@ -641,6 +663,7 @@ export function applyCardProviderResult(
         && row.actual_denomination_vnd === null
         && opts.creditVndOverride === undefined)) {
       const reason = result.status === 'credited' && result.actualDenominationVnd === undefined
+        && row.actual_denomination_vnd === null
         ? 'amount_missing' : 'wrong_amount';
       db.query(`UPDATE card_topups
         SET status = 'needs_review', provider_ref = ?,
@@ -757,6 +780,18 @@ export async function submitCardTopup(
         // thái nào thì không gửi lại cổng: thẻ đã bị gạch phía cổng, và
         // admin vẫn có thể duyệt tay bản ghi cũ (chống double-credit).
         const pairs = cardHashPairs(cardType.id, serial, pin, env);
+        const serialHashes = [...new Set(pairs.map((pair) => pair.serialHash))];
+        const serialStats = db.query<{ total: number; rejected: number }, (string | number)[]>(
+          `SELECT COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected
+           FROM card_topups
+           WHERE serial_hash IN (${serialHashes.map(() => '?').join(',')})
+             AND created_at > ?`,
+        ).get(...serialHashes, now - 86_400_000);
+        if ((serialStats?.total ?? 0) >= CARD_SERIAL_SUBMIT_MAX_PER_DAY
+          || (serialStats?.rejected ?? 0) >= CARD_SERIAL_REJECTED_MAX_PER_DAY) {
+          throw new Error('card topup rate limited');
+        }
         const duplicate = db.query<{ id: string; status: string }, string[]>(
           `SELECT id, status FROM card_topups
            WHERE ${pairs.map(() => '(serial_hash = ? AND pin_hash = ?)').join(' OR ')}
@@ -967,6 +1002,17 @@ export async function reconcileCardTopup(
   }
   const provider = opts.provider !== undefined ? opts.provider : createCardProvider(opts.env ?? process.env);
   if (!provider) throw new Error('card topup unavailable');
+  // Thẻ gắn với provider lúc gửi: đổi cấu hình (mock<->http) lúc còn
+  // pending thì poll cổng mới có thể rejected terminal thẻ cổng cũ đã
+  // gạch. Lệch kind -> đưa admin duyệt thay vì poll nhầm cổng.
+  if (row.provider && provider.kind !== row.provider) {
+    const db = database();
+    db.query(`UPDATE card_topups
+      SET status = 'needs_review', reject_reason = 'provider_changed', updated_at = ?
+      WHERE id = ? AND status IN ('pending', 'needs_review')`)
+      .run(Date.now(), row.id);
+    throw new Error('card provider changed');
+  }
   const result = await provider.check({ requestId: row.id, providerRef: row.provider_ref });
   return applyCardProviderResult(row.id, result);
 }
@@ -977,6 +1023,15 @@ export async function reconcilePendingCardTopups(
 ): Promise<{ checked: number; credited: number; rejected: number }> {
   const db = database();
   ensureCardTopupSchema(db);
+  // Escalation: pending/amount_missing quá 72h chuyển hàng admin với
+  // lý do riêng và ngừng auto-poll (provider chết/check pending mãi
+  // từng treo thẻ vô hạn, chỉ chờ admin tự thấy).
+  db.query(`UPDATE card_topups
+    SET status = 'needs_review', reject_reason = 'pending_timeout', updated_at = ?
+    WHERE (status = 'pending'
+      OR (status = 'needs_review' AND reject_reason = 'amount_missing'))
+      AND created_at < ?`)
+    .run(Date.now(), Date.now() - CARD_PENDING_MAX_AGE_MS);
   // M6 (bughunt11): fair polling — least-recently-touched first (a
   // throwing card bumps attempts/updated_at and goes to the back of
   // the queue instead of starving newer cards forever), needs_review

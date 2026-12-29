@@ -361,3 +361,70 @@ test('bật HTTP thiếu callback secret đủ dài bị chặn', () => {
     card.saveCardTopupSettings({ enabled: false, mode: 'mock', base_url: '', partner_id: '' }, adminId);
   }
 });
+
+test('actual sai mệnh giá + callback credited thiếu amount không credit theo khai báo', async () => {
+  card.resetCardTopupRateLimits();
+  const mock = new card.MockCardProvider();
+  const pending = await card.submitCardTopup(customerId,
+    { cardType: 'viettel', denominationVnd: 100_000, serial: 'SERACT001', pin: '135713579999' },
+    { idempotencyKey: key(), provider: mock });
+  card.applyCardProviderResult(pending.id,
+    { status: 'wrong_amount', providerRef: 'tx-act', actualDenominationVnd: 10_000 });
+  const before = balance(customerId);
+  const cb = card.processCardCallback({ request_id: pending.id, status: 1, trans_id: 'tx-act-2' });
+  expect(cb.topupStatus).toBe('needs_review');
+  expect(card.getCardTopup(pending.id)?.reject_reason).toBe('wrong_amount');
+  expect(balance(customerId)).toBe(before);
+});
+
+test('kill-switch env tắt mọi đường provider; response provider hỏng JSON bị sanitize', async () => {
+  const settings = {
+    enabled: true, mode: 'http' as const, base_url: 'https://gw.example.test',
+    partner_id: 'p', api_key: 'k', callback_secret: 'x'.repeat(20),
+  };
+  expect(card.resolveCardProviderConfig(
+    { MICAHOST_CARD_PROVIDER_URL: 'https://gw.example.test', MICAHOST_CARD_ENABLED: '0' }, settings,
+  )).toBeNull();
+  expect(card.resolveCardProviderConfig(
+    { MICAHOST_CARD_MOCK: '1', MICAHOST_CARD_ENABLED: 'false' }, settings,
+  )).toBeNull();
+  const provider = new card.HttpCardProvider(
+    { kind: 'http', baseUrl: 'https://gw.example.test', partnerId: 'pid', apiKey: 'pkey', callbackSecret: '' },
+    (async () => new Response('not-json{secret-body', { status: 200 })) as unknown as typeof fetch,
+  );
+  await expect(provider.check({ requestId: 'req-x', providerRef: '' }))
+    .rejects.toThrow('card provider bad response');
+});
+
+test('trần dò PIN theo serial và pending quá 72h chuyển admin', async () => {
+  card.resetCardTopupRateLimits();
+  const db = database();
+  const serialHash = card.hashCardSecret('serial', 'viettel', 'SERGUESS01');
+  for (let i = 0; i < card.CARD_SERIAL_REJECTED_MAX_PER_DAY; i += 1) {
+    db.query(`INSERT INTO card_topups (id, account_id, provider, card_type, denomination_vnd,
+        credit_bps, credit_vnd, serial_hash, serial_last4, pin_hash, pin_last4, status,
+        reject_reason, created_at, updated_at)
+      VALUES (?, ?, 'http', 'viettel', 10000, 8200, 8200, ?, 'SS01', ?, '0000', 'rejected',
+        'invalid_or_used', ?, ?)`)
+      .run(crypto.randomUUID(), customerId, serialHash, `guess-pin-${i}`, Date.now(), Date.now());
+  }
+  const guesserId = Number(db.query(
+    "INSERT INTO accounts (email, password_hash, role) VALUES ('card-guesser@example.test', 'test', 'customer')",
+  ).run().lastInsertRowid);
+  await expect(card.submitCardTopup(guesserId,
+    { cardType: 'viettel', denominationVnd: 10_000, serial: 'SERGUESS01', pin: '246824681234' },
+    { idempotencyKey: key(), provider: new card.MockCardProvider() }))
+    .rejects.toThrow('rate limited');
+
+  const oldId = crypto.randomUUID();
+  const old = Date.now() - card.CARD_PENDING_MAX_AGE_MS - 60_000;
+  db.query(`INSERT INTO card_topups (id, account_id, provider, card_type, denomination_vnd,
+      credit_bps, credit_vnd, serial_hash, serial_last4, pin_hash, pin_last4, status,
+      created_at, updated_at)
+    VALUES (?, ?, 'mock', 'viettel', 10000, 8200, 8200, ?, 'OLD1', ?, '9999', 'pending', ?, ?)`)
+    .run(oldId, customerId, `old-serial-${oldId}`, `old-pin-${oldId}`, old, old);
+  await card.reconcilePendingCardTopups(50, { provider: new card.MockCardProvider() });
+  expect(card.getCardTopup(oldId)).toMatchObject({
+    status: 'needs_review', reject_reason: 'pending_timeout',
+  });
+});
