@@ -1576,7 +1576,7 @@ export const adminEn = {
     sepayAccountNumberLabel: 'SePay Account Number',
     leaveBlankDefaultBank: 'Blank to use bank account above',
     sepayAccountNameLabel: 'Account Holder Name',
-    sepayTokenPlaceholder: 'Enter SePay security token (min 12 chars)',
+    sepayTokenPlaceholder: 'Enter SePay security token (min 32 chars)',
     sepayTokenHint1: 'Token is verified via Header',
     sepayTokenHint2: 'per SePay standard. Leave mask unchanged to keep existing token',
     saveSepayBtn: 'Save SePay Settings',

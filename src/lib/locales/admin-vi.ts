@@ -1576,7 +1576,7 @@ export const adminVi = {
     sepayAccountNumberLabel: 'Số tài khoản nhận SePay',
     leaveBlankDefaultBank: 'Để trống nếu dùng TK ngân hàng trên',
     sepayAccountNameLabel: 'Tên chủ tài khoản',
-    sepayTokenPlaceholder: 'Nhập token bảo mật SePay (tối thiểu 12 ký tự)',
+    sepayTokenPlaceholder: 'Nhập token bảo mật SePay (tối thiểu 32 ký tự)',
     sepayTokenHint1: 'Token được kiểm tra bằng Header',
     sepayTokenHint2: 'theo chuẩn SePay. Để giữ token cũ, không sửa ô mask',
     saveSepayBtn: 'Lưu cấu hình SePay',

@@ -455,7 +455,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
   const adminLogin = await post('login', { email: 'admin@example.test', password });
   const adminCookie = session(adminLogin);
 
-  const sepayToken = 'sepay-secret-token-2026';
+  const sepayToken = 'sepay-secret-token-2026-0123456789';
   const ipnSecret = 'nowpay-ipn-secret-2026';
 
   const saveSepay = await fetch(origin + '/admin/settings/', {

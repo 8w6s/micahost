@@ -101,7 +101,7 @@ beforeAll(async () => {
   adminId = Number(insert.run('medium-admin@example.test', 'admin').lastInsertRowid);
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES
     ('bank_name', 'Test Bank', 0), ('account_number', '1234567890', 0), ('account_name', 'Test Account', 0),
-    ('sepay_settings', '{"enabled":true,"account_number":"1234567890","memo_prefix":"MH"}', 0)`).run();
+    ('sepay_settings', '{"enabled":true,"account_number":"1234567890","memo_prefix":"MH","webhook_token":"sepay-test-token-0123456789abcdef"}', 0)`).run();
   // H2: admin-direct/recipe/upgrade chịu quota tháng — fixture nới quota.
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES ('publish_config_v1', ?, 0)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
