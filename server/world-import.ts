@@ -13,7 +13,8 @@ import {
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
-  parseDiskBytes, resolveBackupDownload, type ServiceBackup,
+  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  type ServiceBackup,
 } from './service-backups';
 import { isServiceInstallBusy } from './modpack-installer';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
@@ -315,7 +316,7 @@ function recordWorldEvent(ctx: WorldCtx, note: string, now: number) {
 /* ------------------------------------------------------------------ */
 
 function tmpPath(cfg: WorldImportConfig, suffix: string): string {
-  mkdirSync(cfg.tmpDir, { recursive: true });
+  mkdirSync(cfg.tmpDir, { recursive: true, mode: 0o700 });
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 
@@ -637,6 +638,11 @@ async function importWorldZipInner(
       try {
         progress.update({ phase: 'world-rollback' });
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
+        /* Rollback clears the full target set (not only the safety
+           copy's included_paths): a dimension absent before the
+           import but created by it must be removed again. The import
+           itself only writes targetPaths derived from zip roots that
+           are actually present, so it never clears an absent path. */
         await deps.restore(
           support.node, ctx.docker_container_id!,
           safety.paths.length ? safety.paths : targetPaths,
@@ -676,6 +682,10 @@ async function importWorldZipInner(
   } finally {
     rmSync(tarPath, { force: true });
     inFlight.delete(serviceId);
-    if (restoreLocked) releaseRestoreLock(serviceId);
+    if (restoreLocked) {
+      releaseRestoreLock(serviceId);
+      // Safety-copy retention was a no-op under the lock; enforce now.
+      pruneBackupsAfterRestore(serviceId);
+    }
   }
 }

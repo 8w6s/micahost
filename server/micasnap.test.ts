@@ -36,6 +36,7 @@ const serverDirs = new Map<string, string>();
 let running = true;
 const powerCalls: string[] = [];
 const installedArtifacts: string[] = [];
+const safetyPathsCalls: string[][] = [];
 
 const sha256 = (data: string | Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
@@ -76,17 +77,19 @@ function fakeDeps(): import('./micasnap').SnapDeps {
     },
     consoleCommand: async () => {},
     sleep: async () => {},
-    safetyBackup: async (serviceId, ownerId) => {
+    safetyBackup: async (serviceId, ownerId, requestedPaths) => {
+      safetyPathsCalls.push([...(requestedPaths ?? [])]);
       /* Real safety path needs the agent HTTP API; emulate the stored
          artifact with the same agent archive code + a backup row. */
       const backups = await import('./service-backups');
       const ctx = database().query<{ docker_container_id: string }, [string]>(
         'SELECT docker_container_id FROM services WHERE id = ?',
       ).get(serviceId)!;
-      const paths = ['world', 'world_nether', 'world_the_end', 'plugins',
-        'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
-        'whitelist.json', 'banned-players.json', 'banned-ips.json',
-        'usercache.json', 'config'];
+      const paths = requestedPaths?.length ? requestedPaths
+        : ['world', 'world_nether', 'world_the_end', 'plugins',
+          'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
+          'whitelist.json', 'banned-players.json', 'banned-ips.json',
+          'usercache.json', 'config'];
       const archive = agent.createBackupArchiveWithin(
         serverDirs.get(ctx.docker_container_id)!, paths, {});
       const bytes = new Uint8Array(await new Response(archive.stream).arrayBuffer());
@@ -1155,4 +1158,123 @@ test('hunt18: global pending byte cap refuses queueing (disk fill)', async () =>
     rmSync(uploadPath, { force: true });
   }
   rmSync(exported.filePath, { force: true });
+});
+
+test('A1/A3/A4: import keeps target paths absent from snap, safety covers manifest+support, prunes after lock', async () => {
+  const source = insertService({
+    files: {
+      'world/level.dat': 'source-level',
+      'plugins/X/config.yml': 'x: 1\n',
+      'server.properties': 'level-name=world\nmotd=source\n',
+    },
+  });
+  running = false;
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(exported.manifest.paths).toContain('world_nether');
+  expect(exported.manifest.includedPaths).not.toContain('world_nether');
+  const target = insertService({
+    files: {
+      'world/level.dat': 'target-level',
+      'world_nether/DIM-1/data.dat': 'target-nether-keep',
+      'world_the_end/DIM1/data.dat': 'target-end-keep',
+      'server.properties': 'level-name=world\nserver-port=25565\n',
+      'ops.json': '[{"name":"target-op"}]',
+    },
+  });
+  const backups = await import('./service-backups');
+  backups.ensureBackupSchema(database());
+  for (let i = 0; i < 5; i++) {
+    database().query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, 'pre-restore', 'ready', 10, ?)`)
+      .run(crypto.randomUUID(), target.serviceId, accountId, T0 - (5 - i) * 3_600_000);
+  }
+  safetyPathsCalls.length = 0;
+  const result = await snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, actorId: accountId, now: T0, deps: fakeDeps(),
+  });
+  // A3: dimensions the source never had are not wiped on the target.
+  expect(readTree(target.dir, 'world/level.dat')).toBe('source-level');
+  expect(readTree(target.dir, 'world_nether/DIM-1/data.dat')).toBe('target-nether-keep');
+  expect(readTree(target.dir, 'world_the_end/DIM1/data.dat')).toBe('target-end-keep');
+  // A4: safety copy was asked to cover manifest + support paths,
+  // including root configs outside the egg backup paths.
+  expect(safetyPathsCalls.length).toBe(1);
+  expect(safetyPathsCalls[0]).toContain('server.properties');
+  expect(safetyPathsCalls[0]).toContain('ops.json');
+  expect(safetyPathsCalls[0]).toContain('world_nether');
+  // A1: retention pruned after the restore lock was released.
+  const pre = backups.listServiceBackups(target.serviceId)
+    .filter((b) => b.kind === 'pre-restore' && b.status === 'ready');
+  expect(pre.length).toBe(3);
+  expect(pre.map((b) => b.id)).toContain(result.preImportBackupId);
+  rmSync(exported.filePath, { force: true });
+});
+
+test('B1: pax header length counts bytes for multibyte paths', () => {
+  const name = `world/${'ữ'.repeat(50)}.dat`;
+  expect(Buffer.byteLength(name)).toBeGreaterThan(100);
+  const [, data] = format.paxPathHeaderChunks(name);
+  const declared = Number.parseInt(data.toString('utf8'), 10);
+  const record = data.subarray(0, declared).toString('utf8');
+  expect(record).toBe(`${declared} path=${name}\n`);
+  expect(Buffer.byteLength(record)).toBe(declared);
+});
+
+test('B2: redaction covers FiveM set, minified JSON, .bak/.old, pass=, YAML list, XML single quotes', () => {
+  const fivem = format.redactSnapConfigText('server.cfg',
+    'set sv_licenseKey "cfxk_secret123"\n'
+    + 'set mysql_connection_string "mysql://u:p@h/db"\n'
+    + 'setr steam_webApiKey steam-secret\n'
+    + 'set sv_hostname "My Server"');
+  expect(fivem?.text).not.toContain('cfxk_secret123');
+  expect(fivem?.text).not.toContain('mysql://u:p@');
+  expect(fivem?.text).not.toContain('steam-secret');
+  expect(fivem?.text).toContain('My Server');
+
+  const json = format.redactSnapConfigText('config.json',
+    '{"token":"json-secret","nested":{"password":"nested-secret"},'
+    + '"arr":[{"api_key":"key-secret"}],"name":"keep","port":25565}');
+  expect(json?.text).not.toContain('json-secret');
+  expect(json?.text).not.toContain('nested-secret');
+  expect(json?.text).not.toContain('key-secret');
+  expect(json?.text).toContain('"name":"keep"');
+  expect(json?.text).toContain('"port":25565');
+  expect(json?.redactions).toBe(3);
+
+  for (const path of ['plugins/X/config.yml.bak', 'server.properties.old']) {
+    const copy = format.redactSnapConfigText(path,
+      'token: copy-secret\nrcon.password=copy-secret-2\nmotd=keep');
+    expect(copy?.text).not.toContain('copy-secret');
+    expect(copy?.text).toContain('motd=keep');
+  }
+  expect(format.isSecretSnapPath('.envrc')).toBe(true);
+  expect(format.isSecretSnapPath('config/.envrc')).toBe(true);
+  expect(format.isSecretSnapPath('velocity.toml.bak')).toBe(true);
+  expect(format.isSecretSnapPath('forwarding.secret.old')).toBe(true);
+  expect(format.isSecretSnapPath('world/level.dat')).toBe(false);
+
+  const yaml = format.redactSnapConfigText('config.yml',
+    'items:\n  - token: list-secret\n  - name: keep\n'
+    + 'pass=db-pass-secret\npassphrase: phrase-secret');
+  expect(yaml?.text).not.toContain('list-secret');
+  expect(yaml?.text).not.toContain('db-pass-secret');
+  expect(yaml?.text).not.toContain('phrase-secret');
+  expect(yaml?.text).toContain('- name: keep');
+
+  const xml = format.redactSnapConfigText('myserver.xml',
+    "<property name='ServerPassword' value='xml-secret'/>\n"
+    + "<property name='ServerName' value='Keep Me'/>");
+  expect(xml?.text).not.toContain('xml-secret');
+  expect(xml?.text).toContain('Keep Me');
+});
+
+test('B6: integer variable max below 10 bounds the value', () => {
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '8')).toBe(true);
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '9')).toBe(false);
+  expect(snap.variableValueAllowed('required|integer|min:1|max:8', '99999')).toBe(false);
+  expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '25565')).toBe(true);
+  expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '70000')).toBe(false);
 });

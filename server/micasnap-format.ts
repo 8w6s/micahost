@@ -91,7 +91,10 @@ export function snapPathFold(path: string): string {
   return path.normalize('NFC').toLowerCase();
 }
 
-const SECRET_BASENAME_RE = /^(\.env($|\.(?!example$|sample$|template$))|forwarding\.secret|velocity\.toml|paper-global\.yml|user_jvm_args\.txt|id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)(?!\.pub$).*|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|.*\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx))$/i;
+const SECRET_BASENAME_RE = /^(\.env($|\.(?!example$|sample$|template$))|\.envrc$|forwarding\.secret|velocity\.toml|paper-global\.yml|user_jvm_args\.txt|id_(rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk)(?!\.pub$).*|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|.*\.(pem|key|p12|pfx|jks|keystore|ppk|kdbx))$/i;
+/** Editor/backup copies of a config (config.yml.bak, server.properties.old)
+ *  carry the same secrets as the original. */
+const BACKUP_SUFFIX_RE = /\.(bak|old|orig|save|backup)(\.\d+)?$/i;
 const SECRET_WORD_RE = /(secret|token|password|passwd|credential)/i;
 const SECRET_SEGMENTS = new Set([
   '.git', '.ssh', '.gnupg', '.aws', '.azure', 'secrets',
@@ -104,6 +107,8 @@ export function isSecretSnapPath(path: string): boolean {
   const segments = path.split('/');
   const base = segments[segments.length - 1];
   if (SECRET_BASENAME_RE.test(base)) return true;
+  // velocity.toml.bak / forwarding.secret.old are the secret file too.
+  if (SECRET_BASENAME_RE.test(base.replace(BACKUP_SUFFIX_RE, ''))) return true;
   if (SECRET_WORD_RE.test(base)) return true;
   if (segments.some((s) => SECRET_SEGMENTS.has(s.toLowerCase()))) return true;
   if (segments.some((s) => s.startsWith('.mica-modpack-staging-')
@@ -126,11 +131,11 @@ export function isSecretSnapPath(path: string): boolean {
 /* Hunt73: xml/txt ride in real egg backup paths too (7DTD
    myserver.xml ServerPassword/TelnetPassword, Terraria
    serverconfig.txt password=) and used to export unredacted. */
-const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt)$/i;
+const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
 const REDACT_MAX_BYTES = 1024 * 1024;
 const SECRET_KEY_SEGMENTS = new Set([
-  'password', 'passwd', 'token', 'secret', 'credential', 'credentials',
-  'apikey', 'privatekey',
+  'password', 'passwd', 'pass', 'passphrase', 'token', 'secret',
+  'credential', 'credentials', 'apikey', 'privatekey',
   /* Hunt73: webhook/dsn values are credentials in URL form; auth/
      license keys carry the same duplicate-connection risk on a
      second service as a bot token. */
@@ -150,14 +155,20 @@ function isSecretConfigKey(rawKey: string): boolean {
     .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
     .toLowerCase().split(/[-_.]+/).filter(Boolean);
   const idx = parts.findIndex((p, i) => SECRET_KEY_SEGMENTS.has(p)
-    || ((p === 'api' || p === 'private') && parts[i + 1] === 'key'));
+    || ((p === 'api' || p === 'private') && parts[i + 1] === 'key')
+    // FiveM/oxmysql mysql_connection_string carries user:pass@host.
+    || (p === 'connection' && ['string', 'url', 'uri'].includes(parts[i + 1] ?? '')));
   if (idx < 0) return false;
   const after = parts.slice(idx + 1)
     .filter((p) => !(p === 'key' && (parts[idx] === 'api' || parts[idx] === 'private')));
   return !after.some((p) => NON_SECRET_SUFFIXES.has(p));
 }
 
-const CONFIG_LINE_RE = /^(\s*["']?)([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*)(.*)$/;
+const CONFIG_LINE_RE = /^(\s*(?:-\s+)?["']?)([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*)(.*)$/;
+/** FiveM server.cfg: `set sv_licenseKey "..."`, `setr mysql_connection_string ...` */
+const FIVEM_SET_RE = /^(\s*set[ars]?\s+)([A-Za-z0-9_.-]+)(\s+)(.*)$/;
+/** Minified/flow JSON pairs anywhere in the line: {"token":"...","x":1} */
+const JSON_PAIR_RE = /([{,]\s*["'])([A-Za-z0-9_.-]+)(["']\s*:\s*)("[^"]*"|'[^']*'|[^\s,}\]\[{]+)/g;
 const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
 
 /** Blank secret-key values in a config text. Returns null when the
@@ -174,11 +185,35 @@ export function redactSnapConfigText(
        <property name="ServerPassword" value="..."/> — the key lives in
        the name attribute, so the key=value line test never sees it. */
     line = line.replace(
-      /(<[^>]*\bname\s*=\s*")([^"]+)("\s+value\s*=\s*")([^"]*)(")/gi,
-      (whole, pre: string, key: string, mid: string, value: string, post: string) => {
+      /(<[^>]*\bname\s*=\s*)(["'])([^"']+)\2(\s+value\s*=\s*)(["'])([^"']*)\5/gi,
+      (whole, pre: string, q1: string, key: string, mid: string, q2: string, value: string) => {
         if (!value || !isSecretConfigKey(key)) return whole;
         redactions += 1;
-        return `${pre}${key}${mid}${post}`;
+        return `${pre}${q1}${key}${q1}${mid}${q2}${q2}`;
+      });
+    // FiveM `set <key> <value>` (value usually quoted).
+    const fivem = FIVEM_SET_RE.exec(line);
+    if (fivem && isSecretConfigKey(fivem[2])) {
+      const value = fivem[4].trim();
+      const bare = value.replace(/^["']|["']$/g, '');
+      if (bare && !/^(true|false|null|none|changeme|example)$/i.test(bare)) {
+        redactions += 1;
+        const quoted = /^["']/.test(value);
+        line = `${fivem[1]}${fivem[2]}${fivem[3]}${quoted ? '""' : ''}`;
+      }
+    }
+    // Minified JSON on one line: the anchored key=value test only
+    // ever sees the first key, and only when the line starts with it.
+    line = line.replace(JSON_PAIR_RE,
+      (whole, pre: string, key: string, mid: string, value: string) => {
+        if (!isSecretConfigKey(key)) return whole;
+        const bare = value.replace(/^["']|["']$/g, '');
+        if (!bare || /^(true|false|null|none|changeme|example)$/i.test(bare)) {
+          return whole;
+        }
+        redactions += 1;
+        const quoted = /^["']/.test(value);
+        return `${pre}${key}${mid}${quoted ? '""' : '""'}`;
       });
     const match = CONFIG_LINE_RE.exec(line);
     if (match && isSecretConfigKey(match[2])) {
@@ -839,9 +874,13 @@ export function tarEntryHeader(name: string, size: number, mode: number, mtimeMs
 
 export function paxPathHeaderChunks(name: string): Buffer[] {
   const record = ` path=${name}\n`;
-  let length = record.length + String(record.length).length;
-  while (String(length).length + record.length !== length) {
-    length = String(length).length + record.length;
+  // Pax record length counts BYTES; a multibyte (e.g. Vietnamese)
+  // path measured in UTF-16 code units declares a short record and
+  // strict tar readers truncate/misparse the name.
+  const recordBytes = Buffer.byteLength(record, 'utf8');
+  let length = recordBytes + String(recordBytes).length;
+  while (String(length).length + recordBytes !== length) {
+    length = String(length).length + recordBytes;
   }
   const data = Buffer.from(`${length}${record}`, 'utf8');
   const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
@@ -1136,12 +1175,27 @@ export async function buildSnapFile(
   const whole = createHash('sha256');
   const fileHash = createHash('sha256');
   const out = createWriteStream(outPath, { flags: 'wx', mode: 0o600 });
+  /* One error listener for the whole build: the old per-chunk
+     out.once('error') accumulated a listener per payload chunk
+     (MaxListeners warnings / retained closures on big snaps). */
+  let streamError: Error | null = null;
+  let rejectPending: ((error: Error) => void) | null = null;
+  out.on('error', (error) => {
+    streamError = error;
+    rejectPending?.(error);
+    rejectPending = null;
+  });
   const write = (chunk: Buffer) => new Promise<void>((resolveWrite, rejectWrite) => {
+    if (streamError) { rejectWrite(streamError); return; }
     whole.update(chunk);
     fileHash.update(chunk);
-    if (!out.write(chunk)) out.once('drain', () => resolveWrite());
-    else resolveWrite();
-    out.once('error', rejectWrite);
+    rejectPending = rejectWrite;
+    if (!out.write(chunk)) {
+      out.once('drain', () => { rejectPending = null; resolveWrite(); });
+    } else {
+      rejectPending = null;
+      resolveWrite();
+    }
   });
   try {
     await write(header);
@@ -1152,8 +1206,9 @@ export async function buildSnapFile(
     const trailer = whole.digest();
     fileHash.update(trailer);
     await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.end(trailer, () => resolveEnd());
+      if (streamError) { rejectEnd(streamError); return; }
+      rejectPending = rejectEnd;
+      out.end(trailer, () => { rejectPending = null; resolveEnd(); });
     });
     return { manifest, sizeBytes: totalSize, sha256: fileHash.digest('hex') };
   } catch (error) {

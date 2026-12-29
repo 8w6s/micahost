@@ -108,6 +108,15 @@ export function codeTier(id: string | null | undefined): CodeTier {
   return ALL_CODE_TIERS.find((t) => t.id === id) ?? CODE_TIERS[1];
 }
 
+/** Bughunt8: strict tier lookup for enforcement paths. codeTier()'s
+ *  Standard fallback is fail-open for a Free/Mini service whose tier
+ *  was lost (quota 10->100GB, egress 2->10Mbps). Provisioning must
+ *  refuse an unresolvable tier; the abuse sampler falls back to the
+ *  most restrictive tier instead of Standard. */
+export function codeTierStrict(id: string | null | undefined): CodeTier | null {
+  return ALL_CODE_TIERS.find((t) => t.id === id) ?? null;
+}
+
 // Ux19: exact tier lookup for choice-point labels — no fallback tier,
 // so an unknown/missing codeTier never prints another tier's egress.
 export function codeEgressForTierId(id: string | null | undefined): { mbps: number; quotaGb: number } | null {
@@ -279,9 +288,12 @@ export function buildCodeContainerLimits(egg: MicaEgg, tier: CodeTier, appPort?:
     // Crash-loop guard at the daemon level; panel backoff below adds the
     // human-facing hold/notify policy on top.
     restartPolicy: { Name: 'on-failure', MaximumRetryCount: tier.restartMaxRetry },
+    // Bughunt8: no RLIMIT_NPROC — it counts processes per real-uid on
+    // the whole host, and every code container shares uid 10001, so one
+    // customer's processes would block fork() for every other code
+    // container on the node. Cgroup PidsLimit is the per-container cap.
     ulimits: [
       { Name: 'nofile', Soft: tier.nofileSoft, Hard: tier.nofileSoft * 2 },
-      { Name: 'nproc', Soft: tier.pidsLimit, Hard: tier.pidsLimit },
     ],
     labels: {
       'mica.line': 'code',
@@ -385,8 +397,12 @@ export function evaluateSustainedCpu(samples: CpuSample[]): {
   const sorted = [...samples].sort((a, b) => a.at - b.at);
   const windowMinutes = (sorted[sorted.length - 1].at - sorted[0].at) / 60_000;
   const avg = sorted.reduce((sum, s) => sum + s.cpuPercentOfCap, 0) / sorted.length;
-  const quiet = sorted.some((s) => s.cpuPercentOfCap < 50);
-  const flagged = windowMinutes >= 30 && avg >= 90 && !quiet;
+  /* Bughunt8: one quiet sample used to veto the flag forever (duty-cycle
+     around the 1-minute sampler), and two samples 31 minutes apart
+     flagged on first-last span alone. Require a real sample density
+     and a sustained share of hot samples instead. */
+  const hotShare = sorted.filter((s) => s.cpuPercentOfCap >= 50).length / sorted.length;
+  const flagged = windowMinutes >= 30 && sorted.length >= 10 && avg >= 90 && hotShare >= 0.8;
   return {
     flagged,
     avgPercentOfCap: Math.round(avg * 10) / 10,
@@ -411,7 +427,7 @@ export function evaluateCrashLoop(crashTimestamps: number[], now = Date.now()): 
   crashesInWindow: number; hold: boolean; nextRestartDelayMs: number; action: string;
 } {
   const windowMs = 10 * 60_000;
-  const recent = crashTimestamps.filter((t) => now - t <= windowMs).sort((a, b) => a - b);
+  const recent = crashTimestamps.filter((t) => t <= now && now - t <= windowMs).sort((a, b) => a - b);
   const hold = recent.length >= 5;
   return {
     crashesInWindow: recent.length,
@@ -494,7 +510,6 @@ export function ensureCodeEnvSchema(db = database()) {
   /* M12 migration: encrypt legacy plaintext secret rows in place, once
      per DB instance. AAD binds each ciphertext to its service+key. */
   if (!codeEnvMigratedFor.has(db)) {
-    codeEnvMigratedFor.add(db);
     const legacy = db.query<{ service_id: string; key: string; value: string }, []>(
       "SELECT service_id, key, value FROM service_code_env WHERE is_secret = 1 AND value NOT LIKE 'enc:v1:%'",
     ).all();
@@ -502,6 +517,10 @@ export function ensureCodeEnvSchema(db = database()) {
       db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ?')
         .run(encryptSecret(row.value, codeEnvAad(row.service_id, row.key)), row.service_id, row.key);
     }
+    /* Bughunt8: mark migrated only after every row succeeded — a
+       mid-loop failure must retry on the next call, not leave the
+       remaining secrets plaintext for the process lifetime. */
+    codeEnvMigratedFor.add(db);
   }
 }
 
@@ -615,6 +634,16 @@ export function setCodeEnv(input: {
       throw new Error(`Biến ${key} phải có ít nhất ${min.slice(4)} ký tự.`);
     }
     if (max && value.length > Number(max.slice(4))) throw new Error(`Biến ${key} vượt quá ${max.slice(4)} ký tự.`);
+  }
+  /* Bughunt8: PORT is the published app port — the egg rule only bounds
+     its length (max:5), so PORT=22/80/99999 stored fine and the app
+     listened where the published port does not point (or on a
+     privileged port, breaking the >1024 invariant). */
+  if (key === 'PORT' && value) {
+    const port = Number(value);
+    if (!Number.isInteger(port) || port < 1025 || port > 65_535) {
+      throw new Error('Biến PORT phải là cổng từ 1025 đến 65535.');
+    }
   }
   const secret = isSecretVariable(variable);
   database().query(`INSERT INTO service_code_env (service_id, key, value, is_secret, updated_at)

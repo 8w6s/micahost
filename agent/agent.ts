@@ -533,13 +533,14 @@ export function buildContainerSpec(
           }
         : {}),
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
+      /* Bughunt8: no RLIMIT_NPROC for code containers — it is counted
+         per real-uid host-wide and all code containers share uid
+         10001, so one customer could block fork() for the rest.
+         Cgroup PidsLimit above is the per-container cap. */
       Ulimits: n.limits
-        ? [
-            { Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 },
-            { Name: 'nproc', Soft: n.limits.pidsLimit, Hard: n.limits.pidsLimit },
-          ]
+        ? [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }]
         : [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
-      Binds: [`${opts.serverDir}:${CONTAINER_HOME}`],
+      Binds: [n.limits ? `${opts.serverDir}:${CONTAINER_HOME}:rw,nosuid,nodev` : `${opts.serverDir}:${CONTAINER_HOME}`],
       ...(opts.diskQuota && n.resources.diskMb > 0
         ? { StorageOpt: { size: `${n.resources.diskMb}m` } }
         : {}),
@@ -1324,23 +1325,42 @@ export function buildInstallerSpec(
   opts: { dir: string; network: string },
 ): Record<string, unknown> {
   const install = n.install!;
+  /* Bughunt8: the installer runs customer-influenced code (package
+     lifecycle scripts, pip build backends). It must never see secret
+     env (bot tokens were readable + exfiltratable, and installer log
+     tails land in provisioning errors), and for code/tool services
+     it runs with the same sandbox as the main container: non-root
+     uid, zero caps, readonly rootfs, tier pids/nofile — not root
+     with CHOWN/SETUID and a flat 512 pids for every tier. */
+  const secretKey = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY|_AUTH|LICENSE)/;
+  const env = Object.entries(n.env)
+    .filter(([k]) => !secretKey.test(k))
+    .map(([k, v]) => `${k}=${v}`);
   return {
     Image: install.container,
     Entrypoint: [install.entrypoint, '-c'],
     Cmd: [install.script],
-    Env: Object.entries(n.env).map(([k, v]) => `${k}=${v}`),
+    Env: env,
     WorkingDir: '/mnt/server',
+    ...(n.limits ? { User: n.limits.user } : {}),
     Labels: { 'mica.managed': 'true', 'mica.server': n.name, 'mica.installer': 'true' },
     HostConfig: {
       Memory: Math.max(256, n.resources.ramMb) * 1024 * 1024,
       MemorySwap: Math.max(256, n.resources.ramMb) * 1024 * 1024,
       NanoCpus: Math.round((n.resources.cpu / 100) * 1e9),
-      PidsLimit: 512,
+      PidsLimit: n.limits?.pidsLimit ?? 512,
       CapDrop: ['ALL'],
-      CapAdd: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER'],
+      CapAdd: n.limits ? [] : ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER'],
       SecurityOpt: ['no-new-privileges:true'],
       Privileged: false,
-      Binds: [`${opts.dir}:/mnt/server`],
+      ...(n.limits
+        ? {
+            ReadonlyRootfs: true,
+            Tmpfs: { '/tmp': `rw,noexec,nosuid,size=${n.limits.tmpfsMb}m` },
+            Ulimits: [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }],
+          }
+        : {}),
+      Binds: [n.limits ? `${opts.dir}:/mnt/server:rw,nosuid,nodev` : `${opts.dir}:/mnt/server`],
       NetworkMode: opts.network,
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '1' } },
     },
@@ -1459,6 +1479,30 @@ async function createServer(raw: unknown): Promise<Response> {
     if (!(error instanceof AgentError) || error.status !== 409) throw error;
   }
   const network = networkName;
+
+  /* Bughunt8: code/tool containers (installer + main) run as uid
+     10001, but the workspace was created root-owned — the app could
+     not write data/, caches or logs at all (docs claimed the agent
+     chowned; it never did). Hand the tree to the container uid.
+     Bounded walk, symlinks not followed. */
+  if (n.limits) {
+    const [uid, gid] = n.limits.user.split(':').map((v) => Number(v));
+    if (Number.isInteger(uid) && uid > 0) {
+      let budget = 200_000;
+      const chownTree = (target: string) => {
+        if (budget-- <= 0) return;
+        try {
+          const lst = fs.lstatSync(target);
+          if (lst.isSymbolicLink()) return;
+          fs.lchownSync(target, uid, Number.isInteger(gid) && gid > 0 ? gid : uid);
+          if (lst.isDirectory()) {
+            for (const entry of fs.readdirSync(target)) chownTree(path.join(target, entry));
+          }
+        } catch { /* best-effort per entry; install surfaces real failures */ }
+      };
+      chownTree(dir);
+    }
+  }
 
   // Egg install script: run once (marker file) in a throwaway installer
   // container with the server dir at /mnt/server, before the main
@@ -3397,8 +3441,11 @@ export function chmodWithin(
       throw new AgentError(404, 'file not found');
     }
     if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to chmod through a symlink');
-    fs.chmodSync(target, Number.parseInt(mode, 8));
-    return { path: segments.join('/'), mode };
+    /* Bughunt8: strip setuid/setgid/sticky — chmod 4755 on a
+       root-owned workspace file planted a setuid-root binary. */
+    const masked = Number.parseInt(mode, 8) & 0o777;
+    fs.chmodSync(target, masked);
+    return { path: segments.join('/'), mode: masked.toString(8).padStart(3, '0') };
   } finally {
     parent.close();
   }
@@ -3601,7 +3648,7 @@ export function backupMaxBytes(): number {
   return Number.isSafeInteger(raw) && raw > 0 ? raw : DEFAULT_BACKUP_MAX_BYTES;
 }
 
-const SECRET_FILE_RE = /^\.env($|\.(?!example$|sample$|template$))/;
+const SECRET_FILE_RE = /^(\.env($|\.(?!example$|sample$|template$))|\.envrc$)/;
 
 /** Validate + canonicalize requested backup paths: relative, non-root,
  *  deduped, nested duplicates dropped (parent covers child). */
@@ -3787,10 +3834,13 @@ function tarHeader(name: string, size: number, mode: number, mtimeMs: number, ty
 
 function paxPathHeader(name: string): Buffer[] {
   const record = ` path=${name}\n`;
-  let length = record.length + String(record.length).length;
+  // Pax record length counts BYTES, not UTF-16 code units: a
+  // multibyte path measured in characters declares a short record.
+  const recordBytes = Buffer.byteLength(record, 'utf8');
+  let length = recordBytes + String(recordBytes).length;
   // Length prefix includes its own digits; iterate to a fixed point.
-  while (String(length).length + record.length !== length) {
-    length = String(length).length + record.length;
+  while (String(length).length + recordBytes !== length) {
+    length = String(length).length + recordBytes;
   }
   const data = Buffer.from(`${length}${record}`, 'utf8');
   const header = tarHeader('pax-header', data.length, 0o644, 0, 'x');
@@ -3999,7 +4049,7 @@ function gunzipToTemp(archivePath: string, maxBytes: number): Promise<string> {
   const tmp = `${archivePath}.tar`;
   return new Promise<string>((resolveGunzip, rejectGunzip) => {
     const input = fs.createReadStream(archivePath);
-    const output = fs.createWriteStream(tmp, { flags: 'wx' });
+    const output = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
     let written = 0;
     const gunzip = createGunzip();
     gunzip.on('data', (chunk: Buffer) => {
@@ -4168,10 +4218,10 @@ export async function restoreBackupArchiveWithin(
   opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
 ): Promise<RestoreArchiveResult> {
   const tmpDir = path.join(path.dirname(base), '.backup-tmp');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    fs.writeFileSync(tmp, archive, { flag: 'wx' });
+    fs.writeFileSync(tmp, archive, { flag: 'wx', mode: 0o600 });
     return await restoreBackupArchiveFileWithin(base, tmp, rawPaths, opts);
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -4217,10 +4267,10 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
   if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
   if (!req.body) throw new AgentError(400, 'archive body required');
   const tmpDir = path.join(config.dataDir, '.backup-tmp');
-  fs.mkdirSync(tmpDir, { recursive: true });
+  fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    const out = fs.createWriteStream(tmp, { flags: 'wx' });
+    const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
     let written = 0;
     const reader = req.body.getReader();
     for (;;) {

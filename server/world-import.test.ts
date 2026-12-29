@@ -502,3 +502,27 @@ test('bughunt20: concurrent import for same service conflicts, preview still rea
   expect(result.targetPaths).toEqual(['world']);
   expect(readTree(svc.dir, 'world/region/r.0.0.mca')).toBe('new-region');
 });
+
+test('A1: world import prunes pre-restore safety copies after releasing the lock', async () => {
+  const svc = insertService({ files: OLD_FILES });
+  const backups = await import('./service-backups');
+  backups.ensureBackupSchema(database());
+  for (let i = 0; i < 5; i++) {
+    database().query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, 'pre-restore', 'ready', 10, ?)`)
+      .run(crypto.randomUUID(), svc.serviceId, accountId, T0 - (5 - i) * 3_600_000);
+  }
+  const zip = writeZip([
+    { name: 'world/level.dat', data: levelDat() },
+    { name: 'world/region/r.0.0.mca', data: 'prune-region' },
+  ]);
+  running = false;
+  const result = await world.importWorldZip(svc.serviceId, zip, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const pre = backups.listServiceBackups(svc.serviceId)
+    .filter((b) => b.kind === 'pre-restore' && b.status === 'ready');
+  expect(pre.length).toBe(3);
+  expect(pre.map((b) => b.id)).toContain(result.preImportBackupId);
+});

@@ -20,7 +20,8 @@ import {
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
-  parseDiskBytes, resolveBackupDownload, type ServiceBackup,
+  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  type ServiceBackup,
 } from './service-backups';
 import {
   getInstalledModpack, getInstallerContext, installAddon, installModpack,
@@ -99,13 +100,15 @@ export function snapConfig(): SnapConfig {
   };
 }
 
-function capsFor(cfg: SnapConfig, disk: string): SnapCaps {
+function capsFor(cfg: SnapConfig, disk: string, panelType?: string): SnapCaps {
   const diskBytes = parseDiskBytes(disk);
   return {
     ...DEFAULT_SNAP_CAPS,
     maxFileBytes: cfg.maxBytes,
-    maxTotalBytes: Math.min(200 * 1024 ** 3,
-      Math.max(4 * 1024 ** 3, diskBytes || 0)),
+    /* Bughunt8: no 4 GiB floor for code tiers (Free disk is 512MB). */
+    maxTotalBytes: panelType === 'code' && diskBytes > 0
+      ? Math.min(200 * 1024 ** 3, diskBytes)
+      : Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes || 0)),
   };
 }
 
@@ -508,7 +511,7 @@ export interface SnapDeps {
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
-  safetyBackup: (serviceId: string, accountId: number) => Promise<ServiceBackup>;
+  safetyBackup: (serviceId: string, accountId: number, paths: string[]) => Promise<ServiceBackup>;
   installAddon: (ctx: InstallerContext, artifact: SnapArtifact, actorId: number)
     => Promise<{ addon: InstalledAddon }>;
   installModpack: (ctx: InstallerContext, pack: NonNullable<SnapManifest['modpack']>, actorId: number)
@@ -523,9 +526,9 @@ const defaultDeps: SnapDeps = {
   power: (node, containerId, action) => runAgentPower(node, containerId, action),
   consoleCommand: sendAgentConsoleCommand,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  safetyBackup: (serviceId, accountId) => createServiceBackup(
+  safetyBackup: (serviceId, accountId, paths) => createServiceBackup(
     serviceId, 'pre-restore',
-    { accountId, bypassLimits: true, fromRestore: true }),
+    { accountId, bypassLimits: true, fromRestore: true, pathsOverride: paths }),
   installAddon: (ctx, artifact, actorId) => installAddon(ctx, {
     source: 'modrinth', kind: artifact.kind,
     projectId: artifact.projectId, versionId: artifact.versionId,
@@ -551,7 +554,7 @@ function recordSnapEvent(ctx: SnapCtx, note: string, now: number) {
 }
 
 function tmpPath(cfg: SnapConfig, suffix: string): string {
-  mkdirSync(cfg.tmpDir, { recursive: true });
+  mkdirSync(cfg.tmpDir, { recursive: true, mode: 0o700 });
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 
@@ -757,7 +760,7 @@ async function exportSnapshotInner(
         return false;
       }
       return true;
-    }, capsFor(cfg, ctx.disk), {
+    }, capsFor(cfg, ctx.disk, ctx.panel_type), {
       /* The portable file carries no allocation: server-port & co.
          are stripped here and re-derived for the target on import. */
       rewriteConfigText: (path, text) =>
@@ -798,7 +801,7 @@ async function exportSnapshotInner(
         totalBytes: filtered.totalBytes,
       },
       service: { panelType: ctx.panel_type, productName: ctx.product_name },
-    }, snapPath, capsFor(cfg, ctx.disk));
+    }, snapPath, capsFor(cfg, ctx.disk, ctx.panel_type));
 
     const stamp = new Date(now).toISOString().replace(/[:.]/g, '-').slice(0, 19);
     recordSnapEvent(ctx,
@@ -904,7 +907,7 @@ async function importSnapshotInner(
   try {
     /* Phase 1: validate everything before touching the target. */
     progress.update({ phase: 'snap-verify' });
-    const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
+    const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk, ctx.panel_type));
     if (options.expectedSha256 && parsed.sha256 !== options.expectedSha256) {
       throw new SnapError('checksum',
         'File bản chụp không khớp với file đã kiểm tra/xếp hàng (checksum khác) nên đã hủy nhập, dữ liệu chưa bị đụng. Tải file lên lại.', 409);
@@ -946,7 +949,13 @@ async function importSnapshotInner(
     oldEnvOverrides = captureEnvOverrides(serviceId, manifestKeys);
 
     progress.update({ phase: 'snap-safety' });
-    safety = await deps.safetyBackup(serviceId, ctx.account_id);
+    /* Safety copy covers everything the import can delete/write: the
+       manifest paths UNION the target's snapshot paths (egg paths +
+       Minecraft root configs). The old default archived only egg
+       backup paths, so server.properties/ops.json/… the import was
+       about to overwrite were outside the safety copy. */
+    safety = await deps.safetyBackup(serviceId, ctx.account_id,
+      [...new Set([...manifest.paths, ...manifest.includedPaths, ...support.paths])]);
 
     progress.update({ phase: 'snap-stop' });
     /* Inspect failure aborts before any write: treating it as
@@ -973,7 +982,7 @@ async function importSnapshotInner(
     const cleaned = await filterTarGz(
       payloadPath, cleanedPath,
       ({ path }) => !isSparkTmpPath(path),
-      capsFor(cfg, ctx.disk),
+      capsFor(cfg, ctx.disk, ctx.panel_type),
       {
         rewriteConfigText: (path, text) =>
           normalizeSnapServerProperties(path, text, importPort),
@@ -982,10 +991,22 @@ async function importSnapshotInner(
       throw new SnapError('invalid',
         'File .micasnap không còn dữ liệu nào sau khi loại file tạm; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
     }
-    const maxRestoreBytes = capsFor(cfg, ctx.disk).maxTotalBytes;
+    const maxRestoreBytes = capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes;
+    /* Only paths actually present in the cleaned payload may be
+       cleared/rewritten. manifest.paths also names paths the source
+       server did not have (skipped at export, e.g. world_nether);
+       passing them made the agent delete the target's live copy and
+       extract nothing back. Ground truth is the cleaned entry list
+       (spark-tmp filtering already applied), not manifest claims. */
+    const importPaths = manifest.paths.filter((path) =>
+      cleaned.entries.some((e) => e.path === path || e.path.startsWith(`${path}/`)));
+    if (!importPaths.length) {
+      throw new SnapError('invalid',
+        'File .micasnap không còn dữ liệu nào trong các đường dẫn đã khai báo; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
+    }
     wroteFiles = true;
     const restored = await deps.restore(
-      support.node, ctx.docker_container_id!, manifest.paths,
+      support.node, ctx.docker_container_id!, importPaths,
       fileReadableStream(cleanedPath), maxRestoreBytes);
 
     /* Payload replaced the addon dirs; old rows no longer describe
@@ -1047,11 +1068,14 @@ async function importSnapshotInner(
       try {
         progress.update({ phase: 'snap-rollback' });
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
+        /* Rollback intentionally clears the FULL safety path set, not
+           only included_paths: a path absent before the import but
+           created by it must be removed again to undo the import. */
         await deps.restore(
           support.node, ctx.docker_container_id!,
           safety.paths.length ? safety.paths : support.paths,
           fileReadableStream(safetyFile.filePath),
-          capsFor(cfg, ctx.disk).maxTotalBytes);
+          capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes);
         restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
         restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
         log.error('snap.import_failed', { serviceId, message });
@@ -1085,7 +1109,11 @@ async function importSnapshotInner(
     rmSync(payloadPath, { force: true });
     rmSync(cleanedPath, { force: true });
     inFlight.delete(serviceId);
-    if (restoreLocked) releaseRestoreLock(serviceId);
+    if (restoreLocked) {
+      releaseRestoreLock(serviceId);
+      // Safety-copy retention was a no-op under the lock; enforce now.
+      pruneBackupsAfterRestore(serviceId);
+    }
   }
 }
 function captureEnvOverrides(
@@ -1185,7 +1213,7 @@ function restoreAddonRows(
 
 /** Egg variable rules (in:/integer/min:/max:) gate imported values,
  *  same shapes the recipe validator enforces. */
-function variableValueAllowed(rules: string, value: string): boolean {
+export function variableValueAllowed(rules: string, value: string): boolean {
   const parts = rules.split('|').map((r) => r.trim());
   if (parts.includes('secret')) return false;
   const inRule = parts.find((r) => r.startsWith('in:'));
@@ -1196,7 +1224,10 @@ function variableValueAllowed(rules: string, value: string): boolean {
     const min = parts.find((r) => r.startsWith('min:'));
     const max = parts.find((r) => r.startsWith('max:'));
     if (min && n < Number(min.slice(4))) return false;
-    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) return false;
+    /* Small max bounds the value too (MAX_PLAYERS integer|min:1|max:8);
+       the old >=10 guard silently dropped it. PORT-style max:5 length
+       rules never reach here: allocation variables are not applied. */
+    if (max && n > Number(max.slice(4))) return false;
   } else {
     const max = parts.find((r) => r.startsWith('max:'));
     if (max && value.length > Number(max.slice(4))) return false;
@@ -1460,7 +1491,7 @@ export async function previewSnapshotImport(
   if (!before) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
   assertOwner(before, options.accountId);
   assertQueueable(before, now);
-  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), before.disk));
+  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), before.disk, before.panel_type));
   /* Parsing a large file takes a while: owner/status/egg may have
      changed meanwhile (transfer, suspension, product swap), so the
      compatibility verdict must use fresh state, not the pre-parse row. */

@@ -105,6 +105,7 @@ import {
   codeEgressForTierId,
   codeEnvForProvision,
   codeTier,
+  codeTierStrict,
   eggAllowsInbound,
   egressCycleAnchorDayFor,
   isBlockedCodeEnvKey,
@@ -6238,11 +6239,26 @@ export async function autoProvisionService(
       const egg = codeEggById(cfg.codeEggId);
       if (!egg) throw new Error('Gói code/tool chưa gắn egg hợp lệ trong cấu hình cấp phát.');
       codeEgg = egg;
-      const tier = codeTier(cfg.codeTier);
+      /* Bughunt8: fail closed on an unresolvable tier — the Standard
+         fallback silently upgraded Free/Mini limits (quota, egress,
+         pids) whenever the product config lost its codeTier. */
+      const tier = codeTierStrict(cfg.codeTier);
+      if (!tier) throw new Error('Gói code/tool chưa gắn tier hợp lệ (codeTier) trong cấu hình cấp phát.');
       const limits = buildCodeContainerLimits(egg, tier, cfg.port);
       codeHardening = limits;
-      codeAgentLimits = toAgentContainerLimits(limits, tier, egressCycleAnchorDayFor(row.activated_at ?? row.created_at));
+      /* Anchor on created_at: activated_at does not exist yet at first
+         provision, and panel/agent period keys must agree (bughunt8). */
+      codeAgentLimits = toAgentContainerLimits(limits, tier, egressCycleAnchorDayFor(row.created_at));
       exposedPort = limits.publishPort ?? undefined;
+      /* Bughunt8: product-config env (cfg.env/environmentJson) bypassed
+         the blocked-key list that customer/recipe env obeys — a
+         catalog editor could plant NODE_OPTIONS/LD_PRELOAD for every
+         customer of the plan. Strip blocked keys for code services. */
+      for (let i = envList.length - 1; i >= 0; i--) {
+        const eq = envList[i].indexOf('=');
+        const key = eq > 0 ? envList[i].slice(0, eq) : '';
+        if (key && isBlockedCodeEnvKey(key)) envList.splice(i, 1);
+      }
       const storedEnv = codeEnvForProvision(row.id);
       for (const [key, value] of Object.entries(storedEnv)) {
         const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
@@ -7936,8 +7952,10 @@ function suspendExpiredChunk(now: number, cutoff: number, limit: number): { sele
   const suspended: ExpiredServiceRow[] = [];
   const run = db.transaction(() => {
     for (const svc of expiredRows) {
-      const changed = db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ? AND status = 'active'")
-        .run(EXPIRY_SUSPENSION_NOTE, svc.id);
+      /* CAS on expiry too: a renewal landing between select and
+         update must win, not be suspended with a future expires_at. */
+      const changed = db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ? AND status = 'active' AND expires_at <= ?")
+        .run(EXPIRY_SUSPENSION_NOTE, svc.id, cutoff);
       if (changed.changes) {
         recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: ${EXPIRY_SUSPENSION_NOTE}`, now);
         suspended.push(svc);
