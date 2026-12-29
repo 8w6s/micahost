@@ -509,7 +509,7 @@ main[id]:focus { outline: none; } /* skip-link target takes focus via tabindex=-
 .header-login:hover { border-color: var(--brand); background: var(--surface-raised); }
 .header-link { margin-left: auto; flex: none; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--brand); color: var(--on-brand); font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
 .header-link .icon { margin-left: 10px; flex: none; }
-.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: radial-gradient(720px 420px at 82% -80px, rgb(56 150 205 / 10%), transparent 64%), radial-gradient(560px 380px at -120px 110%, rgb(96 165 215 / 8%), transparent 62%), linear-gradient(180deg, #d8dde1, #e0e3e6 78%); }
+.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: radial-gradient(720px 420px at 82% -80px, rgb(38 110 160 / 7%), transparent 64%), radial-gradient(560px 380px at -120px 110%, rgb(64 125 175 / 5%), transparent 62%), linear-gradient(180deg, #c2ccd3, #d2d8dc 72%, var(--bg)); }
 .hero-inner { min-height: 560px; display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 40px; padding-block: 40px; }
 .hero-copy { position: relative; z-index: 1; }
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-size: 13px; letter-spacing: .01em; font-weight: 700; margin: 0; }
