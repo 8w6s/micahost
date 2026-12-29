@@ -234,6 +234,7 @@ const KNOWN_SETTING_SECRET_FIELDS: Record<string, string[]> = {
   ovhcloud_settings: ['appSecret', 'consumerKey'],
   proxmox_api_config: ['tokenSecret'],
   internal_vnc_hmac_secret: ['secret'],
+  internal_guest_link_hmac_secret: ['secret'],
   smtp_config: ['password'],
 };
 
