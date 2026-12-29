@@ -114,6 +114,22 @@ export function gameDomain(
   if (!labels.every((label) => LABEL_RE.test(label) && !label.startsWith('xn--'))) return null;
   if (!/^[a-z]{2,63}$/.test(labels[labels.length - 1])) return null;
   if (RESERVED_BASE_SUFFIXES.includes(labels[labels.length - 1])) return null;
+  /* Round5: the base must be a dedicated namespace BELOW the shop
+     origin (play.<domain>), never the origin host itself or its
+     parent. With base == origin (or a parent of it), a claim is a
+     sibling of the panel/www/api hosts and reconcile adopts/deletes
+     unmarked operator records at that name (app/web/sg1.<domain>) —
+     a customer claim could overwrite operator DNS. */
+  const originHost = (() => {
+    try { return new URL(env.MICAHOST_ORIGIN ?? '').hostname.toLowerCase().replace(/\.$/, ''); }
+    catch { return ''; }
+  })();
+  const shopDomain = (env.MICAHOST_DOMAIN ?? '').trim().toLowerCase().replace(/\.$/, '');
+  for (const protectedHost of [originHost, shopDomain]) {
+    if (protectedHost && (raw === protectedHost || protectedHost.endsWith(`.${raw}`))) {
+      return null;
+    }
+  }
   return raw;
 }
 
@@ -181,7 +197,28 @@ export const RESERVED_SUBDOMAIN_NAMES = new Set([
   'noreply', 'no-reply', 'info', 'contact', 'sales', 'marketing', 'blog',
   'news', 'forum', 'community', 'wiki', 'docs', 'git', 'github', 'panel2',
   'cpanel', 'directadmin', 'proxmox', 'docker', 'kubernetes', 'k8s',
+  // Round5: operator-surface names a claim must never adopt/overwrite
+  // or impersonate under the trusted base.
+  'app', 'web', 'dashboard', 'portal', 'gateway', 'origin', 'edge',
+  'verify', 'verification', 'secure', 'checkout', 'account-recovery',
 ]);
+
+/** Round5: trust-bearing segments anywhere in the name
+ *  (admin-panel, support-team, secure-login, sepay-vietqr,
+ *  official-micahost) impersonate the operator under the trusted base
+ *  even though the exact name is not reserved. Curated only: generic
+ *  segments (panel-smp, dns-off-smp, game-night) stay claimable. */
+const RESERVED_TRUST_SEGMENTS = new Set([
+  'admin', 'administrator', 'support', 'billing', 'login', 'auth',
+  'oauth', 'account', 'accounts', 'payment', 'payments', 'wallet',
+  'topup', 'sepay', 'vietqr', 'official', 'staff', 'moderator',
+  'owner', 'security', 'abuse', 'postmaster', 'webmaster',
+  'hostmaster', 'micahost', 'verify', 'verification', 'checkout',
+]);
+/** Infra names with a numeric suffix (api2, ns3, node1, panel-2) are
+ *  operator hostnames, not community names. */
+const RESERVED_INFRA_NUMBERED =
+  /^(?:www|api|panel|mail|smtp|pop|imap|ftp|sftp|ssh|vpn|ns|mx|node|agent|db|cdn|proxy|wake|auth|login|admin|support|billing|status|backup|database|redis|mysql|docker|proxmox|cpanel|gateway|edge|origin)-?\d+$/;
 
 /**
  * Profanity-lite blocklist. Matched per hyphen segment (after leetspeak
@@ -230,7 +267,9 @@ export function validateSubdomainName(raw: string, baseDomain?: string | null): 
   }
   if (/^\d+$/.test(name)) return invalid('Tên subdomain không được chỉ gồm số.');
   if (name.startsWith('xn--')) return invalid('Tên subdomain không được bắt đầu bằng xn--.');
-  if (RESERVED_SUBDOMAIN_NAMES.has(name) || name.startsWith('micahost')) {
+  if (RESERVED_SUBDOMAIN_NAMES.has(name) || name.includes('micahost')
+    || RESERVED_INFRA_NUMBERED.test(name)
+    || name.split('-').some((segment) => RESERVED_TRUST_SEGMENTS.has(segment))) {
     return { ok: false, code: 'reserved-name', message: 'Tên này thuộc danh sách dành riêng của hệ thống, hãy chọn tên khác.' };
   }
   const folded = foldLeetspeak(name);
@@ -365,6 +404,10 @@ export interface GameSubdomainView {
    *  why instead of a live form that can only fail. */
   eligible: boolean;
   ineligibleReason: 'session' | 'term' | 'inactive' | 'not-game' | null;
+  /** Effective SRV port for Minecraft (wake port in node/panel mode,
+   *  published port when wake is off) once synced; the custom-domain
+   *  guide must publish THIS port or joins bypass the wake proxy. */
+  srvPort: number | null;
   syncStatus: 'pending' | 'synced' | 'error' | 'deleting' | 'deleted' | null;
   syncError: string | null;
   lastSyncedAt: number | null;
@@ -403,6 +446,7 @@ function rowToView(
       wakeMode,
       eligible: context?.eligible ?? true,
       ineligibleReason: context?.ineligibleReason ?? null,
+      srvPort: null,
       syncStatus: null,
       syncError: null,
       lastSyncedAt: null,
@@ -433,6 +477,7 @@ function rowToView(
     wakeMode,
     eligible: context?.eligible ?? true,
     ineligibleReason: context?.ineligibleReason ?? null,
+    srvPort: minecraft && row.sync_status === 'synced' ? row.target_port : null,
     syncStatus: row.sync_status,
     syncError: row.last_error,
     lastSyncedAt: row.last_synced_at,
@@ -1121,6 +1166,16 @@ export function buildDesiredDnsRecords(input: {
 
 function recordMatchesDesired(existing: ExistingDnsRecord, desired: DesiredDnsRecord): boolean {
   if (existing.type !== desired.type || existing.name !== desired.name) return false;
+  /* Round5: content equality is not adoption. An unmarked record with
+     the right content but proxied=true / TTL 86400 / no ownership
+     comment was kept as "exact": game traffic went at the Cloudflare
+     HTTP proxy, TTL changes never propagated, and release could not
+     delete it (delete requires our comment) so the released address
+     kept resolving at the old node/port. Metadata mismatch forces an
+     upsert that stamps comment + TTL + proxied=false. */
+  if (existing.comment !== desired.comment
+    || existing.ttl !== desired.ttl
+    || existing.proxied === true) return false;
   if (desired.type === 'SRV') {
     return Boolean(existing.srv && desired.srv
       && existing.srv.priority === desired.srv.priority
@@ -1138,10 +1193,18 @@ function parseProviderRecords(raw: string): ProviderRecordRef[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is ProviderRecordRef => Boolean(
+    /* Round5: bound the fan-out a crafted/restored provider_records
+       blob can cause — sync lists every ref name against the provider
+       each tick. We only ever write <=2 refs (address + SRV). */
+    return parsed.slice(0, 8).filter((item): item is ProviderRecordRef => Boolean(
       item && typeof item === 'object'
       && typeof (item as ProviderRecordRef).id === 'string'
-      && typeof (item as ProviderRecordRef).name === 'string',
+      && (item as ProviderRecordRef).id.length >= 1
+      && (item as ProviderRecordRef).id.length <= 128
+      && typeof (item as ProviderRecordRef).name === 'string'
+      && (item as ProviderRecordRef).name.length <= 253
+      && /^[a-z0-9_.-]+$/i.test((item as ProviderRecordRef).name)
+      && ['A', 'AAAA', 'CNAME', 'SRV'].includes((item as ProviderRecordRef).type),
     ));
   } catch {
     return [];

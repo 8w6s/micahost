@@ -28,6 +28,7 @@ const sample: GameSubdomainView = {
   address: 'survival-smp.play.micahost.demo',
   minecraft: true,
   wakeMode: 'node',
+  srvPort: 25565,
   eligible: true,
   ineligibleReason: null,
   syncStatus: 'synced',
@@ -161,6 +162,6 @@ const cooldownText = v?.renameAvailableAt
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
       <p class="gp-sleep-note" data-sub-ineligible hidden={!ineligibleText}>{ineligibleText}</p>
     </div>
-    <CustomDomainGuide lang={lang} mode={v.minecraft ? 'minecraft' : 'game'} host={preview ? '203.0.113.10' : connectHost} port={preview ? 25571 : connectPort} micahostFqdn={addressReady ? v.fqdn : null} />
+    <CustomDomainGuide lang={lang} mode={v.minecraft ? 'minecraft' : 'game'} host={preview ? '203.0.113.10' : connectHost} port={preview ? 25571 : v.minecraft ? (v.srvPort ?? connectPort) : connectPort} micahostFqdn={addressReady ? v.fqdn : null} />
   </section>
 )}

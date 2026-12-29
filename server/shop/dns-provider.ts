@@ -50,6 +50,9 @@ export interface ExistingDnsRecord {
   srv?: DnsSrvData | null;
   ttl: number;
   comment: string;
+  /** Cloudflare proxy flag when known. Game records must be DNS-only:
+   *  a proxied A/CNAME sends Minecraft TCP at the HTTP proxy. */
+  proxied?: boolean;
 }
 
 export interface DnsProvider {
@@ -109,6 +112,7 @@ interface CloudflareRecord {
   content?: unknown;
   ttl?: unknown;
   comment?: unknown;
+  proxied?: unknown;
   data?: { priority?: unknown; weight?: unknown; port?: unknown; target?: unknown } | null;
 }
 
@@ -132,6 +136,7 @@ function cfRecordToExisting(raw: CloudflareRecord): ExistingDnsRecord | null {
       : null,
     ttl: Number(raw.ttl) || 0,
     comment: typeof raw.comment === 'string' ? raw.comment : '',
+    proxied: raw.proxied === true,
   };
 }
 
@@ -147,10 +152,12 @@ export class CloudflareDnsProvider implements DnsProvider {
     this.fetchFn = opts.fetchFn ?? fetch;
   }
 
-  private async request(path: string, init: RequestInit = {}): Promise<unknown> {
+  private async request(
+    path: string, init: RequestInit = {},
+  ): Promise<{ result: unknown; totalPages: number }> {
     let response: Response;
     try {
-      response = await this.fetchFn(`${CLOUDFLARE_API_BASE}/zones/${this.zoneId}/dns_records${path}`, {
+      response = await this.fetchFn(`${CLOUDFLARE_API_BASE}/zones/${encodeURIComponent(this.zoneId)}/dns_records${path}`, {
         ...init,
         headers: {
           Authorization: `Bearer ${this.token}`,
@@ -194,7 +201,11 @@ export class CloudflareDnsProvider implements DnsProvider {
         if (text) text += decoder.decode();
       }
     } catch { text = ''; }
-    let parsed: { success?: unknown; result?: unknown; errors?: Array<{ code?: unknown; message?: unknown }> } = {};
+    let parsed: {
+      success?: unknown; result?: unknown;
+      result_info?: { total_pages?: unknown };
+      errors?: Array<{ code?: unknown; message?: unknown }>;
+    } = {};
     try {
       parsed = JSON.parse(text) as typeof parsed;
     } catch { /* handled below as a generic failure */ }
@@ -208,16 +219,37 @@ export class CloudflareDnsProvider implements DnsProvider {
         response.status >= 400 && response.status < 500 ? response.status : 502,
       );
     }
-    return parsed.result;
+    const totalPages = Number(parsed.result_info?.total_pages);
+    return {
+      result: parsed.result,
+      totalPages: Number.isInteger(totalPages) && totalPages >= 1 ? totalPages : 1,
+    };
   }
 
   async listByName(name: string): Promise<ExistingDnsRecord[]> {
-    const query = new URLSearchParams({ name, per_page: '100' });
-    const result = await this.request(`?${query.toString()}`);
-    if (!Array.isArray(result)) return [];
-    return result
-      .map((raw) => cfRecordToExisting(raw as CloudflareRecord))
-      .filter((record): record is ExistingDnsRecord => record !== null);
+    /* Round5: reconcile decisions (conflict guard, stale deletes,
+       exact-match adoption) are only sound on the COMPLETE record set
+       at a name. per_page=100 without pagination silently hid record
+       101+: a foreign/stale SRV beyond the page kept routing players
+       while sync reported success. Follow pages, and fail closed past
+       a sane cap instead of reconciling from a partial view. */
+    const MAX_PAGES = 10;
+    const records: ExistingDnsRecord[] = [];
+    for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({ name, per_page: '100', page: String(page) });
+      const { result, totalPages } = await this.request(`?${query.toString()}`);
+      if (totalPages > MAX_PAGES) {
+        throw new DnsProviderError(
+          `Cloudflare DNS có quá nhiều bản ghi tại ${name} (${totalPages} trang); từ chối đồng bộ từ danh sách một phần.`,
+        );
+      }
+      if (!Array.isArray(result)) return records;
+      records.push(...result
+        .map((raw) => cfRecordToExisting(raw as CloudflareRecord))
+        .filter((record): record is ExistingDnsRecord => record !== null));
+      if (page >= totalPages) return records;
+    }
+    return records;
   }
 
   async upsert(record: DesiredDnsRecord, existingId?: string): Promise<string> {
@@ -238,11 +270,26 @@ export class CloudflareDnsProvider implements DnsProvider {
     } else {
       body.content = record.content;
     }
-    const result = existingId
+    const { result } = existingId
       ? await this.request(`/${encodeURIComponent(existingId)}`, { method: 'PUT', body: JSON.stringify(body) })
       : await this.request('', { method: 'POST', body: JSON.stringify(body) });
     const created = cfRecordToExisting((result ?? {}) as CloudflareRecord);
     if (!created) throw new DnsProviderError('Cloudflare DNS không trả về bản ghi vừa tạo.');
+    /* Round5: never persist a provider-record ref for a different
+       record than requested (misdirected/compromised endpoint): the
+       stored id drives later deletes. Fields the response omits are
+       re-verified by the next list; fields it carries must match. */
+    const nameMismatch = created.name !== record.name.toLowerCase().replace(/\.$/, '');
+    const contentMismatch = record.type === 'SRV'
+      ? Boolean(created.srv && record.srv
+        && (created.srv.port !== record.srv.port
+          || created.srv.target !== record.srv.target.toLowerCase().replace(/\.$/, '')))
+      : Boolean(created.content
+        && created.content.toLowerCase().replace(/\.$/, '')
+          !== record.content.toLowerCase().replace(/\.$/, ''));
+    if (created.type !== record.type || nameMismatch || contentMismatch) {
+      throw new DnsProviderError('Cloudflare DNS trả về bản ghi không khớp yêu cầu; từ chối lưu tham chiếu.');
+    }
     return created.id;
   }
 
@@ -294,6 +341,7 @@ export class MockDnsProvider implements DnsProvider {
       srv: record.srv ? { ...record.srv } : null,
       ttl: record.ttl,
       comment: record.comment,
+      proxied: false,
     });
     return id;
   }

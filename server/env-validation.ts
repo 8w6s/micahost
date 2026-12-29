@@ -307,6 +307,21 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
       && !['local', 'internal', 'localhost', 'invalid', 'test', 'example'].includes(labels[labels.length - 1]);
     if (!validDomain) {
       errors.push('MICAHOST_GAME_DOMAIN must be a public domain like play.example.com (free game subdomains would silently stay off).');
+    } else {
+      /* Round5 (keep in sync with gameDomain()): the base must be a
+         dedicated namespace below the shop origin, never the origin
+         host or its parent — claims would be siblings of panel/www
+         and reconcile could adopt/delete operator DNS records. */
+      let originHost = '';
+      try { originHost = new URL(origin).hostname.toLowerCase(); } catch { /* origin error above */ }
+      const shopDomain = get(env, 'MICAHOST_DOMAIN').toLowerCase().replace(/\.$/, '');
+      for (const protectedHost of [originHost, shopDomain]) {
+        if (protectedHost && (gameDomainRaw === protectedHost
+          || protectedHost.endsWith(`.${gameDomainRaw}`))) {
+          errors.push('MICAHOST_GAME_DOMAIN must be a dedicated namespace below the shop domain like play.example.com, not the shop domain itself or its parent (claims could overwrite operator DNS records).');
+          break;
+        }
+      }
     }
   }
   const dnsProvider = get(env, 'MICAHOST_DNS_PROVIDER').toLowerCase();

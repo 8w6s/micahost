@@ -15,8 +15,11 @@ node cho khách làm đích DNS.
   địa chỉ theo node khi node đổi.
 - Chưa nhận subdomain Micahost: chưa có bản ghi địa chỉ nào; nhận
   subdomain miễn phí trước. Không dùng `A play → <IP node>`.
-- Minecraft Java thêm `SRV _minecraft._tcp.play → 0 5 <cổng được cấp>
+- Minecraft Java thêm `SRV _minecraft._tcp.play → 0 5 <cổng SRV>
   <đích>`: SRV mang cổng nên người chơi chỉ gõ `play.<tên-miền>`.
+  Cổng SRV là cổng wake proxy khi bật tự ngủ (mode node/panel) để
+  vào game qua tên miền riêng vẫn đánh thức được server, không phải
+  cổng publish của container; panel tự điền đúng cổng này.
   Đích SRV là tên miền có bản ghi địa chỉ riêng (subdomain Micahost
   hoặc chính `play.<tên-miền>`), không phải alias CNAME.
 - Game khác không có SRV: địa chỉ vẫn là `play.<tên-miền>:<cổng>`.
@@ -37,6 +40,10 @@ mặc định của game (25565…) trừ khi đó là cổng được cấp. B�
   xong và kiểm tra được; chứng chỉ chưa cấp tự động.
 - Tên miền gốc (apex) không đặt CNAME được: dùng subdomain
   (`app.…`, `www.…`).
+- Cổng đích không được là cổng panel/API/wake proxy, và trên máy chủ
+  dùng chung/NAT chỉ được trỏ vào cổng/dải cổng của chính dịch vụ —
+  không trỏ sang cổng của dịch vụ khác trên cùng máy. Tên miền chứa
+  nhãn giả mạo thương hiệu (`micahost-…`) bị từ chối.
 
 ## Vận hành
 
