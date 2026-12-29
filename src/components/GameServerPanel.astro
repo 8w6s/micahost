@@ -737,8 +737,18 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
           <div class="game-file-actions">
             <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={16} /></button>
-            <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={16} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
-            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={16} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
+            <div class="mp-file-create" data-file-create>
+              <button class="game-power-button mp-file-create-toggle" type="button" data-file-create-toggle aria-haspopup="dialog" aria-expanded="false" aria-controls={`file-create-${serverId}`} disabled={!preview && !connected}><span class="mp-file-create-plus" aria-hidden="true">+</span> {lang === 'en' ? 'New' : 'Tạo mới'}</button>
+              <form id={`file-create-${serverId}`} class="mp-file-create-popover" data-file-create-form role="dialog" aria-label={lang === 'en' ? 'Create a file or folder' : 'Tạo tệp hoặc thư mục'} hidden novalidate>
+                <label for={`file-create-name-${serverId}`}>{lang === 'en' ? 'Name' : 'Tên'}</label>
+                <input id={`file-create-name-${serverId}`} name="name" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder={lang === 'en' ? 'e.g. config.yml or plugins' : 'vd: config.yml hoặc plugins'} aria-describedby={`file-create-error-${serverId}`} disabled={preview || !connected} />
+                <p id={`file-create-error-${serverId}`} class="mp-file-create-error" data-file-create-error role="alert" hidden></p>
+                <div class="mp-file-create-actions">
+                  <button class="game-power-button start" type="submit" name="kind" value="file" data-file-create-kind="file" disabled={preview || !connected}><Icon name="file" size={16} /> {lang === 'en' ? 'Create file' : 'Tạo tệp'}</button>
+                  <button class="game-power-button" type="submit" name="kind" value="folder" data-file-create-kind="folder" disabled={preview || !connected}><Icon name="folder" size={16} /> {lang === 'en' ? 'Create folder' : 'Tạo thư mục'}</button>
+                </div>
+              </form>
+            </div>
             {service?.panel_type !== 'code' && <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={16} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>}
             <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}><Icon name="upload" size={16} /> {lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
@@ -1288,7 +1298,7 @@ import { slugifySubdomain } from '../lib/addon-ux';
     });
     const active = root.dataset.active === 'true';
     if (!active) {
-      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-new-folder], [data-file-upload-button], [data-file-upload]';
+      const writeSelector = 'form button, form input, form select, form textarea, [data-power], [data-file-action], [data-file-create-toggle], [data-file-create-form] button, [data-file-create-form] input, [data-file-upload-button], [data-file-upload]';
       const lockWrites = (element: Element) => {
         const controls = [...(element.matches(writeSelector) ? [element] : []), ...element.querySelectorAll(writeSelector)];
         for (const control of controls) {
@@ -3225,8 +3235,88 @@ import { slugifySubdomain } from '../lib/addon-ux';
       void loadFiles();
     });
     root.querySelector('[data-files-refresh]')?.addEventListener('click', () => void loadFiles());
-    root.querySelector('[data-file-new-file]')?.addEventListener('click', () => showFileNameForm('file'));
-    root.querySelector('[data-file-new-folder]')?.addEventListener('click', () => showFileNameForm('folder'));
+    const fileCreate = root.querySelector<HTMLElement>('[data-file-create]');
+    const fileCreateToggle = root.querySelector<HTMLButtonElement>('[data-file-create-toggle]');
+    const fileCreateForm = root.querySelector<HTMLFormElement>('[data-file-create-form]');
+    const fileCreateInput = fileCreateForm?.elements.namedItem('name') as HTMLInputElement | null;
+    const fileCreateError = root.querySelector<HTMLElement>('[data-file-create-error]');
+    const setFileCreateError = (message = '') => {
+      if (fileCreateError) {
+        fileCreateError.textContent = message;
+        fileCreateError.hidden = !message;
+      }
+      fileCreateInput?.toggleAttribute('aria-invalid', Boolean(message));
+    };
+    const closeFileCreate = (returnFocus = false) => {
+      if (!fileCreateForm || fileCreateForm.hidden) return;
+      fileCreateForm.hidden = true;
+      fileCreateToggle?.setAttribute('aria-expanded', 'false');
+      setFileCreateError();
+      if (returnFocus) fileCreateToggle?.focus();
+    };
+    fileCreateToggle?.addEventListener('click', () => {
+      if (!fileCreateForm || !fileCreateInput) return;
+      const willOpen = fileCreateForm.hidden;
+      if (!willOpen) { closeFileCreate(); return; }
+      fileCreateForm.hidden = false;
+      fileCreateToggle.setAttribute('aria-expanded', 'true');
+      fileCreateInput.focus();
+      fileCreateInput.select();
+    });
+    fileCreateInput?.addEventListener('input', () => setFileCreateError());
+    document.addEventListener('click', (event) => {
+      if (!fileCreateForm || fileCreateForm.hidden) return;
+      if (event.target instanceof Node && fileCreate?.contains(event.target)) return;
+      closeFileCreate();
+    });
+    fileCreate?.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || fileCreateForm?.hidden) return;
+      event.preventDefault();
+      closeFileCreate(true);
+    });
+    fileCreateForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!connected || !fileCreateInput) return;
+      const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null;
+      const kind = submitter?.dataset.fileCreateKind === 'folder' ? 'folder' : 'file';
+      const name = fileCreateInput.value.trim();
+      const invalid = !name
+        ? (fileLocale === 'en-GB' ? 'Enter a name first.' : 'Nhập tên trước đã.')
+        : name === '.' || name === '..' || /[\\/\u0000-\u001f\u007f]/.test(name)
+          ? (fileLocale === 'en-GB' ? 'Use a single name without / or \\.' : 'Chỉ nhập một tên, không chứa / hoặc \\.')
+          : '';
+      if (invalid) {
+        setFileCreateError(invalid);
+        fileCreateInput.focus();
+        return;
+      }
+      const buttons = [...fileCreateForm.querySelectorAll<HTMLButtonElement>('[data-file-create-kind]')];
+      buttons.forEach((button) => { button.disabled = true; });
+      fileCreateForm.setAttribute('aria-busy', 'true');
+      try {
+        if (kind === 'folder') await postJson(endpoint('file-folder'), { directory, name });
+        else await postJson(endpoint('file'), { file: pathFor(name), contents: '' });
+        fileCreateInput.value = '';
+        closeFileCreate(true);
+        showFeedback(kind === 'folder' ? g.jsFolderCreated : (fileLocale === 'en-GB' ? `Created “${name}”.` : `Đã tạo tệp “${name}”.`));
+        await loadFiles();
+        if (kind === 'file') {
+          openEditorFile({
+            path: pathFor(name),
+            name: editorTabs.editorPathBasename(name),
+            contents: '',
+            demo: false,
+            readOnly: !active,
+          });
+        }
+      } catch (error) {
+        setFileCreateError(error instanceof Error ? error.message : g.jsActionErr);
+        fileCreateInput.focus();
+      } finally {
+        fileCreateForm.removeAttribute('aria-busy');
+        buttons.forEach((button) => { button.disabled = !connected; });
+      }
+    });
     root.querySelector('[data-file-upload-button]')?.addEventListener('click', () => fileUpload?.click());
     /* Upload queue -> task tray. ONE queue per panel: batches, second
        batches and retries all enqueue into it, so concurrency 2 and
