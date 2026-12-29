@@ -6,6 +6,7 @@ import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
 import { CODE_TIER_HOURLY_VND } from './pricing';
 import { decryptSecret, encryptSecret } from './secret-box';
 import { isDangerousEnvKey } from './dangerous-env';
+import { looksSecretEnvKey } from './secret-detect';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -166,13 +167,12 @@ export function eggAllowsInbound(egg: MicaEgg): boolean {
   return egg.mica.tags.includes('inbound-port') && !egg.mica.tags.includes('outbound-only');
 }
 
-/** Hunt61: secret-looking env names beyond the original
+/** Hunt61 + round8: secret-looking env names beyond the original
  *  TOKEN/SECRET/PASSWORD/API_KEY suffixes — a future LICENSE_KEY /
- *  PRIVATE_KEY / AUTH variable must be masked/encrypted even if its
- *  egg forgot the `secret` rule. */
-export function looksSecretEnvKey(envVariable: string): boolean {
-  return /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY|_AUTH|LICENSE)/.test(envVariable);
-}
+ *  PRIVATE_KEY / AUTH / WEBHOOK_URL / DATABASE_URL variable must be
+ *  masked/encrypted even if its egg forgot the `secret` rule. Shared
+ *  detector so every export surface agrees (secret-detect.ts). */
+export { looksSecretEnvKey };
 
 export function isSecretVariable(v: Pick<MicaEggVariable, 'envVariable' | 'rules'>): boolean {
   return v.rules.split('|').map((r) => r.trim()).includes('secret')

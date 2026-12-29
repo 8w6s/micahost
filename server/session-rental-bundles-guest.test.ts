@@ -204,7 +204,8 @@ test('guest link: signed token, tamper/revoke rejected, view leaks no private fi
   const { token } = rental.createGuestLink(session.id, hostId);
   const view = rental.getGuestSessionView(token)!;
   expect(view.title).toBe('Tối nay sinh tồn');
-  expect(view.host_display_name).toBe('Chủ Buổi Hai');
+  // Round8: host name shortened on the public guest view like payers.
+  expect(view.host_display_name).toBe('Chủ Hai');
   expect(view.total_amount).toBe(12_000); // buổi 5h gói 4GB = 1,5× sàn
   // Phần chia 3.000 > QR khách tối thiểu 2.000 nên khách trả đúng phần chia.
   expect(view.guest_amount).toBe(3_000);

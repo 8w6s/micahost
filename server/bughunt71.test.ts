@@ -80,9 +80,11 @@ describe('hunt71 data-sharing copy matches code payloads', () => {
     }
     // Section 1/3: gateway webhook data collected + ledger retention.
     expect(legalVi).toContain('dữ liệu giao dịch cổng thanh toán báo về');
-    expect(legalVi).toContain('sổ cái giao dịch cổng thanh toán (gồm dữ liệu webhook gốc');
+    expect(legalVi).toContain('Dữ liệu webhook gốc của cổng thanh toán');
+    expect(legalVi).toContain('được xóa sau 180 ngày');
     expect(legalEn).toContain('transaction data payment gateways report back');
-    expect(legalEn).toContain('payment-gateway transaction ledger (including the raw webhook data');
+    expect(legalEn).toContain('Raw payment-gateway webhook data');
+    expect(legalEn).toContain('scrubbed after 180 days');
   });
 
   test('webhook claims are qualified as customer-configured everywhere', () => {

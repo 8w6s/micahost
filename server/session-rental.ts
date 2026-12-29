@@ -517,9 +517,9 @@ function listMembers(db: ReturnType<typeof database>, sessionId: string): Rental
   return db.query<RentalMember, [string]>(`
     SELECT m.*,
       CASE
-        WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
         WHEN TRIM(COALESCE(a.username, '')) <> '' THEN a.username
-        ELSE substr(a.email, 1, instr(a.email, '@') - 1)
+        WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
+        ELSE 'Người dùng Micahost'
       END AS display_name
     FROM rental_session_members m
     JOIN accounts a ON a.id = m.account_id
@@ -1340,7 +1340,7 @@ export function getInvitePreview(code: string, accountId: number, now = Date.now
     session,
     version_label: sessionVersionLabel(db, session.product_id),
     slot_default: sessionSlotDefault(db, session.product_id),
-    host_display_name: host?.display_name ?? 'Chủ buổi',
+    host_display_name: host ? shortDisplayName(host.display_name) : 'Chủ buổi',
     member_count: members.length,
     /* Ux13: bundle seats are host-covered (join charges 0), and guest
        QR money already collected counts toward the preview total. */
@@ -1521,9 +1521,9 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
   for (const member of db.query<RentalMember, string[]>(`
     SELECT m.*,
       CASE
-        WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
         WHEN TRIM(COALESCE(a.username, '')) <> '' THEN a.username
-        ELSE substr(a.email, 1, instr(a.email, '@') - 1)
+        WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
+        ELSE 'Người dùng Micahost'
       END AS display_name
     FROM rental_session_members m
     JOIN accounts a ON a.id = m.account_id
@@ -2788,12 +2788,12 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     status: session.status,
     collect_deadline_at: session.collect_deadline_at,
     ends_at: session.ends_at,
-    host_display_name: host?.display_name ?? 'Chủ buổi',
-    // L5: no per-payer amounts on the public guest view; non-host names
-    // shortened to surname + given name.
+    host_display_name: host ? shortDisplayName(host.display_name) : 'Chủ buổi',
+    // L5 + round8: no per-payer amounts on the public guest view;
+    // every name (host included) shortened to surname + given name.
     payers: [
       ...members.map((m) => ({
-        display_name: m.is_host === 1 ? m.display_name : shortDisplayName(m.display_name),
+        display_name: shortDisplayName(m.display_name),
         is_host: m.is_host === 1,
         is_guest: false,
         paid: m.status === 'paid',

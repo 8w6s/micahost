@@ -12,9 +12,12 @@ export const prerender = false;
 function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   /* Formula-injection guard, but a pure number (negative balance /
-     amount) must stay numeric or spreadsheets read it as text. */
+     amount) must stay numeric or spreadsheets read it as text.
+     Round8: unicode spaces/BOM before the trigger and the | / %
+     DDE-style leaders are guarded too — customer-controlled names,
+     refund notes and audit details ride these exports. */
   const pureNumber = /^-?\d+(\.\d+)?$/.test(raw.trim());
-  const safe = !pureNumber && (/^[\s\u0000-\u001f]*[=+\-@]/.test(raw) || /^[\t\r\n]/.test(raw)) ? `'${raw}` : raw;
+  const safe = !pureNumber && (/^[\s\u0000-\u001f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]*[=+\-@|%]/.test(raw) || /^[\t\r\n]/.test(raw)) ? `'${raw}` : raw;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 

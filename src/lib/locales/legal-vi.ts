@@ -176,7 +176,7 @@ export const legalVi = {
           "Buổi chơi theo giờ: hết buổi, world được giữ 24 giờ để đánh thức cộng thêm 7 ngày lưu giữ, sau đó container và world bị xóa.",
           "Web/VPS không có cửa sổ chấm dứt 7 ngày; dữ liệu giữ nguyên trong lúc tạm ngưng do quá hạn và Micahost chưa công bố mốc tự động xóa dữ liệu Web/VPS.",
           "Xuất dữ liệu hiện có gồm xuất file .micasnap, tải bản sao lưu xuống và tải tệp qua trình quản lý tệp trong panel khi dịch vụ còn đủ điều kiện truy cập; panel chưa có nút xuất toàn bộ dữ liệu tài khoản hay nút tự xóa tài khoản, và Micahost chưa công bố quy trình hay thời hạn xóa tài khoản qua ticket.",
-          "Nhật ký vận hành tự dọn theo mốc: lịch sử đăng nhập và nhật ký email sau 180 ngày, nhật ký kiểm toán quản trị sau 730 ngày, dữ liệu đo thiết bị/trình duyệt sau 90 ngày. Hóa đơn, sổ cái ví, sổ cái giao dịch cổng thanh toán (gồm dữ liệu webhook gốc cổng gửi về) và nội dung ticket chưa có mốc tự động xóa được công bố."
+          "Nhật ký vận hành tự dọn theo mốc: lịch sử đăng nhập và nhật ký email sau 180 ngày, nhật ký kiểm toán quản trị sau 730 ngày, dữ liệu đo thiết bị/trình duyệt sau 90 ngày. Dữ liệu webhook gốc của cổng thanh toán (gồm thông tin người chuyển/người trả mà cổng báo về) được xóa sau 180 ngày, chỉ giữ dòng sổ cái giao dịch; hóa đơn, sổ cái ví và nội dung ticket chưa có mốc tự động xóa được công bố."
         ]
       },
       {

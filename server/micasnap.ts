@@ -14,6 +14,7 @@ import { loadGameEggs } from './games-catalog';
 import { isVersionIdentityKey, resolvedProvisionEnv } from './version-profile';
 import { codeEggById } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
+import { looksSecretEnvKey, looksSecretValue } from './secret-detect';
 import {
   buildAgentEggProvision, createAgentBackupArchive, getAgentServerStatus,
   restoreAgentBackupArchive, runAgentPower, sendAgentConsoleCommand,
@@ -158,12 +159,18 @@ function eggForCtx(ctx: SnapCtx): { egg: MicaEgg | null; eggId: string | null } 
 }
 
 /** Minecraft root config files that ride along with the egg backup
- *  paths (paper-global.yml / velocity.toml stay out: proxy secrets). */
+ *  paths (paper-global.yml / velocity.toml stay out: proxy secrets).
+ *  Round8: banned-ips.json / usercache.json stay OUT of new exports —
+ *  they carry third-party player IP addresses and name/UUID history,
+ *  and the handover flow explicitly encourages giving the file to
+ *  someone else. Legacy snaps that already contain them still import
+ *  (see assertManifestCompatible). */
 export const SNAP_MINECRAFT_CONFIG_PATHS = [
   'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
-  'whitelist.json', 'banned-players.json', 'banned-ips.json',
-  'usercache.json', 'config',
+  'whitelist.json', 'banned-players.json', 'config',
 ];
+const SNAP_LEGACY_IMPORT_PATHS = ['banned-ips.json', 'usercache.json'];
+const SNAP_PLAYER_PII_BASENAMES = new Set(SNAP_LEGACY_IMPORT_PATHS);
 
 export function snapshotPaths(ctx: SnapCtx): {
   eggId: string | null; category: string | null; paths: string[];
@@ -256,7 +263,10 @@ function assertManifestCompatible(
     throw new SnapError('egg-mismatch',
       `Bản chụp thuộc egg ${manifest.egg.id}, server này dùng egg ${eggId ?? 'khác'}. Chỉ nhập vào server cùng loại — hãy đặt gói cùng egg với bản chụp.`, 409);
   }
-  const allowedPaths = new Set(paths);
+  /* Round8: legacy snaps exported before banned-ips/usercache were
+     dropped from new exports must still import into the owner's own
+     service — allow the paths on import only. */
+  const allowedPaths = new Set([...paths, ...SNAP_LEGACY_IMPORT_PATHS]);
   for (const path of manifest.paths) {
     if (!allowedPaths.has(path)) {
       throw new SnapError('invalid',
@@ -388,9 +398,12 @@ export function getSnapshotStatus(serviceId: string, now = Date.now()): Snapshot
 /* Variables (non-secret only)                                         */
 /* ------------------------------------------------------------------ */
 
-/* Hunt61: _KEY/_AUTH/LICENSE added — FIVEM_LICENSE_KEY passed the old
-   name test, so a license key in product env could ride the snap. */
-const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE|_KEY|_AUTH|LICENSE)/i;
+/* Hunt61 + round8: shared secret detector (secret-detect.ts) —
+   WEBHOOK_URL / DATABASE_URL / DB_PASS passed the old name test, so
+   a Discord webhook and a postgres://user:pass@ URL rode the snap.
+   Account-identity variables (STEAM_USERNAME, *_EMAIL, *_LOGIN) are
+   the owner's login identity, not portable server config. */
+const IDENTITY_KEY_RE = /(^|_)(USERNAME|USER|EMAIL|LOGIN|ACCOUNT)(_|$)/i;
 const SHELL_META_RE = /[;&|`$<>\n\r\\'"]/;
 
 function resolvedEnv(ctx: SnapCtx, egg: MicaEgg | null): Record<string, string> {
@@ -446,12 +459,13 @@ export function snapshotVariables(
     const key = variable.envVariable;
     /* Hunt61: the secret RULE excludes too, not only secret-looking
        names — a secret variable with an innocuous name still stays out. */
-    if (!variable.userViewable || SECRET_KEY_RE.test(key)
+    if (!variable.userViewable || looksSecretEnvKey(key) || IDENTITY_KEY_RE.test(key)
       || variable.rules.split('|').map((r) => r.trim()).includes('secret')
       || isSnapAllocationVariable(key) || isVersionIdentityKey(key)) continue;
     const value = env[key];
     if (typeof value !== 'string' || value.length > 512
       || SHELL_META_RE.test(value) || /[\0-\x1f\x7f]/.test(value)
+      || looksSecretValue(value)
       || /^\s*--?[A-Za-z]/.test(value)) continue;
     out[key] = value;
   }
@@ -773,6 +787,12 @@ async function exportSnapshotInner(
     progress.update({ phase: 'snap-pack', bytesDone: undefined });
     let secretFiles = 0;
     const filtered = await filterTarGz(rawPath, payloadPath, ({ path, type }) => {
+      /* Round8: player IP/name history never rides a handover file,
+         even when an egg backup path sweeps the server root. */
+      if (type === 'file'
+        && SNAP_PLAYER_PII_BASENAMES.has((path.split('/').pop() ?? '').toLowerCase())) {
+        return false;
+      }
       if (isSecretSnapPath(path)) {
         if (type === 'file') secretFiles += 1;
         return false;
@@ -1285,7 +1305,8 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
       PRIMARY KEY (service_id, key))`);
     for (const [key, value] of Object.entries(manifest.variables)) {
       const variable = editable.get(key);
-      if (!variable || SECRET_KEY_RE.test(key) || isSnapAllocationVariable(key)
+      if (!variable || looksSecretEnvKey(key) || IDENTITY_KEY_RE.test(key)
+        || looksSecretValue(value) || isSnapAllocationVariable(key)
         || isVersionIdentityKey(key)
         || SHELL_META_RE.test(value) || /^\s*--?[A-Za-z]/.test(value)
         || !variableValueAllowed(variable.rules, value)) continue;
