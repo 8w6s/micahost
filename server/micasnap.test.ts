@@ -36,6 +36,7 @@ const serverDirs = new Map<string, string>();
 let running = true;
 const powerCalls: string[] = [];
 const installedArtifacts: string[] = [];
+const safetyPathsCalls: string[][] = [];
 
 const sha256 = (data: string | Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
@@ -76,17 +77,19 @@ function fakeDeps(): import('./micasnap').SnapDeps {
     },
     consoleCommand: async () => {},
     sleep: async () => {},
-    safetyBackup: async (serviceId, ownerId) => {
+    safetyBackup: async (serviceId, ownerId, requestedPaths) => {
+      safetyPathsCalls.push([...(requestedPaths ?? [])]);
       /* Real safety path needs the agent HTTP API; emulate the stored
          artifact with the same agent archive code + a backup row. */
       const backups = await import('./service-backups');
       const ctx = database().query<{ docker_container_id: string }, [string]>(
         'SELECT docker_container_id FROM services WHERE id = ?',
       ).get(serviceId)!;
-      const paths = ['world', 'world_nether', 'world_the_end', 'plugins',
-        'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
-        'whitelist.json', 'banned-players.json', 'banned-ips.json',
-        'usercache.json', 'config'];
+      const paths = requestedPaths?.length ? requestedPaths
+        : ['world', 'world_nether', 'world_the_end', 'plugins',
+          'server.properties', 'bukkit.yml', 'spigot.yml', 'ops.json',
+          'whitelist.json', 'banned-players.json', 'banned-ips.json',
+          'usercache.json', 'config'];
       const archive = agent.createBackupArchiveWithin(
         serverDirs.get(ctx.docker_container_id)!, paths, {});
       const bytes = new Uint8Array(await new Response(archive.stream).arrayBuffer());
@@ -1154,5 +1157,58 @@ test('hunt18: global pending byte cap refuses queueing (disk fill)', async () =>
     delete process.env.MICAHOST_SNAP_PENDING_MAX_BYTES;
     rmSync(uploadPath, { force: true });
   }
+  rmSync(exported.filePath, { force: true });
+});
+
+test('A1/A3/A4: import keeps target paths absent from snap, safety covers manifest+support, prunes after lock', async () => {
+  const source = insertService({
+    files: {
+      'world/level.dat': 'source-level',
+      'plugins/X/config.yml': 'x: 1\n',
+      'server.properties': 'level-name=world\nmotd=source\n',
+    },
+  });
+  running = false;
+  const exported = await snap.exportSnapshot(source.serviceId, {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  expect(exported.manifest.paths).toContain('world_nether');
+  expect(exported.manifest.includedPaths).not.toContain('world_nether');
+  const target = insertService({
+    files: {
+      'world/level.dat': 'target-level',
+      'world_nether/DIM-1/data.dat': 'target-nether-keep',
+      'world_the_end/DIM1/data.dat': 'target-end-keep',
+      'server.properties': 'level-name=world\nserver-port=25565\n',
+      'ops.json': '[{"name":"target-op"}]',
+    },
+  });
+  const backups = await import('./service-backups');
+  backups.ensureBackupSchema(database());
+  for (let i = 0; i < 5; i++) {
+    database().query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, 'pre-restore', 'ready', 10, ?)`)
+      .run(crypto.randomUUID(), target.serviceId, accountId, T0 - (5 - i) * 3_600_000);
+  }
+  safetyPathsCalls.length = 0;
+  const result = await snap.importSnapshot(target.serviceId, exported.filePath, {
+    accountId, actorId: accountId, now: T0, deps: fakeDeps(),
+  });
+  // A3: dimensions the source never had are not wiped on the target.
+  expect(readTree(target.dir, 'world/level.dat')).toBe('source-level');
+  expect(readTree(target.dir, 'world_nether/DIM-1/data.dat')).toBe('target-nether-keep');
+  expect(readTree(target.dir, 'world_the_end/DIM1/data.dat')).toBe('target-end-keep');
+  // A4: safety copy was asked to cover manifest + support paths,
+  // including root configs outside the egg backup paths.
+  expect(safetyPathsCalls.length).toBe(1);
+  expect(safetyPathsCalls[0]).toContain('server.properties');
+  expect(safetyPathsCalls[0]).toContain('ops.json');
+  expect(safetyPathsCalls[0]).toContain('world_nether');
+  // A1: retention pruned after the restore lock was released.
+  const pre = backups.listServiceBackups(target.serviceId)
+    .filter((b) => b.kind === 'pre-restore' && b.status === 'ready');
+  expect(pre.length).toBe(3);
+  expect(pre.map((b) => b.id)).toContain(result.preImportBackupId);
   rmSync(exported.filePath, { force: true });
 });
