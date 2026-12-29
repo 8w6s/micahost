@@ -93,6 +93,14 @@ function validPort(value: unknown): number | null {
   return Number.isInteger(n) && n >= 1 && n <= 65_535 ? n : null;
 }
 
+/** Bughunt19: wake listen/backend ports must never target host services
+ *  (SSH, panel, docker, the agent API itself) or privileged ports. */
+function validWakePort(value: unknown): number | null {
+  const n = validPort(value);
+  if (n === null || n < 1024 || [2375, 2376, 3001, 4321, 9710].includes(n)) return null;
+  return n;
+}
+
 /** Backend must stay node-local: loopback or RFC1918. A public backend
  *  would turn the agent into an open TCP relay for whoever can push
  *  config, and wake-on-join only ever splices to this node's containers. */
@@ -156,7 +164,7 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
   if (!validPanelCallbackUrl(panelCallbackUrl)) {
     throw new WakeConfigError('panelCallbackUrl must be https (or http on loopback)');
   }
-  const listenPort = input.listenPort === undefined ? WAKE_DEFAULT_LISTEN_PORT : validPort(input.listenPort);
+  const listenPort = input.listenPort === undefined ? WAKE_DEFAULT_LISTEN_PORT : validWakePort(input.listenPort);
   if (!listenPort) throw new WakeConfigError('listenPort is invalid');
   if (!Array.isArray(input.services)) throw new WakeConfigError('services must be an array');
   const services: WakeServiceConfig[] = [];
@@ -186,7 +194,7 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
     }
     const svcListenPort = svc.listenPort === undefined || svc.listenPort === null
       ? undefined
-      : validPort(svc.listenPort) ?? undefined;
+      : validWakePort(svc.listenPort) ?? undefined;
     if (svc.listenPort !== undefined && svc.listenPort !== null && !svcListenPort) {
       reject(`invalid listenPort for ${serviceId}`);
       continue;
@@ -200,7 +208,7 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
     }
     const backendPort = svc.backendPort === null || svc.backendPort === undefined
       ? null
-      : validPort(svc.backendPort);
+      : validWakePort(svc.backendPort);
     if (svc.backendPort !== null && svc.backendPort !== undefined && !backendPort) {
       reject(`invalid backendPort for ${serviceId}`);
       continue;
@@ -885,11 +893,18 @@ export class WakeProxyManager {
     const held = (this.heldByService.get(service.serviceId) ?? 0) + 1;
     if (held > this.opts.maxHeldPerService) { client.destroy(); return; }
     this.heldByService.set(service.serviceId, held);
-    client.once('close', () => {
+    // Bughunt19: the held cap is for the wake/hold phase only. Counting
+    // spliced players until disconnect capped the server at
+    // maxHeldPerService concurrent players regardless of maxPlayers.
+    let released = false;
+    const releaseHeld = () => {
+      if (released) return;
+      released = true;
       const n = (this.heldByService.get(service.serviceId) ?? 1) - 1;
       if (n <= 0) this.heldByService.delete(service.serviceId);
       else this.heldByService.set(service.serviceId, n);
-    });
+    };
+    client.once('close', releaseHeld);
 
     // Buffer login bytes while holding; never unbounded (H12).
     const onHoldData = (chunk: Buffer) => {
@@ -956,6 +971,7 @@ export class WakeProxyManager {
       kick(becameUnavailable ? KICK_UNAVAILABLE : KICK_WAKING);
       return;
     }
+    releaseHeld();
     splice(client, backend, getBuffer());
   }
 }

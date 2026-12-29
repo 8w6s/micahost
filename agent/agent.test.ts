@@ -106,7 +106,7 @@ describe('buildContainerSpec', () => {
     expect(spec.HostConfig.SecurityOpt).toEqual(['no-new-privileges:true']);
     expect(spec.HostConfig.LogConfig.Config).toEqual({ 'max-size': '10m', 'max-file': '3' });
     expect(spec.HostConfig.NetworkMode).toBe('mica-bot-1');
-    expect(spec.HostConfig.Binds).toEqual(['/data/bot-1:/home/container']);
+    expect(spec.HostConfig.Binds).toEqual(['/data/bot-1:/home/container:rw,nosuid,nodev']);
     expect(spec.HostConfig.PortBindings).toEqual({ '3000/tcp': [{ HostPort: '13000' }] });
     expect(spec.HostConfig.StorageOpt).toBeUndefined();
   });

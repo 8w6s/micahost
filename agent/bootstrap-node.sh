@@ -34,6 +34,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = "0" ] || { echo "must run as root" >&2; exit 1; }
+# Bughunt19: validate everything that lands in the env file / systemd
+# unit / nft rules - a newline or metacharacter here is injection.
+case "$AGENT_PORT" in *[!0-9]*|'') echo "--port must be numeric" >&2; exit 2 ;; esac
+[ "$AGENT_PORT" -ge 1024 ] && [ "$AGENT_PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
+case "$TOKEN" in *[!A-Za-z0-9._~+/=-]*) echo "--token has invalid characters" >&2; exit 2 ;; esac
+case "$WAN_IFACE" in *[!A-Za-z0-9_.-]*) echo "--wan-iface has invalid characters" >&2; exit 2 ;; esac
+case "$PANEL" in ''|https://*) ;; *) echo "--panel must be https:// (agent code is downloaded from it and run as root)" >&2; exit 2 ;; esac
 [ "${#TOKEN}" -ge 32 ] || { echo "--token must be at least 32 characters" >&2; exit 1; }
 case "$RUNTIME" in docker|youki) ;; *) echo "--runtime must be docker|youki" >&2; exit 2 ;; esac
 command -v apt-get >/dev/null || { echo "only Debian/Ubuntu (apt) nodes are supported by this script" >&2; exit 1; }
@@ -87,7 +94,14 @@ for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
 done
 
 ENV_FILE=/etc/mica-agent.env
+# Bughunt19: create the token file 600 from the first byte (it used to
+# be world-readable until a chmod many minutes later; a failed install
+# left it 644 forever). Agent binds loopback only: put an HTTPS reverse
+# proxy (Caddy) in front, per docs/deploy.md.
+( umask 077; : > "$ENV_FILE" )
+chmod 600 "$ENV_FILE"
 {
+echo "MICA_AGENT_HOST=127.0.0.1"
   echo "MICA_AGENT_TOKEN=$TOKEN"
   echo "MICA_AGENT_PORT=$AGENT_PORT"
   echo "MICA_AGENT_DATA_DIR=$DATA_DIR"
@@ -100,6 +114,17 @@ if [ "$RUNTIME" = "docker" ]; then
     curl -fsSL https://get.docker.com | sh >/dev/null
   fi
   systemctl enable --now docker >/dev/null 2>&1 || service docker start
+  # Bughunt19: customer containers must not reach host/LAN/metadata.
+  # DOCKER-USER sees forwarded container traffic (NEW only, so replies
+  # to published ports still pass); INPUT from docker bridges is host
+  # access. Best-effort - verify persistence on the node image.
+  if command -v iptables >/dev/null; then
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8; do
+      iptables -C DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP 2>/dev/null || \
+        iptables -I DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP || true
+    done
+    iptables -C INPUT -i 'br-+' -j DROP 2>/dev/null || iptables -I INPUT -i 'br-+' -j DROP || true
+  fi
   docker version --format 'docker server {{.Server.Version}} api {{.Server.APIVersion}}'
   echo "MICA_DOCKER_SOCKET=/var/run/docker.sock" >> "$ENV_FILE"
 else
@@ -127,10 +152,10 @@ else
   if [ ! -x "$ROOTFS/bin/sh" ]; then
     apt-get install -y -qq debootstrap >/dev/null
     debootstrap --variant=minbase --include=wget,ca-certificates \
-      bookworm "$ROOTFS" http://deb.debian.org/debian >/dev/null
+      bookworm "$ROOTFS" https://deb.debian.org/debian >/dev/null
   fi
-  # JRE for Java eggs (Temurin 25, checksum verified by the vendor
-  # .sha256.txt published next to the tarball).
+  # JRE for Java eggs (Temurin 25). NOTE: tarball checksum is not yet
+  # verified here - pin a version + sha256 before selling nodes.
   JRE_DIR=/opt/mica-agent/jre
   if [ ! -x "$JRE_DIR/bin/java" ]; then
     TMP="$(mktemp -d)"
@@ -182,10 +207,12 @@ curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$AGENT_PORT/v1/hea
 echo
 cat <<EOF
 Node ready. Next:
-  1. Open the agent port $AGENT_PORT only to the panel (cloud firewall
-     + host nftables), and the game port range to players.
-  2. Register this node in the panel with the same token.
-  3. Run the acceptance test on this node:
-       MICA_AGENT_URL=http://127.0.0.1:$AGENT_PORT MICA_AGENT_TOKEN=... \\
-         bun $INSTALL_DIR/acceptance-test.ts   (copy from the repo)
+  1. The agent listens on 127.0.0.1:$AGENT_PORT only. Put an HTTPS
+     reverse proxy (Caddy) in front of it, open 443 only to the panel
+     IP, and the game port range to players. Do NOT expose the raw
+     agent port: it is bearer-token HTTP with full node control.
+  2. Register this node in the panel with the same token and the
+     https proxy URL.
+  3. Run the acceptance test on this node (copy acceptance-test.ts
+     from the repo, token from /etc/mica-agent.env).
 EOF

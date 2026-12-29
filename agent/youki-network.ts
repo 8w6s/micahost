@@ -102,6 +102,11 @@ export function nftRules(plan: NetworkPlan, wanIface: string): string[] {
   const rules: string[] = [
     // Customer isolation: bridge-to-bridge is dropped, always.
     `add rule inet mica forward iifname "${plan.bridge}" oifname "${plan.bridge}" ip saddr ${plan.containerIp} drop comment "${tag}-isolation"`,
+    // Bughunt19: never reach host/LAN/cloud-metadata from a container.
+    // Placed before the egress accept; established replies are handled
+    // by the shared established rule, DNAT replies by dnat-fwd below.
+    `add rule inet mica forward iifname "${plan.bridge}" ip saddr ${plan.containerIp} ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8 } drop comment "${tag}-egress-deny-private"`,
+    `add rule inet mica input iifname "${plan.bridge}" ip saddr ${plan.containerIp} drop comment "${tag}-input-deny"`,
     // Egress to the internet (optionally rate-limited per server).
     // Bughunt53: egressMbps is megabits/s; nft mbytes/second would
     // silently allow 8x the sold rate.
@@ -124,6 +129,7 @@ export const NFT_TABLE_SETUP = [
   'add chain inet mica forward { type filter hook forward priority -10; policy accept; }',
   'add chain inet mica prerouting { type nat hook prerouting priority dstnat; policy accept; }',
   'add chain inet mica postrouting { type nat hook postrouting priority srcnat; policy accept; }',
+  'add chain inet mica input { type filter hook input priority -10; policy accept; }',
   // Established/related replies for every container, once.
   'add rule inet mica forward ct state established,related accept comment "mica-established"',
 ];
@@ -246,13 +252,17 @@ export async function teardownNetwork(
   const listed = await exec(['nft', '-a', 'list', 'table', 'inet', 'mica']);
   if (listed.code === 0) {
     for (const line of listed.stdout.split('\n')) {
-      if (!line.includes(`mica-${plan.name}-`)) continue;
+      // Bughunt19: exact tag match — substring teardown of server
+      // "srv" also deleted rules of "srv-2".
+      const tagRe = new RegExp(`comment "mica-${plan.name.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')}-(isolation|egress-deny-private|input-deny|egress-limit|egress|dnat-fwd|dnat-(tcp|udp)-[0-9]+|masq)"`);
+      if (!tagRe.test(line)) continue;
       const handle = /# handle (\d+)/.exec(line)?.[1];
       const chain = /chain (\w+)/.exec(line)?.[1];
       // Chain name is on the enclosing block, not the rule line; the
       // rule keywords identify it instead.
       const inferred = line.includes('dnat') && line.includes('dport')
-        ? 'prerouting' : line.includes('masquerade') ? 'postrouting' : 'forward';
+        ? 'prerouting' : line.includes('masquerade') ? 'postrouting'
+        : line.includes('input-deny') ? 'input' : 'forward';
       if (handle) {
         await exec(['nft', 'delete', 'rule', 'inet', 'mica', chain ?? inferred, 'handle', handle])
           .catch(() => null);
@@ -268,8 +278,25 @@ export async function teardownNetwork(
 export class Ipam {
   constructor(private file: string) {}
   private load(): Record<string, number> {
-    try { return JSON.parse(fs.readFileSync(this.file, 'utf8')) as Record<string, number>; }
-    catch { return {}; }
+    let raw: string;
+    try { raw = fs.readFileSync(this.file, 'utf8'); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      throw error;
+    }
+    // Bughunt19: a corrupt IPAM file used to reset to {} and re-issue
+    // indexes/IPs already in use. Fail closed instead.
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`ipam file corrupt: ${this.file}`);
+    }
+    return parsed as Record<string, number>;
+  }
+  private save(map: Record<string, number>): void {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(map, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
   }
   allocate(name: string): number {
     const map = this.load();
@@ -278,13 +305,12 @@ export class Ipam {
     let index = 1;
     while (used.has(index)) index++;
     map[name] = index;
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(map, null, 2));
+    this.save(map);
     return index;
   }
   release(name: string): void {
     const map = this.load();
     delete map[name];
-    try { fs.writeFileSync(this.file, JSON.stringify(map, null, 2)); } catch { /* gone */ }
+    try { this.save(map); } catch { /* gone */ }
   }
 }
