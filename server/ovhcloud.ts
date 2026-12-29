@@ -270,7 +270,6 @@ export function saveOvhCloudSettings(partial: Partial<OvhCloudSettings>): OvhClo
   const nextEndpoint: OvhEndpointKey = partial.endpoint && partial.endpoint in OVH_ENDPOINTS ? partial.endpoint : current.endpoint;
   const nextSub: OvhSubsidiary = partial.subsidiary && OVH_SUBSIDIARIES.includes(partial.subsidiary) ? partial.subsidiary : current.subsidiary;
   const nextCurrency: OvhSourceCurrency = partial.sourceCurrency && partial.sourceCurrency in DEFAULT_CURRENCY_RATES ? partial.sourceCurrency : current.sourceCurrency;
-
   const rateInput = partial.exchangeRateVnd !== undefined ? Number(partial.exchangeRateVnd) : current.exchangeRateVnd;
   if (!Number.isFinite(rateInput) || rateInput < 1000 || rateInput > 1_000_000) {
     throw new Error('Tỷ giá VND phải trong khoảng 1.000 đến 1.000.000.');
@@ -471,9 +470,11 @@ export async function fetchOvhPublicVpsCatalog(options?: { live?: boolean }): Pr
       const priceMap = new Map<string, number>();
       for (const p of apiPlans) {
         if (!p?.planCode || !Array.isArray(p.pricings)) continue;
+        // Only the default pricing mode: prepaid/discount modes
+        // underprice the retail sync (stock-watch already filters).
         const monthly =
-          p.pricings.find((pr) => pr.interval === 1 && pr.capacities?.includes('renew') && typeof pr.price === 'number') ??
-          p.pricings.find((pr) => pr.interval === 1 && typeof pr.price === 'number');
+          p.pricings.find((pr) => pr.interval === 1 && pr.mode === 'default' && pr.capacities?.includes('renew') && typeof pr.price === 'number') ??
+          p.pricings.find((pr) => pr.interval === 1 && pr.mode === 'default' && typeof pr.price === 'number');
         if (monthly && typeof monthly.price === 'number' && monthly.price > 0) {
           /* Giá micro-unit trên OVH Catalog Public API được nhân 10^8 */
           priceMap.set(p.planCode, Math.round((monthly.price / 100_000_000) * 100) / 100);
@@ -481,11 +482,15 @@ export async function fetchOvhPublicVpsCatalog(options?: { live?: boolean }): Pr
       }
 
       if (priceMap.size > 0) {
-        const merged = CURATED_OVH_VPS_CATALOG_MAP(apiCurrency).map((item) => ({
-          ...item,
-          sourcePrice: priceMap.get(item.planCode) ?? item.sourcePrice,
-          currency: apiCurrency,
-        }));
+        // Plans absent from the live catalog are dropped, not kept
+        // at curated prices relabeled with the API currency.
+        const merged = CURATED_OVH_VPS_CATALOG_MAP(apiCurrency)
+          .filter((item) => priceMap.has(item.planCode))
+          .map((item) => ({
+            ...item,
+            sourcePrice: priceMap.get(item.planCode)!,
+            currency: apiCurrency,
+          }));
         const now = Date.now();
         writeJsonSetting(OVH_CACHE_KEY, {
           subsidiary: settings.subsidiary,

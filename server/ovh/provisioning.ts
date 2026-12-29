@@ -195,6 +195,18 @@ export function createProvisioning(input: {
   }
   const nodeName = input.nodeName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48);
   if (!nodeName) throw new Error('Tên node không hợp lệ.');
+  // Double-submit (double click / resubmit on lag) created two
+  // records that both checked out = two paid machines. One live
+  // provisioning per node name; a failed record keeps the name so
+  // retry goes through retryProvisioning, cancel frees it.
+  const duplicate = database().query<{ id: string; state: string }, [string]>(
+    "SELECT id, state FROM ovh_provisioning WHERE node_name = ? AND state <> 'cancelled' LIMIT 1",
+  ).get(nodeName);
+  if (duplicate) {
+    throw new Error(
+      `Đã có provisioning cho node "${nodeName}" (trạng thái ${duplicate.state}). `
+      + 'Không tạo thêm để tránh đặt trùng máy tính phí; hủy bản ghi cũ trước nếu muốn tạo lại.');
+  }
   const now = Date.now();
   const provisioningId = crypto.randomUUID();
   const row: Row = {
@@ -228,6 +240,12 @@ function createManualProvisioning(input: {
 }): OvhProvisioning {
   const nodeName = input.nodeName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48);
   if (!nodeName) throw new Error('Tên node không hợp lệ.');
+  const duplicate = database().query<{ id: string; state: string }, [string]>(
+    "SELECT id, state FROM ovh_provisioning WHERE node_name = ? AND state <> 'cancelled' LIMIT 1",
+  ).get(nodeName);
+  if (duplicate) {
+    throw new Error(`Đã có provisioning cho node "${nodeName}" (trạng thái ${duplicate.state}). Hủy bản ghi cũ trước nếu muốn tạo lại.`);
+  }
   const now = Date.now();
   const provisioningId = crypto.randomUUID();
   const row: Row = {
@@ -552,9 +570,11 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
   try {
     switch (p.state) {
       case 'selected': {
-        // Snapshot existing machines so delivery can be resolved by diff (H9).
-        const known = await provider.listMachines().catch(() => [] as string[]);
-        if (!step({ known_servers: JSON.stringify(known) })) return getProvisioning(id)!;
+        // Snapshot is informational only now (delivery is resolved
+        // solely from the order, see awaiting_delivery). A failed
+        // snapshot must never overwrite a good one with [].
+        const known = await provider.listMachines().catch(() => null);
+        if (known && !step({ known_servers: JSON.stringify(known) })) return getProvisioning(id)!;
         const cart = p.cartId
           ? { cartId: p.cartId }
           : await provider.createCart({
@@ -610,18 +630,13 @@ async function advanceClaimed(id: string, deps: AdvanceDeps): Promise<OvhProvisi
         break;
       case 'awaiting_delivery': {
         const delivery = await provider.pollDelivery(p.orderRef);
-        let serviceName = delivery.machineId;
-        if (!serviceName) {
-          // Fallback: diff against the pre-order machine snapshot.
-          const row = database().query<{ known_servers: string }, [string]>(
-            'SELECT known_servers FROM ovh_provisioning WHERE id = ?',
-          ).get(id);
-          let known: string[] = [];
-          try { known = JSON.parse(row?.known_servers ?? '[]') as string[]; } catch { known = []; }
-          const current = await provider.listMachines().catch(() => [] as string[]);
-          const fresh = current.filter((name) => !known.includes(name));
-          if (fresh.length === 1) serviceName = fresh[0];
-        }
+        // CRITICAL: only the order itself may name the delivered
+        // machine. The old diff-against-snapshot fallback adopted
+        // any single "new" machine — with an empty/failed snapshot
+        // that was a pre-existing machine, or another order's
+        // machine delivered first — and the next step reinstalls
+        // the OS on it, wiping someone else's data.
+        const serviceName = delivery.machineId;
         if (!serviceName) return p; // chưa giao, chờ lần advance sau
         const machine = await provider.getMachine(serviceName);
         step({
@@ -927,7 +942,9 @@ export async function runNodeOperation(
   if ((op === 'reboot' || op === 'stop' || op === 'reinstall' || op === 'terminate')
     && p.infraNodeId) {
     const active = database().query<{ n: number }, [string]>(
-      "SELECT COUNT(*) AS n FROM services WHERE infra_node_id = ? AND status = 'active'",
+      // Suspended/pending services still have customer data on the
+      // node; counting only 'active' let reinstall wipe them.
+      "SELECT COUNT(*) AS n FROM services WHERE infra_node_id = ? AND status NOT IN ('terminated', 'failed')",
     ).get(p.infraNodeId)?.n ?? 0;
     if (active > 0) {
       throw new Error(

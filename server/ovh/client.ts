@@ -28,8 +28,18 @@ export function readOvhApiConfig(env: Record<string, string | undefined> = proce
   const appSecret = env.MICAHOST_OVH_APP_SECRET?.trim() ?? '';
   const consumerKey = env.MICAHOST_OVH_CONSUMER_KEY?.trim() ?? '';
   if (!appKey || !appSecret || !consumerKey) return null;
+  // Credential-bearing requests must only ever go to a real OVH host;
+  // a mistyped/stale env endpoint would leak the consumer key and
+  // turn the server into an SSRF client. Unknown endpoint = disabled.
+  const endpoint = (env.MICAHOST_OVH_ENDPOINT?.trim() || 'https://eu.api.ovh.com/1.0').replace(/\/+$/, '');
+  const allowedEndpoints = [
+    'https://eu.api.ovh.com/1.0',
+    'https://ca.api.ovh.com/1.0',
+    'https://api.us.ovhcloud.com/1.0',
+  ];
+  if (!allowedEndpoints.includes(endpoint)) return null;
   return {
-    endpoint: (env.MICAHOST_OVH_ENDPOINT?.trim() || 'https://eu.api.ovh.com/1.0').replace(/\/+$/, ''),
+    endpoint,
     appKey, appSecret, consumerKey,
     subsidiary: env.MICAHOST_OVH_SUBSIDIARY?.trim() || 'SG',
     allowOrder: envFlagOn(env, 'MICAHOST_OVH_ALLOW_ORDER'),
@@ -196,16 +206,27 @@ export class HttpOvhClient implements OvhClient {
       // Already-assigned carts error on re-assign; only that is ignorable.
       if (!(err instanceof OvhApiError) || err.status >= 500 || err.status === 0) throw err;
     });
-    const existingItems = await this.request<number[]>('GET', `/order/cart/${cart.cartId}/item`)
-      .catch(() => [] as number[]);
-    const item = existingItems.length
+    // Fail closed: a transient GET error must not look like an empty
+    // cart — that added a SECOND dedicated server, and checkout then
+    // paid for both.
+    const existingItems = await this.request<number[]>('GET', `/order/cart/${cart.cartId}/item`);
+    if ((existingItems?.length ?? 0) > 1) {
+      throw new OvhApiError(409, 'cart_multi_item',
+        `Giỏ OVH ${cart.cartId} có ${existingItems.length} item — dừng để tránh checkout mua trùng máy.`);
+    }
+    const reusedItem = existingItems?.length === 1;
+    const item = reusedItem
       ? { itemId: existingItems[0] }
       : await this.request<{ itemId: number }>('POST', `/order/cart/${cart.cartId}/eco`, {
         planCode, duration: 'P1M', pricingMode: 'default', quantity: 1,
       });
+    // Datacenter rejection (region sold out / wrong code) must abort:
+    // swallowing it checked out a machine in the default datacenter.
+    // On a reused item the configuration may already exist, so only
+    // that retry path tolerates the duplicate-label error.
     await this.request('POST', `/order/cart/${cart.cartId}/item/${item.itemId}/configuration`, {
       label: 'dedicated_datacenter', value: region,
-    }).catch(() => undefined);
+    }).catch((err) => { if (!reusedItem) throw err; });
     await this.request('POST', `/order/cart/${cart.cartId}/item/${item.itemId}/configuration`, {
       label: 'mica_idempotency_key', value: idempotencyKey,
     }).catch(() => undefined);
@@ -216,6 +237,12 @@ export class HttpOvhClient implements OvhClient {
     if (!this.config.allowOrder) {
       throw new OvhApiError(403, 'order_disabled',
         'Đặt hàng OVH đang bị khóa: cần MICAHOST_OVH_ALLOW_ORDER=1 và phê duyệt của chủ shop.');
+    }
+    // Never pay for a cart that does not contain exactly one machine.
+    const items = await this.request<number[]>('GET', `/order/cart/${cartId}/item`);
+    if ((items?.length ?? 0) !== 1) {
+      throw new OvhApiError(409, 'cart_item_count',
+        `Giỏ OVH ${cartId} có ${items?.length ?? 0} item, cần đúng 1 — không checkout.`);
     }
     await this.request('GET', `/order/cart/${cartId}/checkout`);
     const order = await this.request<{ orderId: number; url?: string }>(

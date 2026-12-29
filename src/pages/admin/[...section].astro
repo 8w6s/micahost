@@ -482,6 +482,12 @@ if (Astro.request.method === 'POST' && section === 'nguon-gia') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? '');
   try {
+    // OVH credentials/pricing source: full admin only. Bit 0
+    // (catalog) staff could previously replace/delete the OVH keys
+    // and rewrite exchange rate/markup for the whole price sync.
+    if (['toggle-ovh-backup', 'save-ovh-settings', 'test-ovh-connection', 'sync-ovh-prices', 'link-product-ovh'].includes(intent) && !fullAdmin) {
+      throw new Error(rm.noPermission);
+    }
     if (intent === 'toggle-ovh-backup') {
       const nextEnabled = form.get('enabled') === '1';
       saveOvhCloudSettings({ enabled: nextEnabled });
@@ -2004,6 +2010,7 @@ if (Astro.request.method === 'POST' && section === 'nguon-ovh') {
   const intent = String(form.get('intent') ?? '');
   try {
     if (intent === 'save-ovh-pricing') {
+      if (!fullAdmin) throw new Error(rm.noPermission);
       saveOvhPricingConfig({
         usdVndRate: Number(form.get('usd_vnd_rate')),
         marginPercent: Number(form.get('margin_percent')),

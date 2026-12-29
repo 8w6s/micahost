@@ -9319,6 +9319,8 @@ export async function syncCatalogPricesFromOvh(
 
     const ovhPlan = planByCode.get(planCode);
     if (!ovhPlan) continue;
+    // Never convert a price with another currency's exchange rate.
+    if (ovhPlan.currency !== settings.sourceCurrency) continue;
 
     const calc = calculateOvhRetailPriceVnd(ovhPlan.sourcePrice, settings, cfg?.ovhMarkupOverride ?? null);
     const changed = prod.monthly_price !== calc.retailVnd || cfg?.ovhSourcePrice !== ovhPlan.sourcePrice || cfg?.ovhCurrency !== ovhPlan.currency;
@@ -9331,10 +9333,14 @@ export async function syncCatalogPricesFromOvh(
       currency: ovhPlan.currency,
       previousPrice: prod.monthly_price,
       newPrice: calc.retailVnd,
-      updated: changed && !dryRun,
+      updated: changed && !dryRun && settings.enabled && catalogResult.source === 'live',
     });
 
-    if (!dryRun && changed) {
+    // Disabled source / cache / curated fallback must not rewrite
+    // retail prices (stale or hardcoded prices can sell below
+    // cost); dry-run still reports the would-be changes.
+    const canApply = settings.enabled && catalogResult.source === 'live';
+    if (!dryRun && changed && canApply) {
       updatedCount++;
       const nextCfg: ProductProvisionConfig = {
         ...cfg,
