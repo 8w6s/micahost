@@ -1,49 +1,84 @@
 ---
 import { getDbBackendState } from '../../server/db-backend';
 
+interface Props { lang?: 'vi' | 'en' }
+const { lang = 'vi' } = Astro.props;
+const en = lang === 'en';
 const state = getDbBackendState();
 const saved = Astro.url.searchParams.get('saved') === 'db-backend';
 const mirror = Astro.url.searchParams.get('mirror');
 const last = state.lastMirror;
+const t = en ? {
+  title: 'Database',
+  hint: 'SQLite is the default and the source of truth. Shibadb (beta) runs alongside as a shadow: it mirrors every table as key-value documents through the native library, verifies row counts and checksums, then takes a backup snapshot. It does not replace the primary write path yet because shibadb is still pre-1.0 and has not had an independent audit.',
+  saved: 'Backend choice saved.',
+  mirrorOk: 'Mirror and verification complete.',
+  mirrorErr: 'Mirror failed; see the admin log.',
+  selected: 'Selected backend',
+  sqliteDefault: 'SQLite (default)',
+  nativeLib: 'Native library',
+  nativeMissing: 'Not available — set MICAHOST_SHIBADB_LIB or vendor/shibadb/libshibadb.so',
+  mirrorFile: 'Mirror file',
+  lastMirror: 'Last mirror',
+  rows: 'rows',
+  verified: 'verified',
+  mismatch: 'mismatch',
+  notRun: 'Not run yet',
+  betaLabel: 'Shibadb beta (shadow + backup)',
+  save: 'Save choice',
+  mirrorNow: 'Mirror to shibadb now',
+  attack: 'On attacks: the key-value API has no SQL syntax, so the mirror path has no place for SQL injection. It does not fix missing authorization or unvalidated data, and the native C library adds its own memory surface. The primary path still relies on parameterized SQL queries.',
+} : {
+  title: 'Cơ sở dữ liệu',
+  hint: 'SQLite là mặc định và là nguồn sự thật. Shibadb (beta) chạy song song dạng shadow: mirror mọi bảng thành tài liệu key-value qua thư viện native, kiểm chứng số dòng và checksum, rồi chụp snapshot dự phòng. Chưa thay thế đường ghi chính vì shibadb còn pre-1.0, chưa qua kiểm toán độc lập.',
+  saved: 'Đã lưu lựa chọn backend.',
+  mirrorOk: 'Mirror và kiểm chứng xong.',
+  mirrorErr: 'Mirror thất bại, xem nhật ký quản trị.',
+  selected: 'Backend đang chọn',
+  sqliteDefault: 'SQLite (mặc định)',
+  nativeLib: 'Thư viện native',
+  nativeMissing: 'Chưa có — đặt MICAHOST_SHIBADB_LIB hoặc vendor/shibadb/libshibadb.so',
+  mirrorFile: 'Tệp mirror',
+  lastMirror: 'Mirror gần nhất',
+  rows: 'dòng',
+  verified: 'đã kiểm chứng',
+  mismatch: 'chưa khớp',
+  notRun: 'Chưa chạy',
+  betaLabel: 'Shibadb beta (shadow + dự phòng)',
+  save: 'Lưu lựa chọn',
+  mirrorNow: 'Mirror sang shibadb ngay',
+  attack: 'Về tấn công: API key-value không có cú pháp SQL nên đường mirror không có chỗ cho SQL injection. Nó không sửa được thiếu phân quyền hay dữ liệu chưa kiểm tra, và thư viện C native thêm bề mặt bộ nhớ riêng. Đường chính vẫn dựa vào truy vấn SQL có tham số.',
+};
 ---
 <section class="db-backend" id="db-backend">
-  <h2>Cơ sở dữ liệu</h2>
-  <p class="hint">
-    SQLite là mặc định và là nguồn sự thật. <strong>Shibadb (beta)</strong> chạy song song dạng
-    shadow: mirror mọi bảng thành tài liệu key-value qua thư viện native, kiểm chứng số dòng
-    và checksum, rồi chụp snapshot dự phòng. Chưa thay thế đường ghi chính vì shibadb còn
-    pre-1.0, chưa qua kiểm toán độc lập.
-  </p>
-  {saved && <p class="ok">Đã lưu lựa chọn backend.</p>}
-  {mirror === 'ok' && <p class="ok">Mirror và kiểm chứng xong.</p>}
-  {mirror === 'err' && <p class="err">Mirror thất bại, xem nhật ký quản trị.</p>}
+  <h2>{t.title}</h2>
+  <p class="hint">{t.hint}</p>
+  {saved && <p class="ok">{t.saved}</p>}
+  {mirror === 'ok' && <p class="ok">{t.mirrorOk}</p>}
+  {mirror === 'err' && <p class="err">{t.mirrorErr}</p>}
   <dl>
-    <div><dt>Backend đang chọn</dt><dd>{state.mode === 'sqlite' ? 'SQLite (mặc định)' : 'Shibadb beta (shadow)'}</dd></div>
-    <div><dt>Thư viện native</dt><dd>{state.nativeAvailable ? state.nativeLibrary : 'Chưa có — đặt MICAHOST_SHIBADB_LIB hoặc vendor/shibadb/libshibadb.so'}</dd></div>
-    <div><dt>Tệp mirror</dt><dd>{state.mirrorPath}</dd></div>
-    <div><dt>Mirror gần nhất</dt><dd>{last ? `${new Date(last.at).toLocaleString('vi-VN')} · ${last.totalRows} dòng · checksum ${last.checksum.slice(0, 12)}… · ${last.verified ? 'đã kiểm chứng' : 'chưa khớp'}` : 'Chưa chạy'}</dd></div>
+    <div><dt>{t.selected}</dt><dd>{state.mode === 'sqlite' ? t.sqliteDefault : 'Shibadb beta (shadow)'}</dd></div>
+    <div><dt>{t.nativeLib}</dt><dd>{state.nativeAvailable ? state.nativeLibrary : t.nativeMissing}</dd></div>
+    <div><dt>{t.mirrorFile}</dt><dd>{state.mirrorPath}</dd></div>
+    <div><dt>{t.lastMirror}</dt><dd>{last ? `${new Date(last.at).toLocaleString(en ? 'en-GB' : 'vi-VN')} · ${last.totalRows} ${t.rows} · checksum ${last.checksum.slice(0, 12)}… · ${last.verified ? t.verified : t.mismatch}` : t.notRun}</dd></div>
   </dl>
   <form method="post" action="/admin/settings/?tab=database">
     <input type="hidden" name="intent" value="db-backend-mode" />
     <label>
       <input type="radio" name="mode" value="sqlite" checked={state.mode === 'sqlite'} />
-      SQLite (mặc định)
+      {t.sqliteDefault}
     </label>
     <label>
       <input type="radio" name="mode" value="shibadb-beta" checked={state.mode === 'shibadb-beta'} disabled={!state.nativeAvailable} />
-      Shibadb beta (shadow + dự phòng)
+      {t.betaLabel}
     </label>
-    <button type="submit">Lưu lựa chọn</button>
+    <button type="submit">{t.save}</button>
   </form>
   <form method="post" action="/admin/settings/?tab=database">
     <input type="hidden" name="intent" value="db-backend-mirror" />
-    <button type="submit" disabled={!state.nativeAvailable}>Mirror sang shibadb ngay</button>
+    <button type="submit" disabled={!state.nativeAvailable}>{t.mirrorNow}</button>
   </form>
-  <p class="hint">
-    Về tấn công: API key-value không có cú pháp SQL nên đường mirror không có chỗ cho SQL
-    injection. Nó không sửa được thiếu phân quyền hay dữ liệu chưa kiểm tra, và thư viện C
-    native thêm bề mặt bộ nhớ riêng. Đường chính vẫn dựa vào truy vấn SQL có tham số.
-  </p>
+  <p class="hint">{t.attack}</p>
 </section>
 <style>
   .db-backend { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--border, #ccd4da); border-radius: 16px; background: var(--surface, #f2f3f4); }
