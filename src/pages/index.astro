@@ -129,7 +129,7 @@ const questions = [
   <link rel="manifest" href="/manifest.webmanifest" />
   <SeoMeta lang={lang} title={m.landing.title} description={m.landing.metaDescription} />
 </head>
-<body class="landing-dark">
+<body>
   <a class="skip-link" href="#main">{m.common.skipToMain}</a>
   {!hasPublishedPlans ? <div class="preview-notice">{m.landing.noticeEmpty}</div> : !checkoutAvailable && <div class="preview-notice">{m.landing.noticePaused}</div>}
   <PublicHeader lang={lang} />

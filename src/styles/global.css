@@ -6,39 +6,39 @@
 @import '@fontsource/varela-round/400.css';
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
   font-family: var(--font-ui);
   font-variation-settings: 'ROND' 100;
-  --bg: #e0e3e6; /* Color3: neutral grey, sky only as accent */
-  --surface: #f2f3f4; /* Color3: neutral off-white card */
-  --surface-raised: #e7eaec;
-  --header-surface: #ccd4da; /* Color3: desaturated grey-blue nav, darker than --bg */
-  --header-border: #687b89;
-  --border: rgba(38, 52, 66, 0.30); /* Color3: neutral card edges */
-  --ink: #071c33;
-  --muted: #1a3a5c; /* Sato contrast: secondary text >=4.5:1 on bg/navbar */
-  --dim: #24486b; /* Sato contrast: small labels >=4.5:1 on bg/navbar */
-  --brand: #075985; /* Sato contrast: links/primary >=4.5:1 on bg/navbar, white text on top */
-  --brand-hover: #0c4a6e;
+  --bg: #0a0b0d; /* Dark everywhere (user 2026-12-29) */
+  --surface: #141619;
+  --surface-raised: #1b1e22;
+  --header-surface: #0d0e10;
+  --header-border: #3a3f46;
+  --border: rgba(255, 255, 255, 0.14);
+  --ink: #f2f4f6;
+  --muted: #b8bfc8; /* 10.6:1 on --bg */
+  --dim: #a7aeb8;
+  --brand: #0369a1; /* white text on top 5.9:1 */
+  --brand-hover: #0284c7;
   --content: 1200px;
   /* Canonical design tokens — docs/design-system.md. One standard:
      dominant existing values; do not invent new hex/radius/type sizes. */
-  --surface-hover: #d6dce0;
-  --border-strong: #718391;
+  --surface-hover: #22262c;
+  --border-strong: #565d66;
   --on-brand: #ffffff;
-  --ink-soft: #163a5e;
-  --accent: #075985;
-  --accent-soft: rgba(3, 105, 161, 0.14);
-  --success: #065f46;
-  --warning: #92400e;
-  --danger: #991b1b;
+  --ink-soft: #d6dbe1;
+  --accent: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
   --danger-solid: #b53b43;
   --danger-solid-hover: #c74750;
-  --violet: #6d28d9;
-  --coral: #9a3412;
+  --violet: #c4b5fd;
+  --coral: #fdba74;
   --coral-soft: rgba(234, 88, 12, .09);
   --coral-border: rgba(234, 88, 12, .38);
-  --mint: #115e59;
+  --mint: #5eead4;
   /* Status tint pairs: soft bg + border + dark text on light. */
   --success-soft: rgba(4, 120, 87, .10);
   --success-border: rgba(4, 120, 87, .38);
@@ -46,16 +46,16 @@
   --warning-border: rgba(180, 83, 9, .38);
   --danger-soft: rgba(220, 38, 38, .08);
   --danger-border: rgba(220, 38, 38, .36);
-  --accent-border: rgba(2, 132, 199, .42);
+  --accent-border: rgba(125, 211, 252, 0.45);
   --violet-soft: rgba(124, 58, 237, .09);
   --violet-border: rgba(124, 58, 237, .36);
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 16px;
   --radius-pill: 999px;
-  --shadow-card: 0 10px 28px rgb(31 43 54 / 16%);
-  --shadow-pop: 0 16px 40px rgb(31 43 54 / 22%);
-  --focus-ring: 0 0 0 3px rgb(2 132 199 / 90%); /* >=3:1 non-text vs light surfaces */
+  --shadow-card: 0 10px 28px rgb(0 0 0 / 45%);
+  --shadow-pop: 0 16px 40px rgb(0 0 0 / 55%);
+  --focus-ring: 0 0 0 3px rgb(125 211 252 / 90%);
   --font-ui: 'Google Sans Flex Variable', 'Varela Round', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* Design1 (animate skill): strong curves; built-in ease-out is too
@@ -122,9 +122,9 @@ select:not([multiple]):not([size]):hover,
 select:not([multiple]):not([size]):focus,
 .ui-select:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus-ring); }
 select:disabled, .ui-select:disabled { opacity: .48; cursor: not-allowed; }
-dialog, select { color-scheme: light; }
+dialog, select { color-scheme: dark; }
 select::picker-icon, .ui-select::picker-icon { display: none; }
-select option, select optgroup { background-color: var(--surface-raised); color: var(--ink); color-scheme: light; }
+select option, select optgroup { background-color: var(--surface-raised); color: var(--ink); color-scheme: dark; }
 
 .mica-dd {
   position: relative;
@@ -485,7 +485,7 @@ html, body { overflow-x: clip; }
    and read as "font lost" next to the rounded design. Longhands here
    keep the rounded axis on the whole subtree (guarded by
    server/ux-audit37.test.ts; do not fold back into shorthand). */
-body { margin: 0; background: linear-gradient(180deg, #d4dade 0, #e0e3e6 340px, #e7e9eb 900px); background-attachment: fixed; color: var(--ink); font-family: var(--font-ui); font-size: 16px; line-height: 1.6; font-variation-settings: 'ROND' 100; -webkit-font-smoothing: antialiased; }
+body { margin: 0; background: linear-gradient(180deg, #050607 0, #0a0b0d 340px, #0e1013 900px, #0a0b0d 100%); background-attachment: fixed; color: var(--ink); font-family: var(--font-ui); font-size: 16px; line-height: 1.6; font-variation-settings: 'ROND' 100; -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 [hidden] { display: none !important; }
@@ -499,17 +499,17 @@ main[id]:focus { outline: none; } /* skip-link target takes focus via tabindex=-
 .site-header.is-following { background: color-mix(in srgb, var(--header-surface) 96%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 8px 24px rgb(31 43 54 / 18%); transform: translateY(0); }
 .site-header :focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
 .site-header.is-pushed-up { transform: translateY(-100%); }
-.lang-toggle { display: inline-flex; align-items: center; gap: 5px; height: 40px; padding: 0 11px; border: 1px solid var(--header-border); border-radius: var(--radius-sm); background: #dde3e7; color: var(--ink-soft); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: border-color .14s ease, color .14s ease, background .14s ease; }
+.lang-toggle { display: inline-flex; align-items: center; gap: 5px; height: 40px; padding: 0 11px; border: 1px solid var(--header-border); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink-soft); font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: border-color .14s ease, color .14s ease, background .14s ease; }
 .lang-toggle:hover { border-color: var(--brand); background: var(--surface-raised); color: var(--ink); }
 .lang-toggle .active { color: var(--accent); font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .site-header + main > section[id] { scroll-margin-top: 88px; }
 .brand { color: var(--ink); display: inline-flex; align-items: center; gap: 8px; flex: none; font-weight: 800; font-size: 23px; letter-spacing: -.03em; white-space: nowrap; }
 .brand-symbol { width: 36px; height: 36px; object-fit: contain; flex: none; }
-.header-login { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 15px; border: 1px solid var(--header-border); background: #dde3e7; border-radius: var(--radius-sm); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; transition: border-color .14s ease, background .14s ease; }
+.header-login { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 15px; border: 1px solid var(--header-border); background: var(--surface-raised); border-radius: var(--radius-sm); color: var(--ink); font-size: 14px; font-weight: 700; white-space: nowrap; transition: border-color .14s ease, background .14s ease; }
 .header-login:hover { border-color: var(--brand); background: var(--surface-raised); }
 .header-link { margin-left: auto; flex: none; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--brand); color: var(--on-brand); font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
 .header-link .icon { margin-left: 10px; flex: none; }
-.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: radial-gradient(720px 420px at 82% -80px, rgb(38 110 160 / 7%), transparent 64%), radial-gradient(560px 380px at -120px 110%, rgb(64 125 175 / 5%), transparent 62%), linear-gradient(180deg, #c2ccd3, #d2d8dc 72%, var(--bg)); }
+.hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: radial-gradient(720px 420px at 82% -80px, rgb(56 189 248 / 8%), transparent 64%), linear-gradient(180deg, #101216, #0c0d0f 72%, var(--bg)); }
 .hero-inner { min-height: 520px; display: grid; grid-template-columns: minmax(0, 820px); align-items: center; padding-block: 56px 48px; }
 .hero-copy { position: relative; z-index: 1; }
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-size: 13px; letter-spacing: .01em; font-weight: 700; margin: 0; }
@@ -1061,7 +1061,7 @@ html, body { overflow-x: clip; }
 }
 @media (max-width: 1100px) {
   .product-header-inner { gap: 8px 6px; flex-wrap: wrap; padding-block: 10px; }
-  .product-menu-button { order: 2; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-left: auto; padding: 8px 12px; border: 1px solid var(--header-border); border-radius: var(--radius-sm); background: #dde3e7; color: var(--ink); font-weight: 700; white-space: nowrap; transition: background .14s ease, color .14s ease; }
+  .product-menu-button { order: 2; display: inline-flex; align-items: center; gap: 7px; min-height: 44px; margin-left: auto; padding: 8px 12px; border: 1px solid var(--header-border); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font-weight: 700; white-space: nowrap; transition: background .14s ease, color .14s ease; }
   .product-menu-button[aria-expanded='true'] { background: var(--brand); border-color: transparent; color: var(--on-brand); }
   /* Eval major 1: `.product-header nav` (0,1,1) beat `.product-nav`
      (0,1,0), so flex:1 kept the open menu in the header row as a
@@ -1394,53 +1394,19 @@ astro-dev-toolbar { display: none !important; }
   html { scroll-behavior: auto !important; }
 }
 
-/* Landing dark tone (user 2026-12-29: "theo tông đen đi"). Scoped to the
-   landing body only — panel/admin keep the light tokens. Contrast on
-   --bg #0a0b0d: ink 17.9:1, muted 10.6:1, accent 11.8:1; white on
-   --brand #0369a1 is 5.9:1. No decorative board/console/globe. */
-body.landing-dark {
-  color-scheme: dark;
-  --bg: #0a0b0d;
-  --surface: #141619;
-  --surface-raised: #1b1e22;
-  --surface-hover: #22262c;
-  --header-surface: #0d0e10;
-  --header-border: #3a3f46;
-  --border: rgba(255, 255, 255, 0.14);
-  --border-strong: #565d66;
-  --ink: #f2f4f6;
-  --ink-soft: #d6dbe1;
-  --muted: #b8bfc8;
-  --dim: #a7aeb8;
-  --brand: #0369a1;
-  --brand-hover: #0284c7;
-  --accent: #7dd3fc;
-  --accent-soft: rgba(56, 189, 248, 0.14);
-  --accent-border: rgba(125, 211, 252, 0.45);
-  --success: #34d399;
-  --warning: #fbbf24;
-  --danger: #f87171;
-  --violet: #c4b5fd;
-  --coral: #fdba74;
-  --mint: #5eead4;
-  --shadow-card: 0 10px 28px rgb(0 0 0 / 45%);
-  --shadow-pop: 0 16px 40px rgb(0 0 0 / 55%);
-  --focus-ring: 0 0 0 3px rgb(125 211 252 / 90%);
-  background: linear-gradient(180deg, #050607 0, #0a0b0d 340px, #0e1013 900px, #0a0b0d 100%);
-}
-html:has(body.landing-dark) { background: #0a0b0d; }
-body.landing-dark .hero {
-  background: radial-gradient(720px 420px at 82% -80px, rgb(56 189 248 / 8%), transparent 64%), linear-gradient(180deg, #101216, #0c0d0f 72%, var(--bg));
-}
-body.landing-dark .lang-toggle,
-body.landing-dark .header-login,
-body.landing-dark .product-menu-button { background: var(--surface-raised); }
-body.landing-dark .product-header nav a:hover { background: rgb(255 255 255 / 7%); }
-body.landing-dark .product-header nav a[aria-current='page'] { background: rgb(56 189 248 / 16%); box-shadow: inset 0 0 0 1px rgb(125 211 252 / 40%); }
-body.landing-dark .product-nav-actions,
-body.landing-dark .product-header nav.product-nav { border-color: rgb(255 255 255 / 14%); }
-body.landing-dark .service-list article:hover { border-color: var(--accent-border); }
-body.landing-dark .service-list article:hover a { border-color: var(--accent-border); background: var(--surface-hover); }
-body.landing-dark select option,
-body.landing-dark select optgroup { color-scheme: dark; }
-body.landing-dark :focus-visible { outline-color: var(--accent); }
+/* Dark tone everywhere (user 2026-12-29). Tokens live in :root;
+   contrast on --bg #0a0b0d: ink 17.9:1, muted 10.6:1, accent 11.8:1;
+   white on --brand #0369a1 is 5.9:1. */
+html { background: #0a0b0d; }
+body .lang-toggle,
+body .header-login,
+body .product-menu-button { background: var(--surface-raised); }
+body .product-header nav a:hover { background: rgb(255 255 255 / 7%); }
+body .product-header nav a[aria-current='page'] { background: rgb(56 189 248 / 16%); box-shadow: inset 0 0 0 1px rgb(125 211 252 / 40%); }
+body .product-nav-actions,
+body .product-header nav.product-nav { border-color: rgb(255 255 255 / 14%); }
+body .service-list article:hover { border-color: var(--accent-border); }
+body .service-list article:hover a { border-color: var(--accent-border); background: var(--surface-hover); }
+body select option,
+body select optgroup { color-scheme: dark; }
+body :focus-visible { outline-color: var(--accent); }
