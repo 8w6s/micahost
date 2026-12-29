@@ -542,10 +542,6 @@ button, a, summary, input, select, label { touch-action: manipulation; }
 .plain-link { min-height: 44px; display: inline-flex; align-items: center; gap: 12px; padding: 10px 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--ink); font-size: 14px; font-weight: 700; }
 .plain-link:hover { border-color: var(--muted); background: var(--surface-raised); }
 .hero-art { position: relative; min-width: 0; display: grid; place-items: center; padding-block: 12px; }
-#network-globe { position: absolute; inset: -190px -150px; opacity: 0; transition: opacity .3s ease; pointer-events: none; }
-#network-globe canvas { display: block; }
-.hero-art[data-globe-ready='true'] #network-globe { opacity: .92; }
-.hero-art .hero-demo { position: relative; z-index: 1; }
 /* Hero panel demo: SSR preview, sequential console/resources/split.
    Quiet chrome, one bright moment = the live panel itself. */
 .hero-demo { position: relative; width: min(540px, 100%); margin: 0; min-width: 0; overflow: hidden; padding: 18px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: 0 24px 60px rgb(2 80 140 / 16%); }
@@ -1159,7 +1155,6 @@ html, body { overflow-x: clip; }
   .hero h1 span { color: var(--accent); }
   .hero-description { font-size: 15px; }
   .hero-art { height: auto; margin-top: 28px; }
-  #network-globe { inset: -30px -110px; }
   .hero-demo { width: 100%; }
   .hero-actions { gap: 8px; margin-top: 20px; }
   .section { padding-block: 56px; }
