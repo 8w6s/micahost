@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { database } from './accounts';
 import { probeAgentHealth } from './mica-agent';
 import { decryptSecret, encryptSecret } from './secret-box';
-import { getInfraNode, saveInfraNode, type InfraNode } from './shop';
+import { getInfraNodeWithToken, saveInfraNode, type InfraNode } from './shop';
 import { recordAdminAudit } from './shop/coupons-audit';
 
 /**
@@ -98,7 +98,7 @@ function audit(actor: RotationActor | undefined, action: string, node: InfraNode
 }
 
 function requireAgentNode(nodeId: string): InfraNode {
-  const node = getInfraNode(nodeId);
+  const node = getInfraNodeWithToken(nodeId);
   if (!node) throw new Error('Không tìm thấy node hạ tầng.');
   if (node.driver !== 'mica-agent') {
     throw new Error('Chỉ node Mica Agent mới xoay token theo đường này.');
@@ -239,7 +239,7 @@ export async function confirmTokenRotation(
         location: currentNode.location,
         cpuCores: currentNode.cpu_cores, ramGb: currentNode.ram_gb,
         diskGb: currentNode.disk_gb,
-        enabled: currentNode.enabled === 1, actorId: options.actor?.id,
+        enabled: currentNode.enabled === 1, actorId: options.actor?.id ?? 'system',
       });
     }
     const changed = db.query(`UPDATE node_token_rotations

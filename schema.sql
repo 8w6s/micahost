@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 77 tables, 91 indexes.
+-- Objects: 79 tables, 92 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin'))
+      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     , staff_role_id TEXT, balance INTEGER NOT NULL DEFAULT 0, full_name TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, banned_at INTEGER, ban_reason TEXT NOT NULL DEFAULT '', email_verified_at INTEGER, password_set INTEGER NOT NULL DEFAULT 1);
 
 CREATE TABLE IF NOT EXISTS admin_audit_logs (
@@ -355,7 +356,8 @@ CREATE TABLE IF NOT EXISTS login_otp_challenges (
       next_path TEXT NOT NULL DEFAULT '',
       expires_at INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
 
 CREATE TABLE IF NOT EXISTS login_otp_failures (
@@ -572,6 +574,13 @@ CREATE TABLE IF NOT EXISTS proxmox_provision_jobs (
       updated_at INTEGER NOT NULL
     );
 
+CREATE TABLE IF NOT EXISTS rate_limit_counters (
+    key_hash TEXT NOT NULL,
+    window_start INTEGER NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key_hash, window_start)
+  );
+
 CREATE TABLE IF NOT EXISTS rental_guest_links (
       jti TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
@@ -777,6 +786,15 @@ CREATE TABLE IF NOT EXISTS service_events (
       created_at INTEGER NOT NULL
     );
 
+CREATE TABLE IF NOT EXISTS service_generated_secrets (
+    service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (service_id, key)
+  );
+
 CREATE TABLE IF NOT EXISTS service_modpack_files (
       modpack_id TEXT NOT NULL REFERENCES service_modpacks(id) ON DELETE CASCADE,
       service_id TEXT NOT NULL,
@@ -918,7 +936,8 @@ CREATE TABLE IF NOT EXISTS session_bundles (
 CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY NOT NULL,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
+      expires_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     , created_at INTEGER NOT NULL DEFAULT 0, user_agent TEXT NOT NULL DEFAULT '', ip_address TEXT NOT NULL DEFAULT '', otp_verified_at INTEGER);
 
 CREATE TABLE IF NOT EXISTS shop_settings (
@@ -1067,6 +1086,9 @@ CREATE INDEX IF NOT EXISTS game_subdomains_sync_due
 CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition);
 
 CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limit_counters_window
+    ON rate_limit_counters(window_start);
 
 CREATE INDEX IF NOT EXISTS idx_system_updates_applied_at ON system_updates(applied_at DESC);
 

@@ -6,7 +6,7 @@ import {
   wakeLinkSecret,
 } from '../../../../server/shop';
 import { database } from '../../../../server/accounts';
-import { RateLimiter } from '../../../../server/rate-limit';
+import { RateLimiter, SqliteRateLimiter } from '../../../../server/rate-limit';
 import { apiErrorBody } from '../../../lib/api-error';
 import { clientIpOf } from '../../../lib/client-ip';
 
@@ -25,6 +25,9 @@ const json = (body: unknown, status = 200) => Response.json(body, {
 });
 
 const limiter = new RateLimiter();
+/* Daily wake budget in SQLite: a restart must not refill a leaked
+   link's 30 wakes/day. Minute limits stay in-memory (polling). */
+const dailyLimiter = new SqliteRateLimiter(() => database());
 function rateLimited(ip: string, serviceId: string | null, action: 'get' | 'post'): boolean {
   const limits = action === 'get' ? { ip: 120, svc: 240 } : { ip: 10, svc: 20 };
   if (!limiter.allow(`wake:${action}:ip:${ip}`, limits.ip, 60_000)) return true;
@@ -82,12 +85,12 @@ export const POST: APIRoute = async (context) => {
      fixed the blocker. */
   const before = getSleepStatus(service.serviceId);
   const needsWake = before?.state === 'sleeping';
-  if (needsWake && limiter.exhausted(`wake:day:svc:${service.serviceId}`, 30)) {
+  if (needsWake && dailyLimiter.exhausted(`wake:day:svc:${service.serviceId}`, 30, 86_400_000)) {
     return json(apiErrorBody('wake daily limit'), 429);
   }
   const result = await requestWakeOnJoin(service.serviceId, 'public_page');
   if (needsWake && result.accepted) {
-    limiter.record(`wake:day:svc:${service.serviceId}`, 86_400_000);
+    dailyLimiter.record(`wake:day:svc:${service.serviceId}`, 86_400_000);
   }
   return json({
     productName: service.productName,

@@ -3,7 +3,7 @@ import { database, isFullAdmin } from './accounts';
 import { envFlagOn, isProductionEnv, isStrongSecret } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
 import { getPricingConfig } from './pricing';
-import { RateLimiter } from './rate-limit';
+import { SqliteRateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { recordSchedulerRun } from './metrics';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
@@ -104,10 +104,10 @@ export const CARD_SERIAL_SUBMIT_MAX_PER_DAY = 10;
 /** Pending quá tuổi này chuyển admin duyệt, ngừng auto-poll vô hạn. */
 export const CARD_PENDING_MAX_AGE_MS = 72 * 3_600_000;
 
-const limiter = new RateLimiter();
+const limiter = new SqliteRateLimiter(() => database());
 /** Test hook: xoá bucket rate-limit giữa các test. */
 export function resetCardTopupRateLimits(): void {
-  (limiter as unknown as { buckets: Map<string, unknown> }).buckets.clear();
+  limiter.clearAll();
 }
 
 const schemaReadyFor = new WeakSet<object>();

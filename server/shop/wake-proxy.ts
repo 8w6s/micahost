@@ -1,7 +1,7 @@
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { database } from '../accounts';
 import { inspectContainerCore } from '../mica-agent';
-import { getInfraNode, primaryContainerPortForService, syncPublishedHostPort } from '../shop';
+import { getInfraNodeWithToken, primaryContainerPortForService, syncPublishedHostPort } from '../shop';
 import { getSleepStatus, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { ensureSubdomainSchema } from './subdomain';
 
@@ -579,7 +579,7 @@ export async function resolveWakeTargetByHostname(address: string): Promise<Wake
   if (rows.length !== 1) return null;
   const row = rows[0];
   if (!row.docker_container_id || !row.infra_node_id) return null;
-  const node = getInfraNode(row.infra_node_id);
+  const node = getInfraNodeWithToken(row.infra_node_id);
   if (!node) return null;
   let backendPort: number | null =
     row.published_host_port && row.published_host_port >= 1 && row.published_host_port <= 65_535

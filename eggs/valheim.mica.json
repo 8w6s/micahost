@@ -36,7 +36,7 @@
       "name": "Mật khẩu",
       "description": "Tối thiểu 5 ký tự, không trùng tên server",
       "envVariable": "SERVER_PASSWORD",
-      "defaultValue": "doi-mat-khau",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:5|max:64"

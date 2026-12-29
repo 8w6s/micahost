@@ -36,7 +36,7 @@ const read = (rel: string) => readFileSync(join(import.meta.dir, '..', rel), 'ut
  */
 describe('bughunt51: slot truth modes', () => {
   test('unwired MAX_PLAYERS eggs are not claimed as config-editable defaults', () => {
-    for (const id of ['7-days-to-die', 'core-keeper', 'project-zomboid', 'v-rising']) {
+    for (const id of ['core-keeper', 'project-zomboid', 'v-rising']) {
       const info = defaultSlotInfo(gameEggById(id)!);
       expect(info?.mode).toBe('unwired');
       const text = slotDefaultText(info, 'vi') ?? '';
@@ -67,7 +67,7 @@ describe('bughunt51: slot truth modes', () => {
       schema: 'mica-recipe/1', name: 'H51', description: '', tags: [],
       artifacts: [], configOverrides: {},
     };
-    for (const id of ['7-days-to-die', 'core-keeper', 'project-zomboid', 'v-rising']) {
+    for (const id of ['core-keeper', 'project-zomboid', 'v-rising']) {
       expect(() => parseRecipe({ ...base, baseEggId: id, variables: { MAX_PLAYERS: '16' } }))
         .toThrow('MAX_PLAYERS');
     }

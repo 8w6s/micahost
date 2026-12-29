@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { statSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunked, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
@@ -11,12 +11,13 @@ import { recordGuestRefundHold } from './guest-refund-holds';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
-import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
-import { decryptInfraNodeToken, decryptSettingSecrets, encryptInfraNodeToken, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
+import { decryptInfraNodeToken, decryptSecret, decryptSettingSecrets, encryptInfraNodeToken, encryptSecret, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
 import { locationStockFull, parseLocationStock, usedLocationPlacesMap, validateLocationStockInput } from './location-stock';
+import { validateInfraEndpoint } from './infra-endpoint';
+export { validateInfraEndpoint };
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -101,7 +102,13 @@ import {
 export * from './pricing';
 import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 import { provisionedVersionLabel, versionIdentity } from './version-profile';
-import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
+import { assertSafeStartupTemplate, hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
+import { isDangerousEnvKey } from './dangerous-env';
+import { assertProvisionImageAllowed, hasDigestPin, RegistryClient } from './image-pinning';
+import {
+  isKnownDefaultSecret, isPasswordLikeVariable, variableNeedsGeneratedSecret,
+  type MicaEgg,
+} from './mica-egg';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -859,13 +866,23 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   };
   /* Field thừa trong config cũ bị bỏ qua khi parse. */
   const image = str(src.image, 240); if (image) out.image = image;
-  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH); if (startup) out.startup = startup;
+  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH);
+  if (startup) {
+    // Fail-closed: a startup template with a placeholder inside
+    // $(...)/backticks/arithmetic/unquoted heredoc is dropped here
+    // (saveCatalogProduct rejects it loudly at write time).
+    try { assertSafeStartupTemplate(startup); out.startup = startup; }
+    catch { /* unsafe template never reaches provisioning */ }
+  }
   const environmentJson = str(src.environmentJson, 12000);
   if (environmentJson) {
     try {
       const parsedEnv = JSON.parse(environmentJson);
       if (parsedEnv && typeof parsedEnv === 'object' && !Array.isArray(parsedEnv)) {
-        out.environmentJson = JSON.stringify(parsedEnv);
+        // Dangerous-env blocklist applies to every panel type.
+        const cleanEnv = Object.fromEntries(Object.entries(parsedEnv)
+          .filter(([key]) => !isDangerousEnvKey(key)));
+        out.environmentJson = JSON.stringify(cleanEnv);
       }
     } catch { /* ignore invalid JSON env */ }
   }
@@ -882,7 +899,16 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const dockerImage = str(src.dockerImage, 240); if (dockerImage) out.dockerImage = dockerImage;
   const eggId = str(src.eggId, 64); if (eggId && /^[a-z0-9-]+$/.test(eggId)) out.eggId = eggId;
   const port = posInt(src.port); if (port && port <= 65535) out.port = port;
-  const env = str(src.env, 1000); if (env) out.env = env;
+  const env = str(src.env, 1000);
+  if (env) {
+    const cleanEntries = env.split(/[\r\n,;]+/).map((entry) => entry.trim())
+      .filter(Boolean)
+      .filter((entry) => {
+        const eq = entry.indexOf('=');
+        return !isDangerousEnvKey(eq > 0 ? entry.slice(0, eq) : entry);
+      });
+    if (cleanEntries.length) out.env = cleanEntries.join('\n');
+  }
 
   if (src.billingType === 'pay_by_play') out.billingType = 'pay_by_play';
   else if (src.billingType === 'monthly') out.billingType = 'monthly';
@@ -1060,12 +1086,29 @@ export function saveCatalogProduct(input: {
   // L3: publishing (enabled + priced + located) a game/code product with a
   // floating Docker image lets the runtime change under paying customers.
   // Drafts may keep floating images; opening for sale requires a pin.
+  // Startup template gate at save time (any panel type): placeholder
+  // inside $(...)/backticks/arithmetic/unquoted heredoc is refused
+  // loudly instead of being silently dropped by sanitize on read.
+  {
+    let cfg: ProductProvisionConfig | null = null;
+    try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
+    const rawStartup = typeof input.provisionConfig?.startup === 'string'
+      ? input.provisionConfig.startup : cfg?.startup;
+    if (rawStartup) assertSafeStartupTemplate(rawStartup);
+  }
   if (visible && (panelType === 'game' || panelType === 'code')) {
     let cfg: ProductProvisionConfig | null = null;
     try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
     const image = cfg?.dockerImage || cfg?.image || '';
-    if (image && !isPinnedDockerImage(image)) {
-      throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+    // Publish gate: allowlisted registry + pin (digest or specific
+    // version tag). Provisioning is stricter — digest only — so a
+    // version-tag plan can be edited/published but will refuse to
+    // provision until the operator pins a digest (images:pin).
+    if (image) {
+      assertProvisionImageAllowed(image);
+      if (!isPinnedDockerImage(image)) {
+        throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+      }
     }
     if (cfg?.startup && cfg.startup.length > PROVISION_STARTUP_MAX_LENGTH) {
       throw new Error('startup command too long');
@@ -2162,7 +2205,7 @@ export async function syncServiceCorePower(
       : current.status === 'active' && current.expires_at > Date.now();
   };
   if (svc.docker_container_id && svc.infra_node_id) {
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     await attempt(node?.driver === 'mica-agent' ? 'mica-agent' : 'docker', async () => {
       if (!node) throw new Error('infra node không tồn tại');
       const status = await inspectContainerCore(node, svc.docker_container_id!);
@@ -2318,7 +2361,7 @@ export async function applyServiceCoreResources(
     }
   }
   if (svc.docker_container_id && svc.infra_node_id) {
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     const core = node?.driver === 'mica-agent' ? 'mica-agent' : 'docker';
     try {
       if (!node) throw new Error('infra node không tồn tại');
@@ -6077,11 +6120,18 @@ export interface InfraNode {
   agent_protocol?: number | null;
 }
 
+/** Default node view: metadata only, never the decrypted auth_token.
+ *  Callers that genuinely need the token (placement/provisioning,
+ *  agent/docker fetch, wake push, health, rotation, clash check)
+ *  must use listInfraNodesWithToken()/getInfraNodeWithToken(). */
+export type InfraNodePublic = Omit<InfraNode, 'auth_token'>;
+
 /**
  * M7 (bughunt11): auth_token is encrypted at rest (secret-box, AAD =
- * node id). Reads decrypt transparently; legacy plaintext rows are
- * encrypted in place on first read. Callers that serialize nodes to
- * the admin UI must strip auth_token (admin route does).
+ * node id). WithToken reads decrypt transparently; legacy plaintext
+ * rows are encrypted in place on first read. The default
+ * list/get/save views strip auth_token entirely, so page props and
+ * other metadata consumers never hold the plaintext token.
  */
 function hydrateInfraNode(row: InfraNode): InfraNode {
   if (!row.auth_token) return row;
@@ -6095,11 +6145,26 @@ function hydrateInfraNode(row: InfraNode): InfraNode {
   return { ...row, auth_token: decryptInfraNodeToken(row.id, row.auth_token) };
 }
 
-export function listInfraNodes(): InfraNode[] {
+function stripInfraNodeToken(node: InfraNode): InfraNodePublic {
+  const { auth_token: _stripped, ...rest } = node;
+  return rest;
+}
+
+/** Explicit token-bearing list for placement/agent/docker/wake paths. */
+export function listInfraNodesWithToken(): InfraNode[] {
   return database()
     .query<InfraNode, []>('SELECT * FROM infra_nodes ORDER BY enabled DESC, driver, name')
     .all()
     .map(hydrateInfraNode);
+}
+
+export function listInfraNodes(): InfraNodePublic[] {
+  // Strip the stored value without decrypting: metadata readers
+  // never materialize plaintext tokens at all.
+  return database()
+    .query<InfraNode, []>('SELECT * FROM infra_nodes ORDER BY enabled DESC, driver, name')
+    .all()
+    .map(stripInfraNodeToken);
 }
 
 /** Hunt64: public status page node view — driver/location/enabled only.
@@ -6117,48 +6182,17 @@ export function listPublicInfraNodes(): PublicInfraNode[] {
     .all();
 }
 
-export function getInfraNode(id: string): InfraNode | null {
+/** Explicit token-bearing read for agent/docker/wake/rotation paths. */
+export function getInfraNodeWithToken(id: string): InfraNode | null {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
   return row ? hydrateInfraNode(row) : null;
 }
 
-/** M7 (bughunt5): infra endpoints carry a bearer token with full
- *  control of customer containers. Plain http is only for private /
- *  loopback / internal names; userinfo, paths, query and cloud
- *  metadata addresses are never valid node endpoints. */
-export function validateInfraEndpoint(driver: string, endpoint: string): void {
-  if (driver === 'docker' && /^(?:unix:\/\/|npipe:\/\/)/i.test(endpoint)) {
-    if (!/^(?:unix:\/\/\/[^\s?#]+|npipe:\/\/\/\.\/pipe\/[^\s?#]+)$/i.test(endpoint)) {
-      throw new Error('Docker endpoint requires http://, https://, unix:/// or npipe://');
-    }
-    return;
-  }
-  let url: URL | null = null;
-  try { url = new URL(endpoint); } catch { /* reported below */ }
-  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')
-    || url.username || url.password || url.search || url.hash
-    || (url.pathname !== '/' && url.pathname !== '')) {
-    throw new Error(driver === 'proxmox'
-      ? 'Proxmox endpoint requires https://host:port'
-      : driver === 'mica-agent'
-        ? 'Mica Agent endpoint requires http(s)://host:port'
-        : 'Docker endpoint requires http://, https://, unix:/// or npipe://');
-  }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isMetadataOrLinkLocalHost(host)) {
-    throw new Error('Infra endpoint must not point at a cloud metadata address');
-  }
-  if (driver === 'proxmox' && url.protocol !== 'https:') {
-    throw new Error('Proxmox endpoint requires https://host:port');
-  }
-  if (url.protocol === 'http:' && !isPlainHttpPrivateHost(host)) {
-    // Link-local is metadata territory, never a plain-http private
-    // node — rejected above for both schemes. The shared guard
-    // (server/ip-ranges.ts) judges ULA on parsed IPv6 bytes; the old
-    // /^f[cd]/ name test also matched public DNS names (fc.* / fd*).
-    throw new Error('Infra endpoint requires https:// (http only for private/loopback addresses)');
-  }
+export function getInfraNode(id: string): InfraNodePublic | null {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
+  return row ? stripInfraNodeToken(row) : null;
 }
 
 export function saveInfraNode(input: {
@@ -6179,11 +6213,17 @@ export function saveInfraNode(input: {
   natPortsPerVps?: number;
   natInternalCidr?: string;
   enabled?: boolean;
-  /** Acting admin account (M7). Endpoint/driver/token CHANGES on an
-   *  existing node require full admin; omitted = trusted internal
-   *  caller (OVH provisioning registering a fresh disabled node). */
-  actorId?: number;
-}): InfraNode {
+  /** Acting admin account (M7), REQUIRED fail-closed: a numeric
+   *  account id (endpoint/driver/token changes and enabling then
+   *  require full admin), or the explicit 'system' marker for
+   *  trusted internal callers (OVH provisioning, token rotation).
+   *  Missing/invalid actor throws instead of silently bypassing. */
+  actorId: number | 'system';
+}): InfraNodePublic {
+  if (input.actorId !== 'system'
+    && !(typeof input.actorId === 'number' && Number.isInteger(input.actorId) && input.actorId > 0)) {
+    throw new Error('saveInfraNode requires an explicit actorId (admin account id or \'system\')');
+  }
   const name = input.name.trim().replace(/\s+/g, ' ');
   const driver = input.driver.trim().toLowerCase() as InfraDriver;
   const endpoint = input.endpoint.trim().replace(/\/+$/, '');
@@ -6206,7 +6246,7 @@ export function saveInfraNode(input: {
 
   const db = database();
   const now = Date.now();
-  const existing = input.id ? getInfraNode(input.id) : null;
+  const existing = input.id ? getInfraNodeWithToken(input.id) : null;
   const id = existing?.id ?? randomUUID();
   const rawToken = (input.authToken ?? '').trim();
   if (/[\r\n\0]/.test(rawToken) || rawToken.length > 1024) throw new Error('invalid auth token');
@@ -6220,7 +6260,7 @@ export function saveInfraNode(input: {
   const sensitiveChange = Boolean(existing && (endpointChanged
     || existing.driver !== driver
     || (rawToken !== '' && rawToken !== existing.auth_token)));
-  if (sensitiveChange && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (sensitiveChange && input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được đổi endpoint/driver/token của node hạ tầng.');
   }
   if (endpointChanged && !rawToken) {
@@ -6235,14 +6275,14 @@ export function saveInfraNode(input: {
   // staff must not be able to aim that traffic at their own server:
   // enabling is full-admin only, staff-created nodes stay disabled.
   const enabling = enabled === 1 && (!existing || existing.enabled !== 1);
-  if (enabling && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (enabling && input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được tạo/bật node hạ tầng đang hoạt động. Node do nhân viên tạo phải ở trạng thái tắt chờ duyệt.');
   }
   if (rawToken && driver === 'mica-agent') {
     if (new Set(rawToken).size < 8) {
       throw new Error('Mica Agent token quá yếu (ít ký tự phân biệt). Hãy dùng token ngẫu nhiên.');
     }
-    const clash = listInfraNodes().some((node) => node.id !== id && node.auth_token && node.auth_token === rawToken);
+    const clash = listInfraNodesWithToken().some((node) => node.id !== id && node.auth_token && node.auth_token === rawToken);
     if (clash) throw new Error('Mica Agent token đang trùng với node khác. Mỗi node phải có token riêng.');
   }
 
@@ -6319,7 +6359,7 @@ export function saveInfraNode(input: {
   // bản. Cả hai claim-first idempotent nên bật lại không báo trùng. Chạy
   // nền, lỗi chỉ log + audit, không bao giờ chặn việc bật node.
   if (enabled === 1 && (!existing || existing.enabled !== 1)) {
-    void notifySalesOpenAfterNodeEnable(saved, input.actorId ?? null).catch(() => {});
+    void notifySalesOpenAfterNodeEnable(saved, input.actorId === 'system' ? null : input.actorId).catch(() => {});
   }
   return saved;
 }
@@ -6368,7 +6408,7 @@ export async function notifySalesOpenAfterNodeEnable(
   return { interestNotified, waitlistNotified, errors };
 }
 
-export function getInfraNodeNatStats(node: InfraNode) {
+export function getInfraNodeNatStats(node: Pick<InfraNode, 'id' | 'nat_enabled' | 'nat_port_start' | 'nat_port_end' | 'nat_ports_per_vps'>) {
   const step = Math.max(2, node.nat_ports_per_vps || 20);
   const totalSlots = node.nat_enabled === 1 && node.nat_port_end > node.nat_port_start
     ? Math.floor((node.nat_port_end - node.nat_port_start + 1) / step)
@@ -6387,7 +6427,7 @@ export function getInfraNodeNatStats(node: InfraNode) {
   };
 }
 
-export function selectBestNatNode(location?: string): InfraNode | null {
+export function selectBestNatNode(location?: string): InfraNodePublic | null {
   const nodes = listInfraNodes().filter((n) => n.enabled === 1 && n.nat_enabled === 1);
   if (!nodes.length) return null;
   const loc = (location ?? '').trim().toLowerCase();
@@ -6424,7 +6464,7 @@ function natSlotInternalIp(cidr: string, slotIndex: number): string {
   return `${(ip >>> 24) & 255}.${(ip >>> 16) & 255}.${(ip >>> 8) & 255}.${ip & 255}`;
 }
 
-export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: InfraNode, serviceId: string) {
+export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: InfraNodePublic, serviceId: string) {
   const step = Math.max(2, node.nat_ports_per_vps || 20);
   const totalSlots = Math.floor((node.nat_port_end - node.nat_port_start + 1) / step);
   if (totalSlots <= 0) throw new Error('Node NAT port pool exhausted');
@@ -6467,8 +6507,8 @@ export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: In
          nat_port_end = ?
      WHERE id = ?`
   ).run(node.id, internalIp, sshPort, host || null, natPortStart, natPortEnd, serviceId);
-  // Never hand the decrypted node token back to callers/routes.
-  return { node: { ...node, auth_token: '' }, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
+  // Node view here is already token-free (InfraNodePublic).
+  return { node, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
 }
 
 export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, adminId = 0) {
@@ -6626,13 +6666,13 @@ export interface NodeAllocation {
  *  plan (against current non-terminated allocations) are skipped; among
  *  the rest, Mica Agent nodes win, then the least-loaded by RAM. A node
  *  capacity of 0 means "unknown" and never blocks placement. */
-export function selectContainerNode(
-  nodes: InfraNode[],
+export function selectContainerNode<T extends InfraNodePublic>(
+  nodes: T[],
   location: string,
   need: NodeAllocation,
   allocations: Map<string, NodeAllocation>,
-): InfraNode | null {
-  const fits = (node: InfraNode) => {
+): T | null {
+  const fits = (node: T) => {
     const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
     if (node.cpu_cores > 0 && used.cores + need.cores > node.cpu_cores) return false;
     if (node.ram_gb > 0 && used.memoryMb + need.memoryMb > node.ram_gb * 1024) return false;
@@ -6659,7 +6699,7 @@ export function selectContainerNode(
   const candidates = pool.filter(fits)
     .filter((node) => node.agent_status !== 'down' && node.agent_status !== 'degraded');
   if (!candidates.length) return null;
-  const loadRatio = (node: InfraNode) => {
+  const loadRatio = (node: T) => {
     const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
     return node.ram_gb > 0 ? used.memoryMb / (node.ram_gb * 1024) : 0;
   };
@@ -6750,6 +6790,175 @@ export function claimServiceProvision(serviceId: string) {
     "UPDATE services SET status = 'provisioning', status_note = NULL WHERE id = ? AND status IN ('pending', 'failed')"
   ).run(serviceId);
   return result.changes === 1;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Per-service generated egg secrets (admin/RCON/telnet passwords)     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Egg password variables must never ship a shared default
+ * (doi-mat-khau-*, changeme, ...): at provision time each service
+ * gets its own randomBytes secret, stored encrypted (secret-box,
+ * AAD-bound to service+key) and reused on recreate/reprovision so
+ * the password the owner sees in the panel stays the live one.
+ * A customer/admin-supplied non-default value wins and is stored
+ * the same way, so removing the override later does not rotate it.
+ */
+export function ensureServiceSecretSchema(db = database()) {
+  db.run(`CREATE TABLE IF NOT EXISTS service_generated_secrets (
+    service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (service_id, key)
+  )`);
+}
+
+const serviceSecretAad = (serviceId: string, key: string) =>
+  `service-secret:${serviceId}:${key}`;
+
+function readStoredServiceSecret(serviceId: string, key: string): string | null {
+  ensureServiceSecretSchema();
+  const row = database().query<{ value_enc: string }, [string, string]>(
+    'SELECT value_enc FROM service_generated_secrets WHERE service_id = ? AND key = ?',
+  ).get(serviceId, key);
+  if (!row) return null;
+  try {
+    return decryptSecret(row.value_enc, serviceSecretAad(serviceId, key));
+  } catch {
+    return null;
+  }
+}
+
+function storeServiceSecret(serviceId: string, key: string, value: string): void {
+  ensureServiceSecretSchema();
+  const now = Date.now();
+  database().query(`INSERT INTO service_generated_secrets
+      (service_id, key, value_enc, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(service_id, key) DO UPDATE SET
+      value_enc = excluded.value_enc, updated_at = excluded.updated_at`)
+    .run(serviceId, key, encryptSecret(value, serviceSecretAad(serviceId, key)), now, now);
+}
+
+/**
+ * Resolve password-like egg variables for one service against the
+ * env about to be provisioned. Mutates and returns `env`.
+ * Exported for tests; provisioning calls it for both drivers.
+ */
+export function resolveServiceEggSecrets(
+  serviceId: string,
+  egg: MicaEgg | null,
+  env: Record<string, string>,
+): Record<string, string> {
+  if (!egg) return env;
+  for (const variable of egg.variables) {
+    if (!isPasswordLikeVariable(variable)) continue;
+    const key = variable.envVariable;
+    const current = env[key] ?? variable.defaultValue ?? '';
+    if (current && !isKnownDefaultSecret(current)) {
+      // Supplied value wins; persist it so recreate keeps it even if
+      // the product/override that carried it later disappears.
+      if (readStoredServiceSecret(serviceId, key) !== current) {
+        storeServiceSecret(serviceId, key, current);
+      }
+      env[key] = current;
+      continue;
+    }
+    if (!variableNeedsGeneratedSecret(variable, current)) continue;
+    let secret = readStoredServiceSecret(serviceId, key);
+    if (!secret || isKnownDefaultSecret(secret)) {
+      secret = randomBytes(18).toString('base64url');
+      // INSERT OR IGNORE semantics via re-read: a concurrent
+      // provision of the same service must not rotate the secret
+      // the first one already handed to the container.
+      ensureServiceSecretSchema();
+      const now = Date.now();
+      database().query(`INSERT OR IGNORE INTO service_generated_secrets
+          (service_id, key, value_enc, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)`)
+        .run(serviceId, key, encryptSecret(secret, serviceSecretAad(serviceId, key)), now, now);
+      secret = readStoredServiceSecret(serviceId, key) ?? secret;
+      if (isKnownDefaultSecret(secret)) {
+        secret = randomBytes(18).toString('base64url');
+        storeServiceSecret(serviceId, key, secret);
+      }
+    }
+    env[key] = secret;
+  }
+  return env;
+}
+
+export interface ServiceSecretEntry {
+  key: string;
+  value: string;
+  updatedAt: number;
+}
+
+function assertServiceSecretAccess(serviceId: string, accountId: number, isAdmin: boolean) {
+  const svc = database().query<{ account_id: number; status: string }, [string]>(
+    'SELECT account_id, status FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc) throw new Error('Không tìm thấy dịch vụ.');
+  if (!isAdmin && svc.account_id !== accountId) {
+    throw new Error('Bạn không có quyền với dịch vụ này.');
+  }
+  return svc;
+}
+
+/** Owner (or full admin) view of generated egg passwords. */
+export function listServiceSecrets(
+  serviceId: string, accountId: number, isAdmin = false,
+): ServiceSecretEntry[] {
+  ensureServiceSecretSchema();
+  assertServiceSecretAccess(serviceId, accountId, isAdmin);
+  const rows = database().query<{ key: string; value_enc: string; updated_at: number }, [string]>(
+    'SELECT key, value_enc, updated_at FROM service_generated_secrets WHERE service_id = ? ORDER BY key',
+  ).all(serviceId);
+  return rows.flatMap((row) => {
+    try {
+      return [{
+        key: row.key,
+        value: decryptSecret(row.value_enc, serviceSecretAad(serviceId, row.key)),
+        updatedAt: row.updated_at,
+      }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Owner changes a generated password. Applies at next
+ *  recreate/reprovision (container env is immutable), like code env. */
+export function setServiceSecret(input: {
+  serviceId: string; accountId: number; isAdmin?: boolean;
+  key: string; value: string;
+}): ServiceSecretEntry[] {
+  ensureServiceSecretSchema();
+  const svc = assertServiceSecretAccess(input.serviceId, input.accountId, input.isAdmin ?? false);
+  if (svc.status === 'terminated') {
+    throw new Error('Dịch vụ đã chấm dứt, không sửa mật khẩu được nữa.');
+  }
+  const key = input.key.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key)
+    || !isPasswordLikeVariable({ envVariable: key, rules: '' })) {
+    throw new Error('Tên biến mật khẩu không hợp lệ.');
+  }
+  const value = input.value.trim();
+  if (value.length < 8 || value.length > 64 || /[\0\r\n]/.test(value)
+    || isKnownDefaultSecret(value)) {
+    throw new Error('Mật khẩu phải dài 8–64 ký tự và không phải mật khẩu mặc định dễ đoán.');
+  }
+  // Only keys already generated for this service (i.e. declared by
+  // its egg at provision time) can be rotated here.
+  if (!readStoredServiceSecret(input.serviceId, key)) {
+    throw new Error('Biến mật khẩu không thuộc dịch vụ này.');
+  }
+  storeServiceSecret(input.serviceId, key, value);
+  return listServiceSecrets(input.serviceId, input.accountId, input.isAdmin ?? false);
 }
 
 export async function autoProvisionService(
@@ -6843,7 +7052,7 @@ export async function autoProvisionService(
     /* Game/web chạy trên Docker core (panel custom + Mica Agent);
        VPS ưu tiên Proxmox, chỉ rơi xuống Docker khi chưa cấu hình Proxmox
        mà gói có Docker image. */
-    const dockerImage = cfg.dockerImage || cfg.image;
+    let dockerImage = cfg.dockerImage || cfg.image;
     const useDockerFallback =
       row.panel_type === 'web' ||
       row.panel_type === 'game' ||
@@ -6902,7 +7111,7 @@ export async function autoProvisionService(
     /* Container provisioning (Web / Python / VPS Linux / Game) on a
        Docker node directly or, preferably, a Mica Agent node (Docker
        stays on the node's unix socket; panel ops route via the agent). */
-    const nodes = listInfraNodes().filter(
+    const nodes = listInfraNodesWithToken().filter(
       (n) => (n.driver === 'docker' || n.driver === 'mica-agent') && n.enabled === 1,
     );
     const configuredNode = (cfg.infraNodeId
@@ -6928,6 +7137,28 @@ export async function autoProvisionService(
       );
     if (!dockerImage) {
       throw new Error('Thiếu Docker Image trong cấu hình cấp phát.');
+    }
+    // Supply-chain provision gate: game/code digest-pinned from an
+    // allowlisted registry (version tag no longer enough); web/custom
+    // floating images are resolved to a digest when the registry
+    // answers, and only then provisioned pinned. Resolution failure
+    // keeps the floating ref (operator-visible via log) rather than
+    // stranding a paid web service on a registry outage.
+    assertProvisionImageAllowed(dockerImage, {
+      requireDigest: row.panel_type === 'game' || row.panel_type === 'code',
+    });
+    if ((row.panel_type === 'web' || row.panel_type === 'vps')
+      && !hasDigestPin(dockerImage)
+      && process.env.MICAHOST_IMAGE_PIN_RESOLVE !== 'off') {
+      const resolved = await new RegistryClient({ maxRetries: 0, timeoutMs: 5_000 })
+        .resolveDigest(dockerImage)
+        .catch(() => null);
+      if (resolved?.ok && resolved.pinnedRef) {
+        dockerImage = resolved.pinnedRef;
+      } else {
+        console.warn(`[provision] web image ${dockerImage} could not be digest-pinned `
+          + `(${resolved?.failure ?? 'network-error'}); provisioning floating ref`);
+      }
     }
     if (!targetNode) {
       throw new Error(nodes.length
@@ -7031,10 +7262,20 @@ export async function autoProvisionService(
     if (fullEgg) {
       const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
       for (const variable of fullEgg.variables) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable) && !existingKeys.has(variable.envVariable)) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)
+          && !isDangerousEnvKey(variable.envVariable)
+          && !existingKeys.has(variable.envVariable)) {
           envList.push(`${variable.envVariable}=${variable.defaultValue}`);
         }
       }
+    }
+    // Dangerous-env strip for EVERY panel type (cfg.env,
+    // environmentJson, overrides, egg defaults): loader hooks never
+    // reach the container. STARTUP is provisioning-set, keep it.
+    for (let i = envList.length - 1; i >= 0; i--) {
+      const eq = envList[i].indexOf('=');
+      const key = eq > 0 ? envList[i].slice(0, eq) : '';
+      if (key && key !== 'STARTUP' && isDangerousEnvKey(key)) envList.splice(i, 1);
     }
     let created: { containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced?: boolean; limitsEnforced?: boolean };
     /* Bughunt46: build the egg provision (ports included) once for both
@@ -7047,6 +7288,16 @@ export async function autoProvisionService(
       const key = entry.slice(0, eq);
       if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
       envRecord[key] = entry.slice(eq + 1);
+    }
+    // Per-service generated admin/RCON passwords (both drivers):
+    // placeholder/known defaults and required-but-empty passwords
+    // become a stored random secret, reused on recreate.
+    resolveServiceEggSecrets(row.id, fullEgg, envRecord);
+    for (const [key, value] of Object.entries(envRecord)) {
+      if (!isPasswordLikeVariable({ envVariable: key, rules: '' })) continue;
+      const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+      if (idx >= 0) envList[idx] = `${key}=${value}`;
+      else envList.push(`${key}=${value}`);
     }
     const provision = buildAgentEggProvision({
       fullEgg,
@@ -7112,6 +7363,7 @@ export async function autoProvisionService(
         ports: dockerPorts,
         env: envList,
         hardening: codeHardening,
+        requireDigestPin: row.panel_type === 'game' || row.panel_type === 'code',
         stopCommand: fullEgg?.stopCommand,
       });
     }
@@ -9118,7 +9370,7 @@ export async function deleteTerminatedServiceContainers(
     if (!fresh || fresh.status !== 'terminated'
       || fresh.docker_container_id !== svc.docker_container_id
       || fresh.container_deleted_at !== null) continue;
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     try {
       if (!node) throw new Error('infra node missing');
       const deleteFn = terminatedContainerDeleteImpl ?? deleteContainerCore;

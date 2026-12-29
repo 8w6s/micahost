@@ -39,9 +39,12 @@ interface Props {
   connectionError: string;
   /** Monthly egress usage vs quota (code/tool services only). */
   codeUsage?: CodeEgressUsage | null;
+  /** Generated egg admin/RCON passwords (owner/full-admin only;
+   *  the page only passes these for the service owner). */
+  serviceSecrets?: Array<{ key: string; value: string }>;
 }
 
-const { service, services, accountEmail, accountRole, accountId = 0, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null } = Astro.props;
+const { service, services, accountEmail, accountRole, accountId = 0, tab, preview, active, connected, resources, serverInfo, connectionError, codeUsage = null, serviceSecrets = [] } = Astro.props;
 const lang = resolveLang(Astro.cookies, Astro.url);
 // Ux13: shared wake links must carry the configured public origin, not
 // whatever dev/internal origin the owner happens to browse from.
@@ -388,6 +391,28 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <a class="game-power-button start" href={tabHref('files')}>{lang === 'en' ? 'Open files' : 'Mở mục Tệp'}</a>
             <a class="game-power-button" href={tokenSupportHref}>{lang === 'en' ? 'Ask for guidance (no token in the ticket)' : 'Hỏi hướng dẫn (không dán token vào ticket)'}</a>
           </div>
+        </section>}
+        {!preview && serviceSecrets.length > 0 && <section class="game-panel-card gp-service-secrets" data-service-secrets aria-label={lang === 'en' ? 'Server admin passwords' : 'Mật khẩu quản trị server'}>
+          <h2>{lang === 'en' ? 'Server admin passwords' : 'Mật khẩu quản trị server'}</h2>
+          <p>{lang === 'en'
+            ? 'Generated uniquely for this service (never a shared default). A changed password applies when the container is recreated/reprovisioned.'
+            : 'Sinh riêng cho dịch vụ này (không dùng mật khẩu mặc định chung). Mật khẩu mới áp dụng khi container được tạo lại/cấp phát lại.'}</p>
+          {serviceSecrets.map((secret) => (
+            <div class="gp-service-secret-row">
+              <strong>{secret.key}</strong>
+              <details>
+                <summary>{lang === 'en' ? 'Show' : 'Hiện mật khẩu'}</summary>
+                <code>{secret.value}</code>
+              </details>
+              <form method="post" action={`/api/panel/${serverId}/secret`}>
+                <input type="hidden" name="key" value={secret.key} />
+                <input type="password" name="value" minlength="8" maxlength="64" required autocomplete="new-password"
+                  placeholder={lang === 'en' ? 'New password (8–64 chars)' : 'Mật khẩu mới (8–64 ký tự)'}
+                  aria-label={`${secret.key} ${lang === 'en' ? 'new password' : 'mật khẩu mới'}`} />
+                <button type="submit" class="game-power-button">{lang === 'en' ? 'Change' : 'Đổi'}</button>
+              </form>
+            </div>
+          ))}
         </section>}
         <div class:list={["gp-workspace-grid", { "is-idle": !preview && !connected }]}>
           <section class:list={["game-panel-card", "gp-terminal-card", { "is-idle": !preview && !connected }]}>

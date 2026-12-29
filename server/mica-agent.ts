@@ -9,10 +9,13 @@ import {
   type DockerContainerStatus,
 } from './docker';
 import type { InfraNode } from './shop';
+import { validateInfraEndpoint } from './infra-endpoint';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
-import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
+import { signedAgentHeaders } from './agent-signing';
+import { assertProvisionImageAllowed } from './image-pinning';
+import { isDangerousEnvKey, stripDangerousEnv } from './dangerous-env';
 export type { AgentContainerLimits };
 
 /**
@@ -57,31 +60,24 @@ export interface AgentFileEntry {
   modifiedAt: number;
 }
 
-/** Validate an agent endpoint before any bearer token/secret is sent.
- *  Mirrors shop.validateInfraEndpoint (kept local to avoid a cycle):
- *  no userinfo/path/query, never cloud metadata, plain http only for
- *  private/loopback/internal hosts. */
+/** Validate an agent endpoint before any bearer token is sent.
+ *  Delegates to the shared infra-endpoint law (same rules as
+ *  saveInfraEndpoint/dockerFetch/wake push): no userinfo/path/query,
+ *  never cloud metadata, plain http only for private/loopback/
+ *  internal hosts. */
 export function validateAgentEndpoint(endpointRaw: string): string {
-  const endpoint = endpointRaw.trim().replace(/\/+$/, '');
-  let url: URL;
-  try { url = new URL(endpoint); } catch {
-    throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
+  try {
+    return validateInfraEndpoint('mica-agent', endpointRaw);
+  } catch (error) {
+    // Preserve the historical agent-facing messages where they differ.
+    const message = error instanceof Error ? error.message : '';
+    throw new DockerEngineError(
+      message.includes('requires https://')
+        ? 'Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).'
+        : 'Endpoint Mica Agent không hợp lệ.',
+      500,
+    );
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const metadata = isMetadataOrLinkLocalHost(host);
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:')
-    || url.username || url.password || url.search || url.hash
-    || (url.pathname !== '/' && url.pathname !== '') || metadata) {
-    throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
-  }
-  if (url.protocol === 'http:' && !isPlainHttpPrivateHost(host)) {
-    // Link-local (169.254/16, fe80::/10) is metadata territory, never
-    // a plain-http private node — rejected above for both schemes.
-    // Shared guard judges ULA on parsed IPv6 bytes; the old /^f[cd]/
-    // name test also matched public DNS names (fc.* / fd*).
-    throw new DockerEngineError('Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).', 500);
-  }
-  return endpoint;
 }
 
 /** Agent-supplied error text is untrusted: one line, capped, secrets
@@ -112,6 +108,13 @@ async function agentFetch(
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  // Anti-replay signature over method/path/timestamp/nonce/body
+  // hash (server/agent-signing.ts). Bearer stays for now; agents
+  // verify the signature whenever present and can require it via
+  // MICA_AGENT_REQUIRE_SIGNING=1 once every node is updated.
+  for (const [name, value] of Object.entries(
+    signedAgentHeaders(node.auth_token, init.method ?? 'GET', path, init.body, headers),
+  )) headers.set(name, value);
   try {
     return await fetch(`${endpoint}${path}`, {
       ...init,
@@ -316,7 +319,7 @@ export function buildAgentEggProvision(input: {
         variables: [],
         fileDenylist: [],
       },
-      env: { ...input.env },
+      env: stripDangerousEnv({ ...input.env }),
       ports: input.exposedPort && input.allowInbound !== false
         ? [{ containerPort: input.exposedPort, protocol: 'tcp' }]
         : [],
@@ -328,11 +331,12 @@ export function buildAgentEggProvision(input: {
   }
   const env: Record<string, string> = {};
   for (const variable of fullEgg.variables) {
-    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)
+      && !isDangerousEnvKey(variable.envVariable)) {
       env[variable.envVariable] = variable.defaultValue;
     }
   }
-  Object.assign(env, input.env);
+  Object.assign(env, stripDangerousEnv(input.env));
 
   let ports = input.allowInbound === false ? [] : eggPortSpecs(fullEgg);
   // *_PORT env overrides move the listen port; publish where it listens.
@@ -412,6 +416,25 @@ export async function provisionAgentServer(
     limits?: AgentContainerLimits;
   },
 ): Promise<{ containerId: string; hostPort?: number; ports: AgentServerStatus['ports']; diskQuotaEnforced: boolean; limitsEnforced: boolean }> {
+  // Supply-chain gate before anything reaches the node: game/code
+  // (egg category minecraft/game/bot, or code limits) digest-pinned,
+  // registry allowlisted. The agent re-checks as last line.
+  const eggCategory = String(
+    (input.egg.mica as Record<string, unknown> | undefined)?.category ?? '',
+  ).toLowerCase();
+  const requireDigest = ['minecraft', 'game', 'bot'].includes(eggCategory)
+    || Boolean(input.limits);
+  const gateImage = input.image
+    ?? Object.values((input.egg.dockerImages as Record<string, unknown>) ?? {})
+      .find((v): v is string => typeof v === 'string');
+  if (gateImage) {
+    try {
+      assertProvisionImageAllowed(gateImage, { requireDigest });
+    } catch (error) {
+      throw new DockerEngineError(
+        error instanceof Error ? error.message : 'Docker image bị chặn.', 400);
+    }
+  }
   // Image pull on a fresh node can take minutes; match the agent's own
   // pull timeout instead of failing provisioning early.
   const created = await agentJson<{

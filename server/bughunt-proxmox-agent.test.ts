@@ -50,6 +50,11 @@ test('proxmox panel settings: full-admin only, secret never carried to a new end
     url: 'https://attacker.example', tokenId: 'root@pam!panel', tokenSecret: '', actorId: 999_999,
   })).toThrow();
   expect(() => proxmox.clearProxmoxPanelSettings(999_999)).toThrow();
+  // Missing actor fails closed instead of bypassing full-admin check.
+  expect(() => proxmox.saveProxmoxPanelSettings({
+    url: 'https://192.168.1.10:8006', tokenId: 'root@pam!panel', tokenSecret: '',
+  } as never)).toThrow(/actorId/);
+  expect(() => proxmox.clearProxmoxPanelSettings(undefined as never)).toThrow(/actorId/);
   // Even full admin must re-enter the secret for a different endpoint.
   expect(() => proxmox.saveProxmoxPanelSettings({
     url: 'https://192.168.1.11:8006', tokenId: 'root@pam!panel', tokenSecret: '', actorId: fullAdminId,

@@ -131,7 +131,7 @@ export function importPterodactylEgg(raw: unknown): MicaEgg {
     stopCommand: str(config.stop, 'stop'),
     configFiles: record(config.files),
     installScript: str(installation.script),
-    installContainer: str(installation.container, 'alpine:3.19'),
+    installContainer: str(installation.container, 'alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1'),
     installEntrypoint: str(installation.entrypoint, 'ash'),
     variables,
     fileDenylist: Array.isArray(egg.file_denylist)
@@ -180,6 +180,54 @@ export function exportPterodactylEgg(egg: MicaEgg): Record<string, unknown> {
     })),
     mica: egg.mica,
   };
+}
+
+
+/** Secret-looking variable: value must never be a shared egg default.
+ *  RCON_PORT / SERVER_NAME etc. are not secrets despite the prefix. */
+export function isSecretLookingVariable(
+  variable: Pick<MicaEggVariable, 'envVariable' | 'rules'>,
+): boolean {
+  const key = variable.envVariable.toUpperCase();
+  if (/(^|_)(PORT|NAME|USER|USERNAME|HOST|IP)$/.test(key)) return false;
+  if ((variable.rules ?? '').split('|').map((r) => r.trim()).includes('secret')) return true;
+  return /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|LICENSE_?KEY|PRIVATE_?KEY|CREDENTIAL|AUTH_?KEY)/.test(key);
+}
+
+/** Password-like variable eligible for per-service generation. Tokens
+ *  and API keys are customer-supplied credentials — never invented. */
+export function isPasswordLikeVariable(
+  variable: Pick<MicaEggVariable, 'envVariable' | 'rules'>,
+): boolean {
+  const key = variable.envVariable.toUpperCase();
+  if (/(^|_)(PORT|NAME|USER|USERNAME)$/.test(key)) return false;
+  return /(PASSWORD|PASSWD)/.test(key);
+}
+
+const KNOWN_DEFAULT_SECRET_RE = /^(doi-mat-khau|changeme|change-me|password|passwd|admin|letmein|secret|default|placeholder|example|your[-_]|test|demo|1234|123456|12345678|qwerty|micahost|server|welcome|p@ssw0rd)/;
+
+/** Placeholder / known-default password values shipped in eggs or
+ *  product config (doi-mat-khau-*, changeme, admin, ...). Provisioning
+ *  replaces these with a per-service random secret. */
+export function isKnownDefaultSecret(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return false;
+  return KNOWN_DEFAULT_SECRET_RE.test(normalized)
+    || /^(.)\1{5,}$/.test(normalized);
+}
+
+/** True when provisioning must supply a generated secret for this
+ *  variable: a required password left empty, or any password-like
+ *  variable still carrying a placeholder/known default. A nullable
+ *  empty join password stays empty (public server by choice). */
+export function variableNeedsGeneratedSecret(
+  variable: Pick<MicaEggVariable, 'envVariable' | 'rules'>,
+  value: string,
+): boolean {
+  if (!isPasswordLikeVariable(variable)) return false;
+  if (isKnownDefaultSecret(value)) return true;
+  const required = (variable.rules ?? '').split('|').map((r) => r.trim()).includes('required');
+  return required && !value.trim();
 }
 
 const EGG_LIMITS = {
@@ -281,6 +329,13 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
       seen.add(envName);
       if (typeof v.defaultValue === 'string' && v.defaultValue.length > 4096) {
         errors.push(`variable ${envName}: default value too long`);
+      }
+      // Shared-default admin/RCON passwords are a known-credential
+      // fleet: secret-looking variables ship empty and provisioning
+      // generates a per-service secret (or the customer supplies one).
+      if (typeof v.defaultValue === 'string' && v.defaultValue
+        && isSecretLookingVariable({ envVariable: envName, rules: typeof v.rules === 'string' ? v.rules : '' })) {
+        errors.push(`variable ${envName}: secret-looking variables must not carry a default value`);
       }
       if (typeof v.rules === 'string' && v.rules.length > 512) {
         errors.push(`variable ${envName}: rules too long`);

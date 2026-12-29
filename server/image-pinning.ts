@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { isNonPublicIpAddress } from './ip-ranges';
+import { isMetadataOrLinkLocalHost, isNonPublicIpAddress } from './ip-ranges';
 
 export const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
@@ -102,6 +102,56 @@ export function hasDigestPin(image: string): boolean {
   return /@sha256:[a-f0-9]{64}$/i.test(image.trim());
 }
 
+/**
+ * Provision-time image gate (supply chain): game/code services only
+ * ever run digest-pinned images from an allowlisted registry — a
+ * version tag is NOT enough at provision time, because the tag can be
+ * repointed between publish review and a customer's provision.
+ * Web/custom images may float (the shop resolves+pin a digest when
+ * the registry answers) but the registry allowlist still applies.
+ * Operators extend the allowlist with
+ * MICAHOST_IMAGE_REGISTRY_ALLOWLIST=registry.example.com,ghcr.io
+ * (comma-separated hosts; docker.io/ghcr.io always allowed).
+ */
+export function allowedImageRegistries(
+  env: Record<string, string | undefined> = process.env,
+): Set<string> {
+  const allowed = new Set(['docker.io', 'ghcr.io']);
+  for (const host of (env.MICAHOST_IMAGE_REGISTRY_ALLOWLIST ?? '').split(',')) {
+    const clean = host.trim().toLowerCase();
+    if (/^[a-z0-9.-]+(?::\d+)?$/.test(clean)) allowed.add(clean);
+  }
+  return allowed;
+}
+
+export function normalizeRegistryHost(registry: string): string {
+  const host = registry.trim().toLowerCase();
+  return ['index.docker.io', 'registry-1.docker.io', 'registry.docker.io'].includes(host)
+    ? 'docker.io' : host;
+}
+
+export function assertProvisionImageAllowed(
+  image: string,
+  options: {
+    requireDigest?: boolean;
+    env?: Record<string, string | undefined>;
+  } = {},
+): void {
+  const ref = parseImageReference(image);
+  if (!ref) throw new Error(`invalid Docker image reference: ${image}`);
+  const registry = normalizeRegistryHost(ref.registry);
+  if (!allowedImageRegistries(options.env).has(registry)) {
+    throw new Error(
+      `Docker image registry ${registry} is not allowlisted for provisioning `
+      + '(docker.io/ghcr.io, or MICAHOST_IMAGE_REGISTRY_ALLOWLIST)');
+  }
+  if (options.requireDigest && !ref.digest) {
+    throw new Error(
+      `unpinned Docker image: ${image} — game/code provisioning requires `
+      + 'a digest pin (@sha256:…); a version tag is not enough');
+  }
+}
+
 export type ResolveFailure =
   | 'invalid-reference'
   | 'private-or-unknown-registry'
@@ -147,9 +197,9 @@ const isPrivateHost = (host: string) =>
    only — a DNS name pointing at 169.254.169.254 / RFC1918, or a realm
    on an internal host, must never be fetched. Redirects are errors
    (a 30x could bounce to an internal host) and bodies are capped. */
-const TOKEN_BODY_CAP_BYTES = 64 * 1024;
-const HUB_BODY_CAP_BYTES = 256 * 1024;
-const MANIFEST_BODY_CAP_BYTES = 8 * 1024 * 1024;
+export const TOKEN_BODY_CAP_BYTES = 64 * 1024;
+export const HUB_BODY_CAP_BYTES = 256 * 1024;
+export const MANIFEST_BODY_CAP_BYTES = 4 * 1024 * 1024;
 
 async function readBodyCapped(response: Response, cap: number): Promise<Uint8Array | null> {
   if (!response.body) return new Uint8Array();
@@ -182,6 +232,81 @@ export function parseAuthChallenge(header: string | null): {
   const realm = params.get('realm');
   if (!realm) return null;
   return { realm, service: params.get('service') ?? null, scope: params.get('scope') ?? null };
+}
+
+async function readJsonCapped<T>(res: Response, maxBytes: number): Promise<T | null> {
+  const bytes = await readBodyCapped(res, maxBytes);
+  if (!bytes || !bytes.length) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Known registry -> token-realm host pairs that differ from the
+ *  registry host itself (Docker Hub, GitLab). Everything else must
+ *  be the registry host or share its registrable domain
+ *  (registry.example.com -> auth.example.com). */
+const KNOWN_TOKEN_REALM_HOSTS: Record<string, string[]> = {
+  'registry-1.docker.io': ['auth.docker.io'],
+  'docker.io': ['auth.docker.io'],
+  'index.docker.io': ['auth.docker.io'],
+  'registry.gitlab.com': ['gitlab.com'],
+};
+
+const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'com.au', 'net.au', 'co.nz', 'com.br', 'com.vn',
+  'co.jp', 'co.kr', 'com.tw', 'com.hk', 'com.sg', 'co.in', 'com.mx',
+]);
+
+function registrableDomain(host: string): string {
+  const labels = host.split('.').filter(Boolean);
+  if (labels.length <= 2) return host;
+  const lastTwo = labels.slice(-2).join('.');
+  return MULTI_LABEL_PUBLIC_SUFFIXES.has(lastTwo)
+    ? labels.slice(-3).join('.')
+    : lastTwo;
+}
+
+function isPrivateOrMetadataHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return clean === 'localhost' || clean.endsWith('.localhost')
+    || /\.(local|internal|lan|home\.arpa)$/.test(clean)
+    || isMetadataOrLinkLocalHost(clean)
+    || isNonPublicIpAddress(clean);
+}
+
+/**
+ * A WWW-Authenticate realm is registry-controlled input: only fetch
+ * it over https, with no userinfo, never at a private/metadata host,
+ * and only when its host is the registry host, a known token host
+ * for that registry, or under the same registrable domain. This
+ * stops a challenge from turning the pinner into an SSRF client
+ * against internal https services or an unrelated third party.
+ */
+export function isAllowedTokenRealm(realm: string, registryHost: string): boolean {
+  let realmUrl: URL;
+  let registryUrl: URL;
+  try {
+    realmUrl = new URL(realm);
+    registryUrl = new URL(`https://${registryHost}`);
+  } catch {
+    return false;
+  }
+  if (realmUrl.protocol !== 'https:' || realmUrl.username || realmUrl.password) return false;
+  const realmHost = realmUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const regHost = registryUrl.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!realmHost || isPrivateOrMetadataHost(realmHost)) return false;
+  // A non-default port is only trusted on the exact registry host.
+  if (realmUrl.port && realmUrl.port !== '443' && realmHost !== regHost) return false;
+  if (realmHost === regHost) return true;
+  if ((KNOWN_TOKEN_REALM_HOSTS[regHost] ?? []).includes(realmHost)) return true;
+  // IP literals have no registrable domain: exact match only (above).
+  const ipLiteral = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+  if (ipLiteral.test(realmHost) || ipLiteral.test(regHost)
+    || realmHost.includes(':') || regHost.includes(':')) return false;
+  return registrableDomain(realmHost) === registrableDomain(regHost);
 }
 
 const retryAfterMs = (res: Response, now: Date): number | null => {
@@ -249,6 +374,9 @@ export class RegistryClient {
       ?? process.env.HTTP_PROXY ?? process.env.http_proxy;
     return this.fetchFn(url, {
       ...init,
+      // Never follow redirects: a registry/token endpoint redirecting
+      // elsewhere (internal host, downgrade, credential-bearing URL)
+      // is refused instead of re-validated hop by hop.
       redirect: 'error',
       ...(proxy ? { proxy } : {}),
       signal: AbortSignal.timeout(this.timeoutMs),
@@ -271,7 +399,7 @@ export class RegistryClient {
     } catch {
       return null;
     }
-    if (realmUrl.protocol !== 'https:' || realmUrl.username || realmUrl.password) return null;
+    if (!isAllowedTokenRealm(challenge.realm, ref.registryHost)) return null;
     // Scope giữ nguyên `repository:name:pull` không percent-encode
     // (như Docker client): một số WAF/proxy trả 403 cho scope encode.
     const query = [
@@ -281,13 +409,11 @@ export class RegistryClient {
     const separator = realmUrl.search ? '&' : '?';
     const res = await this.request(`${realmUrl.toString()}${separator}${query}`, { method: 'GET' });
     if (!res.ok) return null;
-    const raw = await readBodyCapped(res, TOKEN_BODY_CAP_BYTES);
-    if (!raw) return null;
-    const body = (() => {
-      try { return JSON.parse(new TextDecoder().decode(raw)); } catch { return null; }
-    })() as { token?: unknown; access_token?: unknown } | null;
-    const token = typeof body?.token === 'string' ? body.token
+    const body = await readJsonCapped<{ token?: unknown; access_token?: unknown }>(
+      res, TOKEN_BODY_CAP_BYTES);
+    const rawToken = typeof body?.token === 'string' ? body.token
       : typeof body?.access_token === 'string' ? body.access_token : null;
+    const token = rawToken && rawToken.length <= 16_384 ? rawToken : null;
     if (token) this.tokens.set(cacheKey, token);
     return token;
   }
@@ -399,13 +525,9 @@ export class RegistryClient {
         { method: 'GET', headers: { accept: 'application/json' } },
       );
       if (!res.ok) return null;
-      const raw = await readBodyCapped(res, HUB_BODY_CAP_BYTES);
-      if (!raw) return null;
-      const body = (() => {
-        try { return JSON.parse(new TextDecoder().decode(raw)); } catch { return null; }
-      })() as {
+      const body = await readJsonCapped<{
         digest?: unknown; media_type?: unknown; content_type?: unknown;
-      } | null;
+      }>(res, TOKEN_BODY_CAP_BYTES);
       const digest = typeof body?.digest === 'string' ? body.digest.toLowerCase() : null;
       if (!digest || !DIGEST_RE.test(digest)) return null;
       const mediaType = typeof body?.media_type === 'string' ? body.media_type
@@ -463,8 +585,16 @@ export class RegistryClient {
     }
     let digest = res.headers.get('docker-content-digest')?.toLowerCase() ?? null;
     if (!digest || !DIGEST_RE.test(digest)) {
-      // GET fallback không có header: digest = sha256 của manifest bytes.
-      const bytes = await readBodyCapped(res, MANIFEST_BODY_CAP_BYTES) ?? new Uint8Array();
+      // GET fallback không có header: digest = sha256 của manifest
+      // bytes, đọc có cap — manifest quá lớn coi như registry lỗi.
+      const bytes = await readBodyCapped(res, MANIFEST_BODY_CAP_BYTES);
+      if (!bytes) {
+        return {
+          ok: false, ref, digest: null, pinnedRef: null, mediaType: null,
+          manifestList: false, resolvedAt: null, failure: 'registry-error',
+          detail: `manifest vượt giới hạn ${MANIFEST_BODY_CAP_BYTES} bytes`,
+        };
+      }
       digest = bytes.length
         ? `sha256:${createHash('sha256').update(bytes).digest('hex')}`
         : null;

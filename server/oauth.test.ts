@@ -62,3 +62,77 @@ test('oauth attempts are rate limited per IP and flow', () => {
   expect(allowOAuthAttempt('initiate', ip)).toBe(true);
   expect(allowOAuthAttempt('callback', '203.0.113.78')).toBe(true);
 });
+
+import {
+  exchangeOAuthCode,
+  generateOAuthPkce,
+  oauthCodeChallenge,
+  oauthCookieNames,
+  oauthPkceVerifier,
+} from './oauth';
+import { createHash } from 'node:crypto';
+
+test('oauth cookie names: __Host- on https, plain on dev http', () => {
+  expect(oauthCookieNames(true)).toEqual({
+    state: '__Host-micahost_oauth_state',
+    next: '__Host-micahost_oauth_next',
+  });
+  expect(oauthCookieNames(false)).toEqual({
+    state: 'micahost_oauth_state',
+    next: 'micahost_oauth_next',
+  });
+});
+
+test('google PKCE S256: challenge khớp verifier, verifier gắn state cookie', () => {
+  const { verifier, challenge } = generateOAuthPkce();
+  expect(verifier).toMatch(/^[A-Za-z0-9\-._~]{43,128}$/);
+  expect(challenge).toBe(createHash('sha256').update(verifier).digest('base64url'));
+  expect(oauthCodeChallenge(verifier)).toBe(challenge);
+
+  process.env.GOOGLE_CLIENT_ID = 'gid';
+  process.env.GOOGLE_CLIENT_SECRET = 'gsecret';
+  const url = new URL(buildOAuthAuthorizeUrl('google', 'https://shop.test', 'state123', challenge) ?? '');
+  expect(url.searchParams.get('code_challenge')).toBe(challenge);
+  expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+
+  const cookie = oauthStateCookieValue('google', 'state123', verifier);
+  expect(oauthStateMatches('google', 'state123', cookie)).toBe(true);
+  expect(oauthPkceVerifier('google', 'state123', cookie)).toBe(verifier);
+  // Verifier không dùng được với state/provider khác.
+  expect(oauthPkceVerifier('google', 'otherstate', cookie)).toBeNull();
+  expect(oauthPkceVerifier('discord', 'state123', cookie)).toBeNull();
+  // Discord không PKCE (chưa xác nhận hỗ trợ).
+  process.env.DISCORD_CLIENT_ID = 'did';
+  process.env.DISCORD_CLIENT_SECRET = 'dsecret';
+  const discord = new URL(buildOAuthAuthorizeUrl('discord', 'https://shop.test', 's') ?? '');
+  expect(discord.searchParams.get('code_challenge')).toBeNull();
+});
+
+test('google exchange gửi code_verifier; thiếu verifier thì fail-closed', async () => {
+  process.env.GOOGLE_CLIENT_ID = 'gid';
+  process.env.GOOGLE_CLIENT_SECRET = 'gsecret';
+  const { verifier, challenge } = generateOAuthPkce();
+  const originalFetch = globalThis.fetch;
+  const bodies: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.includes('oauth2.googleapis.com/token')) {
+      bodies.push(String(init.body));
+      return Response.json({ access_token: 'at' });
+    }
+    return Response.json({ email: 'user@example.test', name: 'User', email_verified: true });
+  }) as typeof fetch;
+  try {
+    // No verifier: no token request at all.
+    expect(await exchangeOAuthCode('google', 'code1', 'https://shop.test')).toBeNull();
+    expect(bodies.length).toBe(0);
+    const profile = await exchangeOAuthCode('google', 'code1', 'https://shop.test', verifier);
+    expect(profile?.email).toBe('user@example.test');
+    const sent = new URLSearchParams(bodies[0]);
+    expect(sent.get('code_verifier')).toBe(verifier);
+    // Challenge sent at authorize time must derive from this verifier.
+    expect(oauthCodeChallenge(sent.get('code_verifier')!)).toBe(challenge);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
