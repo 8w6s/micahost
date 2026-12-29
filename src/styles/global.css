@@ -553,7 +553,6 @@ button, a, summary, input, select, label { touch-action: manipulation; }
 }
 .hero-description { color: var(--muted); font-size: 17px; line-height: 1.65; max-width: 640px; margin: 0; }
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
-.hero-price-note { margin: 28px 0 0; color: var(--muted); font-size: 13px; font-weight: 700; }
 .hero-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 20px 36px; max-width: 760px; margin: 14px 0 0; padding-top: 20px; border-top: 1px solid var(--border-strong); }
 .hero-facts dt { color: var(--muted); font-size: 13px; font-weight: 600; }
 .hero-facts dd { margin: 4px 0 0; color: var(--ink); font-size: 30px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }

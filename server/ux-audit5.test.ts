@@ -54,11 +54,11 @@ describe('ux-audit5 regressions (catalog/home/order after GSP licensing)', () =>
     expect(src).toContain("planType === 'hosting'");
   });
 
-  test('home with no published plans does not lead with a dead plans CTA or bare prices', () => {
+  test('home with no published plans does not lead with a dead plans CTA or draft-price framing', () => {
     const src = read('src/pages/index.astro');
     expect(src).toContain('heroGamesInterest');
-    expect(src).toContain('heroFactDraft');
+    expect(src).not.toContain('heroFactDraft');
     const vi = read('src/lib/locales/vi.ts');
-    expect(vi).toContain('Giá dự kiến khi mở bán');
+    expect(vi).not.toContain('Giá dự kiến khi mở bán');
   });
 });

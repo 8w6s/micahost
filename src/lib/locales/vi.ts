@@ -42,7 +42,6 @@ export const vi = {
     heroExplore: 'Xem gói và giá',
     heroGamesInterest: 'Xem dịch vụ và giá',
     heroOrder: 'Đặt gói',
-    heroFactDraft: 'Giá dự kiến khi mở bán',
     heroFactHourly: 'Giờ chơi game từ',
     heroFactPerHour: '/giờ',
     heroFactSession: 'Buổi game 3 giờ từ',

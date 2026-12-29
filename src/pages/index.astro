@@ -103,7 +103,6 @@ const heroDesc = lang === 'en'
           <div class="hero-actions">{hasPublishedPlans
             ? <a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a>
             : <a class="button button-primary" href="/services/">{m.landing.heroGamesInterest} <Icon name="mica-server" /></a>}</div>
-          {!heroLive && <p class="hero-price-note">{m.landing.heroFactDraft}</p>}
           <dl class="hero-facts" data-hero-facts>
             <div><dt>{m.landing.heroFactHourly}</dt><dd>{fmtVnd(heroHourlyVnd)}<small>{m.landing.heroFactPerHour}</small></dd></div>
             <div><dt>{m.landing.heroFactSession}</dt><dd>{fmtVnd(heroSessionVnd)}</dd></div>

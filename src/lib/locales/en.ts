@@ -42,7 +42,6 @@ export const en = {
     heroExplore: 'See plans and prices',
     heroGamesInterest: 'See services and prices',
     heroOrder: 'Order',
-    heroFactDraft: 'Draft prices at launch',
     heroFactHourly: 'Game play hours from',
     heroFactPerHour: '/hour',
     heroFactSession: '3-hour game session from',
