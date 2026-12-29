@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { database } from './accounts';
+import { clampLimit } from './pagination';
 
 /**
  * L7: gateway money that cannot be safely auto-settled (e.g. a SePay memo
@@ -133,10 +134,10 @@ export function listPaymentReconciliationHolds(
 ): PaymentReconciliationHold[] {
   const db = database();
   ensurePaymentReconciliationSchema(db);
-  const capped = Math.max(1, Math.min(500, limit));
+  const capped = clampLimit(limit, 100, 500);
   if (status === 'all') {
     return db.query<PaymentReconciliationHold, [number]>(
-      'SELECT * FROM payment_reconciliation_holds ORDER BY created_at DESC LIMIT ?',
+      'SELECT * FROM payment_reconciliation_holds ORDER BY created_at DESC, rowid DESC LIMIT ?',
     ).all(capped);
   }
   const order = status === 'resolved' ? 'DESC' : 'ASC';

@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { cleanDisplayName, database, isReservedDisplayName } from './accounts';
+import { clampLimit } from './pagination';
 import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
@@ -3250,8 +3251,8 @@ export function listSessionNotices(accountId: number, limit = 20): RentalSession
   return database().query<RentalSessionNotice, [number, number]>(
     `SELECT * FROM rental_session_notices
      WHERE account_id = ? AND read_at IS NULL
-     ORDER BY created_at DESC LIMIT ?`,
-  ).all(accountId, Math.max(1, Math.min(50, limit)));
+     ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+  ).all(accountId, clampLimit(limit, 20, 50));
 }
 
 export function markSessionNoticeRead(noticeId: string, accountId: number, now = Date.now()): boolean {

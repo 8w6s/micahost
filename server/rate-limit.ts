@@ -46,6 +46,9 @@ export class RateLimiter {
 
   /** Count one attempt; returns false when `key` already hit `limit` in the window. */
   allow(rawKey: string, limit: number, windowMs: number, now = Date.now()): boolean {
+    // Round7: a NaN clock reading used to be stored as a hit that
+    // never prunes (every comparison false), bricking the bucket.
+    if (!Number.isFinite(now)) now = Date.now();
     const key = normalizeKey(rawKey);
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(windowMs) || windowMs <= 0) return false;
     const bucket = this.liveBucket(key, windowMs, now);
@@ -61,6 +64,9 @@ export class RateLimiter {
 
   /** True when `key` has already reached `limit` (without counting). */
   exhausted(rawKey: string, limit: number, now = Date.now()): boolean {
+    if (!Number.isFinite(now)) now = Date.now();
+    // Fail closed on a nonsense limit, same as allow().
+    if (!Number.isSafeInteger(limit) || limit <= 0) return true;
     const key = normalizeKey(rawKey);
     const bucket = this.buckets.get(key);
     if (!bucket) return false;
@@ -74,6 +80,8 @@ export class RateLimiter {
 
   /** Record an attempt without a limit check (e.g. only failures count). */
   record(rawKey: string, windowMs: number, now = Date.now()): void {
+    if (!Number.isFinite(now)) now = Date.now();
+    if (!Number.isFinite(windowMs) || windowMs <= 0) return;
     const key = normalizeKey(rawKey);
     const bucket = this.liveBucket(key, windowMs, now);
     if (!bucket) {
@@ -93,15 +101,24 @@ export class RateLimiter {
 
   private pruneHits(bucket: Bucket, now: number): void {
     const cutoff = now - bucket.windowMs;
-    let drop = 0;
-    while (drop < bucket.hits.length && bucket.hits[drop] <= cutoff) drop++;
-    if (drop) bucket.hits.splice(0, drop);
+    // Round7: hits are NOT guaranteed sorted — a backward clock step
+    // (NTP correction, VM snapshot restore) leaves a future timestamp
+    // at the head, and prefix-only pruning then kept every expired
+    // hit behind it, holding the bucket full long past the window.
+    // Filter all hits; future hits stay (fail closed) until their
+    // own window passes.
+    if (bucket.hits.some((hit) => hit <= cutoff)) {
+      bucket.hits = bucket.hits.filter((hit) => hit > cutoff);
+    }
   }
 
   private liveBucket(key: string, windowMs: number, now: number): Bucket | null {
     const bucket = this.buckets.get(key);
     if (!bucket) return null;
-    bucket.windowMs = windowMs;
+    // Round7: never shrink a live bucket's window — a caller sharing
+    // the key with a shorter window used to prune hits the longer
+    // window still counted, resetting that limit early.
+    bucket.windowMs = Math.max(bucket.windowMs, windowMs);
     this.pruneHits(bucket, now);
     if (!bucket.hits.length) {
       this.buckets.delete(key);

@@ -106,6 +106,7 @@ export function evaluateAgeGate(
   config: AgeGateConfig,
   scope: AgeGateScope,
   attestation?: AgeAttestation | null,
+  now: number = Date.now(),
 ): AgeGateDecision {
   // Bughunt14: a misconfigured policy must fail closed, never silently
   // allow (invalid config / NaN attestation used to pass every check).
@@ -116,7 +117,10 @@ export function evaluateAgeGate(
     || !Number.isInteger(attestation.attestedMinAge)
     || attestation.attestedMinAge < MIN_PLAUSIBLE_AGE
     || attestation.attestedMinAge > MAX_PLAUSIBLE_AGE
-    || !Number.isFinite(attestation.attestedAt) || attestation.attestedAt < 0) {
+    || !Number.isFinite(attestation.attestedAt) || attestation.attestedAt < 0
+    // Round7: a future-dated attestation (planted row, clock skew
+    // far beyond any real device) must not pre-satisfy the gate.
+    || attestation.attestedAt > now + 5 * 60_000) {
     return { allowed: false, reason: 'attestation-required' };
   }
   if (attestation.attestedMinAge < minAge) return { allowed: false, reason: 'below-minimum' };

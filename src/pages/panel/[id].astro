@@ -116,12 +116,18 @@ const service = preview
 
 if (!service) return new Response(pId.notFound, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
-const allAccessibleServices = preview
+const accessibleServices = preview
   ? [service]
   : account
     ? ((account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id))
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
+/* Round7: the admin list is capped — the service being viewed
+   (loaded by id above) must always appear in its own switcher. */
+const allAccessibleServices = accessibleServices.some((item) => item.id === service.id)
+  || service.is_demo === 1 || service.product_name.startsWith('DEMO ')
+  ? accessibleServices
+  : [service, ...accessibleServices];
 
 // Game services always use the Micahost game panel on the Docker core.
 // An already-active game service with no Docker container was linked only

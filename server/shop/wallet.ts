@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
+import { clampLimit } from '../pagination';
 import { emailCustomerBilingual } from '../notifications';
 import { topupBonusVnd } from '../pricing';
 import { recordAdminAudit } from './coupons-audit';
@@ -35,9 +36,9 @@ function ensureWalletTopupCatalog(db: ReturnType<typeof database>, now: number) 
 }
 
 export function listAccountWalletTransactions(accountId: number, limit = 50): WalletTransaction[] {
-  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  const safeLimit = clampLimit(limit, 50, 200);
   return database().query<WalletTransaction, [number, number]>(
-    'SELECT * FROM wallet_transactions WHERE account_id = ? ORDER BY created_at DESC LIMIT ?'
+    'SELECT * FROM wallet_transactions WHERE account_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?'
   ).all(accountId, safeLimit);
 }
 
