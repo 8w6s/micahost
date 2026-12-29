@@ -13,6 +13,10 @@ import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
 import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
+import { isBlockedContainerEnvKey } from './startup-quote';
+import {
+  KNOWN_PLACEHOLDER_SECRET_PREFIX, generateEggSecret, isPlaceholderSecretVariable,
+} from './egg-secrets';
 export type { AgentContainerLimits };
 
 /**
@@ -328,11 +332,27 @@ export function buildAgentEggProvision(input: {
   }
   const env: Record<string, string> = {};
   for (const variable of fullEgg.variables) {
-    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)
+      && !isBlockedContainerEnvKey(variable.envVariable)) {
       env[variable.envVariable] = variable.defaultValue;
     }
   }
-  Object.assign(env, input.env);
+  for (const [key, value] of Object.entries(input.env)) {
+    /* Security round5: blocked loader/interpreter keys never ride
+       into the agent payload, whatever the caller assembled. */
+    if (!isBlockedContainerEnvKey(key)) env[key] = value;
+  }
+  /* Security round5: a known placeholder admin password must never
+     reach a container. Shop provisioning persists a per-service
+     secret first (egg-secrets); this is the last line for any other
+     caller — generate a one-off rather than ship the public value. */
+  for (const variable of fullEgg.variables) {
+    if (!isPlaceholderSecretVariable(variable)) continue;
+    const current = env[variable.envVariable];
+    if (!current || current.startsWith(KNOWN_PLACEHOLDER_SECRET_PREFIX)) {
+      env[variable.envVariable] = generateEggSecret();
+    }
+  }
 
   let ports = input.allowInbound === false ? [] : eggPortSpecs(fullEgg);
   // *_PORT env overrides move the listen port; publish where it listens.
@@ -390,6 +410,12 @@ export function buildAgentEggProvision(input: {
       // provisioning_failed. Defaults/rules otherwise pass through.
       variables: fullEgg.variables.map((variable) => ({
         ...variable,
+        /* Placeholder secret defaults are replaced by the resolved
+           per-service value so no layer downstream can fall back to
+           the known password. */
+        ...(isPlaceholderSecretVariable(variable)
+          ? { defaultValue: env[variable.envVariable] }
+          : {}),
         rules: variable.rules.split('|').filter((rule) => rule !== 'required').join('|'),
       })),
     } as unknown as Record<string, unknown>,

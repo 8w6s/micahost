@@ -5,6 +5,7 @@ import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg'
 import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
 import { CODE_TIER_HOURLY_VND } from './pricing';
 import { decryptSecret, encryptSecret } from './secret-box';
+import { isBlockedContainerEnvKey } from './startup-quote';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -92,16 +93,13 @@ export const CODE_TIERS: CodeTier[] = [
 /** Mọi tier seed thành draft catalog (free + trả tiền). */
 export const ALL_CODE_TIERS: CodeTier[] = [FREE_CODE_TIER, ...CODE_TIERS];
 
-/* Mirrors server/env-store.ts blocked keys (code-exec / loader hijack).
- * Duplicated on purpose: importing env-store here would pin its .env path
- * at shop import time and break env-store's own tests. Keep in sync. */
-const BLOCKED_ENV_KEYS = new Set([
-  'NODE_OPTIONS', 'NODE_PATH', 'PATH', 'HOME', 'SHELL', 'IFS', 'ENV', 'BASH_ENV',
-  'MICAHOST_UPDATE_PUBLIC_KEY',
-]);
+/* Security round5: one blocked-env list for every layer
+ * (server/startup-quote.ts isBlockedContainerEnvKey, mirrored in the
+ * agent). The old narrower copy here let JAVA_TOOL_OPTIONS /
+ * PYTHONSTARTUP / … through panel-side checks that the agent then
+ * rejected — or Docker-direct provisioning accepted. */
 export function isBlockedCodeEnvKey(rawKey: string): boolean {
-  const key = rawKey.trim().toUpperCase();
-  return BLOCKED_ENV_KEYS.has(key) || ['LD_', 'DYLD_', 'BUN_CONFIG_'].some((p) => key.startsWith(p));
+  return isBlockedContainerEnvKey(rawKey);
 }
 
 export function codeTier(id: string | null | undefined): CodeTier {

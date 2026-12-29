@@ -266,15 +266,144 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
  *  server/startup-quote.ts — keep in sync. */
 const SHELL_SAFE_VALUE = /^[A-Za-z0-9_@%+=:,./-]+$/;
 
-/** F8: a {{VAR}} placeholder inside a heredoc body cannot be quoted —
- *  heredoc lines undergo no quote processing, so the quoting layer
- *  would emit literal quotes / a value containing the delimiter line
- *  could terminate the heredoc early. Reject such startup templates.
- *  Standalone copy of server/startup-quote.ts — keep in sync. */
+/** F8 + security round5: a {{VAR}} placeholder is only quotable in a
+ *  plain shell word context. Inside a heredoc body there is no quote
+ *  processing (a value equal to the delimiter ends the heredoc);
+ *  inside arithmetic `$((…))`/`((…))` a shell-safe value is evaluated
+ *  as an expression, not data; inside parameter expansion `${…}` and
+ *  backtick substitution single quotes do not protect the value.
+ *  Such templates are rejected instead of substituted. The heredoc
+ *  delimiter itself is parsed like the shell does (quote removal over
+ *  concatenated fragments), so `<<\EOF`, `<<$EOF` and `<<'E'OF` are
+ *  all recognised — the old regex missed the first two.
+ *  Returns the unsafe context name, or null when every placeholder
+ *  sits in a quotable word. agent/agent.ts carries a standalone
+ *  copy — keep in sync. */
+export function startupUnsafePlaceholderContext(startup: string): string | null {
+  let context: 'none' | 'single' | 'double' = 'none';
+  let backtick = false;
+  /* Stack of expansion frames: arithmetic counts parens, parameter
+     expansion counts braces. */
+  const frames: Array<{ kind: 'arith' | 'param'; depth: number }> = [];
+  const heredocs: Array<{ delimiter: string; stripTabs: boolean }> = [];
+  let i = 0;
+  while (i < startup.length) {
+    /* Heredoc bodies start after the newline that ends the command
+       line carrying the operator(s); consume whole lines until each
+       delimiter line, in queue order. */
+    if (heredocs.length && startup[i] === '\n' && context === 'none' && !backtick) {
+      i++;
+      while (heredocs.length) {
+        const { delimiter, stripTabs } = heredocs[0];
+        const lineEnd = startup.indexOf('\n', i);
+        const line = lineEnd === -1 ? startup.slice(i) : startup.slice(i, lineEnd);
+        const comparable = stripTabs ? line.replace(/^\t+/, '') : line;
+        if (comparable === delimiter) {
+          heredocs.shift();
+          i = lineEnd === -1 ? startup.length : lineEnd + 1;
+          continue;
+        }
+        if (line.includes('{{')) return 'heredoc';
+        if (lineEnd === -1) return null;
+        i = lineEnd + 1;
+      }
+      continue;
+    }
+    if (startup.startsWith('{{', i)) {
+      if (backtick) return 'backtick';
+      if (frames.length) return frames[frames.length - 1].kind === 'arith' ? 'arithmetic' : 'parameter-expansion';
+      const end = startup.indexOf('}}', i + 2);
+      i = end === -1 ? i + 2 : end + 2;
+      continue;
+    }
+    const ch = startup[i];
+    if (ch === '\\' && context !== 'single') { i += 2; continue; }
+    if (context === 'single') {
+      if (ch === "'") context = 'none';
+      i++;
+      continue;
+    }
+    if (ch === "'" && context !== 'double' && !backtick) { context = 'single'; i++; continue; }
+    if (ch === '"' && !backtick) {
+      context = context === 'double' ? 'none' : 'double';
+      i++;
+      continue;
+    }
+    if (ch === '`') { backtick = !backtick; i++; continue; }
+    if (!backtick && ch === '$' && startup[i + 1] === '(' && startup[i + 2] === '(') {
+      frames.push({ kind: 'arith', depth: 2 });
+      i += 3;
+      continue;
+    }
+    if (!backtick && ch === '$' && startup[i + 1] === '{') {
+      frames.push({ kind: 'param', depth: 1 });
+      i += 2;
+      continue;
+    }
+    if (!backtick && context === 'none' && ch === '(' && startup[i + 1] === '('
+      && frames[frames.length - 1]?.kind !== 'arith') {
+      /* Standalone arithmetic command / for-loop header. A nested
+         subshell `(( … ))` is caught too — no egg needs one, and
+         quoting cannot be proven inside it. */
+      frames.push({ kind: 'arith', depth: 2 });
+      i += 2;
+      continue;
+    }
+    const top = frames[frames.length - 1];
+    if (top?.kind === 'arith' && (ch === '(' || ch === ')')) {
+      top.depth += ch === '(' ? 1 : -1;
+      if (top.depth <= 0) frames.pop();
+      i++;
+      continue;
+    }
+    if (top?.kind === 'param' && (ch === '{' || ch === '}')) {
+      top.depth += ch === '{' ? 1 : -1;
+      if (top.depth <= 0) frames.pop();
+      i++;
+      continue;
+    }
+    if (!backtick && context === 'none' && ch === '<' && startup[i + 1] === '<'
+      && startup[i + 2] === '<') {
+      /* Herestring: the word is quotable, skip the operator. */
+      i += 3;
+      continue;
+    }
+    if (!backtick && context === 'none' && ch === '<' && startup[i + 1] === '<') {
+      /* Heredoc operator (not a herestring): parse the delimiter
+         word with shell quote removal. */
+      let j = i + 2;
+      let stripTabs = false;
+      if (startup[j] === '-') { stripTabs = true; j++; }
+      while (startup[j] === ' ' || startup[j] === '\t') j++;
+      let delimiter = '';
+      let valid = true;
+      while (j < startup.length && !/[\s;|&<>()]/.test(startup[j])) {
+        const c = startup[j];
+        if (c === '\\' && j + 1 < startup.length) { delimiter += startup[j + 1]; j += 2; continue; }
+        if (c === "'" || c === '"') {
+          const close = startup.indexOf(c, j + 1);
+          if (close === -1) { valid = false; break; }
+          delimiter += startup.slice(j + 1, close);
+          j = close + 1;
+          continue;
+        }
+        if (startup.startsWith('{{', j)) return 'heredoc';
+        delimiter += c;
+        j++;
+      }
+      if (valid && delimiter) {
+        heredocs.push({ delimiter, stripTabs });
+        i = j;
+        continue;
+      }
+    }
+    i++;
+  }
+  return null;
+}
+
 export function startupHeredocPlaceholder(startup: string): boolean {
-  const heredoc = /<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*['"]?/.exec(startup);
-  if (!heredoc) return false;
-  return startup.indexOf('{{', heredoc.index) !== -1;
+  return startupUnsafePlaceholderContext(startup) === 'heredoc';
 }
 
 /** F7: env keys that turn a container env into loader/interpreter
@@ -282,17 +411,19 @@ export function startupHeredocPlaceholder(startup: string): boolean {
  *  agent sets HOME/STARTUP itself after this check. */
 const BLOCKED_AGENT_ENV_KEYS = new Set([
   'LD_PRELOAD', 'LD_AUDIT', 'LD_LIBRARY_PATH', 'LD_DEBUG', 'LD_PROFILE',
+  'GLIBC_TUNABLES', 'OPENSSL_CONF',
   'NODE_OPTIONS', 'NODE_PATH', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS',
-  'JDK_JAVA_OPTIONS', 'PYTHONSTARTUP', 'PYTHONPATH', 'RUBYOPT',
-  'RUBYLIB', 'PERL5OPT', 'PERL5LIB', 'BASH_ENV', 'ENV', 'SHELLOPTS',
-  'ZDOTDIR', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'SHELL',
-  'IFS', 'STARTUP', 'HOME',
+  'JDK_JAVA_OPTIONS', 'CLASSPATH', 'PYTHONSTARTUP', 'PYTHONPATH',
+  'PYTHONHOME', 'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB',
+  'BASH_ENV', 'ENV', 'SHELLOPTS', 'ZDOTDIR',
+  'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'PATH', 'SHELL',
+  'IFS', 'STARTUP', 'HOME', 'MICAHOST_UPDATE_PUBLIC_KEY',
 ]);
 export function isBlockedAgentEnvKey(key: string): boolean {
   const upper = key.trim().toUpperCase();
   return BLOCKED_AGENT_ENV_KEYS.has(upper)
     || upper.startsWith('LD_') || upper.startsWith('DYLD_')
-    || upper.startsWith('BUN_CONFIG_');
+    || upper.startsWith('BUN_CONFIG_') || upper.startsWith('GIT_CONFIG_');
 }
 
 /** F7: host ports a customer container must never squat: privileged,
@@ -310,9 +441,10 @@ export function substituteStartup(
   env: Record<string, string>,
   primaryPort?: number,
 ): string {
-  if (startupHeredocPlaceholder(startup)) {
+  const unsafeContext = startupUnsafePlaceholderContext(startup);
+  if (unsafeContext) {
     throw new AgentError(400,
-      'startup placeholder inside a heredoc cannot be quoted safely; pass the value as an argument instead');
+      `startup placeholder inside ${unsafeContext === 'heredoc' ? 'a heredoc' : unsafeContext} cannot be quoted safely; pass the value as an argument instead`);
   }
   const quote = (value: string, context: 'none' | 'single' | 'double'): string => {
     if (SHELL_SAFE_VALUE.test(value)) return value;
@@ -518,7 +650,11 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     if (!installContainer || installContainer.length > 256 || /[\s\0]/.test(installContainer)) {
       throw new AgentError(400, 'egg.installContainer is invalid');
     }
-    if (!/^[a-zA-Z0-9_./-]{1,64}$/.test(installEntrypoint)) {
+    /* Security round5: entrypoint runs as the install container's
+       Entrypoint argv[0]; a traversal/absolute path (../../bin/sh)
+       must not be expressible. Basename, optionally under /bin or
+       /usr/bin — every shipped egg uses bash/ash. */
+    if (!/^(?:\/usr)?\/bin\/[a-zA-Z0-9_-]{1,32}$|^[a-zA-Z0-9_-]{1,32}$/.test(installEntrypoint)) {
       throw new AgentError(400, 'egg.installEntrypoint is invalid');
     }
     install = { script: installScript, container: installContainer, entrypoint: installEntrypoint };

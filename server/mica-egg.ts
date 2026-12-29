@@ -1,3 +1,7 @@
+import {
+  isBlockedContainerEnvKey, startupUnsafePlaceholderContext,
+} from './startup-quote';
+
 /**
  * Mica Egg — Micahost's own game-server recipe format.
  *
@@ -216,12 +220,98 @@ function isSafeRegex(pattern: string): boolean {
   }
 }
 
+/* Security round5 helpers: paths an egg may name inside the server
+ * directory, docker image shape, and variable-rule grammar. Before
+ * this round a crafted egg with id "../evil", template/config paths
+ * escaping the server dir, an LD_PRELOAD variable, contradictory
+ * rules and two primary ports passed validation with zero errors —
+ * the agent's confinement caught the paths at provisioning, but
+ * catalog truth and every other consumer trusted the egg. */
+const EGG_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DOCKER_IMAGE_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]{1,5})?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$/;
+const INSTALL_ENTRYPOINT_RE = /^(?:\/usr)?\/bin\/[a-zA-Z0-9_-]{1,32}$|^[a-zA-Z0-9_-]{1,32}$/;
+
+function isSafeEggRelativePath(path: unknown): path is string {
+  if (typeof path !== 'string' || !path || path.length > 256) return false;
+  if (path.startsWith('/') || path.includes('\\') || /[\u0000-\u001f\u007f]/.test(path)) return false;
+  return path.split('/').every((seg) => seg && seg !== '.' && seg !== '..');
+}
+
+const RULE_TOKENS = new Set([
+  'required', 'nullable', 'string', 'integer', 'numeric', 'boolean', 'secret',
+]);
+function validateVariableRules(
+  envName: string, rules: unknown, defaultValue: unknown,
+): string[] {
+  const errors: string[] = [];
+  if (typeof rules !== 'string' || !rules || rules.length > 512) {
+    return [`variable ${envName}: rules must be a short string`];
+  }
+  let min: number | null = null;
+  let max: number | null = null;
+  let inValues: string[] | null = null;
+  let integer = false;
+  for (const token of rules.split('|').map((t) => t.trim())) {
+    if (RULE_TOKENS.has(token)) {
+      if (token === 'integer') integer = true;
+      continue;
+    }
+    const bound = /^(min|max):(-?\d+)$/.exec(token);
+    if (bound) {
+      if (bound[1] === 'min') min = Number(bound[2]);
+      else max = Number(bound[2]);
+      continue;
+    }
+    if (token.startsWith('in:')) {
+      inValues = token.slice(3).split(',').filter(Boolean);
+      if (!inValues.length) errors.push(`variable ${envName}: in: rule needs values`);
+      continue;
+    }
+    errors.push(`variable ${envName}: unknown rule "${token.slice(0, 32)}"`);
+  }
+  /* Integer min/max semantics match the code-env validator: max>=10
+     bounds the value, a small max (PORT max:5) bounds digit length. */
+  const maxIsLength = integer && max !== null && max < 10;
+  if (min !== null && max !== null
+    && (maxIsLength ? min >= 10 ** max : min > max)) {
+    errors.push(`variable ${envName}: rules min ${min} exceeds max ${max}`);
+  }
+  if (typeof defaultValue === 'string' && defaultValue !== '') {
+    if (integer && !/^-?\d+$/.test(defaultValue)) {
+      errors.push(`variable ${envName}: default must be an integer`);
+    } else if (integer) {
+      const n = Number(defaultValue);
+      if (min !== null && n < min) errors.push(`variable ${envName}: default below min`);
+      if (max !== null && !maxIsLength && n > max) {
+        errors.push(`variable ${envName}: default above max`);
+      }
+      if (maxIsLength && defaultValue.replace('-', '').length > max!) {
+        errors.push(`variable ${envName}: default longer than max`);
+      }
+    } else {
+      if (min !== null && defaultValue.length < min) {
+        errors.push(`variable ${envName}: default shorter than min`);
+      }
+      if (max !== null && defaultValue.length > max) {
+        errors.push(`variable ${envName}: default longer than max`);
+      }
+    }
+    if (inValues && !inValues.includes(defaultValue)) {
+      errors.push(`variable ${envName}: default not in allowed values`);
+    }
+  }
+  return errors;
+}
+
 /** Strict, crash-safe validation: malformed shapes (non-array ports,
  *  missing mica sections, oversized fields) produce errors, never throw. */
 export function validateMicaEgg(egg: MicaEgg): string[] {
   const errors: string[] = [];
   if (!egg || typeof egg !== 'object') return ['egg must be an object'];
   if (egg.schema !== 'mica-egg/1') errors.push('schema must be mica-egg/1');
+  if (typeof egg.id !== 'string' || !EGG_ID_RE.test(egg.id)) {
+    errors.push('id must be a slug [a-z0-9-]');
+  }
   if (typeof egg.name !== 'string' || !egg.name.trim()) errors.push('name is required');
   else if (egg.name.length > EGG_LIMITS.name) errors.push(`name exceeds ${EGG_LIMITS.name} characters`);
   if (typeof egg.author === 'string' && egg.author.length > EGG_LIMITS.author) errors.push('author too long');
@@ -234,7 +324,8 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
   if (!images.length) errors.push('at least one docker image is required');
   if (images.length > EGG_LIMITS.images) errors.push(`at most ${EGG_LIMITS.images} docker images`);
   for (const [label, image] of images) {
-    if (typeof image !== 'string' || !image || image.length > EGG_LIMITS.image || /[\s\0]/.test(image)) {
+    if (typeof image !== 'string' || !image || image.length > EGG_LIMITS.image
+      || !DOCKER_IMAGE_RE.test(image)) {
       errors.push(`docker image ${label}: invalid image name`);
     }
   }
@@ -248,22 +339,52 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
   if (typeof egg.installScript === 'string' && egg.installScript.length > EGG_LIMITS.installScript) {
     errors.push('installScript too long (max 256KB)');
   }
+  /* Install scripts are NOT {{VAR}}-substituted (the agent runs them
+     as-is with the provisioned env); a placeholder would reach the
+     shell literally — DayZ shipped +login {{STEAM_USERNAME}}.
+     Use $VAR env expansion instead. */
+  if (typeof egg.installScript === 'string' && egg.installScript.includes('{{')) {
+    errors.push('installScript must use $VAR env expansion, not {{VAR}} placeholders');
+  }
   if (typeof egg.installContainer === 'string' && egg.installContainer
-    && (egg.installContainer.length > EGG_LIMITS.image || /[\s\0]/.test(egg.installContainer))) {
+    && (egg.installContainer.length > EGG_LIMITS.image
+      || !DOCKER_IMAGE_RE.test(egg.installContainer))) {
     errors.push('installContainer is invalid');
   }
   if (typeof egg.installEntrypoint === 'string' && egg.installEntrypoint
-    && !/^[a-zA-Z0-9_./-]{1,64}$/.test(egg.installEntrypoint)) {
+    && !INSTALL_ENTRYPOINT_RE.test(egg.installEntrypoint)) {
     errors.push('installEntrypoint is invalid');
   }
   const configFiles = egg.configFiles && typeof egg.configFiles === 'object' && !Array.isArray(egg.configFiles)
-    ? Object.keys(egg.configFiles)
+    ? Object.entries(egg.configFiles)
     : null;
   if (configFiles === null) errors.push('configFiles must be an object');
-  else if (configFiles.length > EGG_LIMITS.configFiles) errors.push(`at most ${EGG_LIMITS.configFiles} config files`);
+  else {
+    if (configFiles.length > EGG_LIMITS.configFiles) errors.push(`at most ${EGG_LIMITS.configFiles} config files`);
+    for (const [cfgPath, rawCfg] of configFiles) {
+      if (!isSafeEggRelativePath(cfgPath)) {
+        errors.push(`configFiles path ${String(cfgPath).slice(0, 64)}: must stay inside the server directory`);
+        continue;
+      }
+      const cfg = rawCfg && typeof rawCfg === 'object' && !Array.isArray(rawCfg)
+        ? rawCfg as Record<string, unknown> : null;
+      const find = cfg?.find && typeof cfg.find === 'object' && !Array.isArray(cfg.find)
+        ? Object.entries(cfg.find as Record<string, unknown>) : null;
+      if (!cfg || (cfg.parser !== undefined && typeof cfg.parser !== 'string')
+        || (cfg.find !== undefined && (!find || find.length > 64
+          || find.some(([k, v]) => k.length > 128 || typeof v !== 'string' || v.length > 1024)))) {
+        errors.push(`configFiles ${cfgPath}: invalid parser/find shape`);
+      }
+    }
+  }
   const denylist = Array.isArray(egg.fileDenylist) ? egg.fileDenylist : null;
   if (denylist === null) errors.push('fileDenylist must be an array');
-  else if (denylist.length > EGG_LIMITS.denylist) errors.push(`at most ${EGG_LIMITS.denylist} denylist entries`);
+  else {
+    if (denylist.length > EGG_LIMITS.denylist) errors.push(`at most ${EGG_LIMITS.denylist} denylist entries`);
+    if (denylist.some((entry) => !isSafeEggRelativePath(entry))) {
+      errors.push('fileDenylist entries must be relative paths inside the server directory');
+    }
+  }
 
   const variables = Array.isArray(egg.variables) ? egg.variables : null;
   if (variables === null) {
@@ -279,11 +400,36 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
       }
       if (seen.has(envName)) errors.push(`variable ${envName}: duplicated`);
       seen.add(envName);
-      if (typeof v.defaultValue === 'string' && v.defaultValue.length > 4096) {
-        errors.push(`variable ${envName}: default value too long`);
+      if (isBlockedContainerEnvKey(envName)) {
+        errors.push(`variable ${envName}: blocked env key (loader/interpreter hijack)`);
       }
-      if (typeof v.rules === 'string' && v.rules.length > 512) {
-        errors.push(`variable ${envName}: rules too long`);
+      if (typeof v.defaultValue !== 'string' || v.defaultValue.length > 4096
+        || /[\u0000-\u001f\u007f]/.test(v.defaultValue)) {
+        errors.push(`variable ${envName}: default value must be a short single-line string`);
+      }
+      if (typeof v.name !== 'string' || v.name.length > 128
+        || typeof v.description !== 'string' || v.description.length > 1024
+        || typeof v.userViewable !== 'boolean'
+        || typeof v.userEditable !== 'boolean') {
+        errors.push(`variable ${envName}: name/description/userViewable/userEditable have invalid types`);
+      }
+      errors.push(...validateVariableRules(envName, v.rules, v.defaultValue));
+    }
+    /* Startup placeholders must name declared variables (or the
+       server.build.default.* built-ins) and sit in quotable word
+       contexts — fail at catalog validation, not at provisioning. */
+    if (typeof egg.startup === 'string') {
+      const unsafe = startupUnsafePlaceholderContext(egg.startup);
+      if (unsafe) {
+        errors.push(`startup placeholder inside ${unsafe} cannot be quoted safely`);
+      }
+      for (const match of egg.startup.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
+        const key = match[1];
+        if (!seen.has(key)
+          && key !== 'server.build.default.port'
+          && key !== 'server.build.default.ip') {
+          errors.push(`startup references undeclared variable ${key.slice(0, 64)}`);
+        }
       }
     }
   }
@@ -298,16 +444,27 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
     errors.push('mica.ports must be an array');
   } else {
     if (ports.length > EGG_LIMITS.ports) errors.push(`at most ${EGG_LIMITS.ports} ports`);
-    if (!ports.some((port) => port && typeof port === 'object' && port.primary)) {
-      errors.push('one primary port is required');
+    const primaryCount = ports.filter(
+      (port) => port && typeof port === 'object' && port.primary).length;
+    if (primaryCount !== 1) {
+      errors.push('exactly one primary port is required');
     }
+    const portNames = new Set<string>();
     for (const port of ports) {
       if (!port || typeof port !== 'object'
         || !['tcp', 'udp', 'both'].includes(port.protocol)
-        || typeof port.name !== 'string' || !port.name || port.name.length > 64) {
+        || typeof port.name !== 'string' || !port.name || port.name.length > 64
+        || (port.primary !== undefined && typeof port.primary !== 'boolean')
+        || (port.description !== undefined
+          && (typeof port.description !== 'string' || port.description.length > 256))) {
         errors.push('mica.ports entries need a name and protocol tcp|udp|both');
         break;
       }
+      if (portNames.has(port.name)) {
+        errors.push(`mica.ports name ${port.name} is duplicated`);
+        break;
+      }
+      portNames.add(port.name);
     }
   }
   if (typeof mica.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(mica.color)) {
@@ -331,6 +488,29 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
       || !(preset.diskMb >= 0 && preset.diskMb <= 10 * 1024 * 1024))) {
     errors.push('mica.resourcePresets entries are out of range');
   }
+  if (!['console', 'tcp', 'http', 'none'].includes(mica.health?.type)) {
+    errors.push('mica.health.type is invalid');
+  }
+  if (typeof mica.console?.commandPrefix !== 'string'
+    || mica.console.commandPrefix.length > 16
+    || /[\u0000-\u001f\u007f]/.test(mica.console.commandPrefix)) {
+    errors.push('mica.console.commandPrefix is invalid');
+  }
+  const featureFlags = ['plugins', 'mods', 'modpacks', 'databases', 'schedules'] as const;
+  if (!mica.features || typeof mica.features !== 'object'
+    || featureFlags.some((flag) => typeof mica.features[flag] !== 'boolean')) {
+    errors.push('mica.features flags must be booleans');
+  }
+  if (!['stable', 'beta', 'manual'].includes(mica.update?.channel)
+    || typeof mica.update?.source !== 'string' || mica.update.source.length > 256) {
+    errors.push('mica.update is invalid');
+  }
+  if (typeof mica.runtime?.engine !== 'string' || !mica.runtime.engine
+    || mica.runtime.engine.length > 64
+    || !Array.isArray(mica.runtime.versions) || mica.runtime.versions.length > 16
+    || mica.runtime.versions.some((v) => typeof v !== 'string' || v.length > 64)) {
+    errors.push('mica.runtime is invalid');
+  }
   const donePatterns = Array.isArray(mica.health?.donePatterns) ? mica.health.donePatterns : null;
   if (donePatterns === null || donePatterns.length > EGG_LIMITS.donePatterns
     || donePatterns.some((pattern) => typeof pattern !== 'string' || !isSafeRegex(pattern))) {
@@ -342,16 +522,18 @@ export function validateMicaEgg(egg: MicaEgg): string[] {
   }
   const colorRules = Array.isArray(mica.console?.colorRules) ? mica.console.colorRules : null;
   if (colorRules === null || colorRules.length > EGG_LIMITS.colorRules
-    || colorRules.some((rule) => !rule || typeof rule.pattern !== 'string' || !isSafeRegex(rule.pattern))) {
-    errors.push('mica.console.colorRules must be safe regexes');
+    || colorRules.some((rule) => !rule || typeof rule.pattern !== 'string' || !isSafeRegex(rule.pattern)
+      || typeof rule.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(rule.color))) {
+    errors.push('mica.console.colorRules must be safe regexes with #rrggbb colors');
   }
   const templates = mica.files?.templates && typeof mica.files.templates === 'object'
     && !Array.isArray(mica.files.templates)
     ? Object.entries(mica.files.templates)
     : null;
   if (templates === null || templates.length > EGG_LIMITS.templates
-    || templates.some(([, content]) => typeof content !== 'string' || content.length > EGG_LIMITS.templateBytes)) {
-    errors.push(`mica.files.templates must be at most ${EGG_LIMITS.templates} files of 256KB`);
+    || templates.some(([tplPath, content]) => !isSafeEggRelativePath(tplPath)
+      || typeof content !== 'string' || content.length > EGG_LIMITS.templateBytes)) {
+    errors.push(`mica.files.templates must be at most ${EGG_LIMITS.templates} files of 256KB inside the server directory`);
   }
   const backupPaths = Array.isArray(mica.files?.backupPaths) ? mica.files.backupPaths : null;
   if (backupPaths === null || backupPaths.length > 64

@@ -186,6 +186,9 @@ const isCronRunner = installerCtx?.eggId === 'cron-runner';
 const installerProfile = installerCtx?.profile ?? null;
 const installerVersionLabel = installerCtx?.versionLabel ?? null;
 const installerSlotInfo = installerCtx?.slotInfo ?? null;
+/* Security round5: generated per-service admin/RCON/join password.
+   Owner-or-full-admin only (canManageService), never in preview. */
+const adminSecrets = !preview ? (installerCtx?.adminSecrets ?? []) : [];
 if (preview || installerProfile) quickCommands.push('help', 'list', 'tps', 'say Xin chào mọi người!');
 const canManageAddons = preview
   || (accountId > 0 && service !== null
@@ -976,6 +979,9 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
                   ? `No per-plan slot cap is sold. ${installerSlotInfo.mode === 'fixed' ? `This game allows max ${installerSlotInfo.max} players (game limit, not editable in the config file)` : `This server was provisioned with max ${installerSlotInfo.max} players${installerSlotInfo.mode === 'startup' ? ', set at provisioning — the panel has no startup-variable editor, so ask Micahost if you need a different number' : ', editable in the server config file in the file manager (the value there may since have been changed)'}`}. A higher maximum does not make that many players run smoothly; that depends on CPU, RAM, plugins/mods and world activity.`
                   : `Không bán trần slot theo gói. ${installerSlotInfo.mode === 'fixed' ? `Game này tối đa ${installerSlotInfo.max} người (giới hạn của game, không sửa được trong tệp cấu hình)` : `Server này cấp phát tối đa ${installerSlotInfo.max} người${installerSlotInfo.mode === 'startup' ? ', đặt lúc cấp phát — panel chưa có chỗ sửa biến khởi động, cần số khác hãy hỏi Micahost' : ', sửa được trong tệp cấu hình server ở trình quản lý tệp (giá trị trong tệp có thể đã được đổi sau đó)'}`}. Đặt tối đa cao hơn không có nghĩa chừng đó người vào sẽ mượt; còn phụ thuộc CPU, RAM, plugin/mod và hoạt động trong world.`)
                 : (lang === 'en' ? 'No per-plan slot cap is sold; the maximum is set by the game/server configuration.' : 'Không bán trần slot theo gói; số người tối đa do cấu hình game/server quyết định.')}</dd></div>}
+            {canManageService && adminSecrets.map((secret) => (
+              <div><dt>{lang === 'en' ? 'Server admin password' : 'Mật khẩu quản trị server'} ({secret.key})</dt><dd class="gp-dd-copy"><code>{secret.value}</code><button type="button" class="gp-mini-btn" data-copy-text={secret.value} aria-label={lang === 'en' ? 'Copy admin password' : 'Sao chép mật khẩu quản trị'} title={g.copyBtn}><Icon name="copy" size={13} /></button> — {lang === 'en' ? 'generated uniquely for this server at provisioning; keep it private and do not share it in tickets.' : 'sinh riêng cho server này lúc cấp phát; giữ kín, đừng dán vào ticket.'}</dd></div>
+            ))}
           </dl>
         </section>}
 

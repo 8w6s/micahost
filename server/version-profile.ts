@@ -1,5 +1,5 @@
 import { gameEggById } from './games-catalog';
-import { hasShellMetacharacters } from './startup-quote';
+import { hasShellMetacharacters, isBlockedContainerEnvKey } from './startup-quote';
 
 /**
  * Bughunt48: one resolver for the provisioned version / server type.
@@ -69,7 +69,7 @@ export function resolvedProvisionEnv(
   }
   if (overrides) {
     for (const [key, value] of overrides) {
-      if (!ENV_KEY_RE.test(key) || key === 'STARTUP'
+      if (!ENV_KEY_RE.test(key) || isBlockedContainerEnvKey(key)
         || hasShellMetacharacters(value)) continue;
       // Replace every duplicate entry: a later duplicate would win when
       // the env record is built and silently swallow the override.
@@ -94,7 +94,7 @@ export function resolvedProvisionEnv(
     const eq = entry.indexOf('=');
     if (eq <= 0) continue;
     const key = entry.slice(0, eq);
-    if (key === 'STARTUP' || !ENV_KEY_RE.test(key)) continue;
+    if (!ENV_KEY_RE.test(key) || isBlockedContainerEnvKey(key)) continue;
     env[key] = entry.slice(eq + 1);
   }
   return env;

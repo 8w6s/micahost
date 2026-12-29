@@ -102,6 +102,7 @@ export * from './pricing';
 import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 import { provisionedVersionLabel, versionIdentity } from './version-profile';
 import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
+import { ensureEggSecrets } from './egg-secrets';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -6990,15 +6991,9 @@ export async function autoProvisionService(
          provision, and panel/agent period keys must agree (bughunt8). */
       codeAgentLimits = toAgentContainerLimits(limits, tier, egressCycleAnchorDayFor(row.created_at));
       exposedPort = limits.publishPort ?? undefined;
-      /* Bughunt8: product-config env (cfg.env/environmentJson) bypassed
-         the blocked-key list that customer/recipe env obeys — a
-         catalog editor could plant NODE_OPTIONS/LD_PRELOAD for every
-         customer of the plan. Strip blocked keys for code services. */
-      for (let i = envList.length - 1; i >= 0; i--) {
-        const eq = envList[i].indexOf('=');
-        const key = eq > 0 ? envList[i].slice(0, eq) : '';
-        if (key && isBlockedCodeEnvKey(key)) envList.splice(i, 1);
-      }
+      /* Blocked-key stripping for product env happens for every
+         panel type below (security round5); code services keep no
+         separate copy. */
       const storedEnv = codeEnvForProvision(row.id);
       for (const [key, value] of Object.entries(storedEnv)) {
         const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
@@ -7020,6 +7015,22 @@ export async function autoProvisionService(
         }
       }
     }
+    /* Security round5: product-config env (cfg.env/environmentJson)
+       bypassed the blocked-key list for game services — a catalog
+       editor (or legacy config) could plant JAVA_TOOL_OPTIONS /
+       LD_PRELOAD / PYTHONSTARTUP for every customer of the plan,
+       accepted by Docker-direct and rejected by agent nodes. Strip
+       blocked keys for every panel type; STARTUP is provisioning's
+       own entry and stays. */
+    for (let i = envList.length - 1; i >= 0; i--) {
+      const eq = envList[i].indexOf('=');
+      const key = eq > 0 ? envList[i].slice(0, eq) : '';
+      if (key && key !== 'STARTUP' && isBlockedCodeEnvKey(key)) envList.splice(i, 1);
+    }
+    /* Security round5: never provision a known placeholder admin
+       password (doi-mat-khau-*); generate/persist a per-service
+       secret the owner panel can show. */
+    ensureEggSecrets(db, row.id, fullEgg, envList);
     let created: { containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced?: boolean; limitsEnforced?: boolean };
     /* Bughunt46: build the egg provision (ports included) once for both
        drivers — Docker-direct used to publish only cfg.port/tcp, so UDP

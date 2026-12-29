@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { hasShellMetacharacters, validateStartupVariableValue } from './startup-quote';
+import {
+  hasShellMetacharacters, isBlockedContainerEnvKey, validateStartupVariableValue,
+} from './startup-quote';
 import { isNonPublicIpAddress } from './ip-ranges';
 
 /**
@@ -375,8 +377,17 @@ function isDangerousConfigKey(key: string): boolean {
     // plant on the victim's server (bind address, world folder,
     // forced resource pack, management endpoint, permission levels).
     'server-ip', 'level-name', 'resource-pack', 'resource-pack-sha1',
+    'resource-pack-id', 'resource-pack-prompt',
     'require-resource-pack', 'enable-command-block',
-    'function-permission-level', 'op-permission-level'].includes(lower)) return true;
+    'function-permission-level', 'op-permission-level',
+    /* Security round5: trust/identity keys (same set the modpack
+       sanitizer strips) — a shareable recipe must not disable the
+       whitelist, proxy/secure-profile checks or plant the initial
+       datapack set on every install. */
+    'white-list', 'enforce-whitelist', 'broadcast-console-to-ops',
+    'prevent-proxy-connections', 'enforce-secure-profile',
+    'accepts-transfers', 'initial-enabled-packs',
+    'initial-disabled-packs'].includes(lower)) return true;
   if (lower.startsWith('management-server-')) return true;
   /* Hunt73: split camelCase too — BotToken / mySQLPassword / apiKey /
      clientSecret / webhookUrl used to slip past the segment test, so a
@@ -665,6 +676,7 @@ export function parseRecipe(
   const allowedVariables = BASE_EGG_VARIABLES[baseEggId] ?? {};
   for (const [key, value] of Object.entries(rawVariables).slice(0, 32)) {
     if (!ENV_NAME_RE.test(key) || BLOCKED_RECIPE_VARIABLES.has(key)
+      || isBlockedContainerEnvKey(key)
       || key.endsWith('_PORT') || key.endsWith('_DOWNLOAD_URL')
       || !(key in allowedVariables)) {
       throw new Error(`invalid recipe: variable ${key} not allowed for ${baseEggId}`);

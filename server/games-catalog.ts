@@ -141,6 +141,14 @@ export function loadGameEggs(force = false): MicaEgg[] {
         console.warn(`[games-catalog] bỏ qua ${file}: ${errors.join('; ')}`);
         continue;
       }
+      /* Security round5: duplicate egg ids diverged — gameCatalog's
+         Map kept the last file, gameEggById's find kept the first,
+         so storefront and provisioning could run different eggs.
+         First file wins everywhere; later duplicates are dropped. */
+      if (eggs.some((existing) => existing.id === egg.id)) {
+        console.warn(`[games-catalog] bỏ qua ${file}: trùng id ${egg.id}`);
+        continue;
+      }
       eggs.push(egg);
     } catch (error) {
       console.warn(`[games-catalog] không đọc được ${file}:`, error);
