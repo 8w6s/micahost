@@ -322,7 +322,7 @@ const maskedEmail = (() => {
           <Icon name="dashboard" />
           <span>{admin ? (pLang === 'en' ? 'Admin Panel' : 'Trang quản trị') : (pLang === 'en' ? 'Dashboard' : 'Bảng điều khiển')}</span>
         </a>}
-        <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock data-locale={dateLocale}>{initialClockLabel}</time></span>
+        <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock data-locale={dateLocale} aria-hidden="true">{initialClockLabel}</time></span>
       </div>
     </div>
     <slot />
@@ -331,6 +331,7 @@ const maskedEmail = (() => {
 <ShortcutHelp area="panel" />
 
 <script>
+  import { copyText } from '../lib/ui-client';
   const shell = document.querySelector('.workspace-shell');
   const collapseBtn = document.querySelector<HTMLButtonElement>('[data-toggle-sidebar]');
   const mobileBtn = document.querySelector<HTMLButtonElement>('.ws-menu');
@@ -422,10 +423,11 @@ const maskedEmail = (() => {
     btn.addEventListener('click', () => {
       const value = btn.dataset.copyServerId ?? '';
       if (!value) return;
-      void navigator.clipboard?.writeText(value).then(() => {
+      void copyText(value).then((ok) => {
+        if (!ok) return;
         btn.classList.add('is-copied');
         window.setTimeout(() => btn.classList.remove('is-copied'), 1200);
-      }).catch(() => {});
+      });
     });
   });
 

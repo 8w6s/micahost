@@ -46,9 +46,9 @@ const statusLabel = (status: AdminCardTopupRow['status']) => status === 'credite
     <div class="ws-table-wrap">
       <table class="ws-table">
         <thead><tr>
-          {fullAdmin && <th aria-label={t.bulkTitle}></th>}
-          <th>{c.colTime}</th><th>{t.customer}</th><th>{t.card}</th>
-          <th>{t.face}</th><th>{t.credit}</th><th>{t.status}</th><th><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th>
+          {fullAdmin && <th scope="col" aria-label={t.bulkTitle}></th>}
+          <th scope="col">{c.colTime}</th><th scope="col">{t.customer}</th><th scope="col">{t.card}</th>
+          <th scope="col">{t.face}</th><th scope="col">{t.credit}</th><th scope="col">{t.status}</th><th scope="col"><span class="visually-hidden">{lang === 'en' ? 'Actions' : 'Thao tác'}</span></th>
         </tr></thead>
         <tbody>
           {rows.map((row) => (

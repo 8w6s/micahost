@@ -147,7 +147,7 @@ const fmtAge = (ts: number) => {
       </div>
       <div class="ws-table-wrap">
         <table class="ws-table">
-          <thead><tr><th><label class="holds-select-all"><input type="checkbox" id="holds-select-all" /> {lang === 'en' ? 'All' : 'Tất cả'}</label></th><th>{m.colAmount}</th><th>{lang === 'en' ? 'Source' : 'Nguồn'}</th><th>{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th>{m.colActions}</th></tr></thead>
+          <thead><tr><th scope="col"><label class="holds-select-all"><input type="checkbox" id="holds-select-all" /> {lang === 'en' ? 'All' : 'Tất cả'}</label></th><th scope="col">{m.colAmount}</th><th scope="col">{lang === 'en' ? 'Source' : 'Nguồn'}</th><th scope="col">{lang === 'en' ? 'Detail' : 'Chi tiết'}</th><th scope="col">{m.colActions}</th></tr></thead>
           <tbody>
             {guestHoldsOldest.map((hold) => (
               <tr>
@@ -222,12 +222,12 @@ const fmtAge = (ts: number) => {
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{m.colInvoice}</th>
-              <th>{m.colCustomer}</th>
-              <th>{m.colPlanContent}</th>
-              <th>{m.colAmount}</th>
-              <th>{m.colRef}</th>
-              <th>{m.colActions}</th>
+              <th scope="col">{m.colInvoice}</th>
+              <th scope="col">{m.colCustomer}</th>
+              <th scope="col">{m.colPlanContent}</th>
+              <th scope="col">{m.colAmount}</th>
+              <th scope="col">{m.colRef}</th>
+              <th scope="col">{m.colActions}</th>
             </tr>
           </thead>
           <tbody>
@@ -286,12 +286,12 @@ const fmtAge = (ts: number) => {
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{m.colService}</th>
-              <th>{m.colCustomer}</th>
-              <th>{m.colTypeLoc}</th>
-              <th>{m.colStatus}</th>
-              <th>{m.colError}</th>
-              <th>{m.colActions}</th>
+              <th scope="col">{m.colService}</th>
+              <th scope="col">{m.colCustomer}</th>
+              <th scope="col">{m.colTypeLoc}</th>
+              <th scope="col">{m.colStatus}</th>
+              <th scope="col">{m.colError}</th>
+              <th scope="col">{m.colActions}</th>
             </tr>
           </thead>
           <tbody>
@@ -337,11 +337,11 @@ const fmtAge = (ts: number) => {
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{m.colServiceIp}</th>
-              <th>{m.colCustomer}</th>
-              <th>{m.colType}</th>
-              <th>{m.colDesc}</th>
-              <th>{m.colActions}</th>
+              <th scope="col">{m.colServiceIp}</th>
+              <th scope="col">{m.colCustomer}</th>
+              <th scope="col">{m.colType}</th>
+              <th scope="col">{m.colDesc}</th>
+              <th scope="col">{m.colActions}</th>
             </tr>
           </thead>
           <tbody>

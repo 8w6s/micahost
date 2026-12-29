@@ -370,7 +370,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           {admin && <a class="ws-top-wallet ws-top-client-link" href="/customer/services/" title={wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}><Icon name="server" /><span>{wsLang === 'en' ? 'My Services' : 'Dịch vụ của tôi'}</span></a>}
           {!admin && account.role === 'admin' && <a class="ws-top-wallet ws-top-client-link" href="/admin/" title={wsLang === 'en' ? 'Admin Panel' : 'Trang quản trị'}><Icon name="dashboard" /><span>{wsLang === 'en' ? 'Admin Panel' : 'Quản trị'}</span></a>}
           {!admin && <a class="ws-top-wallet" href="/customer/wallet/" title={wsMsg.common.walletTitle}><Icon name="wallet" /><strong>{adminFormatVnd(account.balance ?? 0)}</strong></a>}
-          <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock>{initialClockLabel}</time></span>
+          <span class="ws-top-clock-wrap"><Icon name="clock" /><time class="ws-top-clock" data-live-clock aria-hidden="true">{initialClockLabel}</time></span>
         </div>
       </div>
       <div class="ws-page-head"><div><h1>{current.label}</h1><p>{section === '' ? (admin ? wt.pageSubtitles.homeAdmin : wt.pageSubtitles.homeCustomer) : section === 'can-xu-ly' ? wt.pageSubtitles.actionQueue : section === 'vi-pham' ? wt.pageSubtitles.abuse : section === 'ten-mien' ? wt.pageSubtitles.domainsCustomer : section === 'ten-mien-khach' ? wt.pageSubtitles.domainsAdmin : section === 'nhan-su' ? wt.pageSubtitles.staff : section === 'dich-vu' ? (admin ? wt.pageSubtitles.servicesAdmin : wt.pageSubtitles.servicesCustomer) : section.startsWith('dich-vu/') ? wt.pageSubtitles.serviceDetail : section === 'goi-dich-vu' || section.startsWith('goi-dich-vu/') ? wt.pageSubtitles.products : section === 'nguon-gia' ? wt.pageSubtitles.ovhPricing : section === 'xuat-ban' ? (wsLang === 'en' ? 'Review draft plans, publish in bulk, guard the monthly quota and waitlist.' : 'Duyệt gói nháp, xuất bản hàng loạt, giữ quota tháng và danh sách chờ.') : section === 'ra-mat' ? (wsLang === 'en' ? 'First-run readiness: env, payments, pricing, quota, node, backups — what blocks opening sales.' : 'Sẵn sàng lần đầu mở bán: env, thanh toán, giá, quota, node, backup — mục nào đang chặn.') : section === 'ma-giam-gia' ? wt.pageSubtitles.coupons : section === 'khach-hang' ? wt.pageSubtitles.customers : section === 'vi-tien' ? wt.pageSubtitles.wallet : section.startsWith('ho-tro') ? wt.pageSubtitles.support : section === 'hoa-don' || section.startsWith('hoa-don/') ? wt.pageSubtitles.invoices : section === 'bao-cao' ? wt.pageSubtitles.analytics : section === 'tu-dong-hoa' ? wt.pageSubtitles.automation : section === 'nhat-ky' ? wt.pageSubtitles.audit : section.startsWith('buoi-choi') ? (wsLang === 'en' ? 'Rent a game server for one session and split the bill with friends via VietQR.' : 'Thuê server theo buổi, chia tiền với bạn bè qua VietQR.') : section.startsWith('cong-thuc-egg') ? (wsLang === 'en' ? 'Hybrid egg recipes: base egg + pinned plugins/mods + config, shared by code.' : 'Công thức egg chia sẻ bằng mã: egg gốc + plugin/mod ghim phiên bản + cấu hình.') : section === 'mua-server' ? wt.pageSubtitles.order : section === 'nguon-ovh' ? (wsLang === 'en' ? 'OVHcloud dedicated plans, margin calculator and node provisioning.' : 'Gói dedicated OVHcloud, máy tính biên lợi nhuận và cấp phát node.') : section === 'ha-tang' ? wt.pageSubtitles.infrastructure : section === 'cai-dat' ? wt.pageSubtitles.settings : section === 'tai-khoan' ? (vpsEnabled ? wt.pageSubtitles.account : (wsLang === 'en' ? 'Password and active login sessions.' : 'Đổi mật khẩu và phiên đăng nhập.')) : section === 'cap-nhat' ? wt.pageSubtitles.updates : wt.pageSubtitles.orders}</p></div>{admin && section === '' && <a class="ws-primary ws-home-store" href="/services/">{wt.openStore} <Icon name="arrow-right" /></a>}</div>
@@ -452,7 +452,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           {accountSessions.length > 0 ? (
             <div class="ws-table-wrap account-session-table-wrap">
               <table class="ws-table account-session-table">
-                <thead><tr><th>{wt.account.colOsDevice}</th><th>{wt.account.colBrowser}</th><th>{wt.account.colIp}</th><th>{wt.account.colLoginExpiry}</th><th>{wt.account.colStatus}</th></tr></thead>
+                <thead><tr><th scope="col">{wt.account.colOsDevice}</th><th scope="col">{wt.account.colBrowser}</th><th scope="col">{wt.account.colIp}</th><th scope="col">{wt.account.colLoginExpiry}</th><th scope="col">{wt.account.colStatus}</th></tr></thead>
                 <tbody>
                   {accountSessions.map((sess) => {
                     const parsed = parseUserAgent(sess.user_agent, wsLang);
@@ -541,7 +541,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
           {loginHistory.length > 0 ? (
             <div class="ws-table-wrap account-login-table-wrap">
               <table class="ws-table account-login-table">
-                <thead><tr><th>{wt.account.colLoginTime}</th><th>{wt.account.colOsDeviceType}</th><th>{wt.account.colBrowserUa}</th><th>{wt.account.colIp}</th><th>{wt.account.colStatus}</th></tr></thead>
+                <thead><tr><th scope="col">{wt.account.colLoginTime}</th><th scope="col">{wt.account.colOsDeviceType}</th><th scope="col">{wt.account.colBrowserUa}</th><th scope="col">{wt.account.colIp}</th><th scope="col">{wt.account.colStatus}</th></tr></thead>
                 <tbody>
                   {loginHistory.map((item) => {
                     const parsed = parseUserAgent(item.user_agent, wsLang);
@@ -991,6 +991,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   <ShortcutHelp area={admin ? 'admin' : 'customer'} />
   <script>
     import '../lib/custom-select';
+    import { copyText } from '../lib/ui-client';
     const bodyDs = document.body.dataset;
     /* Đợt 24: disable-on-submit for POST forms — a double-click must
        not fire two money/state mutations. Skips download forms
@@ -1142,8 +1143,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         const original = label?.textContent || '';
         try {
           const value = copy.dataset.copyAddressValue;
-          if (!value || !navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-          await navigator.clipboard.writeText(value);
+          if (!value || !(await copyText(value))) throw new Error('clipboard unavailable');
           if (label) label.textContent = bodyDs.copied || 'Copied.';
         } catch {
           if (label) label.textContent = bodyDs.copyFailed || 'Cannot copy.';
@@ -1156,8 +1156,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         const status = copy.closest('.payment-detail')?.querySelector<HTMLElement>('.payment-copy-status');
         try {
           const value = copy.dataset.copyPayment;
-          if (!value || !navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
-          await navigator.clipboard.writeText(value);
+          if (!value || !(await copyText(value))) throw new Error('clipboard unavailable');
           if (status) status.textContent = bodyDs.copied || 'Copied.';
           // Feedback on the button itself, where the thumb already is.
           const label = copy.textContent;
@@ -1216,11 +1215,10 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       btn.addEventListener('click', async () => {
         const idText = btn.dataset.copyAccountId ?? '';
         if (!idText) return;
-        try {
-          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(idText);
+        if (await copyText(idText)) {
           btn.textContent = bodyDs.copiedShort || 'Copied';
           window.setTimeout(() => { btn.textContent = idText; }, 1400);
-        } catch {}
+        }
       });
     });
 

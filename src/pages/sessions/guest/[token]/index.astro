@@ -87,7 +87,7 @@ const statusLabel: Record<string, string> = {
         <p class="guest-note" data-guest-bandwidth-note>{messages.pricingCompare.bandwidthShort}</p>
         <p class="guest-note" data-guest-update-note>{messages.pricingCompare.updateShort}</p>
 
-        <div class="guest-progress" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
+        <div class="guest-progress" role="progressbar" aria-label={fmt(t.progress, { paid: vnd(view.paid_total), total: vnd(view.total_amount) })} aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
           <span style={`width:${progress}%`}></span>
         </div>
         <p class="guest-progress-label">
@@ -96,7 +96,7 @@ const statusLabel: Record<string, string> = {
             ? fmt(t.progressRemaining, { remaining: vnd(view.remaining_amount) })
             : t.progressFull}
           {view.status === 'collecting' && fmt(t.progressDeadline, { deadline: fmtTime(view.collect_deadline_at) })}
-          {view.status === 'collecting' && view.collect_deadline_at && <span data-collect-countdown={String(view.collect_deadline_at)}></span>}
+          {view.status === 'collecting' && view.collect_deadline_at && <span data-collect-countdown={String(view.collect_deadline_at)} aria-hidden="true"></span>}
           {view.status === 'active' && view.ends_at && fmt(t.progressUntil, { endsAt: fmtTime(view.ends_at) })}
         </p>
 
@@ -120,7 +120,8 @@ const statusLabel: Record<string, string> = {
             <button class="guest-btn" type="submit" data-guest-pay>
               <Icon name="qr" /> <span data-guest-pay-label>{fmt(t.showQr, { amount: vnd(view.guest_amount) })}</span>
             </button>
-            <p class="guest-qr-state" data-guest-qr-state role="status" hidden></p>
+            <p class="guest-qr-state" data-guest-qr-state hidden></p>
+            <p class="visually-hidden" data-guest-qr-announce role="status"></p>
             <div class="guest-qr" data-guest-qr-box hidden>
               <img data-guest-qr-img alt={t.qrAlt} width="240" height="240" />
               <div class="guest-qr-actions">
@@ -354,6 +355,8 @@ const statusLabel: Record<string, string> = {
           qrState.textContent = guestCopy.qrExpired ?? '';
           qrState.hidden = false;
         }
+        const announce = document.querySelector('[data-guest-qr-announce]');
+        if (announce) announce.textContent = guestCopy.qrExpired ?? '';
       };
       const startCountdown = (expiresAt: number, lockedName: string) => {
         if (countdownTimer) clearInterval(countdownTimer);
@@ -507,6 +510,13 @@ const statusLabel: Record<string, string> = {
           if (payLabel) payLabel.textContent = guestCopy.qrShown ?? payLabel.textContent;
           const expiresAt = Number(data.expires_at) || Date.now() + 30 * 60_000;
           startCountdown(expiresAt, nameInput?.value.trim() ?? '');
+          /* One announcement when the QR appears; the per-second
+             countdown text itself is visual-only (round9). */
+          const announce = document.querySelector('[data-guest-qr-announce]');
+          if (announce) {
+            const mins = Math.max(1, Math.round((expiresAt - Date.now()) / 60_000));
+            announce.textContent = (guestCopy.qrExpiresIn ?? '').replace('{time}', `${mins}:00`);
+          }
           if (pollTimer) clearInterval(pollTimer);
           pollTimer = setInterval(() => { if (!document.hidden) void checkStatus(); }, 5000);
         } catch (error) {

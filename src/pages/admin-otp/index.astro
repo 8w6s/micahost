@@ -78,14 +78,15 @@ const lead = enrollment
             : 'SMTP chưa cấu hình nên chưa gửi được mã. Khu vực quản trị vẫn khóa tới khi cấu hình xong.'}
         </Notice>
       )}
-      {errorText && <p class="auth-error" role="alert">{errorText}</p>}
+      {errorText && <p class="auth-error" role="alert" id="admin-otp-error">{errorText}</p>}
       {sent && isOtpStep && <p class="auth-success" role="status">{isEn ? `Code sent to ${account.email}. It expires in ${ttl} minutes — check Spam/Promotions if you do not see it.` : `Đã gửi mã tới ${account.email}. Mã hết hạn sau ${ttl} phút — chưa thấy thư thì kiểm tra mục Spam/Quảng cáo.`}</p>}
       {isOtpStep && (
         <form action="/api/auth/verify-otp" method="post">
           {next && <input type="hidden" name="next" value={next} />}
           <input type="hidden" name="challenge_id" value={challenge} />
           <label for="otp">{isEn ? '6-digit OTP code' : 'Mã OTP 6 chữ số'}</label>
-          <input id="otp" name="otp" class="auth-otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required placeholder="123456" />
+          <input id="otp" name="otp" class="auth-otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" autofocus required placeholder="123456" aria-describedby={errorText ? "admin-otp-error admin-otp-hint" : "admin-otp-hint"} aria-invalid={errorText ? "true" : undefined} />
+          <small class="auth-hint" id="admin-otp-hint">{isEn ? 'Paste works too — spaces are removed for you.' : 'Dán mã cũng được — khoảng trắng sẽ tự bị loại bỏ.'}</small>
           <button class="button button-primary" type="submit">{enrollment ? (isEn ? 'Verify & enter admin' : 'Xác minh & vào quản trị') : (isEn ? 'Verify & continue' : 'Xác nhận & tiếp tục')}</button>
         </form>
       )}
@@ -98,6 +99,40 @@ const lead = enrollment
       </form>
     </section>
   </main>
+  <script>
+    /* Round9: this gate had no JS at all, unlike AuthForm — pasting
+       "123 456" from the mail app failed the [0-9]{6} pattern, and a
+       double-tap on "send code" burned the OTP request rate limit.
+       Same paste-strip + submit lock + bfcache restore as AuthForm. */
+    const otpInput = document.querySelector<HTMLInputElement>('input[name="otp"]');
+    otpInput?.addEventListener('input', () => {
+      const digits = otpInput.value.replace(/\D/g, '').slice(0, 6);
+      if (digits !== otpInput.value) otpInput.value = digits;
+      otpInput.removeAttribute('aria-invalid');
+    });
+    document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => {
+      form.addEventListener('submit', (event) => {
+        if (form.dataset.submitting === 'true') { event.preventDefault(); return; }
+        form.dataset.submitting = 'true';
+        const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+        if (button && !button.disabled) {
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+          button.dataset.submitLabel = button.textContent || '';
+          button.textContent = document.documentElement.lang === 'en' ? 'Please wait…' : 'Đang xử lý…';
+        }
+      });
+    });
+    window.addEventListener('pageshow', (event) => {
+      if (!event.persisted) return;
+      document.querySelectorAll<HTMLFormElement>('.auth-card form').forEach((form) => { delete form.dataset.submitting; });
+      document.querySelectorAll<HTMLButtonElement>('.auth-card form button[type="submit"][aria-busy="true"]').forEach((button) => {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        if (button.dataset.submitLabel) button.textContent = button.dataset.submitLabel;
+      });
+    });
+  </script>
 </body>
 </html>
 
@@ -113,6 +148,7 @@ const lead = enrollment
   form { display: grid; gap: 8px; margin-top: 12px; }
   label { color: var(--ink); font-size: 14px; font-weight: 700; }
   .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }
+  .auth-card form .auth-hint { margin-top: -4px; }
   .auth-hint { margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.4; }
   .auth-error { padding: 10px 12px; border: 1px solid var(--danger-border); border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger); }
   .auth-success { padding: 10px 12px; border: 1px solid var(--success-border); border-radius: var(--radius-sm); background: var(--success-soft); color: var(--success); }

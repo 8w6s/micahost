@@ -195,7 +195,7 @@ const shareUrl = detail ? `${Astro.url.origin}/recipes/${detail.recipe.id}/` : '
         <p class="er-muted">{t.artifactsEmpty}</p>
       ) : (
         <div class="er-table-wrap"><table class="er-table">
-          <thead><tr><th>{t.colComponent}</th><th>{t.colSource}</th><th>{t.colTargetFile}</th><th>sha256</th></tr></thead>
+          <thead><tr><th scope="col">{t.colComponent}</th><th scope="col">{t.colSource}</th><th scope="col">{t.colTargetFile}</th><th scope="col">sha256</th></tr></thead>
           <tbody>
             {detail.payload.artifacts.map((artifact) => (
               <tr>

@@ -115,7 +115,7 @@ test('waitlist queue: global per-product positions in one listing', () => {
   expect(queue.map((e) => e.id)).toEqual(ids.slice(0, 4));
   expect(queue.map((e) => e.position)).toEqual([1, 1, 2, 2]);
   expect(queue[0].email).toBeTruthy();
-  expect((queue[0] as Record<string, unknown>)._rowid).toBeUndefined();
+  expect((queue[0] as unknown as Record<string, unknown>)._rowid).toBeUndefined();
   const mine = publish.myWaitlist(ownerId + 5);
   expect(mine.length).toBe(1);
   expect(mine[0].position).toBe(3);
@@ -213,7 +213,7 @@ test('stampede: concurrent live OVH catalog reads join one fetch', async () => {
     return new Response(JSON.stringify({ locale: { currencyCode: 'SGD' }, plans: [] }), {
       status: 200, headers: { 'content-type': 'application/json' },
     });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   try {
     const results = await Promise.all(Array.from({ length: 4 }, () =>
       ovh.fetchOvhPublicVpsCatalog({ live: true })));
@@ -238,7 +238,7 @@ test('stampede: concurrent stock-watch checks join one run', async () => {
       ? JSON.stringify([{ planCode: 'x', datacenters: [{ datacenter: 'sgp', availability: 'unavailable' }] }])
       : JSON.stringify({ plans: [] });
     return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   try {
     const results = await Promise.all(Array.from({ length: 4 }, () => stock.getStockWatch()));
     // One run = 1 catalog + 1 availability fetch per target, not 4×.
