@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Design1 guards (animate + web-design-guidelines skills):
 // motion stays gated, reduced-motion safe, and anime.js stays scoped
-// to the landing hero receipt explanation sequence.
+// to the landing hero price-facts stagger.
 const root = join(import.meta.dir, '../..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
 
@@ -69,7 +69,7 @@ describe('design1 motion guards', () => {
     expect(global).toContain('--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)');
   });
 
-  test('anime.js is landing-hero receipt only, lazy, reduced-motion gated', () => {
+  test('anime.js is landing-hero facts only, lazy, reduced-motion gated', () => {
     const users = [...walk('src', ['.astro', '.ts'])]
       .filter((f) => !f.endsWith('.test.ts'))
       .filter((f) => read(f).includes("from 'animejs") || read(f).includes("import('animejs"));

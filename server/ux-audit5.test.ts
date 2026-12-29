@@ -57,8 +57,8 @@ describe('ux-audit5 regressions (catalog/home/order after GSP licensing)', () =>
   test('home with no published plans does not lead with a dead plans CTA or bare prices', () => {
     const src = read('src/pages/index.astro');
     expect(src).toContain('heroGamesInterest');
-    expect(src).toContain('heroPreviewSessionPriceDraft');
+    expect(src).toContain('heroFactDraft');
     const vi = read('src/lib/locales/vi.ts');
-    expect(vi).toContain('Giá dự kiến khi mở bán:');
+    expect(vi).toContain('Giá dự kiến khi mở bán');
   });
 });

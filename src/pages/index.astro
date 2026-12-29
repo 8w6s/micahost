@@ -46,9 +46,6 @@ const liveEntry = liveLineupEntry(publishedPlans, pricingCfg);
 const heroLive = liveEntry.minHourlyVnd !== null && liveEntry.minSession3hVnd !== null;
 const heroHourlyVnd = heroLive ? liveEntry.minHourlyVnd! : lineupEntry.minHourlyVnd;
 const heroSessionVnd = heroLive ? liveEntry.minSession3hVnd! : lineupEntry.minSession3hVnd;
-const heroPriceLine = (template: string) => template
-  .replace('{hourly}', fmtVnd(heroHourlyVnd))
-  .replace('{session}', fmtVnd(heroSessionVnd));
 const summarizeGroup = (group: typeof plans, fallback: string) => {
   if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
   // Bughunt25: pay-by-play plans carry no monthly fee (monthly_price
@@ -148,42 +145,13 @@ const questions = [
           <div class="hero-actions">{hasPublishedPlans
             ? <a class="button button-primary" href="#plans">{m.landing.heroExplore} <Icon name="mica-server" /></a>
             : <a class="button button-primary" href="/games/">{m.landing.heroGamesInterest} <Icon name="mica-gamepad" /></a>}</div>
-          <p class="hero-price-line">{heroPriceLine(heroLive ? m.landing.heroPreviewSessionPrice : m.landing.heroPreviewSessionPriceDraft)}</p>
-        </div>
-        <div class="hero-art">
-          {/* Product preview is the hero visual (SSR, first paint).
-              Data is illustrative, labelled as such. */}
-          {/* Hero visual (user 2026-12-29): the session receipt —
-              split-bill as a paper object, not a console/panel demo.
-              Illustrative data, labelled as such; prices derive from
-              the same entry pricing as the hero price line. */}
-          <figure class="hero-receipt" data-hero-receipt aria-label={m.landing.heroPreviewAria}>
-            <div class="hero-receipt-head">
-              <span class="hero-receipt-brand">micahost</span>
-              <span class="hero-receipt-kind">{m.landing.heroReceiptTitle}</span>
-              <span class="hero-receipt-badge">{m.landing.heroPreviewDemo}</span>
-            </div>
-            <div class="hero-receipt-server">
-              <span><strong>Survival SMP</strong><small>Paper · Singapore · 8 GB RAM</small></span>
-              <span class="hero-receipt-running">{m.landing.heroReceiptRunning}</span>
-            </div>
-            <dl class="hero-receipt-rows">
-              <div><dt>{m.landing.heroPreviewSession}</dt><dd>{fmtVnd(heroSessionVnd)}</dd></div>
-              <div><dt>{m.landing.heroPreviewAutoSleep}</dt><dd>0₫</dd></div>
-            </dl>
-            <ul class="hero-receipt-people">
-              <li><i aria-hidden="true">M</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
-              <li><i aria-hidden="true">A</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
-              <li><i aria-hidden="true">K</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
-              <li class="is-pending"><i aria-hidden="true">?</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPending}</strong></li>
-            </ul>
-            <div class="hero-receipt-total">
-              <span>{m.landing.heroReceiptTotal}</span>
-              <strong>{fmtVnd(heroSessionVnd)}</strong>
-              <span class="hero-receipt-stamp" data-hero-stamp>{m.landing.heroPreviewSplitPaid}</span>
-            </div>
-            <p class="hero-receipt-note">{m.landing.heroSplitNote}</p>
-          </figure>
+          {!heroLive && <p class="hero-price-note">{m.landing.heroFactDraft}</p>}
+          <dl class="hero-facts" data-hero-facts>
+            <div><dt>{m.landing.heroFactHourly}</dt><dd>{fmtVnd(heroHourlyVnd)}<small>{m.landing.heroFactPerHour}</small></dd></div>
+            <div><dt>{m.landing.heroFactSession}</dt><dd>{fmtVnd(heroSessionVnd)}</dd></div>
+            <div><dt>{m.landing.heroPreviewAutoSleep}</dt><dd>0₫</dd></div>
+          </dl>
+          <p class="hero-split-note">{m.landing.heroSplitNote}</p>
         </div>
       </div>
     </section>
@@ -297,14 +265,13 @@ const questions = [
     </div>
   </footer>
   <script>
-    // Hero receipt: rows settle, then the paid stamp lands.
-    // Anime.js 4.5.0 (animate skill gate: marketing explanation,
-    // rare/first-time tier — the one sequenced moment on the page;
+    // Hero price facts: one quiet stagger, typography only.
+    // Anime.js 4.5.0 (animate skill gate: rare/first-time tier;
     // hover/simple motion stays CSS). Lazy dynamic import:
     // reduced-motion and no-JS visitors never download anime, and
     // SSR content is fully visible before/without it.
-    const heroReceipt = document.querySelector<HTMLElement>('[data-hero-receipt]');
-    if (heroReceipt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const heroFacts = document.querySelector<HTMLElement>('[data-hero-facts]');
+    if (heroFacts && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       const motionOk = true;
       let played = false;
       const playSequence = () => {
@@ -314,20 +281,15 @@ const questions = [
           import('animejs/animation'),
           import('animejs/utils'),
         ]).then(([{ animate }, { stagger }]) => {
-          animate([...heroReceipt.querySelectorAll('.hero-receipt-people li')], {
-            opacity: [0, 1], translateY: [5, 0],
-            duration: 260, delay: stagger(90), ease: 'outQuart',
+          animate([...heroFacts.querySelectorAll(':scope > div')], {
+            opacity: [0, 1], translateY: [6, 0],
+            duration: 300, delay: stagger(80), ease: 'outQuart',
           });
-          const stamp = heroReceipt.querySelector('[data-hero-stamp]');
-          if (stamp) animate(stamp, {
-            opacity: [0, 1], scale: [1.6, 1], rotate: [-14, -8],
-            duration: 320, delay: 520, ease: 'outQuart',
-          });
-        }).catch(() => { /* chunk failed: receipt stays static + visible */ });
+        }).catch(() => { /* chunk failed: facts stay static + visible */ });
       };
       new IntersectionObserver(([entry], observer) => {
         if (entry.isIntersecting) { playSequence(); observer.disconnect(); }
-      }, { threshold: 0.35 }).observe(heroReceipt);
+      }, { threshold: 0.35 }).observe(heroFacts);
     }
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const planList = document.querySelector<HTMLElement>('[data-plan-list]');

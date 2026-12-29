@@ -39,7 +39,7 @@ describe('hunt70 accessibility claims anchored to code', () => {
 
   test('320px reflow guards stay in place', () => {
     const css = read('src/styles/global.css');
-    expect(css).toContain('.hero-receipt-people { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);');
+    expect(css).toContain('.hero-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));');
     expect(css).toContain('@media (max-width: 380px)');
     expect(css).toContain('.header-lang-mobile { padding: 0 8px; }');
     const status = read('src/pages/status/index.astro');
