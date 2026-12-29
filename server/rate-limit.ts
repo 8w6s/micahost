@@ -164,7 +164,7 @@ export function paymentWebhookRateLimited(
 const checkoutLimiter = new RateLimiter();
 export function paymentCheckoutRateLimited(
   action: string,
-  accountId: string,
+  accountId: string | number,
   clientAddress: string | undefined,
   request: Request,
 ): boolean {

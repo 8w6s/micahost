@@ -81,6 +81,7 @@ const ALLOWLIST: Array<[string, string, string]> = [
   ['CustomerWorkspace.astro', 'OVERDUE_HOLD_NOTE', 'matches stored VI expiry suspension note to classify the hold (ux22)'],
   ['CustomerWorkspace.astro', 'EXPIRY_TERMINATED_NOTE', 'matches stored VI window-expiry termination note to classify the banner (ux25)'],
   ['HostingPanel.astro', 'isOverdueHold', 'matches stored VI expiry suspension note to classify the hold (ux22)'],
+  ['AdminDbBackend.astro', '', 'VI half of bilingual copy object (EN half above it)'],
 ];
 
 function* walk(dir: string): Generator<string> {

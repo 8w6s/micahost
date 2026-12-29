@@ -723,7 +723,7 @@ export const panelVi = {
     shareAddressBtn: 'Chia sẻ',
     addrSubNoteJava: 'Địa chỉ dễ nhớ này trỏ tới IP/host dùng chung kèm cổng được cấp — Minecraft Java chỉ nhập tên này, không cần nhập cổng. Đổi tên hoặc tạo lại container thì địa chỉ tự đồng bộ lại.',
     addrSubNotePort: 'Địa chỉ dễ nhớ này trỏ tới IP/host dùng chung kèm cổng được cấp — nhập kèm phần :cổng như trên. Đổi tên hoặc tạo lại container thì địa chỉ tự đồng bộ lại.',
-    addrUnassignedNext: 'Hiện ngay khi server được cấp máy xong.',
+    addrUnassignedNext: 'Hiện ngay khi server được cấp máy xong. Nếu chờ lâu mà vẫn chưa có, gửi yêu cầu hỗ trợ kèm tên server này.',
     extraPortsLabel: 'Cổng phụ theo egg',
     portPurposeBedrock: 'Bedrock / Geyser',
     portPurposeJava: 'Minecraft Java',

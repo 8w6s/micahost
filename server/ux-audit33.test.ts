@@ -80,7 +80,8 @@ describe('ux33 EN/international comprehension', () => {
     const css = read('src/styles/global.css');
     expect(css).toContain('.lang-toggle .active { color: var(--accent); font-weight: 800; text-decoration: underline;');
     expect(css).toContain('.lang-toggle { display: inline-flex;');
-    expect(css).toContain('height: 44px; padding: 0 11px;');
+    expect(css).toContain('height: 40px; padding: 0 11px;');
+    expect(css).toContain('.lang-toggle { height: 44px; }');
     // Mobile: toggle in the header row (one tap from the VI default),
     // in-menu copy hidden at the collapse breakpoint (no duplicate).
     expect(read('src/components/PublicHeader.astro')).toContain('className="header-lang-mobile"');

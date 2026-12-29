@@ -92,10 +92,10 @@ describe('ux34 readability (user feedback: hard to read)', () => {
   // placeholder #83838d 4.36 (below AA) -> var(--dim) 6.78.
   test('muted/dim tokens brightened globally, placeholder uses dim', () => {
     const css = read('src/styles/global.css');
-    expect(css).toContain('--muted: #bcbcc4');
-    expect(css).toContain('--dim: #a6a6b0');
+    expect(css).toContain('--muted: #b8bfc8');
+    expect(css).toContain('--dim: #a7aeb8');
     expect(css).not.toContain('#83838d');
-    expect(read('docs/design-system.md')).toContain('`#bcbcc4`');
+    expect(read('docs/design-system.md')).toContain('`#b8bfc8`');
   });
 
   test('body reading text is larger, brighter, looser', () => {

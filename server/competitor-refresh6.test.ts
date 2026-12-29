@@ -34,14 +34,14 @@ describe('competitor-refresh6 sellable lineup entry pricing', () => {
   test('home and games hero derive prices instead of hardcoding 4GB/360', () => {
     const home = read('src/pages/index.astro');
     expect(home).toContain('sellableLineupEntry(pricingCfg)');
-    expect(home).toContain('heroPriceLine');
+    expect(home).toContain('heroSessionVnd');
+    expect(home).toContain('fmtVnd(heroSessionVnd)');
     const games = read('src/pages/games/index.astro');
     expect(games).toContain('sellableLineupEntry(pricingCfg)');
     expect(games).toContain('t.leadSellable');
     expect(games).not.toContain('payByPlayHourlyVnd(4, pricingCfg)');
     for (const rel of ['src/lib/locales/vi.ts', 'src/lib/locales/en.ts']) {
       const src = read(rel);
-      expect(src).toContain('{hourly}');
       expect(src).not.toContain('360');
       // Split preview: 8,000 session / 4 people = 2,000, derived in page.
       expect(src).not.toContain('5.000');
