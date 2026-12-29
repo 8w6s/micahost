@@ -19,6 +19,7 @@ import {
 import { dirname, extname, posix, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { database } from './accounts';
+import { clampLimit, clampOffset } from './pagination';
 
 const WORKSPACE_ROOT = realpathSync(resolve(process.cwd()));
 const UPDATES_DIR = resolve(WORKSPACE_ROOT, 'data', 'updates');
@@ -608,7 +609,7 @@ export function listSystemUpdates(limit = 50, offset = 0): SystemUpdateRow[] {
     .query<SystemUpdateRow, [number, number]>(
       'SELECT * FROM system_updates ORDER BY applied_at DESC, rowid DESC LIMIT ? OFFSET ?',
     )
-    .all(Math.min(200, Math.max(1, limit)), Math.max(0, offset));
+    .all(clampLimit(limit, 50, 200), clampOffset(offset));
 }
 
 function decodeEntryContent(entry: MicaupFileEntry): Buffer {

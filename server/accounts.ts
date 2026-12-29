@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { RateLimiter } from './rate-limit';
+import { SqliteRateLimiter } from './rate-limit';
 import { likeContains } from './like';
 import { isValidEmailAddressSpec } from './email-address';
 import { DB_SCHEMA_VERSION } from './db-schema';
@@ -26,6 +26,36 @@ export interface Account {
    *  mandatory admin OTP) — a session minted before promotion, before
    *  enrollment, or by password alone carries null and is gated. */
   session_otp_verified_at?: number | null;
+  credential_epoch?: number;
+  /** Round7: opaque binding to proven credential state (email+role+
+   *  password hash), rechecked at session/OTP mint alongside the
+   *  credential epoch. Never sent to clients. */
+  authBinding?: string;
+}
+
+/** Mint refused: credentials changed after the proof was checked. */
+export class CredentialEpochMismatchError extends Error {
+  readonly status = 401;
+  constructor() { super('credential epoch mismatch'); }
+}
+
+/** Round7: credential-state binding for session/OTP minting. */
+export function authBindingFor(row: { email: string; role: string; password_hash: string }): string {
+  return createHash('sha256')
+    .update(`auth-binding:v1:${row.email.toLowerCase()}:${row.role}:${row.password_hash}`)
+    .digest('hex');
+}
+
+function assertAuthBinding(
+  db: ReturnType<typeof database>, accountId: number, authBinding: string | undefined,
+): void {
+  if (!authBinding) return;
+  const current = db.query<{ email: string; role: Role; password_hash: string }, [number]>(
+    'SELECT email, role, password_hash FROM accounts WHERE id = ?',
+  ).get(accountId);
+  if (!current || authBindingFor(current) !== authBinding) {
+    throw new Error('account unavailable');
+  }
 }
 
 const sessionSeconds = 7 * 24 * 60 * 60;
@@ -131,12 +161,14 @@ export function database() {
       id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin'))
+      role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin')),
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY NOT NULL,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-      expires_at INTEGER NOT NULL
+      expires_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -323,6 +355,31 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_status ON proxmox_provision_jobs(status, updated_at);
     CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_service ON proxmox_provision_jobs(service_id, created_at DESC);
+    -- Lifecycle đợt 23: quarantine queue. Termination / failed
+    -- provisioning no longer frees VM/container/IP/NAT identity
+    -- immediately; a pending row here keeps the identity reserved
+    -- until the billing sweep actually destroys the resource.
+    CREATE TABLE IF NOT EXISTS resource_cleanup_jobs (
+      id TEXT PRIMARY KEY,
+      service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('vm', 'container')),
+      infra_node_id TEXT,
+      proxmox_node TEXT,
+      vmid INTEGER,
+      container_id TEXT,
+      container_name TEXT,
+      ip_address TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'failed-manual')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_after INTEGER,
+      last_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_pending
+      ON resource_cleanup_jobs(status, retry_after, created_at);
+    CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_service
+      ON resource_cleanup_jobs(service_id, status);
     CREATE TABLE IF NOT EXISTS service_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
@@ -499,7 +556,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
   `);
-  type MigratedTable = 'accounts' | 'sessions' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules';
+  type MigratedTable = 'accounts' | 'sessions' | 'login_otp_challenges' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules' | 'proxmox_provision_jobs';
   const hasColumn = (table: MigratedTable, column: string) => db!.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
   const addColumn = (table: MigratedTable, column: string, declaration: string) => {
     if (hasColumn(table, column)) return;
@@ -663,6 +720,14 @@ export function database() {
   addColumn('services', 'container_delete_attempts', 'container_delete_attempts INTEGER NOT NULL DEFAULT 0');
   addColumn('services', 'container_delete_retry_after', 'container_delete_retry_after INTEGER');
   addColumn('services', 'container_delete_error', 'container_delete_error TEXT');
+  // Lifecycle đợt 23: provisioning lease (claim timestamp + token).
+  // A crashed/hung container provision used to sit in 'provisioning'
+  // until expires_at; the billing sweep now fails leases idle >5m.
+  addColumn('services', 'provision_claimed_at', 'provision_claimed_at INTEGER');
+  addColumn('services', 'provision_claim_token', 'provision_claim_token TEXT');
+  // Lifecycle đợt 23: consecutive Proxmox task-read failures; >20
+  // fails the job (with cleanup) instead of retrying forever.
+  addColumn('proxmox_provision_jobs', 'task_read_failures', 'task_read_failures INTEGER NOT NULL DEFAULT 0');
   addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
   addColumn('payments', 'metadata', 'metadata TEXT');
   addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');
@@ -712,6 +777,8 @@ export function database() {
   addColumn('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'ip_address', "ip_address TEXT NOT NULL DEFAULT ''");
   addColumn('sessions', 'otp_verified_at', 'otp_verified_at INTEGER');
+  addColumn('accounts', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
+  addColumn('sessions', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
   addColumn('accounts', 'full_name', "full_name TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'username', "username TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'created_at', 'created_at INTEGER NOT NULL DEFAULT 0');
@@ -747,23 +814,118 @@ export function database() {
      plain non-unique index called accounts_email_lower_unique and the
      real uniqueness enforcement would silently never exist. Validate
      the stored definition; drop and recreate a wrong one. */
-  const ensureUniqueIndex = (name: string, mustContain: string[], ddl: string) => {
+  const ensureUniqueIndex = (name: string, mustContain: string[], ddl: string): boolean => {
     const existing = db!.query<{ sql: string | null }, [string]>(
       "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(name)?.sql ?? null;
     if (existing !== null) {
       const normalized = existing.toLowerCase().replace(/\s+/g, ' ');
-      if (mustContain.every((part) => normalized.includes(part))) return;
+      if (mustContain.every((part) => normalized.includes(part))) return true;
       console.warn(`[micahost] replacing wrong-definition index ${name}: ${existing}`);
       db!.run(`DROP INDEX IF EXISTS "${name}"`);
     }
-    try { db!.run(ddl); } catch {
+    try { db!.run(ddl); return true; } catch {
       console.warn(`[micahost] could not create ${name} (duplicates exist?); resolve them to enable it`);
+      return false;
     }
   };
   ensureUniqueIndex('accounts_email_lower_unique', ['unique', 'lower(email)'],
     'CREATE UNIQUE INDEX accounts_email_lower_unique ON accounts(LOWER(email))');
   ensureUniqueIndex('accounts_username_unique', ['unique', 'lower(username)'],
     "CREATE UNIQUE INDEX accounts_username_unique ON accounts(LOWER(username)) WHERE username <> ''");
+  // Lifecycle đợt 23 (M2): canonicalize legacy identity spellings so
+  // the partial unique indexes below compare like with like —
+  // Proxmox node names are case-insensitive in practice and IPv6 has
+  // many spellings of one address. Only rows that change are written.
+  db!.run("UPDATE services SET proxmox_node = LOWER(proxmox_node) WHERE proxmox_node IS NOT NULL AND proxmox_node <> LOWER(proxmox_node)");
+  const canonicalIpv6 = (value: string): string => {
+    try { return new URL(`http://[${value.trim()}]`).hostname.replace(/^\[|\]$/g, ''); }
+    catch { return value.trim().toLowerCase(); }
+  };
+  for (const table of ['services', 'ip_pool'] as const) {
+    const rows = db!.query<{ id: string; ip_address: string }, []>(
+      `SELECT id, ip_address FROM ${table} WHERE ip_address LIKE '%:%'`).all();
+    for (const row of rows) {
+      const canonical = canonicalIpv6(row.ip_address);
+      if (canonical && canonical !== row.ip_address) {
+        try {
+          db!.query(`UPDATE ${table} SET ip_address = ? WHERE id = ?`).run(canonical, row.id);
+        } catch { /* ip_pool UNIQUE collision: legacy duplicate, left for operator */ }
+      }
+    }
+  }
+  // Lifecycle đợt 23 (M2): one physical identity, one live service.
+  // Partial indexes exclude terminated rows — a terminated identity
+  // stays quarantined through resource_cleanup_jobs (pending) and
+  // assertServiceMappingFree, and its row identity is cleared when
+  // cleanup completes. NAT-internal IPs legitimately repeat across
+  // nodes, so private IPs are unique per infra node while public
+  // IPs are unique globally. Legacy duplicates only warn (with the
+  // offending pairs) and retry next boot; boot never crashes and
+  // nothing is auto-cleared.
+  const privateIpSql = (col: string) => `(${col} LIKE '10.%' OR ${col} LIKE '192.168.%'`
+    + ` OR ${col} LIKE '172.16.%' OR ${col} LIKE '172.17.%' OR ${col} LIKE '172.18.%'`
+    + ` OR ${col} LIKE '172.19.%' OR ${col} LIKE '172.2_.%' OR ${col} LIKE '172.30.%'`
+    + ` OR ${col} LIKE '172.31.%')`;
+  const ensureServiceIdentityIndex = (
+    name: string, mustContain: string[], ddl: string, duplicateSql: string,
+  ) => {
+    if (ensureUniqueIndex(name, mustContain, ddl)) return;
+    try {
+      const pairs = db!.query<{ identity: string; ids: string }, []>(duplicateSql).all();
+      for (const pair of pairs.slice(0, 10)) {
+        console.warn(`[micahost] duplicate service identity blocking ${name}: ${pair.identity} -> services ${pair.ids}`);
+      }
+    } catch { /* duplicate report is best-effort */ }
+  };
+  ensureServiceIdentityIndex('services_proxmox_vmid_unique',
+    ['unique', 'lower(proxmox_node)', 'proxmox_vmid', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_proxmox_vmid_unique
+       ON services(LOWER(proxmox_node), proxmox_vmid)
+       WHERE proxmox_node IS NOT NULL AND proxmox_vmid IS NOT NULL AND status <> 'terminated'`,
+    `SELECT LOWER(proxmox_node) || '/' || proxmox_vmid AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE proxmox_node IS NOT NULL AND proxmox_vmid IS NOT NULL AND status <> 'terminated'
+       GROUP BY LOWER(proxmox_node), proxmox_vmid HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_container_unique',
+    ['unique', 'infra_node_id', 'docker_container_id', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_container_unique
+       ON services(infra_node_id, docker_container_id)
+       WHERE infra_node_id IS NOT NULL AND docker_container_id IS NOT NULL AND status <> 'terminated'`,
+    `SELECT infra_node_id || '/' || docker_container_id AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND docker_container_id IS NOT NULL AND status <> 'terminated'
+       GROUP BY infra_node_id, docker_container_id HAVING COUNT(*) > 1 LIMIT 10`);
+  // Loopback is not a machine identity (every host has one, and
+  // legacy game rows carry 127.0.0.1 as a placeholder), so it is
+  // excluded from the public-IP uniqueness below.
+  ensureServiceIdentityIndex('services_public_ip_unique',
+    ['unique', 'lower(ip_address)', "status <> 'terminated'", '192.168', '127.'],
+    `CREATE UNIQUE INDEX services_public_ip_unique
+       ON services(LOWER(ip_address))
+       WHERE ip_address IS NOT NULL AND ip_address <> '' AND status <> 'terminated'
+         AND ip_address NOT LIKE '127.%' AND LOWER(ip_address) <> '::1'
+         AND NOT ${privateIpSql('ip_address')}`,
+    `SELECT LOWER(ip_address) AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE ip_address IS NOT NULL AND ip_address <> '' AND status <> 'terminated'
+         AND ip_address NOT LIKE '127.%' AND LOWER(ip_address) <> '::1'
+         AND NOT ${privateIpSql('ip_address')}
+       GROUP BY LOWER(ip_address) HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_private_ip_unique',
+    ['unique', 'infra_node_id', 'lower(ip_address)', "status <> 'terminated'", '192.168'],
+    `CREATE UNIQUE INDEX services_private_ip_unique
+       ON services(infra_node_id, LOWER(ip_address))
+       WHERE infra_node_id IS NOT NULL AND ip_address IS NOT NULL AND ip_address <> ''
+         AND status <> 'terminated' AND ${privateIpSql('ip_address')}`,
+    `SELECT infra_node_id || '/' || LOWER(ip_address) AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND ip_address IS NOT NULL AND ip_address <> ''
+         AND status <> 'terminated' AND ${privateIpSql('ip_address')}
+       GROUP BY infra_node_id, LOWER(ip_address) HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_nat_port_unique',
+    ['unique', 'infra_node_id', 'nat_port_start', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_nat_port_unique
+       ON services(infra_node_id, nat_port_start)
+       WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated'`,
+    `SELECT infra_node_id || '/' || nat_port_start AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated'
+       GROUP BY infra_node_id, nat_port_start HAVING COUNT(*) > 1 LIMIT 10`);
   db!.run(`
     CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -782,7 +944,8 @@ export function database() {
       next_path TEXT NOT NULL DEFAULT '',
       expires_at INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
+      created_at INTEGER NOT NULL,
+      credential_epoch INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
     CREATE TABLE IF NOT EXISTS login_otp_failures (
@@ -801,6 +964,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
   `);
+  addColumn('login_otp_challenges', 'credential_epoch', 'credential_epoch INTEGER NOT NULL DEFAULT 0');
   // L14: ip_pool backfill runs ONCE (marker) — every-boot sync
   // resurrected admin-deleted entries for services with ip_address.
   const ipPoolSynced = db.query<{ value: string }, []>(
@@ -1064,6 +1228,8 @@ export interface SupportTicket {
   service_ip?: string | null;
   /** Mã sản phẩm M*-xRRX của dịch vụ gắn với ticket (nhân viên đọc nhanh). */
   service_product_code?: string | null;
+  /** Round7: createSupportTicket dedupe replay flag (not a column). */
+  duplicate?: boolean;
 }
 
 export interface SupportReply {
@@ -1099,6 +1265,8 @@ export function cleanTicketSubject(value: string): string {
     .trim();
 }
 
+export const TICKET_DEDUPE_WINDOW_MS = 60_000;
+
 export function createSupportTicket(accountId: number, subject: string, department: string, body: string, serviceId = '') {
   const departments = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'];
   subject = cleanTicketSubject(subject);
@@ -1108,6 +1276,21 @@ export function createSupportTicket(accountId: number, subject: string, departme
   }
   const db = database();
   const run = db.transaction(() => {
+    // Round7 double-submit: an identical ticket from the same account
+    // inside the dedupe window is the same submission (double-click,
+    // refresh repost, retry) — return it flagged duplicate so callers
+    // do not send a second pair of emails. Checked before the rate
+    // cap so a retry at the cap still replays instead of erroring.
+    const duplicate = db.query<SupportTicket, [number, string, string, string, number, string]>(`
+      SELECT t.id, t.subject, t.department, t.body, t.status, t.created_at
+      FROM support_tickets t
+      WHERE t.account_id = ? AND t.subject = ? AND t.department = ? AND t.body = ?
+        AND t.created_at > ?
+        AND COALESCE((SELECT ts.service_id FROM support_ticket_services ts
+                      WHERE ts.ticket_id = t.id LIMIT 1), '') = ?
+      ORDER BY t.id DESC LIMIT 1
+    `).get(accountId, subject, department, body, Date.now() - TICKET_DEDUPE_WINDOW_MS, serviceId);
+    if (duplicate) return { ...duplicate, duplicate: true };
     // Each ticket sends 2 emails; cap creation per account so one scripted
     // account cannot flood the support inbox / SMTP quota (admin M3).
     // Counted in the DB inside the transaction: survives restarts and
@@ -1125,7 +1308,7 @@ export function createSupportTicket(accountId: number, subject: string, departme
     `).get(accountId, subject, department, body, Date.now());
     if (!ticket) throw new Error('ticket not created');
     if (serviceId) db.query('INSERT INTO support_ticket_services (ticket_id, service_id) VALUES (?, ?)').run(ticket.id, serviceId);
-    return ticket;
+    return { ...ticket, duplicate: false };
   });
   return run.immediate();
 }
@@ -1218,11 +1401,14 @@ export function listSupportReplies(ticketId: number, accountId?: number) {
   `).all(ticketId);
 }
 
-export function replyToSupportTicket(ticketId: number, account: Account, body: string) {
+/** Returns true when a reply was inserted; false for an identical
+ *  double-submit inside the dedupe window (round7) so callers skip
+ *  the duplicate notification email. */
+export function replyToSupportTicket(ticketId: number, account: Account, body: string): boolean {
   body = body.trim();
   if (!Number.isSafeInteger(ticketId) || ticketId < 1 || body.length < 10 || body.length > 5000) throw new Error('invalid reply');
   const store = database();
-  const run = store.transaction(() => {
+  const run = store.transaction((): boolean => {
     const ticket = store.query<{ status: string; account_id: number }, [number]>(
       'SELECT status, account_id FROM support_tickets WHERE id = ?'
     ).get(ticketId);
@@ -1235,6 +1421,14 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
     if (ticket.account_id !== account.id && !hasStaffPermission(account.id, 4)) {
       throw new Error('ticket not found');
     }
+    // Round7: identical reply from the same author moments ago is a
+    // double-submit, even if staff closed the ticket in between.
+    const duplicate = store.query<{ id: number }, [number, number, string, number]>(
+      `SELECT id FROM support_replies
+       WHERE ticket_id = ? AND account_id = ? AND body = ? AND created_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    ).get(ticketId, account.id, body, Date.now() - TICKET_DEDUPE_WINDOW_MS);
+    if (duplicate) return false;
     if (ticket.status === 'closed' && account.role === 'customer') throw new Error('ticket closed');
     if (account.role === 'customer') {
       const recent = store.query<{ n: number }, [number, number]>(
@@ -1245,8 +1439,9 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
     store.query('INSERT INTO support_replies (ticket_id, account_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(ticketId, account.id, account.role, body, Date.now());
     store.query("UPDATE support_tickets SET status = 'open' WHERE id = ?").run(ticketId);
+    return true;
   });
-  run.immediate();
+  return run.immediate();
 }
 
 /**
@@ -1337,12 +1532,20 @@ export function createPasswordReset(email: string) {
     'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
   ).get(account.id, now);
   if (recent && now - recent.created_at < 120_000) return null;
-  const run = db.transaction(() => {
+  const run = db.transaction((): boolean => {
+    // Round7: recheck inside the write transaction — two concurrent
+    // forgot-password posts (web + API processes) both passed the
+    // outer recent check and the second invalidated the first link.
+    const fresh = db.query<{ created_at: number }, [number, number]>(
+      'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+    ).get(account.id, now);
+    if (fresh && now - fresh.created_at < 120_000) return false;
     db.query('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR account_id = ?').run(now, account.id);
     db.query('INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
       .run(tokenHash(token), account.id, now + 30 * 60 * 1000, now);
+    return true;
   });
-  run.immediate();
+  if (!run.immediate()) return null;
   return { accountId: account.id, token };
 }
 
@@ -1449,8 +1652,26 @@ function revokeAuthArtifacts(
   accountId: number,
   keepSessionTokenHash?: string,
 ) {
+  // Credential epoch: deleting rows is not enough — a login whose
+  // password verify finished BEFORE this mutation could otherwise
+  // mint a fresh session/challenge AFTER it (startSession /
+  // createLoginOtpChallenge only saw a live, unbanned account).
+  // Bumping the epoch in the same transaction makes such a mint
+  // refuse on its stale expectedEpoch; the kept session (self
+  // password change / revoke-others / admin editing themself) is
+  // re-stamped so it is not signed out by its own action. Every
+  // caller of this helper is a credential/identity/compromise
+  // mutation (password/reset/admin-reset/email/ban/role/staff/OTP
+  // reset/OAuth pre-hijack/revoke), so the bump lives here once.
+  const bumped = db.query<{ credential_epoch: number }, [number]>(
+    'UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1 WHERE id = ? RETURNING credential_epoch',
+  ).get(accountId);
   if (keepSessionTokenHash) {
     db.query('DELETE FROM sessions WHERE account_id = ? AND token_hash <> ?').run(accountId, keepSessionTokenHash);
+    if (bumped) {
+      db.query('UPDATE sessions SET credential_epoch = ? WHERE account_id = ? AND token_hash = ?')
+        .run(bumped.credential_epoch, accountId, keepSessionTokenHash);
+    }
   } else {
     db.query('DELETE FROM sessions WHERE account_id = ?').run(accountId);
   }
@@ -1590,11 +1811,14 @@ export async function createAccount(email: string, password: string, role: Role,
     if (taken) return null;
   }
   try {
-    return db.query<Account, [string, string, string, Role, string, number]>(`
+    const inserted = db.query<Account, [string, string, string, Role, string, number]>(`
       INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(email) DO NOTHING
-      RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
+      RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at, COALESCE(credential_epoch, 0) AS credential_epoch
     `).get(email, cleanUsername, hash, role, cleanName, Date.now()) ?? null;
+    return inserted
+      ? { ...inserted, authBinding: authBindingFor({ email, role, password_hash: hash }) }
+      : null;
   } catch (error) {
     /* Concurrent registration with the same username (different email)
        hits the LOWER(username) unique index, which ON CONFLICT(email)
@@ -1623,7 +1847,8 @@ export async function authenticate(identifier: string, password: string): Promis
   const byEmail = clean.includes('@');
   const row = database().query<Account & { password_hash: string; banned_at: number | null }, [string]>(`
     SELECT id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name,
-      COALESCE(created_at, 0) AS created_at, banned_at, password_hash
+      COALESCE(created_at, 0) AS created_at, banned_at, password_hash,
+      COALESCE(credential_epoch, 0) AS credential_epoch
     FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}
     ORDER BY id LIMIT 1
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
@@ -1658,10 +1883,12 @@ export async function authenticate(identifier: string, password: string): Promis
     full_name: row.full_name,
     created_at: row.created_at,
     banned_at: row.banned_at,
+    credential_epoch: row.credential_epoch ?? 0,
+    authBinding: authBindingFor(row),
   };
 }
 
-const changePasswordFailures = new RateLimiter();
+const changePasswordFailures = new SqliteRateLimiter(() => database());
 const CHANGE_PASSWORD_MAX_FAILURES = 5;
 const CHANGE_PASSWORD_WINDOW_MS = 15 * 60 * 1000;
 
@@ -1787,7 +2014,7 @@ export async function purgeExpiredAuthTokensChunked(
  *  20 is far above a person's real devices. */
 export const MAX_SESSIONS_PER_ACCOUNT = 20;
 
-export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean }) {
+export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean; expectedEpoch?: number; authBinding?: string }) {
   const token = randomBytes(32).toString('hex');
   const hash = tokenHash(token);
   const now = Date.now();
@@ -1798,9 +2025,13 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     // Ban may have landed between authenticate/OTP-verify and here:
     // never mint a session for a banned (or deleted) account, or it
     // would revive after unban. Session + history are atomic (B11).
-    const acc = store.query<{ banned_at: number | null }, [number]>(
-      'SELECT banned_at FROM accounts WHERE id = ?').get(accountId);
+    const acc = store.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
+      'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?').get(accountId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    if (meta?.expectedEpoch !== undefined && meta.expectedEpoch !== acc.credential_epoch) {
+      throw new CredentialEpochMismatchError();
+    }
+    assertAuthBinding(store, accountId, meta?.authBinding);
     // Perf3: bounded cleanup on the login path — a backlog of expired
     // sessions is the retention purge's job, not one login's latency.
     store.query(`DELETE FROM sessions WHERE token_hash IN
@@ -1815,8 +2046,8 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
         .run(accountId, now, liveSessions - MAX_SESSIONS_PER_ACCOUNT + 1);
     }
     store.query(
-      'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
+      'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at, credential_epoch) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null, acc.credential_epoch);
     store.query(
       'INSERT INTO login_history (account_id, token_hash, user_agent, ip_address, created_at) VALUES (?, ?, ?, ?, ?)'
     ).run(accountId, hash, userAgent, ipAddress, now);
@@ -1854,11 +2085,12 @@ export function listAccountSessions(accountId: number, currentToken?: string): A
     user_agent: string;
     ip_address: string;
   }, [number, number, number]>(`
-    SELECT token_hash, COALESCE(created_at, 0) AS created_at, expires_at,
-      COALESCE(user_agent, '') AS user_agent, COALESCE(ip_address, '') AS ip_address
-    FROM sessions
-    WHERE account_id = ? AND expires_at > ?
-    ORDER BY created_at DESC, rowid DESC
+    SELECT sessions.token_hash, COALESCE(sessions.created_at, 0) AS created_at, sessions.expires_at,
+      COALESCE(sessions.user_agent, '') AS user_agent, COALESCE(sessions.ip_address, '') AS ip_address
+    FROM sessions JOIN accounts ON accounts.id = sessions.account_id
+    WHERE sessions.account_id = ? AND sessions.expires_at > ?
+      AND COALESCE(sessions.credential_epoch, 0) = COALESCE(accounts.credential_epoch, 0)
+    ORDER BY sessions.created_at DESC, sessions.rowid DESC
     LIMIT ?
   `).all(accountId, now, MAX_SESSIONS_PER_ACCOUNT).map((row) => ({
     token_prefix: row.token_hash.slice(0, 12),
@@ -1940,6 +2172,16 @@ export function revokeSingleAccountSession(accountId: number, tokenPrefix: strin
       // mint a fresh session right after. Other sessions stay.
       db.query('DELETE FROM password_reset_tokens WHERE account_id = ?').run(accountId);
       db.query('DELETE FROM login_otp_challenges WHERE account_id = ?').run(accountId);
+      // Same epoch rule as revokeAuthArtifacts, but the remaining
+      // sessions stay signed in: bump + re-stamp them so only an
+      // in-flight mint carrying the old epoch is refused.
+      const bumped = db.query<{ credential_epoch: number }, [number]>(
+        'UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1 WHERE id = ? RETURNING credential_epoch',
+      ).get(accountId);
+      if (bumped) {
+        db.query('UPDATE sessions SET credential_epoch = ? WHERE account_id = ?')
+          .run(bumped.credential_epoch, accountId);
+      }
     }
     return revoked;
   });
@@ -1952,9 +2194,11 @@ export function sessionAccount(token: string | undefined) {
     SELECT accounts.id, accounts.email, COALESCE(accounts.username, '') AS username, accounts.role, COALESCE(accounts.balance, 0) AS balance,
       COALESCE(accounts.full_name, '') AS full_name, COALESCE(accounts.created_at, 0) AS created_at,
       accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason,
-      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at
+      accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at,
+      COALESCE(accounts.credential_epoch, 0) AS credential_epoch
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
     WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) <= 0
+      AND COALESCE(sessions.credential_epoch, 0) = COALESCE(accounts.credential_epoch, 0)
   `).get(tokenHash(token), Date.now());
 }
 
@@ -2684,13 +2928,22 @@ export function updateSecuritySettings(input: {
    *  OTP enable so a broken mailbox cannot lock the only admin out of
    *  the settings page that turns OTP back off. */
   keepSessionToken?: string;
+  /** Round7 stale-form guard: updated_at the form was rendered with.
+   *  A mismatch means another admin saved in between — refuse rather
+   *  than silently reverting their OTP/banner change. */
+  expectedUpdatedAt?: number;
 }) {
   const ttl = Math.max(3, Math.min(60, Math.round(Number(input.otpTtlMinutes) || 10)));
   const banner = cleanLoginBannerText(input.loginBannerText);
   const now = Date.now();
   const db = database();
   const run = db.transaction(() => {
-    const before = getSecuritySettings().require_customer_login_otp === 1;
+    const current = getSecuritySettings();
+    if (input.expectedUpdatedAt !== undefined
+      && input.expectedUpdatedAt !== current.updated_at) {
+      throw new Error('security settings changed');
+    }
+    const before = current.require_customer_login_otp === 1;
     // Toggling customer OTP can sign out every session (or drop the
     // second factor): full admin only. Banner/TTL stay bit 6.
     if (before !== input.requireCustomerLoginOtp) {
@@ -2706,7 +2959,8 @@ export function updateSecuritySettings(input: {
        ON CONFLICT(id) DO UPDATE SET require_customer_login_otp = excluded.require_customer_login_otp,
          otp_ttl_minutes = excluded.otp_ttl_minutes, login_banner_enabled = excluded.login_banner_enabled,
          login_banner_text = excluded.login_banner_text, updated_at = excluded.updated_at`
-    ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
+    ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner,
+      Math.max(now, current.updated_at + 1));
     if (!before && input.requireCustomerLoginOtp) {
       // Hunt55: sessions minted before OTP existed would otherwise keep
       // bypassing it for up to 7 days. Enabling OTP signs out every
@@ -2716,6 +2970,14 @@ export function updateSecuritySettings(input: {
         ? tokenHash(input.keepSessionToken) : '';
       db.query('DELETE FROM sessions WHERE token_hash <> ?').run(keep);
       db.query('DELETE FROM login_otp_challenges').run();
+      // A password verify that finished before the switch flipped
+      // must not mint a non-OTP session after it: bump every epoch
+      // (in-flight expectedEpoch mints refuse) and re-stamp the kept
+      // admin session so the escape hatch stays signed in.
+      db.query('UPDATE accounts SET credential_epoch = COALESCE(credential_epoch, 0) + 1').run();
+      db.query(`UPDATE sessions SET credential_epoch =
+        (SELECT COALESCE(credential_epoch, 0) FROM accounts WHERE accounts.id = sessions.account_id)
+        WHERE token_hash = ?`).run(keep);
     } else if (before && !input.requireCustomerLoginOtp) {
       // A code issued under OTP must not mint a session after OTP is off.
       db.query('DELETE FROM login_otp_challenges').run();
@@ -2779,7 +3041,7 @@ function recentFailureCount(db: ReturnType<typeof database>, accountId: number, 
   ).get(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS)?.n ?? 0;
 }
 
-export function createLoginOtpChallenge(accountId: number, nextPath = '') {
+export function createLoginOtpChallenge(accountId: number, nextPath = '', expectedEpoch?: number, authBinding?: string) {
   const db = database();
   const settings = getSecuritySettings();
   const now = Date.now();
@@ -2787,29 +3049,42 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const challengeId = randomBytes(24).toString('hex');
   const code = String(randomInt(100_000, 1_000_000));
   const codeHash = otpCodeHash(challengeId, code);
+  // Epoch check + insert in one immediate transaction: a credential
+  // mutation between authenticate() and here already revoked pending
+  // challenges, and this stale proof must not mint a new one after
+  // it. OAuth (fresh mailbox proof) omits expectedEpoch and stamps
+  // the current epoch instead.
   const run = db.transaction(() => {
+    const acc = db.query<{ banned_at: number | null; credential_epoch: number }, [number]>(
+      'SELECT banned_at, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?',
+    ).get(accountId);
+    if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    if (expectedEpoch !== undefined && expectedEpoch !== acc.credential_epoch) {
+      throw new CredentialEpochMismatchError();
+    }
+    assertAuthBinding(db, accountId, authBinding);
     if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);
     }
     db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
     db.query(
-      'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
-    ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now);
+      'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at, credential_epoch) VALUES (?, ?, ?, ?, ?, 0, ?, ?)'
+    ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now, acc.credential_epoch);
   });
   run.immediate();
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
-export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string } | null {
+export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string; credentialEpoch: number; authBinding: string } | null {
   if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
   const db = database();
   const now = Date.now();
   // Immediate transaction: attempts/claim stay atomic even with
   // several web processes sharing the SQLite file.
-  const run = db.transaction((): { accountId: number; role: Role; nextPath: string } | null => {
+  const run = db.transaction((): { accountId: number; role: Role; nextPath: string; credentialEpoch: number; authBinding: string } | null => {
     const row = db
-      .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
-        'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
+      .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number; credential_epoch: number }, [string]>(
+        'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts, COALESCE(credential_epoch, 0) AS credential_epoch FROM login_otp_challenges WHERE challenge_id = ?'
       )
       .get(challengeId);
     if (row && expectedAccountId !== undefined && row.account_id !== expectedAccountId) return null;
@@ -2832,17 +3107,25 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
       return null;
     }
     const acc = db
-      .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
-        'SELECT id, role, banned_at FROM accounts WHERE id = ?'
+      .query<{ id: number; email: string; role: Role; banned_at: number | null; password_hash: string; credential_epoch: number }, [number]>(
+        'SELECT id, email, role, banned_at, password_hash, COALESCE(credential_epoch, 0) AS credential_epoch FROM accounts WHERE id = ?'
       )
       .get(row.account_id);
     db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
+    // Challenge minted before a credential mutation: its epoch is
+    // stale even if the row somehow survived the revoke. The caller
+    // passes credentialEpoch on to startSession as expectedEpoch, so
+    // a mutation between verify and mint is refused there too.
+    if (row.credential_epoch !== acc.credential_epoch) return null;
     // Entering the emailed code proves mailbox ownership (comp22).
     db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
     // Legitimate success resets the cumulative failure budget.
     db.query('DELETE FROM login_otp_failures WHERE account_id = ?').run(acc.id);
-    return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path) };
+    return {
+      accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path),
+      credentialEpoch: acc.credential_epoch, authBinding: authBindingFor(acc),
+    };
   });
   return run.immediate();
 }

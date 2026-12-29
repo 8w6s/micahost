@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
+import { clampLimit } from '../pagination';
 import { EXPIRY_SUSPENSION_NOTE, isExpirySuspensionNote, setServiceStatus } from '../shop';
 import { recordAdminAudit } from './coupons-audit';
 import { enqueueCustomerEmailBilingual } from '../notifications';
@@ -93,10 +94,10 @@ export function listAbuseReports(statusFilter?: string, limit = 200): AbuseRepor
     LEFT JOIN services s ON s.id = r.service_id
     LEFT JOIN orders o ON o.id = s.order_id
     ${where}
-    ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'actioned' THEN 1 ELSE 2 END, r.created_at DESC
+    ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'actioned' THEN 1 ELSE 2 END, r.created_at DESC, r.rowid DESC
     LIMIT ?
   `);
-  const safeLimit = Math.max(1, Math.min(1000, Math.trunc(limit) || 200));
+  const safeLimit = clampLimit(limit, 200, 1000);
   return cleanFilter ? stmt.all(cleanFilter, safeLimit) : stmt.all(safeLimit);
 }
 

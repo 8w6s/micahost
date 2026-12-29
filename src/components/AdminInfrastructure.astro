@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNode, type IpPoolRow, type ShopService } from '../../server/shop';
+import { getInfraNetworkConfig, getInfraNodeNatStats, listLocations, type InfraNodePublic, type IpPoolRow, type ShopService } from '../../server/shop';
 import { listAgentHealth } from '../../server/agent-health';
 import { getTokenRotation } from '../../server/agent-rotation';
 import { assessAgentVersion } from '../../server/agent-version';
@@ -29,7 +29,7 @@ interface Props {
   infraProvisioned?: string;
   infraError?: string;
   ipPool?: IpPoolRow[];
-  infraNodes?: InfraNode[];
+  infraNodes?: InfraNodePublic[];
   ipSaved?: string;
   nodeSaved?: string;
   rotationSnippet?: { nodeName: string; snippet: string } | null;

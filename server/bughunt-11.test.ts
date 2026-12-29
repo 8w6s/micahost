@@ -272,9 +272,14 @@ function insertPaidGuestPayment(sessionId: string, amount: number) {
   db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, invoice_type, due_at, paid_at, period_start, period_end)
     VALUES (?, ?, ?, ?, ?, 'paid', 'session_share', ?, ?, ?, ?)`)
     .run(invoiceId, orderId, customerId, `BH11G-${invoiceId.slice(0, 8)}`, amount, now, now, now, now + 3_600_000);
-  db.query(`INSERT INTO rental_session_payments (id, session_id, kind, display_name, amount, invoice_id, status, created_at)
-    VALUES (?, ?, 'guest_share', 'Guest', ?, ?, 'pending', ?)`)
-    .run(paymentId, sessionId, amount, invoiceId, now);
+  // Round6 sync escrows guest payments whose link is missing/revoked,
+  // so the fixture needs a live guest link like real guest QRs have.
+  const jti = randomUUID();
+  db.query(`INSERT INTO rental_guest_links (jti, session_id, created_by, expires_at, created_at)
+    VALUES (?, ?, ?, ?, ?)`).run(jti, sessionId, customerId, now + 3_600_000, now);
+  db.query(`INSERT INTO rental_session_payments (id, session_id, kind, display_name, amount, invoice_id, link_jti, status, created_at)
+    VALUES (?, ?, 'guest_share', 'Guest', ?, ?, ?, 'pending', ?)`)
+    .run(paymentId, sessionId, amount, invoiceId, jti, now);
   return paymentId;
 }
 
@@ -348,16 +353,16 @@ test('M7: infra auth_token encrypted at rest; rotation sweep re-encrypts; decryp
   const secretBox = await import('./secret-box');
   const node = shop.saveInfraNode({
     name: 'BH11 Node', driver: 'mica-agent', endpoint: 'https://10.0.0.9:8443',
-    authToken: 'bh11-agent-token-0123456789abcdef', location,
+    authToken: 'bh11-agent-token-0123456789abcdef', location, actorId: 'system',
   });
   const raw = db.query<{ auth_token: string }, [string]>(
     'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token;
   expect(raw.startsWith('enc:v1:')).toBe(true);
   expect(raw).not.toContain('bh11-agent-token');
-  expect(shop.getInfraNode(node.id)!.auth_token).toBe('bh11-agent-token-0123456789abcdef');
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe('bh11-agent-token-0123456789abcdef');
   // Legacy plaintext row migrates on read.
   db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?').run('legacy-plain-token-0123456789abcd', node.id);
-  expect(shop.getInfraNode(node.id)!.auth_token).toBe('legacy-plain-token-0123456789abcd');
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe('legacy-plain-token-0123456789abcd');
   expect(db.query<{ auth_token: string }, [string]>(
     'SELECT auth_token FROM infra_nodes WHERE id = ?').get(node.id)!.auth_token.startsWith('enc:v1:')).toBe(true);
 

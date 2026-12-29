@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthCookieNames, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
+import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthCookieNames, oauthPkceVerifier, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
 import { isProductionEnv } from '../../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../../server/public-origin';
 import { LOGIN_OTP_RATE_LIMITED, adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
@@ -32,10 +32,18 @@ export const GET: APIRoute = async (context) => {
   if (!origin || !code || !state || !oauthStateMatches(provider, state, expectedState)) {
     return redirect('/login/?error=oauth-failed', 303);
   }
+  // Google exchange is PKCE-bound: no verifier in the state cookie,
+  // no exchange (fail closed instead of downgrading the flow).
+  const codeVerifier = provider === 'google'
+    ? oauthPkceVerifier(provider, state, expectedState)
+    : null;
+  if (provider === 'google' && !codeVerifier) {
+    return redirect('/login/?error=oauth-failed', 303);
+  }
 
   let profile: Awaited<ReturnType<typeof exchangeOAuthCode>>;
   try {
-    profile = await exchangeOAuthCode(provider, code, origin);
+    profile = await exchangeOAuthCode(provider, code, origin, codeVerifier ?? undefined);
   } catch {
     return redirect('/login/?error=oauth-failed', 303);
   }
@@ -58,7 +66,7 @@ export const GET: APIRoute = async (context) => {
       if (!emailDeliveryReady()) return redirect('/login/?error=otp-unavailable', 303);
       let challenge;
       try {
-        challenge = createLoginOtpChallenge(account.id, target);
+        challenge = createLoginOtpChallenge(account.id, target, undefined, account.authBinding);
       } catch (error) {
         if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
           return redirect('/login/?error=limit', 303);
@@ -74,7 +82,7 @@ export const GET: APIRoute = async (context) => {
     if (account.role === 'admin' && adminOtpEmergencyDisabled()) {
       recordAdminOtpEmergencyBypass(account.id, account.email, 'oauth-login');
     }
-    setSession(context, account.id);
+    setSession(context, account.id, { authBinding: account.authBinding });
     return redirect(target, 303);
   } catch (error) {
     // Only a real ban is "suspended"; DB/SMTP/hash-queue failures used to

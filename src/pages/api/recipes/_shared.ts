@@ -26,6 +26,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'too many recipes': [429, 'too many recipes'],
   'publish rate limited': [429, 'publish rate limited'],
   'already reported': [409, 'already reported'],
+  'recipe changed': [409, 'recipe changed'],
   'cannot report own recipe': [400, 'cannot report own recipe'],
   'invalid changelog': [400, 'invalid changelog'],
   'invalid reason': [400, 'invalid reason'],

@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database, isFullAdmin } from './accounts';
+import { clampLimit } from './pagination';
 import { envFlagOn, isProductionEnv, isStrongSecret } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
 import { getPricingConfig } from './pricing';
-import { RateLimiter } from './rate-limit';
+import { SqliteRateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { recordSchedulerRun } from './metrics';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
@@ -104,10 +105,10 @@ export const CARD_SERIAL_SUBMIT_MAX_PER_DAY = 10;
 /** Pending quá tuổi này chuyển admin duyệt, ngừng auto-poll vô hạn. */
 export const CARD_PENDING_MAX_AGE_MS = 72 * 3_600_000;
 
-const limiter = new RateLimiter();
+const limiter = new SqliteRateLimiter(() => database());
 /** Test hook: xoá bucket rate-limit giữa các test. */
 export function resetCardTopupRateLimits(): void {
-  (limiter as unknown as { buckets: Map<string, unknown> }).buckets.clear();
+  limiter.clearAll();
 }
 
 const schemaReadyFor = new WeakSet<object>();
@@ -956,9 +957,9 @@ export function getCardTopup(id: string): CardTopupRow | null {
 export function listAccountCardTopups(accountId: number, limit = 20): CardTopupRow[] {
   const db = database();
   ensureCardTopupSchema(db);
-  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
+  const safeLimit = clampLimit(limit, 20, 100);
   return db.query<CardTopupRow, [number, number]>(
-    'SELECT * FROM card_topups WHERE account_id = ? ORDER BY created_at DESC LIMIT ?',
+    'SELECT * FROM card_topups WHERE account_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
   ).all(accountId, safeLimit);
 }
 
@@ -1165,8 +1166,8 @@ export async function reconcilePendingCardTopups(
   const rows = db.query<{ id: string }, [number]>(
     `SELECT id FROM card_topups
      WHERE status = 'pending' OR (status = 'needs_review' AND reject_reason = 'amount_missing')
-     ORDER BY updated_at ASC, created_at ASC LIMIT ?`,
-  ).all(Math.max(1, Math.min(200, Math.trunc(limit))));
+     ORDER BY updated_at ASC, created_at ASC, rowid ASC LIMIT ?`,
+  ).all(clampLimit(limit, 50, 200));
   let credited = 0;
   let rejected = 0;
   let cursor = 0;
@@ -1230,14 +1231,14 @@ export function listAdminCardTopups(
 ): AdminCardTopupRow[] {
   const db = database();
   ensureCardTopupSchema(db);
-  const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  const safeLimit = clampLimit(limit, 100, 200);
   const where = status === 'all' ? '' : status === 'open'
     ? `WHERE c.status IN ('pending', 'needs_review')`
     : 'WHERE c.status = ?';
   const params = status === 'all' || status === 'open' ? [safeLimit] : [status, safeLimit];
   // M6: open queue is oldest-first so older cards cannot be hidden
   // behind newer ones; history views stay newest-first.
-  const order = status === 'open' ? 'c.created_at ASC' : 'c.created_at DESC';
+  const order = status === 'open' ? 'c.created_at ASC, c.rowid ASC' : 'c.created_at DESC, c.rowid DESC';
   return db.query<AdminCardTopupRow, (string | number)[]>(
     `SELECT c.*, a.email AS account_email FROM card_topups c
      JOIN accounts a ON a.id = c.account_id ${where}

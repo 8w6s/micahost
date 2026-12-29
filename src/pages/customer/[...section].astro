@@ -419,8 +419,8 @@ if (detailId && Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const replyBody = String(form.get('body') ?? '');
   try {
-    replyToSupportTicket(detailId, account, replyBody);
-    if (ticket) void emailSupportTeam(
+    const replyInserted = replyToSupportTicket(detailId, account, replyBody);
+    if (replyInserted && ticket) void emailSupportTeam(
       `Khách hàng đã phản hồi ticket #${detailId}`,
       // Hunt69: never quote a security report's subject (or link it to
       // the reporter's email) in staff mailbox copies.
@@ -445,8 +445,8 @@ if (section === 'ho-tro-moi' && Astro.request.method === 'POST') {
   };
   try {
     const created = createSupportTicket(account.id, draft.subject, draft.department, draft.body, draft.serviceId);
-    if (claimSupportMailBudget(1) === 1) void emailCustomerBilingual(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Support request #${created.id} received`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `Micahost received your ticket. The support team will reply in the client area.`, `/customer/support/${created.id}/`);
-    void emailSupportTeam(
+    if (!created.duplicate && claimSupportMailBudget(1) === 1) void emailCustomerBilingual(account.id, `Đã nhận yêu cầu hỗ trợ #${created.id}`, `Support request #${created.id} received`, `Micahost đã nhận ticket của bạn. Đội ngũ hỗ trợ sẽ phản hồi trong khu vực khách hàng.`, `Micahost received your ticket. The support team will reply in the client area.`, `/customer/support/${created.id}/`);
+    if (!created.duplicate) void emailSupportTeam(
       `Ticket mới #${created.id}`,
       emailSafeTicketSubject(created.subject)
         ? `${account.email} đã gửi yêu cầu hỗ trợ: ${emailSafeTicketSubject(created.subject)}.`

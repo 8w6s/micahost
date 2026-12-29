@@ -64,12 +64,33 @@ chmod 750 /opt/micahost
 chown -R micahost:micahost "$DATA_DIR" "$BACKUP_DIR"
 chmod 700 "$DATA_DIR" "$BACKUP_DIR"
 
-if ! command -v /usr/local/bin/bun >/dev/null 2>&1; then
-  # Pinned to the CI/engines version; never float to latest as root.
-  # Round7: installer via mktemp file, not pipe-to-bash.
+# Bun: pinned release zip + sha256 (upstream GitHub release asset
+# digests; keep in sync with agent/bootstrap-node.sh). No floating
+# pipe-to-shell installer on the panel host.
+BUN_VERSION=1.4.5
+if [ "$(/usr/local/bin/bun --version 2>/dev/null || true)" != "$BUN_VERSION" ]; then
+  case "$(uname -m)" in
+    x86_64)
+      if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+        BUN_ASSET=bun-linux-x64.zip
+        BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
+      else
+        BUN_ASSET=bun-linux-x64-baseline.zip
+        BUN_SHA256=dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
+      fi ;;
+    aarch64)
+      BUN_ASSET=bun-linux-aarch64.zip
+      BUN_SHA256=18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84 ;;
+    *) echo "unsupported arch for Bun: $(uname -m)" >&2; exit 1 ;;
+  esac
+  command -v unzip >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq unzip; }
   BUN_TMP="$(mktemp -d)"
-  curl -fsSL https://bun.sh/install -o "$BUN_TMP/bun-install.sh"
-  BUN_INSTALL=/usr/local bash "$BUN_TMP/bun-install.sh" bun-v1.4.5
+  curl -fsSL -o "$BUN_TMP/$BUN_ASSET" \
+    "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/$BUN_ASSET"
+  echo "$BUN_SHA256  $BUN_TMP/$BUN_ASSET" | sha256sum -c - >/dev/null || {
+    echo "Bun sha256 mismatch; refusing to install" >&2; exit 1; }
+  unzip -q "$BUN_TMP/$BUN_ASSET" -d "$BUN_TMP"
+  install -m 0755 "$BUN_TMP"/bun-linux-*/bun /usr/local/bin/bun
   rm -rf "$BUN_TMP"
 fi
 

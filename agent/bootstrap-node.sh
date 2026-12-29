@@ -18,10 +18,28 @@ TOKEN=""
 PANEL=""
 AGENT_PORT=9710
 YOUKI_VERSION=0.9.0
+# Supply-chain pins: exact version + sha256 per arch, taken from the
+# upstream release metadata (GitHub release asset digests for
+# Bun/youki, Adoptium API checksums for Temurin). Every download is
+# verified and the bootstrap fails on mismatch — never pipe-to-shell
+# a floating "latest" installer. Bump version+hashes together.
 BUN_VERSION=1.4.5
-# Round7: pinned Temurin JRE (was floating "latest" with no checksum).
-JRE_VERSION=25.0.5.1_2
-JRE_RELEASE=jdk-25.0.5.1%2B2
+BUN_SHA256_X64=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
+BUN_SHA256_X64_BASELINE=dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
+BUN_SHA256_AARCH64=18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+YOUKI_SHA256_X86_64=d099337039c38fc1031fcc1a42bbc2b8a6f40de3e718e99860c3bce4226f2782
+YOUKI_SHA256_AARCH64=419ae17df0ee2139846ccc7fda9f3a84748c1277bc7ebb95d7e07e9a2c3535ac
+JRE_VERSION=25.0.5.1+2
+JRE_SHA256_X64=2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf
+JRE_SHA256_AARCH64=c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b
+DOCKER_GPG_FINGERPRINT="9DC8 5822 9FC7 DD38 854A  E2D8 8D81 803C 0EBF CD88"
+
+verify_sha256() {
+  # $1 = file, $2 = expected hex, $3 = label
+  echo "$2  $1" | sha256sum -c - >/dev/null 2>&1 || {
+    echo "sha256 mismatch for $3 (expected $2); refusing to install" >&2; exit 1; }
+  echo "sha256 ok: $3"
+}
 INSTALL_DIR=/opt/mica-agent
 DATA_DIR=/var/lib/mica-agent/servers
 WAN_IFACE=""
@@ -60,7 +78,7 @@ command -v apt-get >/dev/null || { echo "only Debian/Ubuntu (apt) nodes are supp
 echo "== mica node bootstrap: runtime=$RUNTIME =="
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl unzip iproute2 nftables >/dev/null
+apt-get install -y -qq ca-certificates curl unzip iproute2 nftables gnupg >/dev/null
 
 # cgroup v2 is required for limit enforcement (youki) and expected by
 # current Docker/containerd. Report, do not pretend.
@@ -86,44 +104,60 @@ fi
 case "$WAN_IFACE" in ''|*[!A-Za-z0-9_.-]*) echo "could not determine a valid WAN interface" >&2; exit 1 ;; esac
 echo "WAN interface: $WAN_IFACE"
 
-# Bun runtime for the agent. Round7: pinned version, installer to a
-# mktemp file — never pipe-to-bash latest as root (deploy.sh and the
-# OVH bootstrap already pin; this path floated).
-if ! command -v bun >/dev/null; then
-  BUN_TMP="$(mktemp -d)"
-  curl -fsSL https://bun.sh/install -o "$BUN_TMP/bun-install.sh"
-  bash "$BUN_TMP/bun-install.sh" "bun-v$BUN_VERSION" >/dev/null
-  rm -rf "$BUN_TMP"
-  ln -sf "$HOME/.bun/bin/bun" /usr/local/bin/bun
+# Bun runtime for the agent: pinned release zip, sha256-verified.
+if [ "$(bun --version 2>/dev/null || true)" != "$BUN_VERSION" ]; then
+  case "$(uname -m)" in
+    x86_64)
+      if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+        BUN_ASSET=bun-linux-x64.zip; BUN_SHA256=$BUN_SHA256_X64
+      else
+        BUN_ASSET=bun-linux-x64-baseline.zip; BUN_SHA256=$BUN_SHA256_X64_BASELINE
+      fi ;;
+    aarch64) BUN_ASSET=bun-linux-aarch64.zip; BUN_SHA256=$BUN_SHA256_AARCH64 ;;
+    *) echo "unsupported arch for Bun: $(uname -m)" >&2; exit 1 ;;
+  esac
+  TMP="$(mktemp -d)"
+  curl -fsSL -o "$TMP/$BUN_ASSET" \
+    "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/$BUN_ASSET"
+  verify_sha256 "$TMP/$BUN_ASSET" "$BUN_SHA256" "Bun $BUN_VERSION $BUN_ASSET"
+  unzip -q "$TMP/$BUN_ASSET" -d "$TMP"
+  install -m 0755 "$TMP"/bun-linux-*/bun /usr/local/bin/bun
+  rm -rf "$TMP"
 fi
 echo "bun: $(bun --version)"
 
 mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 # Agent sources: copy from the checkout when present, else download
 # from the panel (panel serves the same files it runs).
-# Round7: only a real checkout counts as a local source. When this
-# script is piped (curl … | sudo sh) $0 is "sh", dirname is ".", and
-# the old code happily copied agent.ts & friends from the caller's
-# CWD — any directory an operator happened to stand in (or a planted
-# file in /tmp) became root agent code instead of the panel's copy.
+# Round7: only a real checkout counts as a local source. When piped
+# (curl … | sudo sh) $0 is "sh" and dirname is ".", so the caller's
+# CWD must never supply root agent code instead of the panel copy.
 SCRIPT_DIR=""
 case "$0" in
   */bootstrap-node.sh|bootstrap-node.sh)
     SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" ;;
 esac
-for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
-  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$f" ] && [ ! -L "$SCRIPT_DIR/$f" ]; then
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/agent.ts" ] && [ ! -L "$SCRIPT_DIR/agent.ts" ]; then
+  for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
     cp "$SCRIPT_DIR/$f" "$INSTALL_DIR/$f"
-  elif [ -n "$PANEL" ]; then
-    # Download beside the target and rename: a failed/partial fetch
-    # must not clobber the running agent's source on re-run.
-    curl -fsSL "$PANEL/agent/$f" -o "$INSTALL_DIR/.$f.tmp"
-    [ -s "$INSTALL_DIR/.$f.tmp" ] || { echo "downloaded $f is empty" >&2; exit 1; }
-    mv "$INSTALL_DIR/.$f.tmp" "$INSTALL_DIR/$f"
-  else
-    echo "missing $f (run from a checkout or pass --panel)" >&2; exit 1
-  fi
-done
+  done
+elif [ -n "$PANEL" ]; then
+  # Panel serves the same files + a generated sha256 manifest
+  # (src/pages/agent/[file].ts); verify before anything runs as root.
+  TMP="$(mktemp -d)"
+  curl -fsSL "$PANEL/agent/manifest.sha256" -o "$TMP/manifest.sha256"
+  for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
+    curl -fsSL "$PANEL/agent/$f" -o "$TMP/$f"
+  done
+  (cd "$TMP" && grep -E '  (agent|wake-proxy|youki-backend|youki-network)\.ts$' manifest.sha256 | sha256sum -c -) || {
+    echo "agent file sha256 verification failed against panel manifest" >&2; exit 1; }
+  for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
+    cp "$TMP/$f" "$INSTALL_DIR/$f"
+  done
+  rm -rf "$TMP"
+else
+  echo "missing agent files (run from a checkout or pass --panel)" >&2; exit 1
+fi
 
 ENV_FILE=/etc/mica-agent.env
 # Bughunt19: create the token file 600 from the first byte (it used to
@@ -142,9 +176,21 @@ echo "MICA_AGENT_SOLD_SERVICES=1"
 
 if [ "$RUNTIME" = "docker" ]; then
   if ! command -v docker >/dev/null; then
-    # Round7: distro-signed apt package, same as the OVH bootstrap —
-    # not Docker's pipe-to-sh convenience installer as root.
-    apt-get install -y -qq docker.io iptables >/dev/null
+    # Docker Engine from the official signed apt repository (no
+    # pipe-to-shell convenience installer): keyring + fingerprint
+    # check, then apt verifies package signatures itself.
+    . /etc/os-release
+    case "$ID" in debian|ubuntu) ;; *) echo "unsupported distro for Docker apt repo: $ID" >&2; exit 1 ;; esac
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    FPR="$(gpg --show-keys --with-fingerprint --with-colons /etc/apt/keyrings/docker.asc | awk -F: '/^fpr:/{print $10; exit}')"
+    [ "$FPR" = "$(echo "$DOCKER_GPG_FINGERPRINT" | tr -d ' ')" ] || {
+      echo "Docker apt key fingerprint mismatch: $FPR" >&2; exit 1; }
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" \
+      > /etc/apt/sources.list.d/docker.list
+    apt-get update -qq
+    apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin >/dev/null
   fi
   systemctl enable --now docker >/dev/null 2>&1 || service docker start
   # F4/Bughunt19: customer containers must not reach host/LAN/metadata.
@@ -198,18 +244,15 @@ else
     aarch64) YOUKI_ARCH=aarch64 ;;
     *) echo "unsupported arch for youki: $ARCH" >&2; exit 1 ;;
   esac
-  if ! command -v youki >/dev/null; then
+  case "$YOUKI_ARCH" in
+    x86_64) YOUKI_SHA256=$YOUKI_SHA256_X86_64 ;;
+    aarch64) YOUKI_SHA256=$YOUKI_SHA256_AARCH64 ;;
+  esac
+  if [ "$(youki --version 2>/dev/null | awk '{print $2}')" != "$YOUKI_VERSION" ]; then
     TMP="$(mktemp -d)"
-    # Round7: asset is youki-<ver>-<arch>-gnu.tar.gz (the old
-    # -unknown-linux-gnu name 404s) and the tarball is sha256-pinned
-    # before anything from it is installed as root.
-    case "$YOUKI_ARCH" in
-      x86_64) YOUKI_SHA256=d099337039c38fc1031fcc1a42bbc2b8a6f40de3e718e99860c3bce4226f2782 ;;
-      aarch64) YOUKI_SHA256=419ae17df0ee2139846ccc7fda9f3a84748c1277bc7ebb95d7e07e9a2c3535ac ;;
-    esac
     curl -fsSL -o "$TMP/youki.tar.gz" \
       "https://github.com/youki-dev/youki/releases/download/v${YOUKI_VERSION}/youki-${YOUKI_VERSION}-${YOUKI_ARCH}-gnu.tar.gz"
-    echo "$YOUKI_SHA256  $TMP/youki.tar.gz" | sha256sum -c - >/dev/null
+    verify_sha256 "$TMP/youki.tar.gz" "$YOUKI_SHA256" "youki $YOUKI_VERSION $YOUKI_ARCH"
     tar -xzf "$TMP/youki.tar.gz" -C "$TMP"
     install -m 0755 "$TMP/youki" /usr/local/bin/youki
     rm -rf "$TMP"
@@ -226,18 +269,17 @@ else
     debootstrap --variant=minbase --include=wget,ca-certificates \
       bookworm "$ROOTFS" https://deb.debian.org/debian >/dev/null
   fi
-  # JRE for Java eggs (Temurin 25). Round7: pinned release + sha256
-  # per arch (Adoptium-published checksums), verified before extract.
+  # JRE for Java eggs: pinned Temurin release, Adoptium checksum.
   JRE_DIR=/opt/mica-agent/jre
   if [ ! -x "$JRE_DIR/bin/java" ]; then
-    TMP="$(mktemp -d)"
     case "$YOUKI_ARCH" in
-      x86_64) JRE_ARCH=x64; JRE_SHA256=2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf ;;
-      aarch64) JRE_ARCH=aarch64; JRE_SHA256=c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b ;;
+      x86_64) JRE_ARCH=x64; JRE_SHA256=$JRE_SHA256_X64 ;;
+      aarch64) JRE_ARCH=aarch64; JRE_SHA256=$JRE_SHA256_AARCH64 ;;
     esac
+    TMP="$(mktemp -d)"
     curl -fsSL -o "$TMP/jre.tar.gz" \
-      "https://github.com/adoptium/temurin25-binaries/releases/download/${JRE_RELEASE}/OpenJDK25U-jre_${JRE_ARCH}_linux_hotspot_${JRE_VERSION}.tar.gz"
-    echo "$JRE_SHA256  $TMP/jre.tar.gz" | sha256sum -c - >/dev/null
+      "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_${JRE_ARCH}_linux_hotspot_25.0.5.1_2.tar.gz"
+    verify_sha256 "$TMP/jre.tar.gz" "$JRE_SHA256" "Temurin JRE $JRE_VERSION $JRE_ARCH"
     mkdir -p "$JRE_DIR"
     tar -xzf "$TMP/jre.tar.gz" -C "$JRE_DIR" --strip-components=1
     rm -rf "$TMP"

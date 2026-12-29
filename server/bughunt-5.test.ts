@@ -377,10 +377,13 @@ test('L6/L12: orphan sweep, failed manual keeps cooldown free, download size fro
     { accountId: customerId, now: T0 + 1000, deps: fakeDeps() });
   expect(backup.status).toBe('ready');
 
-  // Download size reflects the file, not the DB row.
+  // Download size is the recorded size, verified against disk:
+  // a truncated/corrupt file (đợt 23) refuses instead of downloading.
   const resolved = backups.resolveBackupDownload(serviceId, backup.id, customerId);
+  expect(resolved.sizeBytes).toBe(backup.size_bytes);
   truncateSync(resolved.filePath, 10);
-  expect(backups.resolveBackupDownload(serviceId, backup.id, customerId).sizeBytes).toBe(10);
+  expect(() => backups.resolveBackupDownload(serviceId, backup.id, customerId))
+    .toThrow(/không khớp kích thước/);
 
   // Orphan sweep removes stale tmp + unknown artifacts, keeps known.
   const dir = join(backupDir, serviceId);
@@ -446,7 +449,8 @@ test('M7: endpoint change is full-admin only and needs token re-entry', () => {
     id: node.id, name: 'bh5-node-1-renamed', driver: 'mica-agent',
     endpoint: moved.endpoint, actorId: staffId,
   });
-  expect(renamed.auth_token).toBe(tokenA);
+  expect('auth_token' in renamed).toBe(false);
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe(tokenA);
 });
 
 test('M7: endpoint validation rejects http-public, userinfo, metadata', () => {

@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import {
-  hasShellMetacharacters, isBlockedContainerEnvKey, validateStartupVariableValue,
-} from './startup-quote';
+import { hasShellMetacharacters, validateStartupVariableValue } from './startup-quote';
+import { isDangerousEnvKey } from './dangerous-env';
 import { isNonPublicIpAddress } from './ip-ranges';
 
 /**
@@ -279,11 +278,14 @@ export const BASE_EGG_CONFIG_FILES: Record<string, string[]> = {
   "valheim": []
 };
 
+/* Shared dangerous-env blocklist (server/dangerous-env.ts) plus
+   recipe-only extras: entrypoint/cron/port variables a recipe must
+   never move on a victim's service. */
 const BLOCKED_RECIPE_VARIABLES = new Set([
-  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'NODE_OPTIONS', 'PYTHONPATH', 'PYTHONSTARTUP',
-  'RUBYOPT', 'PERL5OPT', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
   'MAIN_FILE', 'CRON_COMMAND', 'CRON_EXPRESSION', 'SERVER_JARFILE', 'PORT',
 ]);
+const isBlockedRecipeVariable = (key: string) =>
+  BLOCKED_RECIPE_VARIABLES.has(key) || isDangerousEnvKey(key);
 
 function validateVariableValue(key: string, value: string, rules: string, baseEggId = ''): void {
   const parts = rules.split('|');
@@ -682,8 +684,7 @@ export function parseRecipe(
   const variables: Record<string, string> = {};
   const allowedVariables = BASE_EGG_VARIABLES[baseEggId] ?? {};
   for (const [key, value] of Object.entries(rawVariables).slice(0, 32)) {
-    if (!ENV_NAME_RE.test(key) || BLOCKED_RECIPE_VARIABLES.has(key)
-      || isBlockedContainerEnvKey(key)
+    if (!ENV_NAME_RE.test(key) || isBlockedRecipeVariable(key)
       || key.endsWith('_PORT') || key.endsWith('_DOWNLOAD_URL')
       || !(key in allowedVariables)) {
       throw new Error(`invalid recipe: variable ${key} not allowed for ${baseEggId}`);

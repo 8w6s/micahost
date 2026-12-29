@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# Rapid pushes/PR updates cancel the superseded run instead of letting
+# every stale commit finish (and mail) on its own.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest

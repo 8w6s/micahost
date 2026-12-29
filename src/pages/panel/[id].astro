@@ -8,11 +8,12 @@ import {
   createServerSchedule,
   deleteServerSchedule,
   getCustomerService,
-  getInfraNode,
+  getInfraNodeWithToken,
   listAdminServiceEvents,
   listAdminServices,
   listCustomerServiceEvents,
   listCustomerServices,
+  listServiceSecrets,
   isPayByPlayService,
   listServerSchedules,
   panelPowerGuard,
@@ -116,12 +117,18 @@ const service = preview
 
 if (!service) return new Response(pId.notFound, { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
-const allAccessibleServices = preview
+const accessibleServices = preview
   ? [service]
   : account
     ? ((account.role === 'admin' && hasStaffPermission(account.id, 2)) ? listAdminServices() : listCustomerServices(account.id))
         .filter((item) => item.is_demo !== 1 && !item.product_name.startsWith('DEMO '))
     : [];
+/* Round7: the admin list is capped — the service being viewed
+   (loaded by id above) must always appear in its own switcher. */
+const allAccessibleServices = accessibleServices.some((item) => item.id === service.id)
+  || service.is_demo === 1 || service.product_name.startsWith('DEMO ')
+  ? accessibleServices
+  : [service, ...accessibleServices];
 
 // Game services always use the Micahost game panel on the Docker core.
 // An already-active game service with no Docker container was linked only
@@ -179,7 +186,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         return redirectWith(`${pId.sentPowerPrefix} "${powerAction}" ${pId.sentPowerProxmoxSuffix}`);
       }
       if (service.docker_container_id && service.infra_node_id) {
-        const node = getInfraNode(service.infra_node_id);
+        const node = getInfraNodeWithToken(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
         if (!['start', 'shutdown', 'reboot', 'stop', 'kill'].includes(powerAction)) throw new Error(pId.errInvalidPower);
         const mapped: 'start' | 'stop' | 'restart' | 'kill' = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' || powerAction === 'kill' ? 'kill' : 'start';
@@ -202,7 +209,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       const previousKey = service.ssh_public_key ?? '';
       updateServiceSshPublicKey(service.id, service.account_id, rawKey, account.id);
       if (service.docker_container_id && service.infra_node_id) {
-        const node = getInfraNode(service.infra_node_id);
+        const node = getInfraNodeWithToken(service.infra_node_id);
         if (node && node.driver === 'docker') {
           /* Managed-block replace: rotating or clearing the key revokes
              the old one in the container instead of appending forever.
@@ -255,7 +262,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
         return redirectWith(pId.savedCloudInitPass, 'success', 'settings');
       }
       if (service.docker_container_id && service.infra_node_id) {
-        const node = getInfraNode(service.infra_node_id);
+        const node = getInfraNodeWithToken(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
         /* Mica Agent has no shell exec by design; password changes on
            agent nodes go through the game console / support instead. */
@@ -402,7 +409,7 @@ if (isGame) {
     };
   } else if (service.docker_container_id && service.infra_node_id) {
     try {
-      const node = getInfraNode(service.infra_node_id);
+      const node = getInfraNodeWithToken(service.infra_node_id);
       if (node) {
         const primaryContainerPort = primaryContainerPortForService(service.id);
         const status = await inspectContainerCore(node, service.docker_container_id, {
@@ -519,7 +526,7 @@ if (!isGame) {
     }
     if (taskRes.status === 'fulfilled') proxmoxTasks = taskRes.value;
   } else if (service.docker_container_id && service.infra_node_id) {
-    const node = getInfraNode(service.infra_node_id);
+    const node = getInfraNodeWithToken(service.infra_node_id);
     if (node) {
       try {
         const cStatus = await inspectContainerCore(node, service.docker_container_id);
@@ -567,6 +574,15 @@ const operationMessage = Astro.url.searchParams.has('op_msg')
     ? (lang === 'en' ? 'The operation could not be completed. Please try again.' : 'Thao tác chưa hoàn tất. Vui lòng thử lại.')
     : (lang === 'en' ? 'Operation completed.' : 'Thao tác đã hoàn tất.'))
   : undefined;
+/* Generated egg admin/RCON passwords: owner or full admin only —
+   staff with panel access (bit 2) never see them. */
+let serviceSecrets: Array<{ key: string; value: string }> = [];
+if (!preview && account && service.panel_type === 'game'
+  && (service.account_id === account.id || isFullAdmin(account.id))) {
+  try {
+    serviceSecrets = listServiceSecrets(service.id, account.id, isFullAdmin(account.id));
+  } catch { serviceSecrets = []; }
+}
 const pageTitle = service.display_name || service.product_name;
 ---
 
@@ -595,6 +611,7 @@ const pageTitle = service.display_name || service.product_name;
         serverInfo={gameServerInfo}
         connectionError={gameConnectionError}
         codeUsage={codeUsage}
+        serviceSecrets={serviceSecrets}
       />
     ) : (
       <ServerControlPanel

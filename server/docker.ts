@@ -3,6 +3,9 @@ import { connect as tlsConnect } from 'node:tls';
 import { createHash } from 'node:crypto';
 import type { InfraNode } from './shop';
 import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
+import { validateInfraEndpoint } from './infra-endpoint';
+import { assertProvisionImageAllowed } from './image-pinning';
+import { isDangerousEnvKey } from './dangerous-env';
 
 /** Hard caps so a hostile/buggy container can never OOM the panel (C2). */
 export const DOCKER_OUTPUT_CAP_BYTES = 256 * 1024;
@@ -132,7 +135,15 @@ export interface DockerContainerStatus {
 }
 
 async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}, timeoutMs = 15_000): Promise<Response> {
-  const endpoint = node.endpoint.trim().replace(/\/+$/, '');
+  // Same endpoint law as saveInfraNode/agentFetch: a legacy/manual DB
+  // row must not aim the bearer token at a metadata literal or a
+  // plain-http public host. Redirects stay 'error' below.
+  let endpoint: string;
+  try {
+    endpoint = validateInfraEndpoint('docker', node.endpoint);
+  } catch (error) {
+    throw new DockerEngineError(error instanceof Error ? error.message : 'Endpoint Docker node không hợp lệ.', 500);
+  }
   const headers = new Headers(init.headers);
   if (node.auth_token) {
     if (/[\s\u0000-\u001f\u007f]/.test(node.auth_token)) throw new DockerEngineError('Token Docker node không hợp lệ.', 500);
@@ -323,11 +334,28 @@ export async function provisionDockerContainer(
     /** Egg stop command; "^C" sets StopSignal=SIGINT at create (M3). */
     stopCommand?: string;
     hardening?: DockerHardening;
+    /** Game/code provisioning: digest pin mandatory (version tag is
+     *  not enough). Registry allowlist applies regardless. */
+    requireDigestPin?: boolean;
   },
 ): Promise<{ containerId: string; ipAddress: string; hostPort?: number; ports: Array<{ containerPort: number; protocol: 'tcp' | 'udp'; hostPort: number }>; diskQuotaEnforced: boolean }> {
   const image = input.image.trim();
   if (!image) throw new DockerEngineError('Thiếu tên Docker image.', 400);
   assertDockerHardeningCaps(input);
+  // Supply-chain gate, last line on the Docker-direct driver:
+  // allowlisted registry always; digest pin for game/code.
+  try {
+    assertProvisionImageAllowed(image, { requireDigest: input.requireDigestPin });
+  } catch (error) {
+    throw new DockerEngineError(error instanceof Error ? error.message : 'Docker image bị chặn.', 400);
+  }
+  // Dangerous-env last line: loader hooks never reach the container.
+  // STARTUP is provisioning-set (already shell-quoted), keep it.
+  const safeEnv = (input.env ?? []).filter((entry) => {
+    const eq = entry.indexOf('=');
+    const key = eq > 0 ? entry.slice(0, eq) : entry;
+    return key === 'STARTUP' || !isDangerousEnvKey(key);
+  });
 
   /* Kéo image trước khi tạo container để tránh lỗi 404 No such image trên daemon mới.
      M5: large game images on a fresh node need minutes (match the agent's
@@ -424,7 +452,7 @@ export async function provisionDockerContainer(
       body: JSON.stringify({
         Image: image,
         Cmd: defaultCmd,
-        Env: input.env ?? [],
+        Env: safeEnv,
         ExposedPorts: exposedPorts,
         /* Console commands go to the server process stdin via attach (C1),
            never through a shell exec. StdinOnce=false keeps stdin open
@@ -1045,7 +1073,12 @@ export async function sendDockerConsoleCommand(
     );
   }
 
-  const endpoint = node.endpoint.trim().replace(/\/+$/, '');
+  let endpoint: string;
+  try {
+    endpoint = validateInfraEndpoint('docker', node.endpoint);
+  } catch (error) {
+    throw new DockerEngineError(error instanceof Error ? error.message : 'Endpoint Docker node không hợp lệ.', 500);
+  }
   const path = `/containers/${encodeURIComponent(containerId)}/attach?stream=true&stdin=true&stdout=false&stderr=false&logs=false`;
   const headers = [
     `POST ${path} HTTP/1.1`,

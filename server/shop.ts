@@ -2,21 +2,24 @@ import { Buffer } from 'node:buffer';
 import { statSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { BANKS } from 'vietqr';
 import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunked, setAccountBanStatus } from './accounts';
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
+import { clampLimit, type AdminListFilter } from './pagination';
+import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
-import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
 import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
-import { decryptInfraNodeToken, decryptSettingSecrets, encryptInfraNodeToken, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
+import { decryptInfraNodeToken, decryptSecret, decryptSettingSecrets, encryptInfraNodeToken, encryptSecret, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
 import { locationStockFull, parseLocationStock, usedLocationPlacesMap, validateLocationStockInput } from './location-stock';
+import { validateInfraEndpoint } from './infra-endpoint';
+export { validateInfraEndpoint };
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -101,8 +104,13 @@ import {
 export * from './pricing';
 import { gameDraftProducts, gameEggById, isPinnedDockerImage, PROVISION_STARTUP_MAX_LENGTH } from './games-catalog';
 import { provisionedVersionLabel, versionIdentity } from './version-profile';
-import { hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
-import { ensureEggSecrets } from './egg-secrets';
+import { assertSafeStartupTemplate, hasShellMetacharacters, substituteStartupCommand } from './startup-quote';
+import { isDangerousEnvKey } from './dangerous-env';
+import { assertProvisionImageAllowed, hasDigestPin, RegistryClient } from './image-pinning';
+import {
+  isKnownDefaultSecret, isPasswordLikeVariable, variableNeedsGeneratedSecret,
+  type MicaEgg,
+} from './mica-egg';
 import {
   buildCodeContainerLimits,
   codeEggById,
@@ -413,6 +421,7 @@ interface ProxmoxProvisionJob {
   input_json: string;
   status: 'starting' | 'running' | 'failed' | 'complete';
   error: string | null;
+  task_read_failures?: number;
   created_at: number;
   updated_at: number;
 }
@@ -860,13 +869,23 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   };
   /* Field thừa trong config cũ bị bỏ qua khi parse. */
   const image = str(src.image, 240); if (image) out.image = image;
-  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH); if (startup) out.startup = startup;
+  const startup = str(src.startup, PROVISION_STARTUP_MAX_LENGTH);
+  if (startup) {
+    // Fail-closed: a startup template with a placeholder inside
+    // $(...)/backticks/arithmetic/unquoted heredoc is dropped here
+    // (saveCatalogProduct rejects it loudly at write time).
+    try { assertSafeStartupTemplate(startup); out.startup = startup; }
+    catch { /* unsafe template never reaches provisioning */ }
+  }
   const environmentJson = str(src.environmentJson, 12000);
   if (environmentJson) {
     try {
       const parsedEnv = JSON.parse(environmentJson);
       if (parsedEnv && typeof parsedEnv === 'object' && !Array.isArray(parsedEnv)) {
-        out.environmentJson = JSON.stringify(parsedEnv);
+        // Dangerous-env blocklist applies to every panel type.
+        const cleanEnv = Object.fromEntries(Object.entries(parsedEnv)
+          .filter(([key]) => !isDangerousEnvKey(key)));
+        out.environmentJson = JSON.stringify(cleanEnv);
       }
     } catch { /* ignore invalid JSON env */ }
   }
@@ -883,7 +902,16 @@ function sanitizeProvisionConfig(raw: unknown): ProductProvisionConfig | null {
   const dockerImage = str(src.dockerImage, 240); if (dockerImage) out.dockerImage = dockerImage;
   const eggId = str(src.eggId, 64); if (eggId && /^[a-z0-9-]+$/.test(eggId)) out.eggId = eggId;
   const port = posInt(src.port); if (port && port <= 65535) out.port = port;
-  const env = str(src.env, 1000); if (env) out.env = env;
+  const env = str(src.env, 1000);
+  if (env) {
+    const cleanEntries = env.split(/[\r\n,;]+/).map((entry) => entry.trim())
+      .filter(Boolean)
+      .filter((entry) => {
+        const eq = entry.indexOf('=');
+        return !isDangerousEnvKey(eq > 0 ? entry.slice(0, eq) : entry);
+      });
+    if (cleanEntries.length) out.env = cleanEntries.join('\n');
+  }
 
   if (src.billingType === 'pay_by_play') out.billingType = 'pay_by_play';
   else if (src.billingType === 'monthly') out.billingType = 'monthly';
@@ -953,18 +981,30 @@ export function product(row: CatalogRow, usedMap?: Map<string, number>): Catalog
 }
 
 
+/* Round7: billing months anchor on the VIETNAM calendar day. Public
+   copy promises expiry/renewal in Vietnam time (GMT+7), but the old
+   UTC math gave a Jan 31 00:30 VN purchase (Jan 30 UTC) a Feb 28
+   17:30 UTC = Mar 1 VN expiry — a free day every month-end cycle
+   bought in the small hours. Shift into VN wall-clock, do the month
+   math there, shift back. Vietnam has no DST, so a fixed offset is
+   exact. */
+export const VIETNAM_UTC_OFFSET_MS = 7 * 3_600_000;
 export function addBillingMonths(timestamp: number, months: number, anchorTimestamp = timestamp) {
-  const target = new Date(timestamp);
-  const anchor = new Date(anchorTimestamp);
+  if (!Number.isFinite(timestamp) || !Number.isFinite(months) || !Number.isFinite(anchorTimestamp)) {
+    throw new Error('invalid billing period');
+  }
+  const wholeMonths = Math.trunc(months);
+  const target = new Date(timestamp + VIETNAM_UTC_OFFSET_MS);
+  const anchor = new Date(anchorTimestamp + VIETNAM_UTC_OFFSET_MS);
   const anchorDay = anchor.getUTCDate();
   const anchorEnd = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0)).getUTCDate();
 
   /* Giữ ngày cuối tháng khi chu kỳ bắt đầu vào ngày cuối tháng; setUTCMonth trực tiếp sẽ tràn sang tháng sau. */
   target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + months);
+  target.setUTCMonth(target.getUTCMonth() + wholeMonths);
   const targetEnd = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   target.setUTCDate(anchorDay === anchorEnd ? targetEnd : Math.min(anchorDay, targetEnd));
-  return target.getTime();
+  return target.getTime() - VIETNAM_UTC_OFFSET_MS;
 }
 
 export function listCatalogProducts(availableOnly = false) {
@@ -973,10 +1013,10 @@ export function listCatalogProducts(availableOnly = false) {
     ? database().query<CatalogRow, [string, string]>(
         // Generated custom-* products are checkout artifacts, not plans:
         // keep them out of the storefront/upgrade catalog.
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC, id ASC"
       ).all(demoProductId, walletTopupProductId)
     : database().query<CatalogRow, [string, string]>(
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC"
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC, id ASC"
       ).all(demoProductId, walletTopupProductId);
   const stockedIds = rows
     .filter((row) => Object.keys(parseLocationStock(row.location_stock)).length > 0)
@@ -1061,12 +1101,29 @@ export function saveCatalogProduct(input: {
   // L3: publishing (enabled + priced + located) a game/code product with a
   // floating Docker image lets the runtime change under paying customers.
   // Drafts may keep floating images; opening for sale requires a pin.
+  // Startup template gate at save time (any panel type): placeholder
+  // inside $(...)/backticks/arithmetic/unquoted heredoc is refused
+  // loudly instead of being silently dropped by sanitize on read.
+  {
+    let cfg: ProductProvisionConfig | null = null;
+    try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
+    const rawStartup = typeof input.provisionConfig?.startup === 'string'
+      ? input.provisionConfig.startup : cfg?.startup;
+    if (rawStartup) assertSafeStartupTemplate(rawStartup);
+  }
   if (visible && (panelType === 'game' || panelType === 'code')) {
     let cfg: ProductProvisionConfig | null = null;
     try { cfg = provisionJson ? JSON.parse(provisionJson) as ProductProvisionConfig : null; } catch { cfg = null; }
     const image = cfg?.dockerImage || cfg?.image || '';
-    if (image && !isPinnedDockerImage(image)) {
-      throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+    // Publish gate: allowlisted registry + pin (digest or specific
+    // version tag). Provisioning is stricter — digest only — so a
+    // version-tag plan can be edited/published but will refuse to
+    // provision until the operator pins a digest (images:pin).
+    if (image) {
+      assertProvisionImageAllowed(image);
+      if (!isPinnedDockerImage(image)) {
+        throw new Error(`unpinned Docker image: ${image} — pin a digest (@sha256:…) or specific version tag before publishing`);
+      }
     }
     if (cfg?.startup && cfg.startup.length > PROVISION_STARTUP_MAX_LENGTH) {
       throw new Error('startup command too long');
@@ -1264,18 +1321,39 @@ export function listCustomerSshKeys(accountId: number): CustomerSshKey[] {
   ).all(accountId);
 }
 
+export const MAX_CUSTOMER_SSH_KEYS = 20;
+
 export function saveCustomerSshKey(accountId: number, labelInput: string, publicKeyInput: string) {
   const normalized = normalizeSshPublicKey(publicKeyInput);
   if (!normalized) throw new Error('invalid SSH public key');
   const label = labelInput.trim().replace(/\s+/g, ' ').slice(0, 60) || normalized.split(/\s+/)[2]?.slice(0, 60) || 'SSH Key';
   const fingerprint = sshKeyFingerprint(normalized);
-  const id = randomUUID();
-  database().query(
-    `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key`,
-  ).run(id, accountId, label, normalized, fingerprint, Date.now());
-  return { id, label, fingerprint, public_key: normalized };
+  const db = database();
+  // Round7: cap + upsert in one immediate transaction (concurrent
+  // saves could not race past the cap), and RETURNING the real row id
+  // — the conflict-update path previously returned a fresh phantom id
+  // that delete-by-id could never find.
+  const run = db.transaction(() => {
+    const existing = db.query<{ id: string }, [number, string]>(
+      'SELECT id FROM customer_ssh_keys WHERE account_id = ? AND fingerprint = ?',
+    ).get(accountId, fingerprint);
+    if (!existing) {
+      const count = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM customer_ssh_keys WHERE account_id = ?',
+      ).get(accountId)?.n ?? 0;
+      if (count >= MAX_CUSTOMER_SSH_KEYS) {
+        throw new Error(`Mỗi tài khoản lưu tối đa ${MAX_CUSTOMER_SSH_KEYS} khóa SSH. Hãy xóa khóa cũ trước.`);
+      }
+    }
+    return db.query<{ id: string }, [string, number, string, string, string, number]>(
+      `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key
+       RETURNING id`,
+    ).get(randomUUID(), accountId, label, normalized, fingerprint, Date.now())!;
+  });
+  const row = run.immediate();
+  return { id: row.id, label, fingerprint, public_key: normalized };
 }
 
 export const VPS_OS_OPTIONS = [
@@ -1416,11 +1494,38 @@ const adminInvoiceFrom = `
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
 const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
 
-export function listAdminInvoices(limit = 1000) {
-  ensureGatewayLedger(database());
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<InvoiceRow, [number]>(`${adminInvoiceSelect} ${adminInvoiceFrom}
-    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at LIMIT ?`).all(safeLimit);
+export function listAdminInvoices(limit = 1000, filter: AdminListFilter = {}) {
+  const db = database();
+  ensureGatewayLedger(db);
+  const safeLimit = clampLimit(limit, 1000, 5000);
+  // Round7: search/status in SQL BEFORE the limit. Filtering the
+  // first 1000 rows in JS (unpaid-first order) hid every paid
+  // invoice behind an unpaid backlog, in admin search and CSV
+  // export alike — "narrow the filter" could never reach it.
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  const status = (filter.status ?? 'all').trim();
+  if (status === 'pending') {
+    where.push("i.status = 'unpaid' AND p.status = 'pending'");
+  } else if (status === 'overdue') {
+    where.push("i.status = 'unpaid' AND (p.status IS NULL OR p.status <> 'pending') AND i.due_at < ?");
+    params.push(Date.now());
+  } else if (status && status !== 'all') {
+    where.push('i.status = ?');
+    params.push(status);
+  }
+  if (filter.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filter.query);
+    where.push(`(mica_fold(i.number) LIKE ? ESCAPE '\\' OR mica_fold(i.order_id) LIKE ? ESCAPE '\\'
+      OR mica_fold(a.email) LIKE ? ESCAPE '\\' OR mica_fold(o.product_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(p.reference) LIKE ? ESCAPE '\\' OR mica_fold(p.method) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like, like, like);
+  }
+  return db.query<InvoiceRow, Array<string | number>>(`${adminInvoiceSelect} ${adminInvoiceFrom}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at, i.rowid LIMIT ?`)
+    .all(...params, safeLimit);
 }
 
 /** L7: targeted lookup for payment webhooks — never scan every invoice. */
@@ -2200,7 +2305,7 @@ export async function syncServiceCorePower(
       : current.status === 'active' && current.expires_at > Date.now();
   };
   if (svc.docker_container_id && svc.infra_node_id) {
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     await attempt(node?.driver === 'mica-agent' ? 'mica-agent' : 'docker', async () => {
       if (!node) throw new Error('infra node không tồn tại');
       const status = await inspectContainerCore(node, svc.docker_container_id!);
@@ -2356,7 +2461,7 @@ export async function applyServiceCoreResources(
     }
   }
   if (svc.docker_container_id && svc.infra_node_id) {
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     const core = node?.driver === 'mica-agent' ? 'mica-agent' : 'docker';
     try {
       if (!node) throw new Error('infra node không tồn tại');
@@ -4277,6 +4382,9 @@ export async function runBillingSweepChunked(options: {
     if (chunk.selected < chunkSize || chunk.changed === 0) break;
     await pause();
   }
+  // Lifecycle đợt 23: crashed/hung container provisions fail by
+  // lease expiry (5m) instead of waiting for expires_at.
+  failExpiredProvisionLeases(now);
   const coreStopLimit = Math.max(1, Math.trunc(options.coreStopLimit ?? BILLING_CORE_STOP_LIMIT));
   const firstSlice = dispatchSuspendedCoreStops(cutoff, coreStopLimit, coreStopRotationOffset);
   let coreStopsQueued = firstSlice;
@@ -4944,18 +5052,66 @@ export function listRecentAdminServiceHistory(limitServices = 20) {
   return [...byService.values()];
 }
 
-export function listAdminServices(limit = 1000) {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, cp.product_code AS product_code, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
-    (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
-    (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
-    (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
-    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error, n.nat_public_host AS node_nat_public_host
+const adminServiceSelect = `SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, cp.product_code AS product_code, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+    (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_job_status,
+    (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_job_phase,
+    (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_task_id,
+    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_error, n.nat_public_host AS node_nat_public_host
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
-    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
-    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
-    .all(safeLimit);
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id`;
+
+export function listAdminServices(limit = 1000, filter: AdminListFilter = {}) {
+  const db = database();
+  const safeLimit = clampLimit(limit, 1000, 5000);
+  // Round7: search/status in SQL BEFORE the limit (pending-first
+  // order hid newer active services past the slice from admin
+  // search, CSV export and detail/action lookups).
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  const status = (filter.status ?? 'all').trim();
+  const now = Date.now();
+  if (status && status !== 'all') {
+    where.push(`(o.product_id <> '${demoProductId}' AND o.product_name NOT LIKE 'DEMO %')`);
+    if (status === 'expired') {
+      where.push("s.status = 'active' AND s.expires_at <= ?");
+      params.push(now);
+    } else if (status === 'active') {
+      where.push("s.status = 'active' AND s.expires_at > ?");
+      params.push(now);
+    } else if (status === 'expiring') {
+      where.push("s.status = 'active' AND s.expires_at > ? AND s.expires_at <= ?");
+      params.push(now, now + 7 * 86_400_000);
+    } else if (status === 'provisioning') {
+      where.push("s.status IN ('pending', 'provisioning')");
+    } else {
+      where.push('s.status = ?');
+      params.push(status);
+    }
+  }
+  if (filter.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filter.query);
+    where.push(`(mica_fold(s.id) LIKE ? ESCAPE '\\' OR mica_fold(s.order_id) LIKE ? ESCAPE '\\'
+      OR mica_fold(a.email) LIKE ? ESCAPE '\\' OR mica_fold(s.product_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(cp.product_code) LIKE ? ESCAPE '\\' OR mica_fold(s.display_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(s.location) LIKE ? ESCAPE '\\' OR mica_fold(s.ip_address) LIKE ? ESCAPE '\\'
+      OR mica_fold(s.hostname) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like, like, like, like, like, like);
+  }
+  return db.query<ShopService, Array<string | number>>(`${adminServiceSelect}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at, s.rowid LIMIT ?`)
+    .all(...params, safeLimit);
+}
+
+/** Round7: targeted lookup — admin actions/details must never scan
+ *  the capped list and miss a service past the window. */
+export function getAdminServiceById(serviceId: string): ShopService | null {
+  if (!serviceId) return null;
+  return database().query<ShopService, [string]>(
+    `${adminServiceSelect} WHERE s.id = ? LIMIT 1`,
+  ).get(serviceId) ?? null;
 }
 
 type ServiceConnectionInput = {
@@ -4984,12 +5140,12 @@ function cleanWorkspaceRoot(value?: string) {
 
 function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress = false) {
   const hostname = fields.hostname.trim().toLowerCase();
-  const ipAddress = fields.ipAddress.trim();
+  const ipAddress = canonicalIpAddress(fields.ipAddress);
   const managementUrl = fields.managementUrl.trim();
   const sshUsername = (fields.sshUsername ?? '').trim().toLowerCase();
   const sshPortText = String(fields.sshPort ?? '').trim();
   const sshPort = sshPortText ? Number(sshPortText) : null;
-  const proxmoxNode = (fields.proxmoxNode ?? '').trim();
+  const proxmoxNode = (fields.proxmoxNode ?? '').trim().toLowerCase();
   const proxmoxVmidText = String(fields.proxmoxVmid ?? '').trim();
   const proxmoxVmid = proxmoxVmidText ? Number(proxmoxVmidText) : null;
   const dockerContainerId = (fields.dockerContainerId ?? '').trim();
@@ -5042,40 +5198,226 @@ function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress =
 }
 
 
+/* ------------------------------------------------------------------ */
+/* Lifecycle đợt 23: resource cleanup queue (quarantine)               */
+/*                                                                     */
+/* Termination and failed provisioning used to free the VM/container/ */
+/* IP/NAT identity immediately while the machine still existed with   */
+/* the old customer's data — the identity could be re-attached to a   */
+/* new customer and the old sweep could then delete the new           */
+/* customer's container. Now every destroy goes through               */
+/* resource_cleanup_jobs: while a job is pending the identity/IP/NAT  */
+/* stays quarantined (assert + allocators below treat it as busy)     */
+/* and only the billing sweep releases it after a confirmed destroy   */
+/* (or 404). Web/DirectAdmin services have no VM/container identity   */
+/* to destroy and no delete API: they enqueue nothing and keep the     */
+/* legacy immediate-release behaviour (residual, by design).          */
+/* ------------------------------------------------------------------ */
+
+export interface ResourceCleanupJobInput {
+  serviceId?: string | null;
+  kind: 'vm' | 'container';
+  infraNodeId?: string | null;
+  proxmoxNode?: string | null;
+  vmid?: number | null;
+  containerId?: string | null;
+  containerName?: string | null;
+  ipAddress?: string | null;
+  /** Delay before the sweep may destroy (terminate grace window). */
+  delayMs?: number;
+}
+
+/** MICAHOST_TERMINATE_CLEANUP_DELAY_HOURS (default 0): grace window
+ *  between termination and the actual destroy, e.g. for a customer
+ *  who terminated by mistake. Identity stays quarantined meanwhile. */
+export function terminateCleanupDelayMs(): number {
+  const raw = Number(process.env.MICAHOST_TERMINATE_CLEANUP_DELAY_HOURS ?? 0);
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(raw, 24 * 90) * 3_600_000;
+}
+
+/** Insert a pending cleanup job (deduped against an identical pending
+ *  identity). Must run inside the caller's transaction when the
+ *  enqueue has to commit atomically with a status transition.
+ *  Returns the job id, or null when there is no destroyable identity. */
+export function enqueueResourceCleanup(
+  db: ReturnType<typeof database>,
+  input: ResourceCleanupJobInput,
+  now = Date.now(),
+): string | null {
+  const proxmoxNode = (input.proxmoxNode ?? '').trim().toLowerCase() || null;
+  const vmid = input.vmid && Number.isInteger(input.vmid) ? input.vmid : null;
+  const containerId = (input.containerId ?? '').trim() || null;
+  const containerName = (input.containerName ?? '').trim() || null;
+  const infraNodeId = (input.infraNodeId ?? '').trim() || null;
+  const ipAddress = input.ipAddress ? canonicalIpAddress(input.ipAddress) || null : null;
+  if (input.kind === 'vm' && (!proxmoxNode || !vmid)) return null;
+  if (input.kind === 'container' && !containerId && !containerName) return null;
+  const existing = input.kind === 'vm'
+    ? db.query<{ id: string }, [string, number]>(
+        `SELECT id FROM resource_cleanup_jobs
+          WHERE status = 'pending' AND kind = 'vm'
+            AND LOWER(proxmox_node) = ? AND vmid = ? LIMIT 1`,
+      ).get(proxmoxNode!, vmid!)
+    : db.query<{ id: string }, [string | null, string | null, string | null, string | null, string | null, string | null]>(
+        `SELECT id FROM resource_cleanup_jobs
+          WHERE status = 'pending' AND kind = 'container'
+            AND ((? IS NOT NULL AND container_id = ?) OR (? IS NOT NULL AND container_name = ?))
+            AND (infra_node_id IS NULL OR ? IS NULL OR infra_node_id = ?)
+          LIMIT 1`,
+      ).get(containerId, containerId, containerName, containerName, infraNodeId, infraNodeId);
+  if (existing) {
+    // Fill in anything the first enqueue did not know (IP/service).
+    db.query(`UPDATE resource_cleanup_jobs
+      SET service_id = COALESCE(service_id, ?), ip_address = COALESCE(ip_address, ?),
+          infra_node_id = COALESCE(infra_node_id, ?), container_id = COALESCE(container_id, ?),
+          container_name = COALESCE(container_name, ?), updated_at = ?
+      WHERE id = ? AND status = 'pending'`)
+      .run(input.serviceId ?? null, ipAddress, infraNodeId, containerId, containerName, now, existing.id);
+    return existing.id;
+  }
+  const id = randomUUID();
+  const retryAfter = now + Math.max(0, Math.trunc(input.delayMs ?? 0));
+  db.query(`INSERT INTO resource_cleanup_jobs
+    (id, service_id, kind, infra_node_id, proxmox_node, vmid, container_id,
+     container_name, ip_address, status, attempts, retry_after, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)`)
+    .run(id, input.serviceId ?? null, input.kind, infraNodeId, proxmoxNode, vmid,
+      containerId, containerName, ipAddress, retryAfter, now, now);
+  return id;
+}
+
+/** Enqueue destroy jobs for every identity a terminating service
+ *  holds (VM and/or container), quarantining its IP with them.
+ *  Returns how many jobs were enqueued; 0 = nothing destroyable
+ *  (e.g. web/DirectAdmin — legacy immediate IP release applies). */
+export function enqueueTerminationCleanup(
+  db: ReturnType<typeof database>,
+  serviceId: string,
+  now = Date.now(),
+): number {
+  const svc = db.query<{
+    proxmox_node: string | null; proxmox_vmid: number | null;
+    docker_container_id: string | null; infra_node_id: string | null;
+    ip_address: string | null;
+  }, [string]>(
+    `SELECT proxmox_node, proxmox_vmid, docker_container_id, infra_node_id, ip_address
+       FROM services WHERE id = ?`,
+  ).get(serviceId);
+  if (!svc) return 0;
+  // A pool IP allocated for an in-flight provision may not be on the
+  // service row yet; quarantine that address too.
+  const ipAddress = svc.ip_address ?? db.query<{ ip_address: string }, [string]>(
+    "SELECT ip_address FROM ip_pool WHERE service_id = ? AND status = 'assigned' LIMIT 1",
+  ).get(serviceId)?.ip_address ?? null;
+  const delayMs = terminateCleanupDelayMs();
+  let enqueued = 0;
+  if (svc.proxmox_node && svc.proxmox_vmid) {
+    if (enqueueResourceCleanup(db, {
+      serviceId, kind: 'vm', proxmoxNode: svc.proxmox_node, vmid: svc.proxmox_vmid,
+      infraNodeId: svc.infra_node_id, ipAddress, delayMs,
+    }, now)) enqueued += 1;
+  }
+  // A Proxmox job still in flight may be cloning a VM the service
+  // row does not point at yet (rebuild target / crash before attach):
+  // quarantine that VMID too, it must not survive termination.
+  const runningJobs = db.query<{ node: string; vmid: number }, [string]>(
+    `SELECT node, vmid FROM proxmox_provision_jobs
+      WHERE service_id = ? AND status IN ('starting', 'running')`,
+  ).all(serviceId);
+  for (const job of runningJobs) {
+    if (enqueueResourceCleanup(db, {
+      serviceId, kind: 'vm', proxmoxNode: job.node, vmid: job.vmid,
+      ipAddress, delayMs,
+    }, now)) enqueued += 1;
+  }
+  if (svc.docker_container_id) {
+    if (enqueueResourceCleanup(db, {
+      serviceId, kind: 'container', infraNodeId: svc.infra_node_id,
+      containerId: svc.docker_container_id, ipAddress, delayMs,
+    }, now)) enqueued += 1;
+  }
+  return enqueued;
+}
+
 /** Bughunt provision: one physical VM/container/IP must never be the
  *  identity of two live services (both could power/reinstall/delete
  *  the same machine and read each other's data). Checked inside the
- *  caller's immediate transaction at every mapping write. */
+ *  caller's immediate transaction at every mapping write.
+ *  Lifecycle đợt 23: identities with a pending cleanup job (and
+ *  legacy terminated containers not yet deleted) are busy too —
+ *  re-attaching them would hand the old customer's machine/data to a
+ *  new customer and let the sweep delete it under them. */
 function assertServiceMappingFree(
   db: ReturnType<typeof database>,
   serviceId: string,
   mapping: { proxmoxNode?: string | null; proxmoxVmid?: number | null; infraNodeId?: string | null; dockerContainerId?: string | null; ipAddress?: string | null },
 ) {
-  if (mapping.proxmoxNode && mapping.proxmoxVmid) {
+  const proxmoxNode = (mapping.proxmoxNode ?? '').trim().toLowerCase() || null;
+  if (proxmoxNode && mapping.proxmoxVmid) {
     const clash = db.query<{ id: string }, [string, number, string]>(
-      "SELECT id FROM services WHERE proxmox_node = ? AND proxmox_vmid = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
-    ).get(mapping.proxmoxNode, mapping.proxmoxVmid, serviceId);
-    if (clash) throw new Error(`VM Proxmox ${mapping.proxmoxNode} · VMID ${mapping.proxmoxVmid} đang gắn với dịch vụ khác.`);
+      "SELECT id FROM services WHERE LOWER(proxmox_node) = ? AND proxmox_vmid = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+    ).get(proxmoxNode, mapping.proxmoxVmid, serviceId);
+    if (clash) throw new Error(`VM Proxmox ${proxmoxNode} · VMID ${mapping.proxmoxVmid} đang gắn với dịch vụ khác.`);
     const job = db.query<{ id: string }, [string, number, string]>(
-      "SELECT id FROM proxmox_provision_jobs WHERE node = ? AND vmid = ? AND service_id <> ? AND status IN ('starting', 'running') LIMIT 1",
-    ).get(mapping.proxmoxNode, mapping.proxmoxVmid, serviceId);
-    if (job) throw new Error(`VMID ${mapping.proxmoxVmid} trên node ${mapping.proxmoxNode} đang được cấp phát cho dịch vụ khác.`);
+      "SELECT id FROM proxmox_provision_jobs WHERE LOWER(node) = ? AND vmid = ? AND service_id <> ? AND status IN ('starting', 'running') LIMIT 1",
+    ).get(proxmoxNode, mapping.proxmoxVmid, serviceId);
+    if (job) throw new Error(`VMID ${mapping.proxmoxVmid} trên node ${proxmoxNode} đang được cấp phát cho dịch vụ khác.`);
+    const cleanup = db.query<{ id: string }, [string, number]>(
+      `SELECT id FROM resource_cleanup_jobs WHERE status = 'pending' AND kind = 'vm'
+         AND LOWER(proxmox_node) = ? AND vmid = ? LIMIT 1`,
+    ).get(proxmoxNode, mapping.proxmoxVmid);
+    if (cleanup) throw new Error(`VMID ${mapping.proxmoxVmid} trên node ${proxmoxNode} đang chờ xóa của dịch vụ đã chấm dứt; chưa thể gắn lại.`);
   }
   if (mapping.dockerContainerId) {
-    const clash = mapping.infraNodeId
-      ? db.query<{ id: string }, [string, string, string]>(
-          "SELECT id FROM services WHERE infra_node_id = ? AND docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
-        ).get(mapping.infraNodeId, mapping.dockerContainerId, serviceId)
-      : db.query<{ id: string }, [string, string]>(
-          "SELECT id FROM services WHERE docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
-        ).get(mapping.dockerContainerId, serviceId);
+    // A container recorded without a node could live on any node, so
+    // it clashes with a same-id claim on every node (and vice versa).
+    const clash = db.query<{ id: string }, [string, string, string | null, string | null]>(
+      `SELECT id FROM services
+        WHERE docker_container_id = ? AND id <> ? AND status <> 'terminated'
+          AND (infra_node_id IS NULL OR ? IS NULL OR infra_node_id = ?)
+        LIMIT 1`,
+    ).get(mapping.dockerContainerId, serviceId, mapping.infraNodeId ?? null, mapping.infraNodeId ?? null);
     if (clash) throw new Error('Container đang gắn với dịch vụ khác.');
+    const cleanup = db.query<{ id: string }, [string, string | null, string | null]>(
+      `SELECT id FROM resource_cleanup_jobs WHERE status = 'pending' AND kind = 'container'
+         AND container_id = ?
+         AND (infra_node_id IS NULL OR ? IS NULL OR infra_node_id = ?)
+       LIMIT 1`,
+    ).get(mapping.dockerContainerId, mapping.infraNodeId ?? null, mapping.infraNodeId ?? null);
+    if (cleanup) throw new Error('Container đang chờ xóa của dịch vụ đã chấm dứt; chưa thể gắn lại.');
+    // Legacy terminated rows predating the cleanup queue: container
+    // not yet deleted by the sweep is still quarantined.
+    const legacy = db.query<{ id: string }, [string, string, string | null, string | null]>(
+      `SELECT id FROM services
+        WHERE docker_container_id = ? AND id <> ? AND status = 'terminated'
+          AND container_deleted_at IS NULL
+          AND (infra_node_id IS NULL OR ? IS NULL OR infra_node_id = ?)
+        LIMIT 1`,
+    ).get(mapping.dockerContainerId, serviceId, mapping.infraNodeId ?? null, mapping.infraNodeId ?? null);
+    if (legacy) throw new Error('Container đang chờ xóa của dịch vụ đã chấm dứt; chưa thể gắn lại.');
   }
   if (mapping.ipAddress) {
-    const clash = db.query<{ id: string }, [string, string]>(
-      "SELECT id FROM services WHERE ip_address = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
-    ).get(mapping.ipAddress, serviceId);
-    if (clash) throw new Error(`Địa chỉ IP ${mapping.ipAddress} đang được gán cho máy chủ khác.`);
+    const ipAddress = canonicalIpAddress(mapping.ipAddress);
+    // NAT-internal IPs legitimately repeat across nodes: they only
+    // clash on the same infra node (or against a nodeless record).
+    const clash = isPrivateIpv4(ipAddress) && mapping.infraNodeId
+      ? db.query<{ id: string }, [string, string, string]>(
+          `SELECT id FROM services WHERE LOWER(ip_address) = LOWER(?) AND id <> ?
+             AND status <> 'terminated' AND (infra_node_id IS NULL OR infra_node_id = ?)
+           LIMIT 1`,
+        ).get(ipAddress, serviceId, mapping.infraNodeId)
+      : db.query<{ id: string }, [string, string]>(
+          "SELECT id FROM services WHERE LOWER(ip_address) = LOWER(?) AND id <> ? AND status <> 'terminated' LIMIT 1",
+        ).get(ipAddress, serviceId);
+    if (clash) throw new Error(`Địa chỉ IP ${ipAddress} đang được gán cho máy chủ khác.`);
+    const cleanup = db.query<{ id: string }, [string, string]>(
+      `SELECT id FROM resource_cleanup_jobs WHERE status = 'pending'
+         AND ip_address IS NOT NULL AND LOWER(ip_address) = LOWER(?)
+         AND (service_id IS NULL OR service_id <> ?)
+       LIMIT 1`,
+    ).get(ipAddress, serviceId);
+    if (cleanup) throw new Error(`Địa chỉ IP ${ipAddress} đang chờ dọn tài nguyên của dịch vụ đã chấm dứt; chưa thể gán lại.`);
   }
 }
 
@@ -5196,9 +5538,16 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     recordServiceEvent(db, serviceId, adminId, 'status', before.status, status, eventNote, Date.now());
     if (status === 'terminated') {
       const now = Date.now();
+      // Lifecycle đợt 23: enqueue VM/container destroy in this same
+      // transaction BEFORE failing in-flight Proxmox jobs (their
+      // VMIDs are read for quarantine). IP/NAT/identity stay reserved
+      // until the sweep confirms the destroy; only services with
+      // nothing destroyable (web/DirectAdmin — no delete API,
+      // residual) release the IP immediately as before.
+      const cleanupJobs = enqueueTerminationCleanup(db, serviceId, now);
       db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = 'Dịch vụ đã bị chấm dứt', updated_at = ? WHERE service_id = ? AND status IN ('starting', 'running')")
         .run(now, serviceId);
-      syncServiceIpAssignment(db, serviceId, null);
+      if (!cleanupJobs) syncServiceIpAssignment(db, serviceId, null);
       db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?, reviewed_by = ?
         WHERE status = 'pending' AND invoice_id IN (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid')`)
         .run(now, adminId, service.order_id);
@@ -5418,7 +5767,8 @@ export async function queueProxmoxProvision(
   allowRebuild = false,
   claimedProvision = false,
 ): Promise<ProxmoxPowerTask> {
-  const safeInput = validateProxmoxProvisionInput(input);
+  const validatedInput = validateProxmoxProvisionInput(input);
+  const safeInput = { ...validatedInput, node: validatedInput.node.trim().toLowerCase() };
   if (!isValidServiceId(serviceId)) throw new Error('Dịch vụ cần cấp phát không hợp lệ.');
   const db = database();
   const jobId = randomUUID();
@@ -5443,7 +5793,7 @@ export async function queueProxmoxProvision(
       "SELECT id FROM proxmox_provision_jobs WHERE service_id = ? AND status IN ('starting', 'running') LIMIT 1"
     ).get(serviceId);
     if (current) throw new Error('Dịch vụ này đã có task Proxmox đang xử lý.');
-    if (allowRebuild && service.proxmox_node === safeInput.node
+    if (allowRebuild && service.proxmox_node?.toLowerCase() === safeInput.node
       && service.proxmox_vmid === Number(safeInput.newVmid)) {
       throw new Error('VMID mới trùng với VM hiện tại; không thể rebuild lên chính máy đang chạy.');
     }
@@ -5461,7 +5811,7 @@ export async function queueProxmoxProvision(
       ? {
           prevStatus: service.status,
           prevOrderStatus: service.order_status,
-          prevNode: service.proxmox_node,
+          prevNode: service.proxmox_node.toLowerCase(),
           prevVmid: service.proxmox_vmid,
           prevHostname: service.hostname,
           prevIp: service.ip_address,
@@ -5540,11 +5890,28 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
     scrubProvisionJobSecret(db, jobId);
     db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?")
       .run(note, Date.now(), jobId);
-    const service = db.query<{ status: ShopService['status']; order_id: string }, [string]>(
-      'SELECT status, order_id FROM services WHERE id = ?'
+    const service = db.query<{ status: ShopService['status']; order_id: string; ip_address: string | null }, [string]>(
+      'SELECT status, order_id, ip_address FROM services WHERE id = ?'
     ).get(job.service_id);
-    if (!service || service.status !== 'provisioning') return;
     const rebuild = parseRebuildContext(job.input_json);
+    // Lifecycle đợt 23 (H2): every failed job with a VMID enqueues a
+    // destroy — clone may have completed on the node even when the
+    // task_id was never saved, the clone task failed halfway, or
+    // configure/start/attach died after creation. Previously these
+    // orphaned a VM holding the IP, or swallowed the destroy error.
+    // A rebuild restored to a live old VM keeps its IP, so only the
+    // new VM identity is quarantined, not the address.
+    const restoredLive = Boolean(rebuild
+      && ['active', 'suspended'].includes(rebuild.prevStatus)
+      && service?.status === 'provisioning');
+    enqueueResourceCleanup(db, {
+      serviceId: job.service_id, kind: 'vm',
+      proxmoxNode: job.node, vmid: job.vmid,
+      ipAddress: restoredLive ? null : service?.ip_address ?? db.query<{ ip_address: string }, [string]>(
+        "SELECT ip_address FROM ip_pool WHERE service_id = ? AND status = 'assigned' LIMIT 1",
+      ).get(job.service_id)?.ip_address ?? null,
+    });
+    if (!service || service.status !== 'provisioning') return;
     if (rebuild && ['active', 'suspended', 'pending', 'failed'].includes(rebuild.prevStatus)) {
       const expiredDuringRebuild = rebuild.prevStatus === 'active'
         && typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now();
@@ -5554,8 +5921,8 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
       db.query(`UPDATE services SET status = ?, status_note = ?, hostname = ?, ip_address = ?,
           proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
         .run(restoredStatus, expiredDuringRebuild ? 'Dịch vụ đã hết hạn' : (rebuild.prevStatusNote ?? null),
-          rebuild.prevHostname, rebuild.prevIp,
-          rebuild.prevNode, rebuild.prevVmid, job.service_id);
+          rebuild.prevHostname, rebuild.prevIp ? canonicalIpAddress(rebuild.prevIp) : rebuild.prevIp,
+          rebuild.prevNode.toLowerCase(), rebuild.prevVmid, job.service_id);
       db.query('UPDATE orders SET status = ? WHERE id = ?')
         .run(rebuild.prevOrderStatus, service.order_id);
       recordServiceEvent(
@@ -5586,38 +5953,39 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
   run.immediate();
 }
 
-/** Best-effort rebuild cleanup on failure: destroy the half-built new VM
- *  (only if we know the clone created it) and restart the old VM if we
- *  stopped it, then fail the job (which restores DB state). */
+/** Fail a Proxmox job: the half-built new VM is destroyed by the
+ *  cleanup queue (failProxmoxProvisionJob enqueues it — lifecycle
+ *  đợt 23; the old inline destroy swallowed errors and orphaned the
+ *  VM). A stopped old VM of a failed rebuild is restarted here. */
 async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: string) {
-  /* Re-read input_json: createdNewVm/oldStopped flags are patched into
-     the DB row during processing, the in-memory job may be stale. */
+  /* Re-read input_json: oldStopped flag is patched into the DB row
+     during processing, the in-memory job may be stale. */
   const fresh = database().query<{ input_json: string }, [string]>(
     'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
   ).get(job.id);
   const rebuild = parseRebuildContext(fresh?.input_json ?? job.input_json);
-  if (!rebuild) {
-    // Plain provision: a clone that completed but configure/start/
-    // attach failed leaves a running orphan VM holding the IP.
-    let created = false;
-    try {
-      created = Boolean((JSON.parse(fresh?.input_json ?? job.input_json) as { __rebuild?: { createdNewVm?: boolean } }).__rebuild?.createdNewVm);
-    } catch { /* ignore */ }
-    if (created) await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
-  }
-  if (rebuild) {
-    if (rebuild.createdNewVm) {
-      await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
-    }
-    if (rebuild.oldStopped && rebuild.prevStatus === 'active'
-      && !(typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now())) {
-      await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
-    }
+  if (rebuild?.oldStopped && rebuild.prevStatus === 'active'
+    && !(typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now())) {
+    await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
   }
   failProxmoxProvisionJob(job.id, reason);
 }
 
+/** MICAHOST_PROXMOX_JOB_MAX_HOURS (default 6): a provision job older
+ *  than this is failed (with VM cleanup) instead of occupying the
+ *  queue and the service forever. */
+export function proxmoxJobMaxAgeMs(): number {
+  const raw = Number(process.env.MICAHOST_PROXMOX_JOB_MAX_HOURS ?? 6);
+  const hours = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 24 * 30) : 6;
+  return hours * 3_600_000;
+}
+
 async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
+  if (Date.now() - job.created_at > proxmoxJobMaxAgeMs()) {
+    await failProxmoxJobWithCleanup(job,
+      'Task cấp phát Proxmox quá thời gian tối đa; đã hủy và xếp hàng xóa VM để cấp phát lại.');
+    return;
+  }
   if (!job.task_id) {
     if (Date.now() - job.updated_at > 5 * 60 * 1000) {
       failProxmoxProvisionJob(job.id, 'Không lưu được mã task Proxmox. Kiểm tra task trên node trước khi cấp phát lại.');
@@ -5633,15 +6001,32 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     if (/từ chối xác thực|chưa có đủ quyền|không tìm thấy tài nguyên|từ chối yêu cầu \(HTTP 4\d\d\)/i.test(message)) {
       failProxmoxProvisionJob(job.id, message);
     } else {
-      database().query("UPDATE proxmox_provision_jobs SET error = ?, updated_at = ? WHERE id = ? AND status = 'running'")
-        .run(message.slice(0, 240), Date.now(), job.id);
-      log.error('proxmox.task_read_failed', { taskId: job.task_id, err: error });
+      // Count consecutive read failures: a node that never answers
+      // must eventually fail the job (with cleanup) instead of
+      // pinning the service in 'provisioning' forever.
+      const failures = (job.task_read_failures ?? 0) + 1;
+      if (failures > 20) {
+        await failProxmoxJobWithCleanup(job,
+          `Không đọc được trạng thái task Proxmox sau ${failures} lần thử: ${message.slice(0, 160)}`);
+      } else {
+        database().query("UPDATE proxmox_provision_jobs SET error = ?, task_read_failures = ?, updated_at = ? WHERE id = ? AND status = 'running'")
+          .run(message.slice(0, 240), failures, Date.now(), job.id);
+        log.error('proxmox.task_read_failed', { taskId: job.task_id, failures, err: error });
+      }
     }
     return;
   }
-  if (job.error) database().query("UPDATE proxmox_provision_jobs SET error = NULL, updated_at = ? WHERE id = ? AND status = 'running'")
-    .run(Date.now(), job.id);
-  if (task.status === 'running') return;
+  if (job.error || job.task_read_failures) {
+    database().query("UPDATE proxmox_provision_jobs SET error = NULL, task_read_failures = 0, updated_at = ? WHERE id = ? AND status = 'running'")
+      .run(Date.now(), job.id);
+  }
+  if (task.status === 'running') {
+    // Touch updated_at so the ORDER BY updated_at rotation reaches
+    // jobs beyond the first 20 instead of starving them.
+    database().query("UPDATE proxmox_provision_jobs SET updated_at = ? WHERE id = ? AND status = 'running'")
+      .run(Date.now(), job.id);
+    return;
+  }
   if (task.exitstatus !== 'OK') {
     await failProxmoxJobWithCleanup(job, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
     return;
@@ -5692,6 +6077,13 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     if (!ipAddress && input.startAfterCreate) {
       ipAddress = await getProxmoxVmAgentIp(job.node, job.vmid);
     }
+    if (input.startAfterCreate && !ipAddress) {
+      // Attach would complete the job yet leave the service stuck in
+      // 'provisioning' with no address and no job left to retry.
+      // Fail instead: cleanup destroys this VM and provisioning can
+      // be retried (a rebuild restores the old VM).
+      throw new Error('VM đã khởi động nhưng không lấy được địa chỉ IP (guest agent/DHCP); hủy để cấp phát lại.');
+    }
     attachProxmoxProvisionedVm(job.service_id, job.actor_account_id, {
       proxmoxNode: job.node,
       proxmoxVmid: job.vmid,
@@ -5718,9 +6110,17 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
           Date.now(),
         );
       } catch (error) {
+        // Queue the old VM for the cleanup sweep instead of leaving
+        // it for manual deletion (it still holds the service IP
+        // config); the sweep retries with backoff. IP itself is not
+        // quarantined — the new VM legitimately uses it now.
+        enqueueResourceCleanup(database(), {
+          serviceId: job.service_id, kind: 'vm',
+          proxmoxNode: rebuild.prevNode, vmid: rebuild.prevVmid,
+        });
         recordServiceEvent(
           database(), job.service_id, job.actor_account_id, 'status', 'active', 'active',
-          `Rebuild hoàn tất nhưng chưa xóa được VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} (đang tắt, cần admin xóa thủ công): ${error instanceof Error ? error.message.slice(0, 160) : 'lỗi không rõ'}`,
+          `Rebuild hoàn tất nhưng chưa xóa được VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid} (đang tắt, đã xếp hàng xóa tự động): ${error instanceof Error ? error.message.slice(0, 160) : 'lỗi không rõ'}`,
           Date.now(),
         );
       }
@@ -5742,7 +6142,7 @@ export async function processProxmoxProvisionJobsOnce(): Promise<void> {
   processingProxmoxJobs = true;
   try {
     const jobs = database().query<ProxmoxProvisionJob, []>(
-      "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY created_at LIMIT 20"
+      "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY updated_at ASC, created_at ASC LIMIT 20"
     ).all();
     for (const job of jobs) await processProxmoxProvisionJob(job);
   } finally {
@@ -5783,12 +6183,13 @@ export function attachProxmoxProvisionedVm(
     if (!service || service.kind !== 'vps' || !['pending', 'provisioning', 'failed'].includes(service.status)) {
       throw new Error('service unavailable');
     }
+    const cleanNode = fields.proxmoxNode.trim().toLowerCase();
     assertServiceMappingFree(db, serviceId, {
-      proxmoxNode: fields.proxmoxNode, proxmoxVmid: fields.proxmoxVmid,
-      ipAddress: (fields.ipAddress ?? '').trim().split('/')[0] || null,
+      proxmoxNode: cleanNode, proxmoxVmid: fields.proxmoxVmid,
+      ipAddress: canonicalIpAddress((fields.ipAddress ?? '').trim().split('/')[0]) || null,
     });
     const cleanHost = fields.hostname.trim().toLowerCase();
-    const cleanIp = (fields.ipAddress ?? '').trim().split('/')[0];
+    const cleanIp = canonicalIpAddress((fields.ipAddress ?? '').trim().split('/')[0]);
     if (cleanIp && isIP(cleanIp) === 0) throw new Error('invalid IP');
     const cleanUser = (fields.sshUsername ?? '').trim().toLowerCase() || null;
     const now = Date.now();
@@ -5823,10 +6224,10 @@ export function attachProxmoxProvisionedVm(
       ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ?,
       activated_at = CASE WHEN ? = 'active' THEN COALESCE(activated_at, ?) ELSE activated_at END
       WHERE id = ?`)
-      .run(nextStatus, nextStatus, nextStatus, rebuildPrev?.prevStatusNote || service.status_note || 'Dịch vụ đang tạm ngưng', nextStatus !== 'provisioning' ? cleanHost || null : null, cleanIp || null, cleanUser, fields.proxmoxNode, fields.proxmoxVmid, nextStatus, now, serviceId);
+      .run(nextStatus, nextStatus, nextStatus, rebuildPrev?.prevStatusNote || service.status_note || 'Dịch vụ đang tạm ngưng', nextStatus !== 'provisioning' ? cleanHost || null : null, cleanIp || null, cleanUser, cleanNode, fields.proxmoxVmid, nextStatus, now, serviceId);
     if (cleanIp) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
-      syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc, node: fields.proxmoxNode });
+      syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc, node: cleanNode });
     }
     db.query('UPDATE orders SET status = ? WHERE id = ?').run(nextStatus === 'suspended' ? 'active' : nextStatus, service.order_id);
     recordServiceEvent(
@@ -5837,10 +6238,10 @@ export function attachProxmoxProvisionedVm(
       service.status,
       nextStatus,
       nextStatus === 'active'
-        ? `Đã cấp phát VPS Proxmox ${fields.proxmoxNode} · VMID ${fields.proxmoxVmid}`
+        ? `Đã cấp phát VPS Proxmox ${cleanNode} · VMID ${fields.proxmoxVmid}`
         : started
-          ? `Đã tạo VM Proxmox ${fields.proxmoxNode} · VMID ${fields.proxmoxVmid}; chờ nhập địa chỉ kết nối`
-          : `Đã tạo VM Proxmox ${fields.proxmoxNode} · VMID ${fields.proxmoxVmid} và giữ máy tắt theo lựa chọn`,
+          ? `Đã tạo VM Proxmox ${cleanNode} · VMID ${fields.proxmoxVmid}; chờ nhập địa chỉ kết nối`
+          : `Đã tạo VM Proxmox ${cleanNode} · VMID ${fields.proxmoxVmid} và giữ máy tắt theo lựa chọn`,
       now,
     );
     if (provisionJobId) {
@@ -6131,11 +6532,18 @@ export interface InfraNode {
   agent_protocol?: number | null;
 }
 
+/** Default node view: metadata only, never the decrypted auth_token.
+ *  Callers that genuinely need the token (placement/provisioning,
+ *  agent/docker fetch, wake push, health, rotation, clash check)
+ *  must use listInfraNodesWithToken()/getInfraNodeWithToken(). */
+export type InfraNodePublic = Omit<InfraNode, 'auth_token'>;
+
 /**
  * M7 (bughunt11): auth_token is encrypted at rest (secret-box, AAD =
- * node id). Reads decrypt transparently; legacy plaintext rows are
- * encrypted in place on first read. Callers that serialize nodes to
- * the admin UI must strip auth_token (admin route does).
+ * node id). WithToken reads decrypt transparently; legacy plaintext
+ * rows are encrypted in place on first read. The default
+ * list/get/save views strip auth_token entirely, so page props and
+ * other metadata consumers never hold the plaintext token.
  */
 function hydrateInfraNode(row: InfraNode): InfraNode {
   if (!row.auth_token) return row;
@@ -6149,11 +6557,26 @@ function hydrateInfraNode(row: InfraNode): InfraNode {
   return { ...row, auth_token: decryptInfraNodeToken(row.id, row.auth_token) };
 }
 
-export function listInfraNodes(): InfraNode[] {
+function stripInfraNodeToken(node: InfraNode): InfraNodePublic {
+  const { auth_token: _stripped, ...rest } = node;
+  return rest;
+}
+
+/** Explicit token-bearing list for placement/agent/docker/wake paths. */
+export function listInfraNodesWithToken(): InfraNode[] {
   return database()
     .query<InfraNode, []>('SELECT * FROM infra_nodes ORDER BY enabled DESC, driver, name')
     .all()
     .map(hydrateInfraNode);
+}
+
+export function listInfraNodes(): InfraNodePublic[] {
+  // Strip the stored value without decrypting: metadata readers
+  // never materialize plaintext tokens at all.
+  return database()
+    .query<InfraNode, []>('SELECT * FROM infra_nodes ORDER BY enabled DESC, driver, name')
+    .all()
+    .map(stripInfraNodeToken);
 }
 
 /** Hunt64: public status page node view — driver/location/enabled only.
@@ -6171,48 +6594,17 @@ export function listPublicInfraNodes(): PublicInfraNode[] {
     .all();
 }
 
-export function getInfraNode(id: string): InfraNode | null {
+/** Explicit token-bearing read for agent/docker/wake/rotation paths. */
+export function getInfraNodeWithToken(id: string): InfraNode | null {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
   return row ? hydrateInfraNode(row) : null;
 }
 
-/** M7 (bughunt5): infra endpoints carry a bearer token with full
- *  control of customer containers. Plain http is only for private /
- *  loopback / internal names; userinfo, paths, query and cloud
- *  metadata addresses are never valid node endpoints. */
-export function validateInfraEndpoint(driver: string, endpoint: string): void {
-  if (driver === 'docker' && /^(?:unix:\/\/|npipe:\/\/)/i.test(endpoint)) {
-    if (!/^(?:unix:\/\/\/[^\s?#]+|npipe:\/\/\/\.\/pipe\/[^\s?#]+)$/i.test(endpoint)) {
-      throw new Error('Docker endpoint requires http://, https://, unix:/// or npipe://');
-    }
-    return;
-  }
-  let url: URL | null = null;
-  try { url = new URL(endpoint); } catch { /* reported below */ }
-  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:')
-    || url.username || url.password || url.search || url.hash
-    || (url.pathname !== '/' && url.pathname !== '')) {
-    throw new Error(driver === 'proxmox'
-      ? 'Proxmox endpoint requires https://host:port'
-      : driver === 'mica-agent'
-        ? 'Mica Agent endpoint requires http(s)://host:port'
-        : 'Docker endpoint requires http://, https://, unix:/// or npipe://');
-  }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isMetadataOrLinkLocalHost(host)) {
-    throw new Error('Infra endpoint must not point at a cloud metadata address');
-  }
-  if (driver === 'proxmox' && url.protocol !== 'https:') {
-    throw new Error('Proxmox endpoint requires https://host:port');
-  }
-  if (url.protocol === 'http:' && !isPlainHttpPrivateHost(host)) {
-    // Link-local is metadata territory, never a plain-http private
-    // node — rejected above for both schemes. The shared guard
-    // (server/ip-ranges.ts) judges ULA on parsed IPv6 bytes; the old
-    // /^f[cd]/ name test also matched public DNS names (fc.* / fd*).
-    throw new Error('Infra endpoint requires https:// (http only for private/loopback addresses)');
-  }
+export function getInfraNode(id: string): InfraNodePublic | null {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  const row = database().query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?').get(id) ?? null;
+  return row ? stripInfraNodeToken(row) : null;
 }
 
 export function saveInfraNode(input: {
@@ -6233,11 +6625,17 @@ export function saveInfraNode(input: {
   natPortsPerVps?: number;
   natInternalCidr?: string;
   enabled?: boolean;
-  /** Acting admin account (M7). Endpoint/driver/token CHANGES on an
-   *  existing node require full admin; omitted = trusted internal
-   *  caller (OVH provisioning registering a fresh disabled node). */
-  actorId?: number;
-}): InfraNode {
+  /** Acting admin account (M7), REQUIRED fail-closed: a numeric
+   *  account id (endpoint/driver/token changes and enabling then
+   *  require full admin), or the explicit 'system' marker for
+   *  trusted internal callers (OVH provisioning, token rotation).
+   *  Missing/invalid actor throws instead of silently bypassing. */
+  actorId: number | 'system';
+}): InfraNodePublic {
+  if (input.actorId !== 'system'
+    && !(typeof input.actorId === 'number' && Number.isInteger(input.actorId) && input.actorId > 0)) {
+    throw new Error('saveInfraNode requires an explicit actorId (admin account id or \'system\')');
+  }
   const name = input.name.trim().replace(/\s+/g, ' ');
   const driver = input.driver.trim().toLowerCase() as InfraDriver;
   const endpoint = input.endpoint.trim().replace(/\/+$/, '');
@@ -6260,7 +6658,7 @@ export function saveInfraNode(input: {
 
   const db = database();
   const now = Date.now();
-  const existing = input.id ? getInfraNode(input.id) : null;
+  const existing = input.id ? getInfraNodeWithToken(input.id) : null;
   const id = existing?.id ?? randomUUID();
   const rawToken = (input.authToken ?? '').trim();
   if (/[\r\n\0]/.test(rawToken) || rawToken.length > 1024) throw new Error('invalid auth token');
@@ -6274,7 +6672,7 @@ export function saveInfraNode(input: {
   const sensitiveChange = Boolean(existing && (endpointChanged
     || existing.driver !== driver
     || (rawToken !== '' && rawToken !== existing.auth_token)));
-  if (sensitiveChange && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (sensitiveChange && input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được đổi endpoint/driver/token của node hạ tầng.');
   }
   if (endpointChanged && !rawToken) {
@@ -6289,14 +6687,14 @@ export function saveInfraNode(input: {
   // staff must not be able to aim that traffic at their own server:
   // enabling is full-admin only, staff-created nodes stay disabled.
   const enabling = enabled === 1 && (!existing || existing.enabled !== 1);
-  if (enabling && input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (enabling && input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được tạo/bật node hạ tầng đang hoạt động. Node do nhân viên tạo phải ở trạng thái tắt chờ duyệt.');
   }
   if (rawToken && driver === 'mica-agent') {
     if (new Set(rawToken).size < 8) {
       throw new Error('Mica Agent token quá yếu (ít ký tự phân biệt). Hãy dùng token ngẫu nhiên.');
     }
-    const clash = listInfraNodes().some((node) => node.id !== id && node.auth_token && node.auth_token === rawToken);
+    const clash = listInfraNodesWithToken().some((node) => node.id !== id && node.auth_token && node.auth_token === rawToken);
     if (clash) throw new Error('Mica Agent token đang trùng với node khác. Mỗi node phải có token riêng.');
   }
 
@@ -6373,7 +6771,7 @@ export function saveInfraNode(input: {
   // bản. Cả hai claim-first idempotent nên bật lại không báo trùng. Chạy
   // nền, lỗi chỉ log + audit, không bao giờ chặn việc bật node.
   if (enabled === 1 && (!existing || existing.enabled !== 1)) {
-    void notifySalesOpenAfterNodeEnable(saved, input.actorId ?? null).catch(() => {});
+    void notifySalesOpenAfterNodeEnable(saved, input.actorId === 'system' ? null : input.actorId).catch(() => {});
   }
   return saved;
 }
@@ -6422,14 +6820,18 @@ export async function notifySalesOpenAfterNodeEnable(
   return { interestNotified, waitlistNotified, errors };
 }
 
-export function getInfraNodeNatStats(node: InfraNode) {
+export function getInfraNodeNatStats(node: Pick<InfraNode, 'id' | 'nat_enabled' | 'nat_port_start' | 'nat_port_end' | 'nat_ports_per_vps'>) {
   const step = Math.max(2, node.nat_ports_per_vps || 20);
   const totalSlots = node.nat_enabled === 1 && node.nat_port_end > node.nat_port_start
     ? Math.floor((node.nat_port_end - node.nat_port_start + 1) / step)
     : 0;
   const usedRows = database()
     .query<{ id: string; ssh_port: number | null; nat_port_start: number | null }, [string]>(
-      "SELECT id, ssh_port, nat_port_start FROM services WHERE infra_node_id = ? AND status <> 'terminated' AND nat_port_start IS NOT NULL"
+      `SELECT id, ssh_port, nat_port_start FROM services
+        WHERE infra_node_id = ? AND nat_port_start IS NOT NULL
+          AND (status <> 'terminated' OR EXISTS (
+            SELECT 1 FROM resource_cleanup_jobs c
+            WHERE c.service_id = services.id AND c.status = 'pending'))`
     )
     .all(node.id);
   const usedSlots = usedRows.length;
@@ -6441,7 +6843,7 @@ export function getInfraNodeNatStats(node: InfraNode) {
   };
 }
 
-export function selectBestNatNode(location?: string): InfraNode | null {
+export function selectBestNatNode(location?: string): InfraNodePublic | null {
   const nodes = listInfraNodes().filter((n) => n.enabled === 1 && n.nat_enabled === 1);
   if (!nodes.length) return null;
   const loc = (location ?? '').trim().toLowerCase();
@@ -6478,13 +6880,18 @@ function natSlotInternalIp(cidr: string, slotIndex: number): string {
   return `${(ip >>> 24) & 255}.${(ip >>> 16) & 255}.${(ip >>> 8) & 255}.${ip & 255}`;
 }
 
-export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: InfraNode, serviceId: string) {
+export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: InfraNodePublic, serviceId: string) {
   const step = Math.max(2, node.nat_ports_per_vps || 20);
   const totalSlots = Math.floor((node.nat_port_end - node.nat_port_start + 1) / step);
   if (totalSlots <= 0) throw new Error('Node NAT port pool exhausted');
   const takenRows = db
     .query<{ ssh_port: number | null; nat_port_start: number | null; nat_port_end: number | null }, [string, string]>(
-      "SELECT ssh_port, nat_port_start, nat_port_end FROM services WHERE infra_node_id = ? AND id <> ? AND status <> 'terminated' AND (ssh_port IS NOT NULL OR nat_port_start IS NOT NULL)"
+      `SELECT ssh_port, nat_port_start, nat_port_end FROM services
+        WHERE infra_node_id = ? AND id <> ?
+          AND (status <> 'terminated' OR EXISTS (
+            SELECT 1 FROM resource_cleanup_jobs c
+            WHERE c.service_id = services.id AND c.status = 'pending'))
+          AND (ssh_port IS NOT NULL OR nat_port_start IS NOT NULL)`
     )
     .all(node.id, serviceId);
   const intervals = takenRows.map((r) => {
@@ -6521,8 +6928,8 @@ export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: In
          nat_port_end = ?
      WHERE id = ?`
   ).run(node.id, internalIp, sshPort, host || null, natPortStart, natPortEnd, serviceId);
-  // Never hand the decrypted node token back to callers/routes.
-  return { node: { ...node, auth_token: '' }, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
+  // Node view here is already token-free (InfraNodePublic).
+  return { node, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
 }
 
 export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, adminId = 0) {
@@ -6579,6 +6986,12 @@ export function deleteInfraNode(id: string) {
     if (attached > 0) {
       throw new Error(`Node còn ${attached} container dịch vụ chưa xóa; chấm dứt dịch vụ và chờ lượt dọn xóa container trước khi xóa node.`);
     }
+    const pendingCleanup = db.query<{ n: number }, [string]>(`
+      SELECT COUNT(*) AS n FROM resource_cleanup_jobs
+      WHERE infra_node_id = ? AND status = 'pending'`).get(id)?.n ?? 0;
+    if (pendingCleanup > 0) {
+      throw new Error(`Node còn ${pendingCleanup} tác vụ dọn tài nguyên đang chờ; chờ lượt dọn hoàn tất trước khi xóa node.`);
+    }
     db.query(`UPDATE services SET infra_node_id = NULL, nat_public_host = NULL,
       nat_port_start = NULL, nat_port_end = NULL WHERE infra_node_id = ?`).run(id);
     db.query('DELETE FROM infra_nodes WHERE id = ?').run(id);
@@ -6604,7 +7017,7 @@ export function attachDockerProvisionedContainer(
   const cleanContainer = fields.containerId.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(cleanContainer)) throw new Error('invalid container ID');
   const cleanHost = fields.hostname.trim().toLowerCase();
-  const cleanIp = (fields.ipAddress ?? '').trim().split('/')[0];
+  const cleanIp = canonicalIpAddress((fields.ipAddress ?? '').trim().split('/')[0]);
   if (cleanIp && isIP(cleanIp) === 0) throw new Error('invalid IP');
   // External review: nat_public_host may be a hostname; it belongs in
   // services.nat_public_host, never in ip_address (which demands an IP).
@@ -6680,13 +7093,13 @@ export interface NodeAllocation {
  *  plan (against current non-terminated allocations) are skipped; among
  *  the rest, Mica Agent nodes win, then the least-loaded by RAM. A node
  *  capacity of 0 means "unknown" and never blocks placement. */
-export function selectContainerNode(
-  nodes: InfraNode[],
+export function selectContainerNode<T extends InfraNodePublic>(
+  nodes: T[],
   location: string,
   need: NodeAllocation,
   allocations: Map<string, NodeAllocation>,
-): InfraNode | null {
-  const fits = (node: InfraNode) => {
+): T | null {
+  const fits = (node: T) => {
     const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
     if (node.cpu_cores > 0 && used.cores + need.cores > node.cpu_cores) return false;
     if (node.ram_gb > 0 && used.memoryMb + need.memoryMb > node.ram_gb * 1024) return false;
@@ -6713,7 +7126,7 @@ export function selectContainerNode(
   const candidates = pool.filter(fits)
     .filter((node) => node.agent_status !== 'down' && node.agent_status !== 'degraded');
   if (!candidates.length) return null;
-  const loadRatio = (node: InfraNode) => {
+  const loadRatio = (node: T) => {
     const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
     return node.ram_gb > 0 ? used.memoryMb / (node.ram_gb * 1024) : 0;
   };
@@ -6788,6 +7201,7 @@ export function markServiceProvisionFailed(serviceId: string, actorId: number | 
     if (!svc || svc.status !== 'provisioning') return;
     const changed = db.query(
       `UPDATE services SET status = 'failed', status_note = ?,
+         provision_claim_token = NULL,
          infra_node_id = CASE WHEN docker_container_id IS NULL THEN NULL ELSE infra_node_id END
        WHERE id = ? AND status = 'provisioning'`
     ).run(note, serviceId);
@@ -6798,12 +7212,276 @@ export function markServiceProvisionFailed(serviceId: string, actorId: number | 
   run.immediate();
 }
 
+export const PROVISION_LEASE_MS = 5 * 60_000;
+
+/** Claim a service for provisioning with a lease (lifecycle đợt 23,
+ *  H3): claimed_at + a random token. The claimer heartbeats
+ *  claimed_at; if it crashes/hangs, the billing sweep fails the
+ *  service after PROVISION_LEASE_MS so it can be retried instead of
+ *  sitting in 'provisioning' until expires_at. */
 export function claimServiceProvision(serviceId: string) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const result = database().query(
-    "UPDATE services SET status = 'provisioning', status_note = NULL WHERE id = ? AND status IN ('pending', 'failed')"
-  ).run(serviceId);
+    `UPDATE services SET status = 'provisioning', status_note = NULL,
+       provision_claimed_at = ?, provision_claim_token = ?
+     WHERE id = ? AND status IN ('pending', 'failed')`
+  ).run(Date.now(), randomUUID(), serviceId);
   return result.changes === 1;
+}
+
+/** Heartbeat the provisioning lease every 60s while this process
+ *  works on the service. Self-terminates when the claim ends (status
+ *  left 'provisioning' or the token was cleared/replaced), so early
+ *  returns in autoProvisionService cannot leak a live interval. */
+function startProvisionLeaseHeartbeat(serviceId: string) {
+  const token = database().query<{ provision_claim_token: string | null }, [string]>(
+    'SELECT provision_claim_token FROM services WHERE id = ?',).get(serviceId)?.provision_claim_token;
+  if (!token) return;
+  const timer = setInterval(() => {
+    try {
+      const updated = database().query(
+        `UPDATE services SET provision_claimed_at = ?
+          WHERE id = ? AND status = 'provisioning' AND provision_claim_token = ?`,
+      ).run(Date.now(), serviceId, token);
+      if (!updated.changes) clearInterval(timer);
+    } catch { clearInterval(timer); }
+  }, 60_000);
+  timer.unref?.();
+}
+
+/** Billing-tick lease sweep: provisioning services whose lease is
+ *  older than PROVISION_LEASE_MS and which have no Proxmox job in
+ *  flight are failed (retryable). A reserved container node gets a
+ *  deterministic-name cleanup job — the crashed claimer may have
+ *  created the container without recording its id. Live leases and
+ *  Proxmox-job services are never touched. */
+export function failExpiredProvisionLeases(now = Date.now(), limit = 100): number {
+  const db = database();
+  const rows = db.query<{
+    id: string; order_id: string; product_name: string;
+    infra_node_id: string | null; docker_container_id: string | null;
+    node_driver: string | null;
+  }, [number, string, number]>(`
+    SELECT s.id, s.order_id, s.product_name, s.infra_node_id,
+           s.docker_container_id, n.driver AS node_driver
+    FROM services s
+    JOIN orders o ON o.id = s.order_id
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
+    WHERE s.status = 'provisioning'
+      AND s.provision_claimed_at IS NOT NULL
+      AND s.provision_claimed_at < ?
+      AND NOT EXISTS (
+        SELECT 1 FROM proxmox_provision_jobs j
+        WHERE j.service_id = s.id AND j.status IN ('starting', 'running'))
+      AND o.product_id <> ?
+      AND o.product_name NOT LIKE 'DEMO %'
+    ORDER BY s.provision_claimed_at, s.id
+    LIMIT ?
+  `).all(now - PROVISION_LEASE_MS, demoProductId, Math.max(1, Math.min(500, limit)));
+  if (!rows.length) return 0;
+  let failed = 0;
+  const run = db.transaction(() => {
+    for (const svc of rows) {
+      const changed = db.query(
+        `UPDATE services SET status = 'failed',
+           status_note = 'Cấp phát bị gián đoạn; hãy thử lại',
+           provision_claim_token = NULL
+         WHERE id = ? AND status = 'provisioning'
+           AND provision_claimed_at IS NOT NULL AND provision_claimed_at < ?
+           AND NOT EXISTS (
+             SELECT 1 FROM proxmox_provision_jobs j
+             WHERE j.service_id = services.id AND j.status IN ('starting', 'running'))`,
+      ).run(svc.id, now - PROVISION_LEASE_MS);
+      if (!changed.changes) continue;
+      failed += 1;
+      if (svc.infra_node_id && !svc.docker_container_id
+        && (svc.node_driver === 'mica-agent' || svc.node_driver === 'docker')) {
+        enqueueResourceCleanup(db, {
+          serviceId: svc.id, kind: 'container', infraNodeId: svc.infra_node_id,
+          containerName: `${svc.node_driver === 'mica-agent' ? 'srv' : 'mica'}-${svc.id.slice(0, 12)}`,
+        }, now);
+      } else if (svc.infra_node_id && svc.docker_container_id) {
+        enqueueResourceCleanup(db, {
+          serviceId: svc.id, kind: 'container', infraNodeId: svc.infra_node_id,
+          containerId: svc.docker_container_id,
+        }, now);
+      }
+      db.query("UPDATE orders SET status = 'failed' WHERE id = ?").run(svc.order_id);
+      recordServiceEvent(db, svc.id, null, 'status', 'provisioning', 'failed',
+        `${svc.product_name}: cấp phát quá thời gian chờ (lease hết hạn), đã chuyển sang thất bại để thử lại`, now);
+    }
+  });
+  run.immediate();
+  return failed;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Per-service generated egg secrets (admin/RCON/telnet passwords)     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Egg password variables must never ship a shared default
+ * (doi-mat-khau-*, changeme, ...): at provision time each service
+ * gets its own randomBytes secret, stored encrypted (secret-box,
+ * AAD-bound to service+key) and reused on recreate/reprovision so
+ * the password the owner sees in the panel stays the live one.
+ * A customer/admin-supplied non-default value wins and is stored
+ * the same way, so removing the override later does not rotate it.
+ */
+export function ensureServiceSecretSchema(db = database()) {
+  db.run(`CREATE TABLE IF NOT EXISTS service_generated_secrets (
+    service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value_enc TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (service_id, key)
+  )`);
+}
+
+const serviceSecretAad = (serviceId: string, key: string) =>
+  `service-secret:${serviceId}:${key}`;
+
+function readStoredServiceSecret(serviceId: string, key: string): string | null {
+  ensureServiceSecretSchema();
+  const row = database().query<{ value_enc: string }, [string, string]>(
+    'SELECT value_enc FROM service_generated_secrets WHERE service_id = ? AND key = ?',
+  ).get(serviceId, key);
+  if (!row) return null;
+  try {
+    return decryptSecret(row.value_enc, serviceSecretAad(serviceId, key));
+  } catch {
+    return null;
+  }
+}
+
+function storeServiceSecret(serviceId: string, key: string, value: string): void {
+  ensureServiceSecretSchema();
+  const now = Date.now();
+  database().query(`INSERT INTO service_generated_secrets
+      (service_id, key, value_enc, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(service_id, key) DO UPDATE SET
+      value_enc = excluded.value_enc, updated_at = excluded.updated_at`)
+    .run(serviceId, key, encryptSecret(value, serviceSecretAad(serviceId, key)), now, now);
+}
+
+/**
+ * Resolve password-like egg variables for one service against the
+ * env about to be provisioned. Mutates and returns `env`.
+ * Exported for tests; provisioning calls it for both drivers.
+ */
+export function resolveServiceEggSecrets(
+  serviceId: string,
+  egg: MicaEgg | null,
+  env: Record<string, string>,
+): Record<string, string> {
+  if (!egg) return env;
+  for (const variable of egg.variables) {
+    if (!isPasswordLikeVariable(variable)) continue;
+    const key = variable.envVariable;
+    const current = env[key] ?? variable.defaultValue ?? '';
+    if (current && !isKnownDefaultSecret(current)) {
+      // Supplied value wins; persist it so recreate keeps it even if
+      // the product/override that carried it later disappears.
+      if (readStoredServiceSecret(serviceId, key) !== current) {
+        storeServiceSecret(serviceId, key, current);
+      }
+      env[key] = current;
+      continue;
+    }
+    if (!variableNeedsGeneratedSecret(variable, current)) continue;
+    let secret = readStoredServiceSecret(serviceId, key);
+    if (!secret || isKnownDefaultSecret(secret)) {
+      secret = randomBytes(18).toString('base64url');
+      // INSERT OR IGNORE semantics via re-read: a concurrent
+      // provision of the same service must not rotate the secret
+      // the first one already handed to the container.
+      ensureServiceSecretSchema();
+      const now = Date.now();
+      database().query(`INSERT OR IGNORE INTO service_generated_secrets
+          (service_id, key, value_enc, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?)`)
+        .run(serviceId, key, encryptSecret(secret, serviceSecretAad(serviceId, key)), now, now);
+      secret = readStoredServiceSecret(serviceId, key) ?? secret;
+      if (isKnownDefaultSecret(secret)) {
+        secret = randomBytes(18).toString('base64url');
+        storeServiceSecret(serviceId, key, secret);
+      }
+    }
+    env[key] = secret;
+  }
+  return env;
+}
+
+export interface ServiceSecretEntry {
+  key: string;
+  value: string;
+  updatedAt: number;
+}
+
+function assertServiceSecretAccess(serviceId: string, accountId: number, isAdmin: boolean) {
+  const svc = database().query<{ account_id: number; status: string }, [string]>(
+    'SELECT account_id, status FROM services WHERE id = ?',
+  ).get(serviceId);
+  if (!svc) throw new Error('Không tìm thấy dịch vụ.');
+  if (!isAdmin && svc.account_id !== accountId) {
+    throw new Error('Bạn không có quyền với dịch vụ này.');
+  }
+  return svc;
+}
+
+/** Owner (or full admin) view of generated egg passwords. */
+export function listServiceSecrets(
+  serviceId: string, accountId: number, isAdmin = false,
+): ServiceSecretEntry[] {
+  ensureServiceSecretSchema();
+  assertServiceSecretAccess(serviceId, accountId, isAdmin);
+  const rows = database().query<{ key: string; value_enc: string; updated_at: number }, [string]>(
+    'SELECT key, value_enc, updated_at FROM service_generated_secrets WHERE service_id = ? ORDER BY key',
+  ).all(serviceId);
+  return rows.flatMap((row) => {
+    try {
+      return [{
+        key: row.key,
+        value: decryptSecret(row.value_enc, serviceSecretAad(serviceId, row.key)),
+        updatedAt: row.updated_at,
+      }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Owner changes a generated password. Applies at next
+ *  recreate/reprovision (container env is immutable), like code env. */
+export function setServiceSecret(input: {
+  serviceId: string; accountId: number; isAdmin?: boolean;
+  key: string; value: string;
+}): ServiceSecretEntry[] {
+  ensureServiceSecretSchema();
+  const svc = assertServiceSecretAccess(input.serviceId, input.accountId, input.isAdmin ?? false);
+  if (svc.status === 'terminated') {
+    throw new Error('Dịch vụ đã chấm dứt, không sửa mật khẩu được nữa.');
+  }
+  const key = input.key.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(key)
+    || !isPasswordLikeVariable({ envVariable: key, rules: '' })) {
+    throw new Error('Tên biến mật khẩu không hợp lệ.');
+  }
+  const value = input.value.trim();
+  if (value.length < 8 || value.length > 64 || /[\0\r\n]/.test(value)
+    || isKnownDefaultSecret(value)) {
+    throw new Error('Mật khẩu phải dài 8–64 ký tự và không phải mật khẩu mặc định dễ đoán.');
+  }
+  // Only keys already generated for this service (i.e. declared by
+  // its egg at provision time) can be rotated here.
+  if (!readStoredServiceSecret(input.serviceId, key)) {
+    throw new Error('Biến mật khẩu không thuộc dịch vụ này.');
+  }
+  storeServiceSecret(input.serviceId, key, value);
+  return listServiceSecrets(input.serviceId, input.accountId, input.isAdmin ?? false);
 }
 
 export async function autoProvisionService(
@@ -6866,6 +7544,7 @@ export async function autoProvisionService(
     const current = db.query<{ status: string }, [string]>('SELECT status FROM services WHERE id = ?').get(serviceId);
     return { triggered: false, status: current?.status ?? row.status };
   }
+  startProvisionLeaseHeartbeat(serviceId);
   if (!cfg) {
     const msg = 'Gói chưa thiết lập thông số tự động cấp phát trong Admin (Tab Cấp phát).';
     markServiceProvisionFailed(serviceId, actorId, msg);
@@ -6873,6 +7552,8 @@ export async function autoProvisionService(
   }
 
   let orphanContainer: { node: InfraNode; containerId: string } | null = null;
+  let reservedContainerNode: InfraNode | null = null;
+  let containerCreateAttempted = false;
   let cores = parseSpecCores(row.cpu);
   let memoryMb = parseSpecMb(row.ram, 1024);
   let diskMb = parseSpecMb(row.disk, 10240);
@@ -6897,7 +7578,7 @@ export async function autoProvisionService(
     /* Game/web chạy trên Docker core (panel custom + Mica Agent);
        VPS ưu tiên Proxmox, chỉ rơi xuống Docker khi chưa cấu hình Proxmox
        mà gói có Docker image. */
-    const dockerImage = cfg.dockerImage || cfg.image;
+    let dockerImage = cfg.dockerImage || cfg.image;
     const useDockerFallback =
       row.panel_type === 'web' ||
       row.panel_type === 'game' ||
@@ -6956,7 +7637,7 @@ export async function autoProvisionService(
     /* Container provisioning (Web / Python / VPS Linux / Game) on a
        Docker node directly or, preferably, a Mica Agent node (Docker
        stays on the node's unix socket; panel ops route via the agent). */
-    const nodes = listInfraNodes().filter(
+    const nodes = listInfraNodesWithToken().filter(
       (n) => (n.driver === 'docker' || n.driver === 'mica-agent') && n.enabled === 1,
     );
     const configuredNode = (cfg.infraNodeId
@@ -6983,6 +7664,28 @@ export async function autoProvisionService(
     if (!dockerImage) {
       throw new Error('Thiếu Docker Image trong cấu hình cấp phát.');
     }
+    // Supply-chain provision gate: game/code digest-pinned from an
+    // allowlisted registry (version tag no longer enough); web/custom
+    // floating images are resolved to a digest when the registry
+    // answers, and only then provisioned pinned. Resolution failure
+    // keeps the floating ref (operator-visible via log) rather than
+    // stranding a paid web service on a registry outage.
+    assertProvisionImageAllowed(dockerImage, {
+      requireDigest: row.panel_type === 'game' || row.panel_type === 'code',
+    });
+    if ((row.panel_type === 'web' || row.panel_type === 'vps')
+      && !hasDigestPin(dockerImage)
+      && process.env.MICAHOST_IMAGE_PIN_RESOLVE !== 'off') {
+      const resolved = await new RegistryClient({ maxRetries: 0, timeoutMs: 5_000 })
+        .resolveDigest(dockerImage)
+        .catch(() => null);
+      if (resolved?.ok && resolved.pinnedRef) {
+        dockerImage = resolved.pinnedRef;
+      } else {
+        console.warn(`[provision] web image ${dockerImage} could not be digest-pinned `
+          + `(${resolved?.failure ?? 'network-error'}); provisioning floating ref`);
+      }
+    }
     if (!targetNode) {
       throw new Error(nodes.length
         ? `Không còn node Docker/Mica Agent đủ tài nguyên tại ${row.location} cho gói này.`
@@ -6996,6 +7699,7 @@ export async function autoProvisionService(
     )) {
       throw new Error(`Không còn node Docker/Mica Agent đủ tài nguyên tại ${row.location} cho gói này.`);
     }
+    reservedContainerNode = targetNode;
     const envList = cfg.env
       ? cfg.env.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)
       : [];
@@ -7079,27 +7783,21 @@ export async function autoProvisionService(
     if (fullEgg) {
       const existingKeys = new Set(envList.map((entry) => entry.split('=')[0]));
       for (const variable of fullEgg.variables) {
-        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable) && !existingKeys.has(variable.envVariable)) {
+        if (/^[A-Z][A-Z0-9_]*$/.test(variable.envVariable)
+          && !isDangerousEnvKey(variable.envVariable)
+          && !existingKeys.has(variable.envVariable)) {
           envList.push(`${variable.envVariable}=${variable.defaultValue}`);
         }
       }
     }
-    /* Security round5: product-config env (cfg.env/environmentJson)
-       bypassed the blocked-key list for game services — a catalog
-       editor (or legacy config) could plant JAVA_TOOL_OPTIONS /
-       LD_PRELOAD / PYTHONSTARTUP for every customer of the plan,
-       accepted by Docker-direct and rejected by agent nodes. Strip
-       blocked keys for every panel type; STARTUP is provisioning's
-       own entry and stays. */
+    // Dangerous-env strip for EVERY panel type (cfg.env,
+    // environmentJson, overrides, egg defaults): loader hooks never
+    // reach the container. STARTUP is provisioning-set, keep it.
     for (let i = envList.length - 1; i >= 0; i--) {
       const eq = envList[i].indexOf('=');
       const key = eq > 0 ? envList[i].slice(0, eq) : '';
-      if (key && key !== 'STARTUP' && isBlockedCodeEnvKey(key)) envList.splice(i, 1);
+      if (key && key !== 'STARTUP' && isDangerousEnvKey(key)) envList.splice(i, 1);
     }
-    /* Security round5: never provision a known placeholder admin
-       password (doi-mat-khau-*); generate/persist a per-service
-       secret the owner panel can show. */
-    ensureEggSecrets(db, row.id, fullEgg, envList);
     let created: { containerId: string; ipAddress: string; hostPort?: number; diskQuotaEnforced?: boolean; limitsEnforced?: boolean };
     /* Bughunt46: build the egg provision (ports included) once for both
        drivers — Docker-direct used to publish only cfg.port/tcp, so UDP
@@ -7111,6 +7809,16 @@ export async function autoProvisionService(
       const key = entry.slice(0, eq);
       if (key === 'STARTUP' || !/^[A-Z][A-Z0-9_]*$/.test(key)) continue;
       envRecord[key] = entry.slice(eq + 1);
+    }
+    // Per-service generated admin/RCON passwords (both drivers):
+    // placeholder/known defaults and required-but-empty passwords
+    // become a stored random secret, reused on recreate.
+    resolveServiceEggSecrets(row.id, fullEgg, envRecord);
+    for (const [key, value] of Object.entries(envRecord)) {
+      if (!isPasswordLikeVariable({ envVariable: key, rules: '' })) continue;
+      const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
+      if (idx >= 0) envList[idx] = `${key}=${value}`;
+      else envList.push(`${key}=${value}`);
     }
     const provision = buildAgentEggProvision({
       fullEgg,
@@ -7137,6 +7845,7 @@ export async function autoProvisionService(
          entrypoint runs (web/VPS-style images). */
       // The agent only accepts UPPER_SNAKE env names (filtered above);
       // STARTUP is set by the agent itself from the egg startup command.
+      containerCreateAttempted = true;
       const agentCreated = await provisionAgentServer(targetNode, {
         name: `srv-${row.id.slice(0, 12)}`,
         egg: provision.egg,
@@ -7166,6 +7875,7 @@ export async function autoProvisionService(
           { primaryPort: dockerPorts[0]?.containerPort ?? exposedPort },
         )}`;
       }
+      containerCreateAttempted = true;
       created = await provisionDockerContainer(targetNode, {
         name: `mica-${row.id.slice(0, 12)}`,
         image: dockerImage,
@@ -7176,6 +7886,7 @@ export async function autoProvisionService(
         ports: dockerPorts,
         env: envList,
         hardening: codeHardening,
+        requireDigestPin: row.panel_type === 'game' || row.panel_type === 'code',
         stopCommand: fullEgg?.stopCommand,
       });
     }
@@ -7251,11 +7962,35 @@ export async function autoProvisionService(
     return { triggered: true, status: 'active', message: `Đã tạo container ${created.containerId.slice(0, 12)}` };
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Lỗi không xác định khi cấp phát tự động.';
-    // External review: a container created before a later step failed
-    // (e.g. attach) must not leak on the node; each retry would add one.
-    if (orphanContainer) {
+    // Lifecycle đợt 23 (M3): a container created before a later step
+    // failed must not leak on the node. The agent reports the id on
+    // the error itself (create succeeded, start failed) — enqueue it
+    // for the cleanup sweep. A known orphan is deleted inline first
+    // and queued only if that delete fails. A create that timed out
+    // without an id is queued by its deterministic name on the
+    // reserved node. Enqueue happens before markServiceProvisionFailed
+    // clears infra_node_id, so the node trace survives in the job.
+    const errorContainerId = (error as { containerId?: unknown })?.containerId;
+    if (typeof errorContainerId === 'string' && errorContainerId && reservedContainerNode) {
+      enqueueResourceCleanup(db, {
+        serviceId: row.id, kind: 'container',
+        infraNodeId: reservedContainerNode.id, containerId: errorContainerId,
+        containerName: `${reservedContainerNode.driver === 'mica-agent' ? 'srv' : 'mica'}-${row.id.slice(0, 12)}`,
+      });
+    } else if (orphanContainer) {
       try { await deleteContainerCore(orphanContainer.node, orphanContainer.containerId); }
-      catch { /* best-effort; failure note below still surfaces */ }
+      catch {
+        enqueueResourceCleanup(db, {
+          serviceId: row.id, kind: 'container',
+          infraNodeId: orphanContainer.node.id, containerId: orphanContainer.containerId,
+        });
+      }
+    } else if (containerCreateAttempted && reservedContainerNode) {
+      enqueueResourceCleanup(db, {
+        serviceId: row.id, kind: 'container',
+        infraNodeId: reservedContainerNode.id,
+        containerName: `${reservedContainerNode.driver === 'mica-agent' ? 'srv' : 'mica'}-${row.id.slice(0, 12)}`,
+      });
     }
     markServiceProvisionFailed(row.id, actorId, msg);
     return { triggered: true, status: 'failed', message: msg };
@@ -8136,6 +8871,8 @@ import {
   syncServiceIpAssignment,
   pickAvailableIpFromPool,
   allocateIpFromPool,
+  canonicalIpAddress,
+  isPrivateIpv4,
   type IpPoolRow,
 } from './shop/ipam';
 export * from './shop/ipam';
@@ -8170,7 +8907,7 @@ export async function quickProvisionVpsFromPool(
     throw new Error('Hệ điều hành không hợp lệ.');
   }
 
-  const cleanNode = (options?.proxmoxNode ?? '').trim() || row.proxmox_node || '';
+  const cleanNode = ((options?.proxmoxNode ?? '').trim() || row.proxmox_node || '').toLowerCase();
   const requestedVmid = options?.proxmoxVmid ?? row.proxmox_vmid;
   const cleanVmid = typeof requestedVmid === 'number' && Number.isInteger(requestedVmid) && requestedVmid >= 100 && requestedVmid <= 999999999
     ? requestedVmid
@@ -8263,7 +9000,7 @@ export function adminCreateDirectService(
   const location = input.location.trim();
   const billingMode = input.billingMode === 'unpaid_invoice' ? 'unpaid_invoice' : 'paid_free';
   const provisionMode = input.provisionMode === 'auto_pool' ? 'auto_pool' : 'pending';
-  const customIp = (input.customIp ?? '').trim();
+  const customIp = canonicalIpAddress(input.customIp ?? '');
   const customHost = (input.hostname ?? '').trim().toLowerCase();
   const adminNote = (input.note ?? '').trim().slice(0, 200);
 
@@ -8997,7 +9734,11 @@ function terminateStaleFailedChunk(now: number, limit: number): { selected: numb
       ).run(svc.id, retentionCutoff);
       if (changed.changes) {
         changedCount++;
-        syncServiceIpAssignment(db, svc.id, null);
+        // Lifecycle đợt 23: quarantine identity until destroy is
+        // confirmed; only nothing-to-destroy rows release IP now.
+        if (!enqueueTerminationCleanup(db, svc.id, now)) {
+          syncServiceIpAssignment(db, svc.id, null);
+        }
         recordServiceEvent(db, svc.id, null, 'status', 'failed', 'terminated', `${svc.product_name}: chấm dứt sau thời gian lưu giữ 30 ngày`, now);
       }
     }
@@ -9108,7 +9849,9 @@ function terminateExpiredDownloadWindowChunk(now: number, windowMs: number, limi
       ).run(svc.id, cutoff);
       if (!changed.changes) continue;
       db.query("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(svc.order_id);
-      syncServiceIpAssignment(db, svc.id, null);
+      if (!enqueueTerminationCleanup(db, svc.id, now)) {
+        syncServiceIpAssignment(db, svc.id, null);
+      }
       db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?, reviewed_by = NULL
         WHERE status = 'pending' AND invoice_id IN (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid')`)
         .run(now, svc.order_id);
@@ -9154,43 +9897,219 @@ export function terminateExpiredDownloadWindowServices(now = Date.now(), windowM
 }
 
 /**
- * Bughunt59: delete the node container/files of terminated monthly
- * game/code services. Until now termination only stopped the
- * container (core power sync 'suspend'), released IP/subdomain and
- * purged managed backups — the container and customer files stayed
- * on the node disk indefinitely (privacy + capacity leak flagged in
- * comp26). Eligibility is deliberately narrow:
- *  - status='terminated' only. Active/suspended/expired-in-window
- *    services are never touched; the .micasnap window runs BEFORE
- *    termination, so an expiry termination reaching this sweep has
- *    already had its full export window. Admin/violation
- *    terminations have no window by policy (terms §3/§4).
- *  - panel_type game/code only. Web/VPS keep their existing
- *    lifecycle (no auto-delete milestone published; residual).
- *  - a container + node must still be recorded and not yet deleted.
- *    Session services terminated by the session sweep already had
- *    their container deleted and ids cleared, so they never match;
- *    a session service an admin terminated directly DOES match —
- *    previously nothing ever deleted that world.
- *  - demo records excluded like every other sweep.
- * Idempotent: success stamps container_deleted_at (row leaves the
- * eligible set); a crash between node delete and the stamp retries
- * into the agent/Docker 404, which counts as already-deleted.
- * Failures back off exponentially (15m doubling, capped 24h) and
- * keep retrying — a node that comes back gets cleaned without
- * manual work. Every outcome lands in service_events.
+ * Resource cleanup sweep (bughunt59, generalized lifecycle đợt 23).
+ * Two sources, one bounded pass on the billing tick:
+ *  1. resource_cleanup_jobs (pending, due): every panel. VM jobs
+ *     destroy via Proxmox, container jobs via agent/Docker. Success
+ *     or 404 marks the job done and — in the same transaction —
+ *     clears the terminated row's identity and releases IP/NAT.
+ *     Failure backs off exponentially (15m doubling, capped 24h)
+ *     with the identity still quarantined. If the identity now
+ *     belongs to a different live service, the job is parked as
+ *     'failed-manual' instead of deleting another customer's
+ *     machine.
+ *  2. Legacy terminated game/code rows predating the queue (no
+ *     pending job): the original bughunt59 path, same backoff and
+ *     container_delete_* bookkeeping on the service row.
+ * Termination enqueues with MICAHOST_TERMINATE_CLEANUP_DELAY_HOURS
+ * grace (default 0); web/DirectAdmin without VM/container identity
+ * enqueues nothing (no delete API — residual).
  * Kill-switch: MICAHOST_TERMINATED_CONTAINER_DELETE=0 pauses the
- * sweep (e.g. an investigation hold) without stopping termination
- * itself; default on so terminated data does not pile up silently.
+ * whole sweep (investigation hold) without stopping termination.
  */
 type TerminatedContainerDeleteFn = (node: InfraNode, containerId: string) => Promise<void>;
 let terminatedContainerDeleteImpl: TerminatedContainerDeleteFn | null = null;
 export function setTerminatedContainerDeleteForTests(fn: TerminatedContainerDeleteFn | null) {
   terminatedContainerDeleteImpl = fn;
 }
+type ResourceCleanupVmDeleteFn = (node: string, vmid: number) => Promise<void>;
+let resourceCleanupVmDeleteImpl: ResourceCleanupVmDeleteFn | null = null;
+export function setResourceCleanupVmDeleteForTests(fn: ResourceCleanupVmDeleteFn | null) {
+  resourceCleanupVmDeleteImpl = fn;
+}
 
 export function terminatedContainerDeleteEnabled(): boolean {
   return process.env.MICAHOST_TERMINATED_CONTAINER_DELETE !== '0';
+}
+
+interface ResourceCleanupJobRow {
+  id: string;
+  service_id: string | null;
+  kind: 'vm' | 'container';
+  infra_node_id: string | null;
+  proxmox_node: string | null;
+  vmid: number | null;
+  container_id: string | null;
+  container_name: string | null;
+  ip_address: string | null;
+  attempts: number;
+}
+
+function cleanupBackoffMs(attempts: number): number {
+  return Math.min(24 * 3_600_000, 15 * 60_000 * 2 ** Math.min(Math.max(attempts - 1, 0), 7));
+}
+
+function isAlreadyGoneError(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status;
+  if (status === 404) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /không tìm thấy tài nguyên|not found|no such container/i.test(message);
+}
+
+/** Identity re-owned by a live service must never be destroyed.
+ *  The job's own service only blocks when it is live again
+ *  (active/suspended/provisioning) with that identity — a failed or
+ *  terminated own service is exactly the orphan being cleaned. */
+function cleanupIdentityReowned(
+  db: ReturnType<typeof database>, job: ResourceCleanupJobRow,
+): string | null {
+  if (job.kind === 'vm' && job.proxmox_node && job.vmid) {
+    const owner = db.query<{ id: string; status: string }, [string, number]>(
+      `SELECT id, status FROM services
+        WHERE LOWER(proxmox_node) = LOWER(?) AND proxmox_vmid = ?
+          AND status <> 'terminated' LIMIT 1`,
+    ).get(job.proxmox_node, job.vmid);
+    if (owner && (owner.id !== job.service_id
+      || ['active', 'suspended', 'provisioning'].includes(owner.status))) {
+      return `VM ${job.proxmox_node} · VMID ${job.vmid} đang thuộc dịch vụ ${owner.id} (${owner.status})`;
+    }
+    return null;
+  }
+  if (job.kind === 'container' && job.container_id) {
+    const owner = db.query<{ id: string; status: string }, [string, string | null, string | null]>(
+      `SELECT id, status FROM services
+        WHERE docker_container_id = ? AND status <> 'terminated'
+          AND (infra_node_id IS NULL OR ? IS NULL OR infra_node_id = ?)
+        LIMIT 1`,
+    ).get(job.container_id, job.infra_node_id, job.infra_node_id);
+    if (owner && (owner.id !== job.service_id
+      || ['active', 'suspended', 'provisioning'].includes(owner.status))) {
+      return `Container ${job.container_id} đang thuộc dịch vụ ${owner.id} (${owner.status})`;
+    }
+    return null;
+  }
+  if (job.kind === 'container' && job.container_name && job.service_id) {
+    // Deterministic-name jobs: a retry may have recreated the same
+    // name for the now-live service; deleting by name would kill it.
+    const own = db.query<{ status: string }, [string]>(
+      'SELECT status FROM services WHERE id = ?',).get(job.service_id);
+    if (own && ['active', 'suspended', 'provisioning'].includes(own.status)) {
+      return `Container ${job.container_name} thuộc dịch vụ đang ${own.status}`;
+    }
+  }
+  return null;
+}
+
+async function processResourceCleanupJobs(
+  now: number, limit: number,
+): Promise<{ attempted: number; deleted: number; failed: number }> {
+  const db = database();
+  const jobs = db.query<ResourceCleanupJobRow, [number, number]>(`
+    SELECT id, service_id, kind, infra_node_id, proxmox_node, vmid,
+           container_id, container_name, ip_address, attempts
+    FROM resource_cleanup_jobs
+    WHERE status = 'pending' AND (retry_after IS NULL OR retry_after <= ?)
+    ORDER BY COALESCE(retry_after, 0), created_at, id
+    LIMIT ?
+  `).all(now, limit);
+  let deleted = 0;
+  let failed = 0;
+  for (const job of jobs) {
+    const reowned = cleanupIdentityReowned(db, job);
+    if (reowned) {
+      db.query(`UPDATE resource_cleanup_jobs
+        SET status = 'failed-manual', last_error = ?, updated_at = ?
+        WHERE id = ? AND status = 'pending'`)
+        .run(`Không xóa: ${reowned}`.slice(0, 300), now, job.id);
+      log.warn('resource_cleanup.failed_manual', { jobId: job.id, kind: job.kind, reason: reowned });
+      if (job.service_id) {
+        const svc = db.query<{ status: string; product_name: string }, [string]>(
+          'SELECT status, product_name FROM services WHERE id = ?',).get(job.service_id);
+        if (svc) recordServiceEvent(db, job.service_id, null, 'status', svc.status, svc.status,
+          `${svc.product_name}: tác vụ dọn tài nguyên cần xử lý thủ công — ${reowned}`, now);
+      }
+      failed += 1;
+      continue;
+    }
+    try {
+      if (job.kind === 'vm') {
+        if (!job.proxmox_node || !job.vmid) throw new Error('cleanup job thiếu node/VMID');
+        const destroyFn = resourceCleanupVmDeleteImpl ?? destroyProxmoxVm;
+        await destroyFn(job.proxmox_node, job.vmid);
+      } else {
+        const target = job.container_id ?? job.container_name;
+        if (!target) throw new Error('cleanup job thiếu container id/name');
+        if (!job.infra_node_id) throw new Error('cleanup job thiếu infra node');
+        const node = getInfraNodeWithToken(job.infra_node_id);
+        if (!node) throw new Error('infra node missing');
+        const deleteFn = terminatedContainerDeleteImpl ?? deleteContainerCore;
+        await deleteFn(node, target);
+      }
+    } catch (error) {
+      if (!isAlreadyGoneError(error)) {
+        failed += 1;
+        const attempts = job.attempts + 1;
+        const message = error instanceof Error ? error.message : String(error);
+        db.query(`UPDATE resource_cleanup_jobs
+          SET attempts = ?, retry_after = ?, last_error = ?, updated_at = ?
+          WHERE id = ? AND status = 'pending'`)
+          .run(attempts, now + cleanupBackoffMs(attempts), message.slice(0, 300), now, job.id);
+        log.warn('resource_cleanup.failed', { jobId: job.id, kind: job.kind, attempts, err: error });
+        continue;
+      }
+      // 404 / already gone: fall through to done.
+    }
+    // Destroy confirmed: mark done + clear identity + release
+    // IP/NAT atomically. IP/NAT release waits until no other
+    // pending job remains for the service.
+    const run = db.transaction((): boolean => {
+      const marked = db.query(`UPDATE resource_cleanup_jobs
+        SET status = 'done', attempts = attempts + 1, last_error = NULL, updated_at = ?
+        WHERE id = ? AND status = 'pending'`).run(now, job.id);
+      if (!marked.changes) return false;
+      if (!job.service_id) return true;
+      const svc = db.query<{ status: string; product_name: string }, [string]>(
+        'SELECT status, product_name FROM services WHERE id = ?',).get(job.service_id);
+      if (!svc) return true;
+      if (job.kind === 'vm') {
+        db.query(`UPDATE services SET proxmox_node = NULL, proxmox_vmid = NULL
+          WHERE id = ? AND LOWER(proxmox_node) = LOWER(?) AND proxmox_vmid = ?`)
+          .run(job.service_id, job.proxmox_node ?? '', job.vmid ?? -1);
+      } else if (job.container_id) {
+        db.query(`UPDATE services SET docker_container_id = NULL,
+            container_deleted_at = COALESCE(container_deleted_at, ?),
+            container_delete_retry_after = NULL, container_delete_error = NULL
+          WHERE id = ? AND docker_container_id = ?`)
+          .run(now, job.service_id, job.container_id);
+      } else {
+        db.query(`UPDATE services SET
+            container_deleted_at = COALESCE(container_deleted_at, ?),
+            container_delete_retry_after = NULL, container_delete_error = NULL
+          WHERE id = ? AND docker_container_id IS NULL`)
+          .run(now, job.service_id);
+      }
+      const remaining = db.query<{ n: number }, [string]>(
+        `SELECT COUNT(*) AS n FROM resource_cleanup_jobs
+          WHERE service_id = ? AND status = 'pending'`).get(job.service_id)?.n ?? 0;
+      if (!remaining && (svc.status === 'terminated' || svc.status === 'failed')) {
+        db.query(`UPDATE services SET ip_address = NULL, infra_node_id = NULL,
+            nat_public_host = NULL, nat_port_start = NULL, nat_port_end = NULL,
+            published_host_port = NULL, ssh_port = NULL
+          WHERE id = ?`).run(job.service_id);
+        // Job is done, so the quarantine guard in ipam lets the
+        // pool row back to 'available' now — and only now.
+        syncServiceIpAssignment(db, job.service_id, null);
+      }
+      recordServiceEvent(db, job.service_id, null, 'status', svc.status, svc.status,
+        job.kind === 'vm'
+          ? `${svc.product_name}: đã xóa VM Proxmox ${job.proxmox_node} · VMID ${job.vmid} sau chấm dứt/thất bại`
+          : `${svc.product_name}: đã xóa container và tệp trên node sau chấm dứt`,
+        now);
+      return true;
+    });
+    if (run.immediate()) deleted += 1;
+  }
+  return { attempted: jobs.length, deleted, failed };
 }
 
 export async function deleteTerminatedServiceContainers(
@@ -9201,6 +10120,18 @@ export async function deleteTerminatedServiceContainers(
     return { attempted: 0, deleted: 0, failed: 0, skipped: true };
   }
   const db = database();
+  const bounded = Math.max(1, Math.min(50, limit));
+  const queue = await processResourceCleanupJobs(now, bounded);
+  let attempted = queue.attempted;
+  let deleted = queue.deleted;
+  let failed = queue.failed;
+  const remainingLimit = bounded - attempted;
+  if (remainingLimit <= 0) {
+    if (deleted || failed) log.info('terminated_container_delete.sweep', { attempted, deleted, failed });
+    return { attempted, deleted, failed, skipped: false };
+  }
+  // Legacy bughunt59 rows: terminated game/code with a container
+  // still recorded and no pending cleanup job covering it.
   const rows = db.query<{
     id: string; product_name: string; docker_container_id: string;
     infra_node_id: string; container_delete_attempts: number;
@@ -9215,17 +10146,20 @@ export async function deleteTerminatedServiceContainers(
       AND s.infra_node_id IS NOT NULL
       AND s.container_deleted_at IS NULL
       AND (s.container_delete_retry_after IS NULL OR s.container_delete_retry_after <= ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM resource_cleanup_jobs c
+        WHERE c.service_id = s.id AND c.status = 'pending' AND c.kind = 'container')
       AND o.product_id <> ?
       AND o.product_name NOT LIKE 'DEMO %'
     ORDER BY COALESCE(s.container_delete_retry_after, 0), s.expires_at, s.id
     LIMIT ?
-  `).all(now, demoProductId, Math.max(1, Math.min(50, limit)));
-  let deleted = 0;
-  let failed = 0;
+  `).all(now, demoProductId, remainingLimit);
+  attempted += rows.length;
   for (const svc of rows) {
     // Re-check right before the destructive call: a row that left
     // 'terminated' (or was re-pointed at another container) since
-    // selection must not be deleted on stale data.
+    // selection must not be deleted on stale data. Also never
+    // delete a container a different live service now owns.
     const fresh = db.query<{ status: string; docker_container_id: string | null; container_deleted_at: number | null }, [string]>(
       'SELECT status, docker_container_id, container_deleted_at FROM services WHERE id = ?',
     ).get(svc.id);
@@ -9243,43 +10177,45 @@ export async function deleteTerminatedServiceContainers(
       log.warn('terminated_container_delete.mapping_reused', { serviceId: svc.id });
       continue;
     }
-    const node = getInfraNode(svc.infra_node_id);
+    const node = getInfraNodeWithToken(svc.infra_node_id);
     try {
       if (!node) throw new Error('infra node missing');
       const deleteFn = terminatedContainerDeleteImpl ?? deleteContainerCore;
       await deleteFn(node, svc.docker_container_id);
     } catch (error) {
-      // Agent/Docker 404: container already gone (manual rm, or a
-      // previous sweep deleted it and crashed before stamping).
-      const status = (error as { status?: unknown })?.status;
-      if (status !== 404) {
+      if (!isAlreadyGoneError(error)) {
         failed += 1;
         const attempts = svc.container_delete_attempts + 1;
-        const backoffMs = Math.min(24 * 3_600_000, 15 * 60_000 * 2 ** Math.min(attempts - 1, 7));
         const message = error instanceof Error ? error.message : String(error);
         db.query(`UPDATE services SET container_delete_attempts = ?,
             container_delete_retry_after = ?, container_delete_error = ?
           WHERE id = ? AND status = 'terminated' AND container_deleted_at IS NULL`)
-          .run(attempts, now + backoffMs, message.slice(0, 300), svc.id);
+          .run(attempts, now + cleanupBackoffMs(attempts), message.slice(0, 300), svc.id);
         recordServiceEvent(db, svc.id, null, 'status', 'terminated', 'terminated',
           `${svc.product_name}: xóa container/tệp trên node thất bại (lần ${attempts}), sẽ thử lại: ${message.slice(0, 160)}`, now);
         log.warn('terminated_container_delete.failed', { serviceId: svc.id, attempts, err: error });
         continue;
       }
     }
-    const stamped = db.query(`UPDATE services SET container_deleted_at = ?,
-        container_delete_retry_after = NULL, container_delete_error = NULL
-      WHERE id = ? AND status = 'terminated' AND docker_container_id = ?
-        AND container_deleted_at IS NULL`)
-      .run(now, svc.id, svc.docker_container_id);
-    if (stamped.changes) {
-      deleted += 1;
+    const run = db.transaction((): boolean => {
+      const stamped = db.query(`UPDATE services SET container_deleted_at = ?,
+          container_delete_retry_after = NULL, container_delete_error = NULL,
+          docker_container_id = NULL, infra_node_id = NULL, ip_address = NULL,
+          nat_public_host = NULL, nat_port_start = NULL, nat_port_end = NULL,
+          published_host_port = NULL
+        WHERE id = ? AND status = 'terminated' AND docker_container_id = ?
+          AND container_deleted_at IS NULL`)
+        .run(now, svc.id, svc.docker_container_id);
+      if (!stamped.changes) return false;
+      syncServiceIpAssignment(db, svc.id, null);
       recordServiceEvent(db, svc.id, null, 'status', 'terminated', 'terminated',
         `${svc.product_name}: đã xóa container và tệp trên node sau chấm dứt`, now);
-    }
+      return true;
+    });
+    if (run.immediate()) deleted += 1;
   }
-  if (deleted || failed) log.info('terminated_container_delete.sweep', { attempted: rows.length, deleted, failed });
-  return { attempted: rows.length, deleted, failed, skipped: false };
+  if (deleted || failed) log.info('terminated_container_delete.sweep', { attempted, deleted, failed });
+  return { attempted, deleted, failed, skipped: false };
 }
 
 export function runAdminMaintenanceTasks(adminId: number) {
@@ -10502,7 +11438,9 @@ export function saveCustomPlanPricing(kind: CustomPlanKind, input: Partial<Custo
 }
 
 function snapSliderValue(value: number, min: number, max: number, step: number) {
-  const clamped = Math.min(max, Math.max(min, Math.trunc(value)));
+  // Round7: NaN input propagated to a NaN monthly price.
+  const safeValue = Number.isFinite(value) ? value : min;
+  const clamped = Math.min(max, Math.max(min, Math.trunc(safeValue)));
   const snapped = min + Math.round((clamped - min) / step) * step;
   return Math.min(max, Math.max(min, snapped));
 }

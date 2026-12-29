@@ -3,6 +3,7 @@ import { getCustomerInvoice } from '../../../../../server/shop';
 import { capturePaypalCheckoutOrder } from '../../../../../server/payments';
 import { getMessages, resolveLang } from '../../../../lib/i18n';
 import { paymentCheckoutRateLimited } from '../../../../../server/rate-limit';
+import { database } from '../../../../../server/accounts';
 
 export const prerender = false;
 
@@ -63,7 +64,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress, redirect 
   const account = locals.account;
   if (!account) return redirect('/login/?next=%2Fcustomer%2Finvoices%2F', 303);
   if (!['customer', 'admin'].includes(account.role)) return redirect('/', 303);
-  if (paymentCheckoutRateLimited('paypal-capture', account.id, clientAddress, request)) {
+  if (paymentCheckoutRateLimited('paypal-capture', account.id, clientAddress, request, () => database())) {
     return redirect('/customer/invoices/?error=paypal', 303);
   }
   const form = await request.formData().catch(() => null);

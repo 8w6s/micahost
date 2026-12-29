@@ -381,3 +381,20 @@ describe('docker bughunt đợt 6', () => {
     } finally { server.stop(true); }
   });
 });
+
+describe('endpoint law (authz-backlog)', () => {
+  const nodeAt = (endpoint: string) => ({
+    id: 'n1', name: 't', driver: 'docker', endpoint, auth_token: 'secret-token',
+  } as unknown as InfraNode);
+
+  test('docker driver refuses metadata literal and plain-http public host before fetch', async () => {
+    await expect(runDockerContainerPower(nodeAt('https://169.254.169.254'), 'c1', 'start'))
+      .rejects.toThrow(/metadata/);
+    await expect(runDockerContainerPower(nodeAt('https://metadata.google.internal'), 'c1', 'start'))
+      .rejects.toThrow(/metadata/);
+    await expect(runDockerContainerPower(nodeAt('http://docker.example.test:2375'), 'c1', 'start'))
+      .rejects.toThrow(/https/);
+    await expect(runDockerContainerPower(nodeAt('https://user:pass@docker.example.test'), 'c1', 'start'))
+      .rejects.toThrow(/Docker endpoint/);
+  });
+});

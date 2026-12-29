@@ -306,7 +306,8 @@ describe('round4 6: Caddy / compose / Docker / systemd artifacts', () => {
       expect(src).toContain('--no-same-owner --no-same-permissions');
       expect(src).not.toContain('chown -R micahost:micahost "$APP_DIR"');
     }
-    expect(read('deploy/oracle/deploy.sh')).toContain('bun-v1.4.5');
+    expect(read('deploy/oracle/deploy.sh')).toContain('BUN_VERSION=1.4.5');
+    expect(read('deploy/oracle/deploy.sh')).toContain('sha256sum -c');
     expect(read('deploy/oracle/rollback.sh')).toContain('[0-9]{8}-[0-9]{6}');
   });
 

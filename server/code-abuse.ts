@@ -17,11 +17,10 @@ import {
   setAgentEgressThrottle,
   type AgentEgressReport,
 } from './mica-agent';
-import type { InfraNode } from './shop';
+import { getInfraNodeWithToken, type InfraNode } from './shop';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
 import { recordSchedulerRun } from './metrics';
-import { decryptInfraNodeToken } from './secret-box';
 
 const log = createLogger({ component: 'code-abuse' });
 
@@ -295,16 +294,14 @@ export async function runCodeAbuseSweep(
      independent, so a pool of 4 preserves semantics. */
   const processOne = async (svc: CodeServiceRow, now: number): Promise<void> => {
     try {
-      const nodeRow = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
-        .get(svc.infra_node_id);
-      if (!nodeRow) {
+      const node = getInfraNodeWithToken(svc.infra_node_id);
+      if (!node) {
         /* Bughunt8: a deleted node silently unmonitored the service
            while the scheduler heartbeat stayed ok. Count it. */
         summary.errors++;
         log.warn('code-abuse.node_missing', { serviceId: svc.id, nodeId: svc.infra_node_id });
         return;
       }
-      const node = { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) };
       let tierId: string | undefined;
       try {
         tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;

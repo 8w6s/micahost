@@ -1,7 +1,7 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import { customerDisplayHost, customerPanelUrl } from '../../../../lib/public-address';
 import type { APIRoute } from 'astro';
-import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
+import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNodeWithToken, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -79,7 +79,7 @@ import {
   previewSnapshotImport, receiveSnapshotUpload, streamSnapshotFile,
   submitSnapshotImport,
 } from '../../../../../server/micasnap';
-import { isRestoreInProgress } from '../../../../../server/service-locks';
+import { isRestoreInProgress, withServicePowerLock } from '../../../../../server/service-locks';
 import {
   WorldImportError, assertWorldImportEligible, discardWorldUpload,
   getWorldImportStatus, importWorldZip, previewWorldImport, receiveWorldUpload,
@@ -317,7 +317,7 @@ async function filesNeedRunning(node: InfraNode, containerId: string, action: st
 }
 
 async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
@@ -426,7 +426,7 @@ function uploadBytesRelease(accountId: number, serviceId: string, bytes: number)
 }
 
 async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
@@ -490,7 +490,17 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const saved: string[] = [];
     for (const { file, name } of planned) {
       if (request.signal.aborted) break;
+      /* Đợt 23: the restore-conflict check at the top of POST is a
+         TOCTOU snapshot — multipart parsing can take long enough
+         for a restore to start meanwhile. Re-check immediately
+         before each write; files already saved stay saved. */
+      if (isRestoreInProgress(service.id)) {
+        return errJson(m, 'restoreInProgress', 409);
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isRestoreInProgress(service.id)) {
+        return errJson(m, 'restoreInProgress', 409);
+      }
       if (isAgentNode(node)) {
         await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
       } else {
@@ -507,18 +517,24 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'power') {
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return errJson(m, 'powerInvalid', 400);
-    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
-    const guard = panelPowerGuard(service.id, signal);
-    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
-    /* Bughunt8: quota-exceeded code services stay stopped until the
-       next egress period / upgrade (full admin may override). */
-    if ((signal === 'start' || signal === 'restart') && !isFullAdmin(actorId)) {
-      const hold = codeEgressPowerHold(service.id);
-      if (hold) return json({ error: hold, message: hold, code: 'panel.egressQuotaHold', detail: hold }, 409);
-    }
-    await runContainerCorePower(node, containerId, signal);
-    noteExternalPower(service.id, signal);
-    return json({ accepted: true });
+    // Round7: serialize power per service, guards rechecked inside
+    // the lock — concurrent tabs' start/stop/restart interleaved
+    // node calls in arbitrary order, and a queued start could land
+    // after a restore took its lock or an egress hold landed.
+    return withServicePowerLock(service.id, async () => {
+      if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
+      const guard = panelPowerGuard(service.id, signal);
+      if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
+      /* Bughunt8: quota-exceeded code services stay stopped until the
+         next egress period / upgrade (full admin may override). */
+      if ((signal === 'start' || signal === 'restart') && !isFullAdmin(actorId)) {
+        const hold = codeEgressPowerHold(service.id);
+        if (hold) return json({ error: hold, message: hold, code: 'panel.egressQuotaHold', detail: hold }, 409);
+      }
+      await runContainerCorePower(node, containerId, signal);
+      noteExternalPower(service.id, signal);
+      return json({ accepted: true });
+    });
   }
   if (action === 'command') {
     const command = typeof body?.command === 'string' ? body.command.trim() : '';
@@ -536,6 +552,8 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const file = typeof body?.file === 'string' ? body.file : '';
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return errJson(m, 'fileLimit', 413);
+    // Đợt 23: re-check right before the write (see upload loop).
+    if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
     if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
     else {
       if (await dockerDiskCapRefused(
@@ -662,7 +680,9 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     if (!['start', 'shutdown', 'reboot', 'stop'].includes(mapped)) {
       return errJson(m, 'powerInvalid', 400);
     }
-    return json(await runProxmoxPowerAction(node, vmid, mapped as 'start' | 'shutdown' | 'reboot' | 'stop'));
+    // Round7: same per-service power serialization as game/code.
+    return withServicePowerLock(service.id, async () =>
+      json(await runProxmoxPowerAction(node, vmid, mapped as 'start' | 'shutdown' | 'reboot' | 'stop')));
   }
   if (action === 'vnc') {
     const vnc = await createProxmoxVncProxy(node, vmid);
@@ -726,7 +746,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
 }
 
 async function handleDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   if (action === 'status' || action === 'resources') {
     return json(await inspectContainerCore(node, service.docker_container_id!, { publishedHostPort: service.published_host_port, primaryContainerPort: primaryContainerPortForService(service.id) }));
@@ -769,7 +789,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
 }
 
 async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const body = await payload(request);
   if (action === 'power') {
@@ -778,12 +798,14 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
       return errJson(m, 'powerInvalid', 400);
     }
-    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
-    const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
-    await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
-    return json({ accepted: true });
+    return withServicePowerLock(service.id, async () => {
+      if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
+      const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
+      await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      noteExternalPower(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
+      return json({ accepted: true });
+    });
   }
   if (action === 'exec') {
     /* Mica Agent deliberately has no shell exec endpoint; the console
@@ -804,6 +826,8 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
       return errJson(m, 'fileLimit', 400);
     }
+    // Đợt 23: re-check right before the write (see upload loop).
+    if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
     if (isAgentNode(node)) {
       await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
       return json({ path: filePath });

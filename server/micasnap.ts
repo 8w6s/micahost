@@ -6,7 +6,7 @@ import {
 import { join, resolve } from 'node:path';
 import { database } from './accounts';
 import {
-  getInfraNode, isValidServiceId, terminateExpiredDownloadWindowServices,
+  getInfraNodeWithToken, isValidServiceId, terminateExpiredDownloadWindowServices,
   type InfraNode,
 } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
@@ -197,7 +197,7 @@ function supportInfo(ctx: SnapCtx): Support {
   if (!ctx.docker_container_id || !ctx.infra_node_id) {
     return { ...base, supported: false, reason: 'unlinked' };
   }
-  const node = getInfraNode(ctx.infra_node_id);
+  const node = getInfraNodeWithToken(ctx.infra_node_id);
   if (!node) return { ...base, supported: false, reason: 'node-missing' };
   if (!node.enabled) return { ...base, node, supported: false, reason: 'node-disabled' };
   if (node.driver !== 'mica-agent') return { ...base, node, supported: false, reason: 'not-agent' };
@@ -562,34 +562,60 @@ function tmpPath(cfg: SnapConfig, suffix: string): string {
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 
-async function streamToFile(
+export async function streamToFile(
   stream: ReadableStream<Uint8Array>,
   filePath: string,
   maxBytes: number,
   onBytes?: (bytes: number) => void,
 ): Promise<number> {
   const out = createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
+  /* Đợt 23: error handler attached immediately — ENOSPC mid-export
+     used to emit an unhandled 'error' (handler only attached at
+     end-of-stream), crashing/hanging instead of rejecting. A
+     pending drain/read rejects with the stream error. */
+  let streamError: Error | null = null;
+  let rejectPending: ((error: Error) => void) | null = null;
+  out.on('error', (error) => {
+    streamError = error;
+    rejectPending?.(error);
+    rejectPending = null;
+  });
   let size = 0;
+  const reader = stream.getReader();
   try {
-    const reader = stream.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      if (streamError) throw streamError;
+      const { done, value } = await new Promise<{ done: boolean; value?: Uint8Array }>(
+        (resolveRead, rejectRead) => {
+          rejectPending = rejectRead;
+          reader.read().then(
+            (result) => { rejectPending = null; resolveRead(result); },
+            (error) => { rejectPending = null; rejectRead(error); },
+          );
+        });
       if (done) break;
-      size += value.length;
+      size += value!.length;
       onBytes?.(size);
       if (size > maxBytes) {
-        await reader.cancel().catch(() => {});
         throw new SnapError('too-large',
           'Dữ liệu server vượt quá giới hạn xuất .micasnap.', 413);
       }
-      if (!out.write(value)) await new Promise<void>((r) => out.once('drain', r));
+      if (streamError) throw streamError;
+      if (!out.write(value!)) {
+        await new Promise<void>((resolveDrain, rejectDrain) => {
+          rejectPending = rejectDrain;
+          out.once('drain', () => { rejectPending = null; resolveDrain(); });
+        });
+      }
     }
     await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.end(() => resolveEnd());
+      if (streamError) { rejectEnd(streamError); return; }
+      rejectPending = rejectEnd;
+      out.end(() => { rejectPending = null; resolveEnd(); });
     });
     return size;
   } catch (error) {
+    await reader.cancel().catch(() => {});
     out.destroy();
     rmSync(filePath, { force: true });
     throw error;
@@ -1927,14 +1953,15 @@ export async function runPendingSnapshotImports(
 }
 
 let pendingKickRunning = false;
+let pendingKickPromise: Promise<unknown> | null = null;
 /** Fire-and-forget runner kick (panel polls, scheduler): safe to call
  *  often, the DB claim prevents double-runs. */
 export function kickPendingSnapshotImports() {
   if (pendingKickRunning) return;
   pendingKickRunning = true;
-  void runPendingSnapshotImports()
+  pendingKickPromise = runPendingSnapshotImports()
     .catch((error) => log.error('snap.pending_kick_failed', { err: error }))
-    .finally(() => { pendingKickRunning = false; });
+    .finally(() => { pendingKickRunning = false; pendingKickPromise = null; });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1970,6 +1997,7 @@ export function runSnapshotWindowTick(now = Date.now()): { terminated: number } 
 }
 
 let schedulerStarted = false;
+let schedulerTimers: Array<ReturnType<typeof setInterval>> = [];
 export function startSnapshotScheduler(intervalMs = 15 * 60_000) {
   if (schedulerStarted) return;
   schedulerStarted = true;
@@ -1988,7 +2016,9 @@ export function startSnapshotScheduler(intervalMs = 15 * 60_000) {
     }
   };
   tick();
-  setInterval(tick, intervalMs).unref?.();
+  const windowTimer = setInterval(tick, intervalMs);
+  windowTimer.unref?.();
+  schedulerTimers.push(windowTimer);
   /* Queued re-rent imports should start soon after provisioning
      finishes, not on the 15-minute window cadence. */
   const pendingTick = () => {
@@ -1996,5 +2026,16 @@ export function startSnapshotScheduler(intervalMs = 15 * 60_000) {
     kickPendingSnapshotImports();
   };
   pendingTick();
-  setInterval(pendingTick, 60_000).unref?.();
+  const pendingTimer = setInterval(pendingTick, 60_000);
+  pendingTimer.unref?.();
+  schedulerTimers.push(pendingTimer);
+}
+
+/** Đợt 23 shutdown: stop ticking and resolve once a pending-import
+ *  run kicked by the scheduler has settled. Caller bounds the wait. */
+export async function stopSnapshotScheduler(): Promise<void> {
+  for (const timer of schedulerTimers) clearInterval(timer);
+  schedulerTimers = [];
+  schedulerStarted = false;
+  await pendingKickPromise?.catch(() => {});
 }

@@ -138,7 +138,7 @@ test('H3: full egg passes install/variables/denylist/stop and publishable ports'
   const provision = buildAgentEggProvision({
     fullEgg: rust,
     fallback: { id: 'x', name: 'x', image: 'img:1', startup: '' },
-    image: 'custom:2',
+    image: 'custom:2@sha256:' + 'b'.repeat(64),
     env: { SERVER_NAME: 'Hi there' },
     exposedPort: 28015,
   });
@@ -146,7 +146,7 @@ test('H3: full egg passes install/variables/denylist/stop and publishable ports'
   expect(provision.egg.stopCommand).toBe(rust.stopCommand);
   expect(provision.egg.fileDenylist).toEqual(rust.fileDenylist);
   expect((provision.egg.variables as unknown[]).length).toBe(rust.variables.length);
-  expect((provision.egg.dockerImages as Record<string, string>).admin).toBe('custom:2');
+  expect((provision.egg.dockerImages as Record<string, string>).admin).toBe('custom:2@sha256:' + 'b'.repeat(64));
   // Env seeded from defaults, caller env wins.
   expect(provision.env.SERVER_NAME).toBe('Hi there');
   expect(provision.env.QUERY_PORT).toBe('28017');
@@ -161,7 +161,7 @@ test('H3: full egg passes install/variables/denylist/stop and publishable ports'
   const normalized = agent.normalizeCreateInput({
     egg: provision.egg,
     name: 'rust-1',
-    image: 'custom:2',
+    image: 'custom:2@sha256:' + 'b'.repeat(64),
     env: provision.env,
     resources: { cpu: 200, ramMb: 4096, diskMb: 20480 },
     ports: provision.ports,

@@ -5,7 +5,7 @@ import { validateMicaEgg, type MicaEgg, type MicaEggVariable } from './mica-egg'
 import { blockPriceVnd, SLEEP_NET_ACTIVITY_BYTES } from './shop/sleep';
 import { CODE_TIER_HOURLY_VND } from './pricing';
 import { decryptSecret, encryptSecret } from './secret-box';
-import { isBlockedContainerEnvKey } from './startup-quote';
+import { isDangerousEnvKey } from './dangerous-env';
 
 /**
  * Code/tool hosting line ("chạy thuê code/tool có giới hạn").
@@ -93,14 +93,10 @@ export const CODE_TIERS: CodeTier[] = [
 /** Mọi tier seed thành draft catalog (free + trả tiền). */
 export const ALL_CODE_TIERS: CodeTier[] = [FREE_CODE_TIER, ...CODE_TIERS];
 
-/* Security round5: one blocked-env list for every layer
- * (server/startup-quote.ts isBlockedContainerEnvKey, mirrored in the
- * agent, including the code-sandbox round's TLS key-log / interpreter
- * -home / package-manager keys). The old narrower copy here let
- * JAVA_TOOL_OPTIONS / PYTHONSTARTUP / … through panel-side checks
- * that the agent then rejected — or Docker-direct accepted. */
+/* Shared dangerous-env blocklist (server/dangerous-env.ts): one list
+ * for recipe/code/product/agent surfaces so they cannot drift. */
 export function isBlockedCodeEnvKey(rawKey: string): boolean {
-  return isBlockedContainerEnvKey(rawKey);
+  return isDangerousEnvKey(rawKey);
 }
 
 export function codeTier(id: string | null | undefined): CodeTier {

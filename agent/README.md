@@ -95,6 +95,7 @@ bun agent/agent.ts
 | Biến môi trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `MICA_AGENT_TOKEN` | (bắt buộc, ≥32) | Token từng node |
+| `MICA_AGENT_REQUIRE_SIGNING` | tắt | `=1` bắt buộc mọi request panel→agent có chữ ký HMAC chống replay (`x-mica-timestamp`/`x-mica-nonce`/`x-mica-signature`, lệch giờ tối đa ±120s, nonce dùng một lần). Request có header ký luôn bị verify kể cả khi tắt; không header chỉ qua bằng bearer khi tắt. Chỉ bật sau khi panel + mọi node đã cập nhật bản có ký. Bearer vẫn còn trong đợt này: chưa bật cờ này thì chống replay chưa có hiệu lực với request không ký, và lộ bearer vẫn là toàn quyền |
 | `MICA_AGENT_PORT` / `MICA_AGENT_HOST` | `9710` / `0.0.0.0` | Địa chỉ nghe (đặt sau HTTPS reverse proxy) |
 | `MICA_AGENT_DATA_DIR` | `/var/lib/mica-agent/servers` | Thư mục chứa server + `.meta/` |
 | `MICA_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker unix socket |

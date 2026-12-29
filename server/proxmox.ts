@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database, isFullAdmin } from './accounts';
+import { clampLimit } from './pagination';
 import { decryptInfraNodeToken, decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import { isLoopbackHost, isMetadataOrLinkLocalHost } from './ip-ranges';
 
@@ -283,10 +284,19 @@ export function getProxmoxPanelSettings(): ProxmoxPanelSettings {
   };
 }
 
-export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; tokenSecret: string; actorId?: number }): ProxmoxPanelSettings {
+export function saveProxmoxPanelSettings(input: {
+  url: string; tokenId: string; tokenSecret: string;
+  /** Required fail-closed: admin account id, or explicit 'system'
+   *  for trusted internal callers. Missing/invalid throws. */
+  actorId: number | 'system';
+}): ProxmoxPanelSettings {
   // Full-admin only: whoever controls this URL receives the stored API
   // token on the next request. Limited infra staff must not repoint it.
-  if (input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (input.actorId !== 'system'
+    && !(typeof input.actorId === 'number' && Number.isInteger(input.actorId) && input.actorId > 0)) {
+    throw new Error('saveProxmoxPanelSettings requires an explicit actorId (admin account id or \'system\')');
+  }
+  if (input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được lưu cấu hình Proxmox Panel.');
   }
   const prev = readPanelConfigRaw();
@@ -322,8 +332,12 @@ export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; 
   return getProxmoxPanelSettings();
 }
 
-export function clearProxmoxPanelSettings(actorId?: number) {
-  if (actorId !== undefined && !isFullAdmin(actorId)) {
+export function clearProxmoxPanelSettings(actorId: number | 'system') {
+  if (actorId !== 'system'
+    && !(typeof actorId === 'number' && Number.isInteger(actorId) && actorId > 0)) {
+    throw new Error('clearProxmoxPanelSettings requires an explicit actorId (admin account id or \'system\')');
+  }
+  if (actorId !== 'system' && !isFullAdmin(actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được xóa cấu hình Proxmox Panel.');
   }
   database().query('DELETE FROM shop_settings WHERE key = ?').run(PROXMOX_PANEL_SETTING_KEY);
@@ -670,7 +684,7 @@ function planBackupQuota(node: string, vmid: string): number | null {
   try {
     const row = database().query<{ ptero_backups: number }, [string, number]>(`
       SELECT o.ptero_backups FROM services s JOIN orders o ON o.id = s.order_id
-      WHERE s.proxmox_node = ? AND s.proxmox_vmid = ? AND s.status <> 'terminated'
+      WHERE LOWER(s.proxmox_node) = LOWER(?) AND s.proxmox_vmid = ? AND s.status <> 'terminated'
       ORDER BY s.created_at DESC LIMIT 1
     `).get(node, Number(vmid));
     return row && row.ptero_backups > 0 ? Math.min(100, row.ptero_backups) : null;
@@ -974,7 +988,7 @@ export async function restoreProxmoxBackup(
 
 export async function listProxmoxTasks(node: string, vmid?: number | string, limit = 25): Promise<ProxmoxTask[]> {
   const safeNode = validateNode(node);
-  const query = new URLSearchParams({ limit: String(Math.max(1, Math.min(100, limit))) });
+  const query = new URLSearchParams({ limit: String(clampLimit(limit, 25, 100)) });
   if (vmid !== undefined && String(vmid).trim() !== '') query.set('vmid', validateVmid(vmid));
   const data = await request('GET', `nodes/${safeNode}/tasks?${query}`, undefined, node);
   if (!Array.isArray(data)) return [];

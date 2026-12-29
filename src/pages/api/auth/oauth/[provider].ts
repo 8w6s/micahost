@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { APIRoute } from 'astro';
-import { allowOAuthAttempt, buildOAuthAuthorizeUrl, oauthClientIp, oauthCookieNames, oauthStateCookieValue, type OAuthProvider } from '../../../../../server/oauth';
+import { allowOAuthAttempt, buildOAuthAuthorizeUrl, generateOAuthPkce, oauthClientIp, oauthCookieNames, oauthStateCookieValue, type OAuthProvider } from '../../../../../server/oauth';
 import { isProductionEnv } from '../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../server/public-origin';
 import { safeCheckoutDestination } from '../../../../lib/checkout';
@@ -24,7 +24,10 @@ export const GET: APIRoute = async ({ params, url, cookies, redirect, clientAddr
     return redirect('/login/?error=oauth-unconfigured', 303);
   }
   const state = randomBytes(16).toString('hex');
-  const authUrl = buildOAuthAuthorizeUrl(provider, origin, state);
+  // PKCE S256 for Google; verifier rides in the state cookie.
+  // Discord: no PKCE (support unconfirmed — see server/oauth.ts).
+  const pkce = provider === 'google' ? generateOAuthPkce() : null;
+  const authUrl = buildOAuthAuthorizeUrl(provider, origin, state, pkce?.challenge);
   if (!authUrl) {
     return redirect('/login/?error=oauth-unconfigured', 303);
   }
@@ -32,7 +35,7 @@ export const GET: APIRoute = async ({ params, url, cookies, redirect, clientAddr
   const next = safeCheckoutDestination(url.searchParams.get('next') ?? '');
   const secure = origin.startsWith('https://');
   const cookieNames = oauthCookieNames(secure);
-  cookies.set(cookieNames.state, oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
+  cookies.set(cookieNames.state, oauthStateCookieValue(provider, state, pkce?.verifier), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   if (next) {
     cookies.set(cookieNames.next, next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   } else {

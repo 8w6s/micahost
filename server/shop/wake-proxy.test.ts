@@ -423,8 +423,8 @@ test('M13: resolver fails closed on duplicate hostname, uses persisted port', as
         VALUES (?, ?, 'p1', 'Minecraft', 'hosting', 'game', 'SG', '1', '2 GB', '10 GB', 1, 49000, 49000, 'active', 0)`)
         .run(orderId, accountId);
       db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, hostname, docker_container_id, infra_node_id, published_host_port)
-        VALUES (?, ?, ?, 'Minecraft', 'hosting', 'game', 'SG', '1', '2 GB', '10 GB', 'active', 0, 9999999999999, ?, 'container-1', ?, ?)`)
-        .run(serviceId, orderId, accountId, hostname, nodeId, publishedPort);
+        VALUES (?, ?, ?, 'Minecraft', 'hosting', 'game', 'SG', '1', '2 GB', '10 GB', 'active', 0, 9999999999999, ?, ?, ?, ?)`)
+        .run(serviceId, orderId, accountId, hostname, `container-${serviceId.slice(0, 8)}`, nodeId, publishedPort);
       return serviceId;
     };
     const single = insertService('single.example.vn', 25599);

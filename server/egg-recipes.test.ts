@@ -243,8 +243,9 @@ test('reports auto-hide after distinct reporters; owner cannot report own', () =
     .toThrow('cannot report own recipe');
   expect(recipes.reportRecipe({ recipeId: view.recipe.id, reporterAccountId: friendId, reason: 'plugin lạ' }))
     .toEqual({ reportCount: 1, hidden: false });
-  expect(() => recipes.reportRecipe({ recipeId: view.recipe.id, reporterAccountId: friendId }))
-    .toThrow('already reported');
+  // Round7: report double-submit replays instead of erroring.
+  expect(recipes.reportRecipe({ recipeId: view.recipe.id, reporterAccountId: friendId }))
+    .toEqual({ reportCount: 1, hidden: false, alreadyReported: true });
   recipes.reportRecipe({ recipeId: view.recipe.id, reporterAccountId: outsiderId });
   const third = Number(database().query(
     "INSERT INTO accounts (email, password_hash, role, full_name) VALUES ('third@example.test', 'test', 'customer', 'Người Ba')",

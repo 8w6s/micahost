@@ -2,13 +2,14 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { database } from '../accounts';
 import { createLogger } from '../logger';
 import { RateLimiter } from '../rate-limit';
-import { listInfraNodes, type InfraNode } from '../shop';
+import { getInfraNodeWithToken, listInfraNodesWithToken, type InfraNode } from '../shop';
+import { validateInfraEndpoint } from '../infra-endpoint';
 import { ensureSleepSchema, parseProductBilling, requestWakeOnJoin, sleepingMotd } from './sleep';
 import { wakeMode } from './wake-proxy';
 import { ensureSubdomainSchema } from './subdomain';
 import { agentPushRefusal, parseAgentFeatures } from '../agent-version';
 import { wakeGraceToken } from '../agent-rotation';
-import { decryptInfraNodeToken } from '../secret-box';
+import { signedAgentHeaders } from '../agent-signing';
 
 /**
  * Node-side wake-on-join (MICAHOST_WAKE_MODE=node): the Minecraft proxy
@@ -281,18 +282,32 @@ export async function pushWakeConfigToNode(
   if (!config) {
     return { ok: false, error: 'MICAHOST_ORIGIN missing/invalid for wake callback', services: 0 };
   }
-  const endpoint = node.endpoint.trim().replace(/\/+$/, '');
-  if (!/^https?:\/\/[^/?#]+$/i.test(endpoint)) {
+  // Same endpoint law as save/agentFetch: metadata literals and
+  // plain-http public hosts must never receive the bearer token,
+  // even if a legacy/manual DB row bypassed saveInfraNode.
+  let endpoint: string;
+  try {
+    endpoint = validateInfraEndpoint('mica-agent', node.endpoint);
+  } catch {
     return { ok: false, error: 'invalid agent endpoint', services: config.services.length };
   }
   try {
+    const pushBody = JSON.stringify(config);
+    const pushHeaders = new Headers({
+      'content-type': 'application/json',
+      ...(node.auth_token ? { authorization: `Bearer ${node.auth_token}` } : {}),
+    });
+    // Same anti-replay signature as agentFetch (server/agent-signing.ts);
+    // this push bypasses mica-agent.ts, so sign here too.
+    if (node.auth_token) {
+      for (const [name, value] of Object.entries(
+        signedAgentHeaders(node.auth_token, 'POST', '/v1/wake/config', pushBody, pushHeaders),
+      )) pushHeaders.set(name, value);
+    }
     const res = await (opts.fetchImpl ?? fetch)(`${endpoint}/v1/wake/config`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(node.auth_token ? { authorization: `Bearer ${node.auth_token}` } : {}),
-      },
-      body: JSON.stringify(config),
+      headers: pushHeaders,
+      body: pushBody,
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
@@ -414,7 +429,7 @@ export async function syncWakeConfigs(
 ): Promise<Array<{ nodeId: string } & WakePushResult>> {
   if (wakeMode(opts.env) !== 'node') return [];
   const results = [];
-  for (const node of listInfraNodes()) {
+  for (const node of listInfraNodesWithToken()) {
     if (node.driver !== 'mica-agent' || !node.enabled) continue;
     const result = await pushWakeConfigToNode(node, opts);
     if (!result.ok) {
@@ -525,12 +540,7 @@ export function verifyAgentWakeRequest(
   if (!Number.isInteger(timestampMs) || Math.abs(now - timestampMs) > WAKE_CALLBACK_MAX_SKEW_MS) {
     return fail(401, 'stale timestamp');
   }
-  const nodeRow = database()
-    .query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
-    .get(nodeId) ?? null;
-  const node = nodeRow
-    ? { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) }
-    : null;
+  const node = getInfraNodeWithToken(nodeId);
   if (!node || node.driver !== 'mica-agent' || !node.enabled) return fail(401, 'unknown node');
   if (!node.auth_token || node.auth_token.length < 32) return fail(401, 'node token not configured');
   const presented = Buffer.from(signature.toLowerCase());

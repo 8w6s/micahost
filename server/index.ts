@@ -7,8 +7,8 @@ import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionSc
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
-import { startBackupScheduler } from './service-backups';
-import { startSnapshotScheduler } from './micasnap';
+import { startBackupScheduler, stopBackupScheduler } from './service-backups';
+import { startSnapshotScheduler, stopSnapshotScheduler } from './micasnap';
 import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from './health';
 import { RateLimiter } from './rate-limit';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
@@ -19,6 +19,7 @@ import { renderMetrics } from './observability';
 import { startAgentHealthScheduler } from './agent-health';
 import { startCardTopupScheduler } from './card-topup';
 import { rotateAllStoredSecrets } from './secret-box';
+import { checkpointAndCloseDatabase, drainWithBudget, emailDrainTask } from './shutdown';
 
 const log = createLogger({ component: 'api' });
 
@@ -484,7 +485,7 @@ const app = new Elysia({
 
 log.info('api.listening', { host: app.server?.hostname, port: app.server?.port });
 // L8: idle VNC bridges are torn down instead of living forever.
-setInterval(() => {
+const vncSweepTimer = setInterval(() => {
   const now = Date.now();
   const cutoff = now - VNC_IDLE_TIMEOUT_MS;
   for (const [id, state] of vncBridges) {
@@ -527,7 +528,8 @@ setInterval(() => {
       vncBridges.delete(id);
     }
   }
-}, 60_000).unref?.();
+}, 60_000);
+vncSweepTimer.unref?.();
 // I6: one scheduler's synchronous prologue throwing must not kill
 // the API or prevent every later scheduler from starting.
 const startSafely = (name: string, start: () => void) => {
@@ -537,6 +539,7 @@ startSafely('shop', startShopScheduler);
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
    Trang/API cũng gọi lười các hàm này; vòng định kỳ ở đây lo phần không ai mở trang. */
 let rentalSweepRunning = false;
+let rentalSweepPromise: Promise<unknown> | null = null;
 const RENTAL_SWEEP_TIMEOUT_MS = 50_000;
 const rentalSweep = () => {
   // I1: the running flag is held until the sweep promise actually
@@ -557,7 +560,7 @@ const rentalSweep = () => {
   watchdog.unref?.();
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
-  void (async () => {
+  rentalSweepPromise = (async () => {
     syncSessionSharePayments();
     await sweepRentalSessionsAsync();
   })()
@@ -570,10 +573,11 @@ const rentalSweep = () => {
     .finally(() => {
       clearTimeout(watchdog);
       rentalSweepRunning = false;
+      rentalSweepPromise = null;
     });
 };
 rentalSweep();
-setInterval(rentalSweep, 60 * 1000);
+const rentalSweepTimer = setInterval(rentalSweep, 60 * 1000);
 startSafely('proxmox-provision', startProxmoxProvisionScheduler);
 startSafely('sleep', startSleepScheduler);
 startSafely('code-abuse', startCodeAbuseScheduler);
@@ -598,6 +602,13 @@ const shutdown = (signal: string) => {
   log.info('api.shutdown', { signal });
   // Hard cap so a hung stop cannot block systemd restart forever.
   setTimeout(() => process.exit(1), 10_000).unref?.();
+  /* Đợt 23: stop the intervals this process owns and the backup/
+     snapshot schedulers first, so no new tick starts mid-drain.
+     (Shop/sleep/proxmox/code-abuse/agent-health/card-topup/wake/
+     subdomain schedulers expose no stop handle yet — a tick of
+     theirs already running can still be cut at exit; residual.) */
+  clearInterval(vncSweepTimer);
+  clearInterval(rentalSweepTimer);
   for (const state of vncBridges.values()) {
     clearVncState(state);
     try { state.client?.close(1001, 'server shutting down'); } catch { /* ignore */ }
@@ -608,16 +619,35 @@ const shutdown = (signal: string) => {
     } catch { /* ignore */ }
   }
   vncBridges.clear();
-  // app.stop() is async: exit only after it drains (review bug 1).
-  // Exit code must reflect stop success; systemd should not see a
-  // clean stop when app.stop() failed (I5).
-  Promise.resolve()
-    .then(() => app.stop())
-    .then(() => process.exit(0))
-    .catch((error) => {
-      log.error('api.shutdown.stop-failed', { err: error });
-      process.exit(1);
-    });
+  /* Drain in-flight work inside ~8s (hard cap above stays 10s):
+     HTTP app, rental sweep, backup tick + offsite hooks, snapshot
+     pending imports, and queued customer mail. Then flush the
+     email buffers, checkpoint the WAL and close the DB. Exit code
+     reflects app.stop() success (I5). */
+  void (async () => {
+    let stopFailed = false;
+    const drained = await drainWithBudget([
+      {
+        name: 'http',
+        run: async () => {
+          try { await app.stop(); } catch (error) {
+            stopFailed = true;
+            log.error('api.shutdown.stop-failed', { err: error });
+            throw error;
+          }
+        },
+      },
+      { name: 'rental-sweep', run: async () => { await rentalSweepPromise; } },
+      { name: 'backup', run: () => stopBackupScheduler() },
+      { name: 'snapshot', run: () => stopSnapshotScheduler() },
+      emailDrainTask(),
+    ], 8_000);
+    if (drained.timedOut.length || drained.failed.length) {
+      log.warn('api.shutdown.drain-incomplete', { ...drained });
+    }
+    checkpointAndCloseDatabase();
+    process.exit(stopFailed ? 1 : 0);
+  })();
 };
 process.once('SIGTERM', () => shutdown('SIGTERM'));
 process.once('SIGINT', () => shutdown('SIGINT'));

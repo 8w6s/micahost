@@ -104,7 +104,7 @@ describe('round7 bootstrap / provisioning supply chain', () => {
     expect(bootstrap).not.toContain('get.docker.com');
     expect(bootstrap).not.toMatch(/bun\.sh\/install\s*\|/);
     expect(bootstrap).toContain('BUN_VERSION=1.4.5');
-    expect(bootstrap).toContain('docker.io');
+    expect(bootstrap).toMatch(/apt-get install[^\n]*docker-(ce|io)/);
     expect(read('deploy/oracle/deploy.sh')).not.toMatch(/bun\.sh\/install\s*\|/);
   });
 

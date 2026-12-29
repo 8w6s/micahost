@@ -69,7 +69,7 @@ test('node-enable: lưu node tắt không báo; bật node báo interest + waitl
   const nodeInput = {
     name: 'Node NE', driver: 'mica-agent', endpoint: 'https://node-ne.example.test',
     // Weak-token guard: agent tokens need >=8 distinct characters.
-    authToken: `${randomUUID()}${randomUUID()}`, location: 'Singapore', cpuCores: 8, ramGb: 32, diskGb: 500,
+    authToken: `${randomUUID()}${randomUUID()}`, location: 'Singapore', cpuCores: 8, ramGb: 32, diskGb: 500, actorId: 'system' as const,
   };
   const disabled = shop.saveInfraNode({ ...nodeInput, enabled: false });
   expect(disabled.enabled).toBe(0);
@@ -94,6 +94,7 @@ test('node-enable: tắt rồi bật lại không báo trùng (claim-first idemp
   const base = {
     id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
     location: node.location, cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
+    actorId: 'system' as const,
   };
   shop.saveInfraNode({ ...base, enabled: false });
   shop.saveInfraNode({ ...base, enabled: true });

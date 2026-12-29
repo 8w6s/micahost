@@ -114,7 +114,7 @@ test('NAT allocation skips overlapping intervals and updates stale private IP', 
     location: 'Singapore, SG', cpuCores: 8, ramGb: 32, diskGb: 500,
     natEnabled: true, natPublicHost: 'nat.example.test',
     natPortStart: 20000, natPortEnd: 20099, natPortsPerVps: 20,
-    natInternalCidr: '10.20.0.0/24', enabled: true,
+    natInternalCidr: '10.20.0.0/24', enabled: true, actorId: 'system',
   } as never);
   const blocker = seedVps({});
   database().query('UPDATE services SET infra_node_id = ?, ssh_port = 20005, nat_port_start = 20006, nat_port_end = 20019 WHERE id = ?')
@@ -130,7 +130,7 @@ test('invalid NAT CIDR is rejected at save', () => {
   expect(() => shop.saveInfraNode({
     name: 'nat-bad', driver: 'proxmox', endpoint: 'https://pve.example.test:8006',
     location: 'Singapore, SG', cpuCores: 8, ramGb: 32, diskGb: 500,
-    natEnabled: true, natInternalCidr: '999.1.1.0/99', enabled: false,
+    natEnabled: true, natInternalCidr: '999.1.1.0/99', enabled: false, actorId: 'system',
   } as never)).toThrow(/CIDR/);
 });
 
