@@ -1,5 +1,5 @@
 ﻿---
-import { hasStaffPermission } from '../../../server/accounts';
+import { hasStaffPermission, isFullAdmin } from '../../../server/accounts';
 import GameServerPanel from '../../components/GameServerPanel.astro';
 import ServerControlPanel from '../../components/ServerControlPanel.astro';
 import { getMessages, resolveLang } from '../../lib/i18n';
@@ -146,7 +146,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     (Astro.url.hostname === origin.slice(8) || ['localhost', '127.0.0.1', '[::1]', '::1'].includes(Astro.url.hostname));
   const sameSiteNull = origin === 'null' && (localDevOrigin || secFetchSite === 'same-origin');
   if (!origin || (origin !== Astro.url.origin && origin !== process.env.MICAHOST_ORIGIN && !isTryCloudflareDev && !sameSiteNull)) return new Response('Forbidden', { status: 403 });
-  const panelBlocked = account.role !== 'admin' && (service.status !== 'active' || isExpired);
+  const panelBlocked = !isFullAdmin(account.id) && (service.status !== 'active' || isExpired);
   const form = await Astro.request.formData();
   const returnTab = String(form.get('return_tab') ?? requestedTab).replace(/[^a-z-]/g, '') || 'overview';
   const redirectWith = (msg: string, tone: 'success' | 'error' = 'success', tabOverride?: string) => {
@@ -177,7 +177,8 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
       if (service.docker_container_id && service.infra_node_id) {
         const node = getInfraNode(service.infra_node_id);
         if (!node) throw new Error(pId.errNoDockerNode);
-        const mapped = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : 'start';
+        if (!['start', 'shutdown', 'reboot', 'stop', 'kill'].includes(powerAction)) throw new Error(pId.errInvalidPower);
+        const mapped: 'start' | 'stop' | 'restart' | 'kill' = powerAction === 'shutdown' ? 'stop' : powerAction === 'reboot' ? 'restart' : powerAction === 'stop' ? 'kill' : powerAction;
         const guard = panelPowerGuard(service.id, mapped);
         if (!guard.allowed) throw new Error(guard.reason ?? pId.errInactive);
         await runContainerCorePower(node, service.docker_container_id, mapped);
@@ -232,7 +233,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     if (intent === 'panel-cloudinit-password') {
       if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errCloudInitVpsOnly);
       const ciPassword = String(form.get('cipassword') ?? '');
-      if (ciPassword.length < 6) throw new Error(pId.errCloudInitPassLen);
+      if (ciPassword.length < 6 || ciPassword.length > 128 || /[\r\n:\u0000]/.test(ciPassword)) throw new Error(pId.errCloudInitPassLen);
       const ciUser = (String(form.get('ciuser') ?? '').trim() || 'root').replace(/[^a-zA-Z0-9_.-]/g, '') || 'root';
       if (hasProxmox) {
         await updateProxmoxVmCloudInit(service.proxmox_node!, service.proxmox_vmid!, {
