@@ -8,6 +8,7 @@ import { provisionedVersionLabelFromJson, resolvedProvisionEnv } from './version
 import { gameEggById, slotInfoForEgg, type SlotMode } from './games-catalog';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
+import { RateLimiter } from './rate-limit';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
 import {
   getPricingConfig,
@@ -1304,6 +1305,13 @@ export interface InvitePreview {
 }
 
 let lastPreviewSweepAt = 0;
+/* Web-surface bughunt: anonymous join-preview limiter must live at
+ * module level — a limiter created in Astro frontmatter is rebuilt
+ * empty on every request and never trips. */
+const joinPreviewLimiter = new RateLimiter();
+export function joinPreviewRateLimited(ip: string): boolean {
+  return !joinPreviewLimiter.allow(`join-preview:${ip || 'unknown'}`, 60, 60_000);
+}
 export function getInvitePreview(code: string, accountId: number, now = Date.now()): InvitePreview | null {
   ensureSessionRentalTables();
   // L5: preview is reachable anonymously; the multi-table sweep runs

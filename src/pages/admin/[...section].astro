@@ -746,6 +746,9 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
   const form = await Astro.request.formData();
   try {
     if (form.get('intent') === 'toggle-ovh-backup') {
+      // Web-surface bughunt: same full-admin gate as nguon-gia — the
+      // duplicate intent here (bit 0) bypassed it.
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const nextEnabled = form.get('enabled') === '1';
       saveOvhCloudSettings({ enabled: nextEnabled });
       recordAdminAudit(
@@ -872,7 +875,10 @@ if (Astro.request.method === 'POST' && (section === 'goi-dich-vu' || Boolean(pro
       quotaOverrideReason: String(form.get('quota_override_reason') ?? ''),
       region: String(form.get('region') ?? '') || undefined,
     });
-    if (productId && form.has('ovh_plan_code')) {
+    if (productId && form.has('ovh_plan_code') && fullAdmin) {
+      // Web-surface bughunt: linking/auto-sync/markup is the full-admin
+      // link-product-ovh operation; bit-0 product saves must not reach
+      // it through the embedded calculator fields.
       const ovhPlanCode = String(form.get('ovh_plan_code') ?? '').trim();
       const markupRaw = String(form.get('ovh_markup_override') ?? '').trim();
       linkCatalogProductToOvh(account.id, productId, {
@@ -967,6 +973,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       }
     }
     if (intent === 'toggle-ovh-backup') {
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const nextEnabled = form.get('enabled') === '1';
       saveOvhCloudSettings({ enabled: nextEnabled });
       recordAdminAudit(
@@ -1046,6 +1053,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
     }
     if (intent === 'sepay') {
+      // Web-surface bughunt: gateway config decides where customer
+      // money lands; reads are full-admin only, writes must be too
+      // (bit 6 previously rewrote STK/wallet/secret via crafted POST).
+      if (!fullAdmin) throw new Error(rm.noPermission);
       saveSepaySettings({
         enabled: form.get('sepay_enabled') === '1',
         bank_code: String(form.get('sepay_bank_code') ?? ''),
@@ -1083,6 +1094,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect(`/admin/settings/?saved=sepay&sepay_test=${encodeURIComponent((outcome as { settled?: boolean; ignored?: string }).settled ? 'settled' : (outcome as { ignored?: string }).ignored ?? 'ignored')}#sepay`, 303);
     }
     if (intent === 'crypto') {
+      // Web-surface bughunt: gateway config decides where customer
+      // money lands; reads are full-admin only, writes must be too
+      // (bit 6 previously rewrote STK/wallet/secret via crafted POST).
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const coinUsdRates: Record<string, number> = {};
       for (const coin of CRYPTO_COINS) {
         const rawRate = form.get(`rate_${coin.symbol}`);
@@ -1110,6 +1125,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?saved=crypto#crypto', 303);
     }
     if (intent === 'paypal') {
+      // Web-surface bughunt: gateway config decides where customer
+      // money lands; reads are full-admin only, writes must be too
+      // (bit 6 previously rewrote STK/wallet/secret via crafted POST).
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const rawCurrency = String(form.get('paypal_currency') ?? 'USD').toUpperCase();
       savePaypalSettings({
         enabled: form.get('paypal_enabled') === '1',
@@ -1124,6 +1143,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?saved=paypal#paypal', 303);
     }
     if (intent === 'fx') {
+      // Web-surface bughunt: gateway config decides where customer
+      // money lands; reads are full-admin only, writes must be too
+      // (bit 6 previously rewrote STK/wallet/secret via crafted POST).
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const nextRates: Partial<Record<FiatCode, number>> = {};
       for (const fiat of SUPPORTED_FIATS) {
         if (fiat === 'VND') continue;
@@ -1153,6 +1176,8 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       recordAdminAudit(account.id, 'Cập nhật bảo mật & OTP', 'settings', 'security', `OTP=${requireOtp} · banner=${bannerEnabled ? 'on' : 'off'} · bannerText=${JSON.stringify(bannerText.slice(0, 280))}`, account.email);
       return Astro.redirect('/admin/settings/?tab=security&saved=security', 303);
     }
+    if (intent !== 'bank') throw new Error('invalid intent');
+    if (!fullAdmin) throw new Error(rm.noPermission);
     savePaymentSettings({ bank_name: String(form.get('bank_name') ?? ''), bank_bin: String(form.get('bank_bin') ?? ''), account_number: String(form.get('account_number') ?? ''), account_name: String(form.get('account_name') ?? ''), note: String(form.get('note') ?? '') });
     recordAdminAudit(account.id, 'Cập nhật ngân hàng VietQR', 'settings', 'bank', `${String(form.get('bank_name') ?? '')} · ${String(form.get('account_number') ?? '')}`, account.email);
     return Astro.redirect('/admin/settings/?saved=bank#bank', 303);
@@ -1468,10 +1493,13 @@ const commerce = {
     ? listAdminServices(sectionRootName === '' ? 5 : 1000) : [],
   // Payment-gateway settings (incl. masked secrets) load only for
   // full admins; other staff get empty shapes.
-  paymentSettings: fullAdmin ? getPaymentSettings() : ({} as ReturnType<typeof getPaymentSettings>),
-  sepaySettings: fullAdmin ? getSepaySettings() : ({} as ReturnType<typeof getSepaySettings>),
-  cryptoSettings: fullAdmin ? getCryptoSettings() : ({} as ReturnType<typeof getCryptoSettings>),
-  paypalSettings: fullAdmin ? getPaypalSettings() : ({} as ReturnType<typeof getPaypalSettings>),
+  // Web-surface bughunt: full empty shapes — bare {} crashed
+  // AdminCommerce (.trim/.filter on undefined) for every non-full
+  // staff member opening commerce sections.
+  paymentSettings: fullAdmin ? getPaymentSettings() : { bank_name: '', bank_bin: '', account_number: '', account_name: '', note: '' },
+  sepaySettings: fullAdmin ? getSepaySettings() : { enabled: false, bank_code: '', bank_name: '', account_number: '', account_name: '', webhook_token: '', memo_prefix: 'MH' },
+  cryptoSettings: fullAdmin ? getCryptoSettings() : { enabled: false, mode: 'both' as const, default_fiat: 'USD' as const, markup_percent: 0, nowpayments_api_key: '', nowpayments_ipn_secret: '', coin_usd_rates: {}, wallets: [] },
+  paypalSettings: fullAdmin ? getPaypalSettings() : { enabled: false, mode: 'sandbox' as const, client_id: '', client_secret: '', webhook_id: '', currency: 'USD' as const, fee_percent: 0 },
   fxRates: getFxRates(),
   checkoutAvailable: isCheckoutAvailable(),
   directAdminConfigured: directAdminConfigured(),
@@ -2171,7 +2199,9 @@ const launchGate = fullAdmin && section === 'ra-mat' ? precommitGateState() : nu
 const launchStock = fullAdmin && section === 'ra-mat' ? await getStockWatch() : null;
 const auditQuery = Astro.url.searchParams.get('q') ?? '';
 const auditLogs = section === 'nhat-ky' ? listAdminAuditLogs(150, auditQuery) : [];
-const analyticsSeries = section === '' ? getAdminAnalyticsSeries(14) : null;
+// Web-surface bughunt: revenue series is billing/KPI data (bit 1/5);
+// dashboard access for bit 2/3 must not include it.
+const analyticsSeries = section === '' && (canBilling || hasStaffPermission(account.id, 5)) ? getAdminAnalyticsSeries(14) : null;
 const ovhSettings = getOvhCloudSettings();
 const ovhCatalog = section === 'nguon-gia'
   ? (ovhCatalogResult ?? (ovhSettings.enabled ? await fetchOvhPublicVpsCatalog({ live: false }) : { plans: [], source: 'curated' as const, fetchedAt: Date.now() }))
@@ -2190,7 +2220,9 @@ const loginHistory: LoginHistoryRow[] = section === 'tai-khoan' ? listLoginHisto
 const savedState = Astro.url.searchParams.get('saved') ?? '';
 const ipSaved = Astro.url.searchParams.get('ip_saved') ?? '';
 const nodeSaved = Astro.url.searchParams.get('node_saved') ?? '';
-const serviceErrorDetail = Astro.url.searchParams.get('service_error') ?? '';
+// Web-surface bughunt: ?service_error= free text is spoofable via
+// crafted links; AdminCommerce falls back to localized generic copy.
+const serviceErrorDetail = '';
 const opsSummary = Astro.url.searchParams.get('ops_summary') ?? '';
 const abuseStatus = Astro.url.searchParams.get('status') ?? 'all';
 const allAbuseReports = canAbuse && ['vi-pham', 'can-xu-ly'].includes(section) ? listAbuseReports() : [];

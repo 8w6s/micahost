@@ -563,6 +563,8 @@ export const en = {
     printInvoice: 'Print Invoice / Save PDF',
     confirmTitle: 'Confirm action',
     confirmContinue: 'Continue',
+    flashGenericError: 'Something went wrong. Please try again.',
+    flashGenericSaved: 'Changes saved.',
     groups: {
       overview: 'Overview',
       store: 'Storefront',

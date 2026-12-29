@@ -198,10 +198,10 @@ export const DEFAULT_OVH_SETTINGS: OvhCloudSettings = {
 };
 
 export function maskOvhSecret(value: string): string {
-  const clean = value.trim();
-  if (!clean) return '';
-  if (clean.length <= 8) return '••••••••';
-  return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+  // Web-surface bughunt: fixed mask like every other secret in the
+  // admin — head/tail reveal shrinks brute-force space and lets
+  // staff match the secret against leaks elsewhere.
+  return value.trim() ? '••••••••' : '';
 }
 
 // M11: OVH app/consumer secrets mã hoá at-rest trong shop_settings.
@@ -292,7 +292,7 @@ export function saveOvhCloudSettings(partial: Partial<OvhCloudSettings>): OvhClo
     enabled: partial.enabled !== undefined ? Boolean(partial.enabled) : current.enabled,
     endpoint: nextEndpoint,
     subsidiary: nextSub,
-    appKey: partial.appKey !== undefined ? partial.appKey.trim().slice(0, 128) : current.appKey,
+    appKey: pickSecret(partial.appKey, current.appKey).slice(0, 128),
     appSecret: pickSecret(partial.appSecret, current.appSecret),
     consumerKey: pickSecret(partial.consumerKey, current.consumerKey),
     sourceCurrency: nextCurrency,

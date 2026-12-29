@@ -3,8 +3,8 @@ import Workspace from '../../../../components/Workspace.astro';
 import SessionRental from '../../../../components/SessionRental.astro';
 import Icon from '../../../../components/Icon.astro';
 import LangToggle from '../../../../components/LangToggle.astro';
-import { getInvitePreview } from '../../../../../server/session-rental';
-import { RateLimiter } from '../../../../../server/rate-limit';
+import { getInvitePreview, joinPreviewRateLimited } from '../../../../../server/session-rental';
+import { clientIpOf } from '../../../../lib/client-ip';
 import { fmt, formatVndLang, getMessages, intlLocale, resolveLang } from '../../../../lib/i18n';
 import '../../../../styles/global.css';
 
@@ -17,8 +17,7 @@ const inviteCode = String(Astro.params.code ?? '');
 // xong `next` đưa quay lại đúng trang join này. getInvitePreview với
 // accountId=0 chỉ trả buổi còn tham gia được nên không lộ buổi đã đóng.
 // L5: anonymous preview is rate-limited per IP.
-const previewLimiter = new RateLimiter();
-if (!account && !previewLimiter.allow(`join-preview:${Astro.clientAddress || 'unknown'}`, 60, 60_000)) {
+if (!account && joinPreviewRateLimited(clientIpOf(Astro))) {
   return new Response('Too many requests', { status: 429, headers: { 'Cache-Control': 'no-store' } });
 }
 const lang = resolveLang(Astro.cookies, Astro.url);
