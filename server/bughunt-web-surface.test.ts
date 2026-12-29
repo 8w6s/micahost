@@ -87,6 +87,12 @@ describe('bughunt web-surface', () => {
     expect(customer).toContain("if (intent !== '' && intent !== 'auto-renew') throw new Error('invalid intent');");
     expect(customer).toContain("if (intent !== '' && intent !== 'payment-reference') throw new Error('invalid intent');");
     expect(customer).toContain("if (intent !== 'password') {");
+    /* Readiness must be computed on real settings and passed as
+       booleans — re-deriving it from the masked sentinel dropped the
+       SePay tab (sentinel shorter than min token length, đợt 20). */
+    expect(customer).toContain('paymentReadiness={paymentReadiness}');
+    const customerWs = read('src/components/CustomerWorkspace.astro');
+    expect(customerWs).toContain('paymentReadiness?.sepay ?? isSepayPaymentReady(sepaySettings)');
     // Gateway secrets blanked before entering customer props.
     expect(customer).toContain("webhook_token: sepaySettings.webhook_token ? '••••••••' : ''");
     expect(customer).toContain("nowpayments_ipn_secret: cryptoSettings.nowpayments_ipn_secret ? '••••••••' : ''");

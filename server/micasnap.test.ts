@@ -64,10 +64,11 @@ function fakeDeps(): import('./micasnap').SnapDeps {
         skipped: result.skipped, entries: result.entries,
       };
     },
-    restore: async (_node, containerId, paths, stream) => {
+    restore: async (_node, containerId, paths, stream, _maxBytes, options) => {
       const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
       const result = await agent.restoreBackupArchiveWithin(
-        serverDirs.get(containerId)!, bytes, paths, {});
+        serverDirs.get(containerId)!, bytes, paths,
+        { clearPaths: options?.clearPaths });
       return { files: result.files, dirs: result.dirs, bytes: result.bytes };
     },
     inspectRunning: async () => running,
@@ -552,6 +553,11 @@ test('artifact failure after write rolls back to the safety backup', async () =>
     accountId, now: T0, deps,
   })).rejects.toThrow(/đã được khôi phục/);
   expect(readTree(target.dir, 'world/level.dat')).toBe('before-import');
+  /* world_nether was absent before the import (not in the safety
+     archive) but created by it — rollback must remove it again
+     without tripping the agent coverage guard (đợt 20). */
+  expect(readTree(target.dir, 'world_nether/DIM-1/data.dat')).toBeNull();
+  expect(readTree(target.dir, 'plugins/Old.jar')).toBe('old');
   rmSync(exported.filePath, { force: true });
 });
 
