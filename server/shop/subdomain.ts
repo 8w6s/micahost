@@ -1328,9 +1328,14 @@ export async function syncGameSubdomain(
     return await syncClaimedSubdomain(rowId, env, now, opts.provider, claimToken);
   } finally {
     clearInterval(renew);
+    /* Round11: claim release is best-effort (lease expiry is the
+       backstop); a DB failure here must not mask the sync result or
+       abort the scheduler tick — "never throws" is the contract. */
+    try {
     db.query(`UPDATE game_subdomains
       SET sync_claim_token = '', sync_claim_expires_at = 0
       WHERE id = ? AND sync_claim_token = ?`).run(rowId, claimToken);
+    } catch { /* lease expiry releases the claim */ }
   }
 }
 
@@ -1561,13 +1566,24 @@ export async function runSubdomainSyncTick(
   const now = opts.now ?? Date.now();
   const db = database();
   ensureSubdomainSchema(db);
-  sweepExpiredHolds(db, now);
+  /* Round11 phase/per-item isolation: a holds-sweep or one orphan
+     release failure must not starve DNS reconciliation for every
+     other subdomain on every tick. */
+  try { sweepExpiredHolds(db, now); } catch (error) {
+    log.error('subdomain.holds_sweep_failed', { err: error });
+  }
   const orphaned = db.query<{ service_id: string }, []>(`
     SELECT g.service_id FROM game_subdomains g
     JOIN services s ON s.id = g.service_id
     WHERE g.status = 'active' AND s.status = 'terminated'`).all();
+  let released = 0;
   for (const orphan of orphaned) {
-    releaseSubdomainForTerminatedService(orphan.service_id, now);
+    try {
+      releaseSubdomainForTerminatedService(orphan.service_id, now);
+      released += 1;
+    } catch (error) {
+      log.error('subdomain.orphan_release_failed', { serviceId: orphan.service_id, err: error });
+    }
   }
   const due = db.query<{ id: string }, [number, number]>(`
     SELECT id FROM game_subdomains
@@ -1583,16 +1599,21 @@ export async function runSubdomainSyncTick(
       AND (last_synced_at IS NULL OR last_synced_at < ?)
     ORDER BY last_synced_at ASC LIMIT ?`).all(now - 3_600_000, 20);
   const summary: SubdomainSyncSummary = {
-    checked: 0, synced: 0, failed: 0, released: orphaned.length,
+    checked: 0, synced: 0, failed: 0, released,
   };
   const seen = new Set<string>();
   for (const { id } of [...due, ...stale]) {
     if (seen.has(id)) continue;
     seen.add(id);
     summary.checked += 1;
-    const result = await syncGameSubdomain(id, { env, now, provider: opts.provider });
-    if (result.ok) summary.synced += 1;
-    else summary.failed += 1;
+    try {
+      const result = await syncGameSubdomain(id, { env, now, provider: opts.provider });
+      if (result.ok) summary.synced += 1;
+      else summary.failed += 1;
+    } catch (error) {
+      summary.failed += 1;
+      log.error('subdomain.sync_threw', { rowId: id, err: error });
+    }
   }
   return summary;
 }

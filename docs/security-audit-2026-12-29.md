@@ -108,6 +108,36 @@ email-change invite rotation uses the full 31-char invite alphabet
 instead of 8 hex chars (32 bits). Guard tests:
 `server/sec-round11-crypto.test.ts`.
 
+## Round 11 error handling (patched, summary)
+Corrupt stored config no longer resurrects replaced env/default
+config: present-but-corrupt or undecryptable `sepay_settings`,
+`paypal_settings`, `crypto_settings`, `fx_rates` (payments sentinel,
+incl. shop checkout/invoice snapshot), `smtp_config`, `ovhcloud_settings`,
+`proxmox_api_config` all read as disabled/blank instead of
+"not configured"; corrupt `pricing_config_v1` keeps default prices
+but promo/top-up-bonus fail closed. Missing rows keep env/default
+behavior; explicit clear still reverts to env.
+Poison-row/phase isolation: rental sweep per-item + per-phase
+(one trigger-poisoned session no longer head-of-line blocks refunds/
+stops/retention; stale-payment cancel+expire atomic), billing
+scheduler phases, rental share-sync vs session sweep, subdomain
+holds/orphan/sync tick (claim-release failure no longer masks sync).
+External-success-then-record-failure: schedule action marked sent
+before event insert so a record failure cannot re-fire power/
+snapshot/backup; per-group isolation.
+Fail-closed guards: restore-lock and IP-cleanup quarantine on DB
+error (missing table only = open), code-egress hold once code
+service confirmed, VNC recheck budget (3 consecutive DB failures
+close the bridge instead of fail-open until max age).
+Inconsistent state: corrupt idempotency result replays generic
+success/failure instead of 500-poisoning the key or re-running;
+unserializable settle result stores a marker instead of leaving a
+pending claim that lease-expiry re-executes; micasnap rollback
+addon/env rows and variable apply are transactional and rollback
+bookkeeping failure is reported, not claimed clean; pay-by-play
+conversion enables auto-sleep in the same claim transaction.
+Guard tests: `server/sec-round11-errors.test.ts` (13 tests).
+
 ## Residuals (known, documented, ranked)
 1. Disk sampler is reactive (<=60s); hard quota needs xfs project
    quotas. A tenant can fill node disk inside one sampler interval;

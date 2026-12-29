@@ -208,13 +208,25 @@ function maskProxmoxSecret(secret: string): string {
   return secret.trim() ? '••••••••' : '';
 }
 
-function readPanelConfigRaw(): { url: string; tokenId: string; tokenSecret: string } | null {
+/* Round11: present-but-corrupt panel config must not resurrect the
+ * env cluster (a token aimed at a server the admin replaced).
+ * Missing row (never saved / explicitly cleared) may use env/node. */
+const PROXMOX_PANEL_CORRUPT = Symbol('proxmox-panel-corrupt');
+function readPanelConfigRaw(): { url: string; tokenId: string; tokenSecret: string } | typeof PROXMOX_PANEL_CORRUPT | null {
+  let row: { value: string } | null;
   try {
-    const row = database().query<{ value: string }, [string]>(
+    row = database().query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?',
     ).get(PROXMOX_PANEL_SETTING_KEY);
-    if (!row?.value) return null;
+  } catch {
+    return PROXMOX_PANEL_CORRUPT;
+  }
+  if (!row?.value) return null;
+  try {
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return PROXMOX_PANEL_CORRUPT;
+    }
     // M11: token secret mã hoá at-rest; plaintext cũ đọc được và migrate khi lưu lại.
     const { value } = decryptSettingSecrets(PROXMOX_PANEL_SETTING_KEY, parsed, ['tokenSecret']);
     return {
@@ -223,12 +235,15 @@ function readPanelConfigRaw(): { url: string; tokenId: string; tokenSecret: stri
       tokenSecret: typeof value.tokenSecret === 'string' ? value.tokenSecret : '',
     };
   } catch {
-    return null;
+    return PROXMOX_PANEL_CORRUPT;
   }
 }
 
 export function getProxmoxPanelSettings(): ProxmoxPanelSettings {
   const panelRaw = readPanelConfigRaw();
+  if (panelRaw === PROXMOX_PANEL_CORRUPT) {
+    return { url: '', tokenId: '', tokenSecretMasked: '', hasTokenSecret: false, source: 'none' };
+  }
   const panelCfg = panelRaw ? parseProxmoxConfigFields(panelRaw.url, panelRaw.tokenId, panelRaw.tokenSecret) : undefined;
   if (panelCfg && panelRaw) {
     return {
@@ -299,7 +314,8 @@ export function saveProxmoxPanelSettings(input: {
   if (input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được lưu cấu hình Proxmox Panel.');
   }
-  const prev = readPanelConfigRaw();
+  const prevRaw = readPanelConfigRaw();
+  const prev = prevRaw === PROXMOX_PANEL_CORRUPT ? null : prevRaw;
   const urlInput = input.url.trim().replace(/\/+$/, '');
   const tokenIdInput = input.tokenId.trim();
   const secretInput = input.tokenSecret.trim();
@@ -345,8 +361,10 @@ export function clearProxmoxPanelSettings(actorId: number | 'system') {
 
 function readConfig(preferredNode?: string): ProxmoxConfig | undefined {
   const panelRaw = readPanelConfigRaw();
-  const fromPanel = panelRaw ? parseProxmoxConfigFields(panelRaw.url, panelRaw.tokenId, panelRaw.tokenSecret) : undefined;
-  const fromEnv = parseProxmoxConfigFields(
+  const panelCorrupt = panelRaw === PROXMOX_PANEL_CORRUPT;
+  const fromPanel = panelRaw && !panelCorrupt
+    ? parseProxmoxConfigFields(panelRaw.url, panelRaw.tokenId, panelRaw.tokenSecret) : undefined;
+  const fromEnv = panelCorrupt ? undefined : parseProxmoxConfigFields(
     process.env.MICAHOST_PROXMOX_URL,
     process.env.MICAHOST_PROXMOX_TOKEN_ID,
     process.env.MICAHOST_PROXMOX_TOKEN_SECRET,
@@ -379,7 +397,7 @@ function readConfig(preferredNode?: string): ProxmoxConfig | undefined {
       // panel/env cluster may serve it — never an arbitrary other node.
       return primary;
     }
-    if (!primary) {
+    if (!primary && !panelCorrupt) {
       for (const row of rows) {
         const tokenParts = parseCombinedToken(decryptInfraNodeToken(row.id, row.auth_token));
         if (!tokenParts) continue;

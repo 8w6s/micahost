@@ -221,3 +221,18 @@ export function isAllowedVncOrigin(
   }
   return false;
 }
+
+/**
+ * Round11: periodic VNC session/service recheck failure budget.
+ * One transient DB error fails open for a tick (never crash the API),
+ * but repeated failures must close the bridge — otherwise a revoked
+ * session keeps console control for the bridge's whole max age
+ * whenever the recheck query keeps throwing.
+ */
+export const VNC_RECHECK_MAX_FAILURES = 3;
+export function nextVncRecheckFailures(previous: number, recheckOk: boolean): number {
+  return recheckOk ? 0 : previous + 1;
+}
+export function vncRecheckExhausted(consecutiveFailures: number): boolean {
+  return consecutiveFailures >= VNC_RECHECK_MAX_FAILURES;
+}

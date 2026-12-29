@@ -125,13 +125,41 @@ const SETTING_SECRET_FIELDS: Record<string, string[]> = {
   paypal_settings_previous: ['client_secret'],
 };
 
+/* Round11: a present-but-corrupt settings row (bad JSON, non-object
+ * JSON, undecryptable secret) is NOT "not configured". Returning null
+ * made every getter fall through to env fallback, resurrecting a
+ * gateway the admin had disabled/cleared in the panel (SePay enabled
+ * from env token, PayPal live creds from env, ...). The sentinel
+ * carries enabled=false + null (cleared) credentials so getters and
+ * keep-secret saves fail closed until an admin saves fresh settings
+ * or deletes the row (the intentional revert-to-env path). */
+const CORRUPT_SETTING_MARKER = '__micahostCorruptSetting';
+function corruptSetting(key: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    [CORRUPT_SETTING_MARKER]: true,
+    enabled: false,
+    mode: 'sandbox',
+    client_id: null,
+    webhook_id: null,
+  };
+  for (const field of SETTING_SECRET_FIELDS[key] ?? []) out[field] = null;
+  return out;
+}
+function isCorruptSetting(value: unknown): boolean {
+  return Boolean(value && typeof value === 'object'
+    && (value as Record<string, unknown>)[CORRUPT_SETTING_MARKER] === true);
+}
+
 function readSetting<T>(key: string): T | null {
   const row = database().query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(key);
   if (!row?.value) return null;
   try {
     const parsed = JSON.parse(row.value) as T;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('settings row is not a JSON object');
+    }
     const fields = SETTING_SECRET_FIELDS[key];
-    if (!fields || !parsed || typeof parsed !== 'object') return parsed;
+    if (!fields) return parsed;
     const { value, hadPlaintextSecret } = decryptSettingSecrets(
       key, parsed as Record<string, unknown>, fields,
     );
@@ -144,7 +172,7 @@ function readSetting<T>(key: string): T | null {
     // S13: corrupt JSON / undecryptable secret must not silently look
     // like "not configured" (env fallback would resurrect old config).
     log.error('payment.settings-read-failed', { key, err: error });
-    return null;
+    return corruptSetting(key) as T;
   }
 }
 
@@ -203,6 +231,10 @@ function sha256Equal(a: string, b: string) {
 export function getFxRates(): Record<FiatCode, number> {
   const stored = readSetting<Partial<Record<FiatCode, number>>>('fx_rates');
   const rates: Record<FiatCode, number> = { ...DEFAULT_FX_RATES };
+  if (isCorruptSetting(stored)) {
+    for (const code of SUPPORTED_FIATS) if (code !== 'VND') rates[code] = 0;
+    return rates;
+  }
   if (stored) {
     for (const code of SUPPORTED_FIATS) {
       if (code === 'VND') continue;
@@ -287,6 +319,12 @@ export function formatFiat(amount: number, fiat: FiatCode, lang: 'vi' | 'en' = '
 
 export function getSepaySettings(): SepaySettings {
   const stored = readSetting<Partial<SepaySettings>>('sepay_settings');
+  if (isCorruptSetting(stored)) {
+    return {
+      enabled: false, bank_code: '', bank_name: '', account_number: '',
+      account_name: '', webhook_token: '', memo_prefix: 'MH',
+    };
+  }
   const bank = getPaymentSettings();
   const banks = listPaymentBanks();
   /* Env-only SePay is the documented production path (docs/production-

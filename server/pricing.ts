@@ -227,9 +227,22 @@ export function getPricingConfig(): PricingConfig {
     const row = database().query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?',
     ).get(PRICING_CONFIG_KEY);
-    return mergePricingConfig(row ? JSON.parse(row.value) : null);
+    if (!row) return mergePricingConfig(null);
+    const parsed: unknown = JSON.parse(row.value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('pricing config is not an object');
+    }
+    return mergePricingConfig(parsed);
   } catch {
-    return structuredClone(DEFAULT_PRICING_CONFIG);
+    /* Round11: a present-but-corrupt pricing row must not resurrect
+       giveaway defaults an admin may have turned off (first-session
+       promo, top-up bonus). Prices fall back to defaults so checkout
+       keeps working; money-giving knobs fail closed. A missing row
+       (fresh install) still gets full defaults above. */
+    const cfg = structuredClone(DEFAULT_PRICING_CONFIG);
+    cfg.topupBonusBps = 0;
+    cfg.promo = { ...cfg.promo, firstSessionEnabled: false, firstMonthDiscountPercent: 0, codeMiniTrialDays: 0 };
+    return cfg;
   }
 }
 

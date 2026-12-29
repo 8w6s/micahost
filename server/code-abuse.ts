@@ -777,6 +777,7 @@ export function getCodeEgressUsage(
  *  the sanctioned degraded mode), start/restart is refused. The hold
  *  lifts by itself next period or on upgrade (quota read live). */
 export function codeEgressPowerHold(serviceId: string, now = Date.now()): string | null {
+  let confirmedCode = false;
   try {
     const db = database();
     const svc = db.query<{ panel_type: string; provision_config: string | null; created_at: number }, [string]>(`
@@ -787,6 +788,7 @@ export function codeEgressPowerHold(serviceId: string, now = Date.now()): string
       WHERE s.id = ?
     `).get(serviceId);
     if (!svc || svc.panel_type !== 'code') return null;
+    confirmedCode = true;
     let tierId: string | undefined;
     try {
       tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;
@@ -804,7 +806,13 @@ export function codeEgressPowerHold(serviceId: string, now = Date.now()): string
     if (row.tx_bytes_period < quotaBytes) return null;
     return `Đã dùng hết quota egress kỳ này (${tier.egressQuotaGbPerMonth} GB, gói ${tier.name}). Container được khởi động lại khi sang kỳ mới hoặc nâng gói.`;
   } catch {
-    return null;
+    /* Round11 fail-closed: once the service is known to be a code
+       service, a DB failure reading its usage must not wave an
+       over-quota container back on. Unknown/non-code stays null so
+       game power is never blocked by this guard. */
+    return confirmedCode
+      ? 'Chưa kiểm tra được quota egress lúc này; thử khởi động lại sau ít phút.'
+      : null;
   }
 }
 

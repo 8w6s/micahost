@@ -10,6 +10,7 @@ import { gameEggById, slotInfoForEgg, type SlotMode } from './games-catalog';
 export { listGuestRefundHolds, resolveGuestRefundHold, type GuestRefundHold } from './guest-refund-holds';
 import { bilingualEmail, emailCustomer } from './notifications';
 import { RateLimiter } from './rate-limit';
+import { createLogger } from './logger';
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
 import {
@@ -28,6 +29,8 @@ import {
   syncServiceCorePower,
   walletTopupProductId,
 } from './shop';
+
+const log = createLogger({ component: 'session-rental' });
 
 /**
  * Thuê server theo buổi + chia tiền nhóm bạn (docs/unique-roadmap.md mục 1).
@@ -2062,7 +2065,13 @@ function claimEndingWarnings(
       }
       return jobs;
     });
-    emails.push(...run.immediate());
+    try {
+      emails.push(...run.immediate());
+    } catch (error) {
+      /* Round11: one poison session must not block warnings (or the
+         sweep phases after them) for every other session. */
+      log.error('session.warning_claim_failed', { sessionId: session.id, err: error });
+    }
   }
   return emails;
 }
@@ -2104,6 +2113,7 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
   ).all();
   let stopped = 0;
   for (const row of rows) {
+   try {
     const hasCore = Boolean((row.docker_container_id && row.infra_node_id)
       || (row.proxmox_node && row.proxmox_vmid));
     if (!row.service_id || !hasCore) {
@@ -2144,6 +2154,9 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
     if (!synced) {
       db.query('UPDATE rental_sessions SET power_claim_until = NULL WHERE id = ?').run(row.id);
     }
+   } catch (error) {
+     log.error('session.stop_ended_failed', { sessionId: row.id, err: error });
+   }
   }
   return stopped;
 }
@@ -2208,7 +2221,13 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
           now);
       return true;
     });
-    if (run.immediate()) terminated += 1;
+    try {
+      if (run.immediate()) terminated += 1;
+    } catch (error) {
+      /* Container already deleted; DB state retries next sweep and
+         must not block retention for the remaining sessions. */
+      log.error('session.retention_terminate_failed', { sessionId: session.id, err: error });
+    }
   }
   return terminated;
 }
@@ -2222,11 +2241,23 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
  * sweepRentalSessionsAsync chờ xong cho scheduler/test. Idempotent.
  */
 export function sweepRentalSessions(now = Date.now()): {
-  expired: number; ended: number; warned: number; bundlesExpired: number;
+  expired: number; ended: number; warned: number; bundlesExpired: number; errors: number;
   _followUp?: Promise<{ emailsSent: number; containersStopped: number; sessionsTerminated: number }>;
 } {
   ensureSessionRentalTables();
   const db = database();
+  /* Round11: per-item isolation. Each session already commits in its
+   * own transaction, but a throw (constraint, trigger, corrupt row)
+   * escaped the loop and — oldest-first ordering — permanently
+   * head-of-line blocked every later session and phase on every tick.
+   * Log + count + continue; the poison row retries next sweep. */
+  let errors = 0;
+  const isolate = (phase: string, id: string, run: () => void) => {
+    try { run(); } catch (error) {
+      errors += 1;
+      log.error('session.sweep_item_failed', { phase, sessionId: id, err: error });
+    }
+  };
   // M9 (bughunt13): drain in oldest-first chunks until exhausted — a
   // backlog past 500 must not starve the tail forever.
   const stale: RentalSession[] = [];
@@ -2240,13 +2271,15 @@ export function sweepRentalSessions(now = Date.now()): {
   }
   let expired = 0;
   for (const session of stale) {
-    const run = db.transaction(() => {
-      const fresh = getSessionRow(db, session.id);
-      if (!fresh || fresh.status !== 'collecting' || fresh.collect_deadline_at >= now) return false;
-      refundAndClose(db, fresh, 'expired', now);
-      return true;
+    isolate('collecting-expired', session.id, () => {
+      const run = db.transaction(() => {
+        const fresh = getSessionRow(db, session.id);
+        if (!fresh || fresh.status !== 'collecting' || fresh.collect_deadline_at >= now) return false;
+        refundAndClose(db, fresh, 'expired', now);
+        return true;
+      });
+      if (run.immediate()) expired += 1;
     });
-    if (run.immediate()) expired += 1;
   }
   /* H6: clock is paused while unprovisioned. Settle manual provisions
      (shift clock), refund sessions past the provision deadline, and never
@@ -2267,13 +2300,15 @@ export function sweepRentalSessions(now = Date.now()): {
       || session.service_status === 'terminated') {
       try { settleSessionProvisioning(session.service_id!, now); } catch { /* retry next sweep */ }
     } else if (session.provision_deadline_at && session.provision_deadline_at <= now) {
-      const run = db.transaction(() => {
-        const fresh = getSessionRow(db, session.id);
-        if (!fresh || fresh.status !== 'active' || fresh.provisioned_at) return false;
-        refundUnprovisionedSession(db, fresh, now, 'quá 30 phút chưa cấp phát được server');
-        return true;
+      isolate('unprovisioned-refund', session.id, () => {
+        const run = db.transaction(() => {
+          const fresh = getSessionRow(db, session.id);
+          if (!fresh || fresh.status !== 'active' || fresh.provisioned_at) return false;
+          refundUnprovisionedSession(db, fresh, now, 'quá 30 phút chưa cấp phát được server');
+          return true;
+        });
+        run.immediate();
       });
-      run.immediate();
     }
   }
   const finished: RentalSession[] = [];
@@ -2288,6 +2323,7 @@ export function sweepRentalSessions(now = Date.now()): {
   }
   let ended = 0;
   for (const session of finished) {
+   isolate('finished', session.id, () => {
     const run = db.transaction(() => {
       const fresh = getSessionRow(db, session.id);
       if (!fresh || fresh.status !== 'active' || !fresh.ends_at || fresh.ends_at > now) return false;
@@ -2309,10 +2345,14 @@ export function sweepRentalSessions(now = Date.now()): {
       return true;
     });
     if (run.immediate()) ended += 1;
+   });
   }
-  const bundlesExpired = db.query(
-    "UPDATE session_bundles SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at <= ?",
-  ).run(now, now).changes;
+  let bundlesExpired = 0;
+  isolate('bundles-expired', '', () => {
+    bundlesExpired = db.query(
+      "UPDATE session_bundles SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at <= ?",
+    ).run(now, now).changes;
+  });
   /* QR khách/gia hạn quá hạn chờ: huỷ hoá đơn để link QR cũ không còn dùng
      được; tiền về muộn vẫn được cộng ví chủ buổi bởi settle path chung. */
   /* Round9: bounded like the other sweep phases (500/tick, oldest
@@ -2326,18 +2366,34 @@ export function sweepRentalSessions(now = Date.now()): {
      ORDER BY i.due_at ASC, p.id ASC LIMIT 500`,
   ).all(now);
   for (const payment of stalePayments) {
-    if (payment.invoice_id) {
-      db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
-        .run(payment.invoice_id);
-    }
-    db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
-      .run(payment.id);
+    isolate('stale-payment', payment.id, () => {
+      /* Invoice cancel + payment expire commit together: a failure
+         between them left a cancelled invoice with a forever-pending
+         payment row (and vice versa on retry paths). */
+      db.transaction(() => {
+        if (payment.invoice_id) {
+          db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
+            .run(payment.invoice_id);
+        }
+        db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
+          .run(payment.id);
+      }).immediate();
+    });
   }
-  const warningJobs = claimEndingWarnings(db, now);
+  let warningJobs: ReturnType<typeof claimEndingWarnings> = [];
+  isolate('ending-warnings', '', () => { warningJobs = claimEndingWarnings(db, now); });
   const followUp = (async () => {
-    const emailsSent = await sendWarningEmails(warningJobs);
-    const containersStopped = await stopEndedSessionContainers(now);
-    const sessionsTerminated = await terminateRetainedSessions(now);
+    /* Phase isolation: a warning-mail failure must not leave ended
+       containers running or retention undeleted. */
+    const phase = async (name: string, run: () => Promise<number>): Promise<number> => {
+      try { return await run(); } catch (error) {
+        log.error('session.sweep_phase_failed', { phase: name, err: error });
+        return 0;
+      }
+    };
+    const emailsSent = await phase('warning-emails', () => sendWarningEmails(warningJobs));
+    const containersStopped = await phase('stop-ended', () => stopEndedSessionContainers(now));
+    const sessionsTerminated = await phase('retention', () => terminateRetainedSessions(now));
     return { emailsSent, containersStopped, sessionsTerminated };
   })();
   void followUp.catch(() => undefined);
@@ -2346,6 +2402,7 @@ export function sweepRentalSessions(now = Date.now()): {
     ended,
     warned: warningJobs.length,
     bundlesExpired,
+    errors,
     _followUp: followUp,
   };
 }

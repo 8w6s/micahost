@@ -2,7 +2,7 @@ import { Elysia } from 'elysia';
 import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { database, isFullAdmin, sessionAccount, sessionCanAccessAdmin } from './accounts';
-import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
+import { isAllowedVncOrigin, nextVncRecheckFailures, RfbAuthBridge, vncRecheckExhausted } from './vnc-bridge';
 import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv, stopShopScheduler, stopSleepScheduler } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
@@ -71,6 +71,8 @@ type VncBridgeState = {
   openedAt: number;
   sessionToken?: string;
   handshakeTimer?: ReturnType<typeof setTimeout>;
+  /** Consecutive recheck DB failures (round11 budget). */
+  recheckFailures?: number;
 };
 
 const VNC_PENDING_CAP_BYTES = 256 * 1024;
@@ -493,6 +495,7 @@ const vncSweepTimer = setInterval(() => {
     // ban, or session revocation must end console control, not just login.
     const expired = state.lastActivityAt < cutoff || state.openedAt + VNC_MAX_AGE_MS < now;
     let serviceGone = false;
+    let recheckFailed = false;
     if (!expired && state.serviceId) {
       try {
         const svc = database().query<{ account_id: number; status: string; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
@@ -504,11 +507,18 @@ const vncSweepTimer = setInterval(() => {
           || (svc.account_id !== state.accountId && !isFullAdmin(state.accountId))
           || svc.proxmox_node !== state.node || svc.proxmox_vmid !== state.vmid
           || (svc.status !== 'active' && !isFullAdmin(state.accountId));
-      } catch { serviceGone = false; }
+      } catch (error) {
+        serviceGone = false;
+        recheckFailed = true;
+        log.error('vnc.service-recheck-failed', { err: error });
+      }
     }
     // B3: sessionAccount queries the DB; a throw here used to escape
     // the interval and kill the whole API process. Fail open for one
-    // tick (like the service query above), never crash.
+    // tick (like the service query above), never crash — but round11
+    // caps consecutive failures: a recheck that keeps throwing must
+    // close the bridge instead of granting console control until the
+    // absolute max age with no revocation check at all.
     let sessionOk = true;
     if (!expired && !serviceGone) {
       try {
@@ -516,7 +526,12 @@ const vncSweepTimer = setInterval(() => {
       } catch (error) {
         log.error('vnc.recheck-failed', { err: error });
         sessionOk = true;
+        recheckFailed = true;
       }
+    }
+    if (!expired) {
+      state.recheckFailures = nextVncRecheckFailures(state.recheckFailures ?? 0, !recheckFailed);
+      if (vncRecheckExhausted(state.recheckFailures)) serviceGone = true;
     }
     const sessionGone = !expired && (serviceGone || !sessionOk);
     if (expired || sessionGone) {
@@ -566,8 +581,18 @@ const rentalSweep = () => {
   /* Gồm: đồng bộ QR thành viên/khách/gia hạn, hoàn ví hết hạn gom tiền,
      cảnh báo 15 phút (email + thông báo), dừng container khi hết buổi. */
   rentalSweepPromise = (async () => {
-    syncSessionSharePayments();
-    await sweepRentalSessionsAsync();
+    /* Round11 phase isolation: a share-payment sync throw must not
+       starve expiry refunds / container stops, and vice versa. */
+    let firstError: unknown = null;
+    try { syncSessionSharePayments(); } catch (error) {
+      firstError = error;
+      log.error('rental-sweep.share-sync-failed', { err: error });
+    }
+    try { await sweepRentalSessionsAsync(); } catch (error) {
+      firstError ??= error;
+      log.error('rental-sweep.sessions-failed', { err: error });
+    }
+    if (firstError) throw firstError;
   })()
     .then(() => recordSchedulerRun('rental-sweep', 'ok', (performance.now() - sweepStarted) / 1000))
     .catch((error) => {

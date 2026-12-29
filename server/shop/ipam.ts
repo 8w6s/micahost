@@ -42,7 +42,14 @@ export function ipHasPendingCleanup(
           AND (? IS NULL OR service_id IS NULL OR service_id <> ?)
         LIMIT 1`,
     ).get(clean, exceptServiceId ?? null, exceptServiceId ?? null));
-  } catch { return false; }
+  } catch (error) {
+    /* Round11: only a genuinely absent cleanup table (pre-feature DB)
+       means "no quarantine". Any other DB failure must fail closed —
+       handing a quarantined IP to a new service while the old VM may
+       still hold it is an address collision. */
+    if (error instanceof Error && /no such table/i.test(error.message)) return false;
+    return true;
+  }
 }
 
 const pendingCleanupIpExclusion = `NOT EXISTS (

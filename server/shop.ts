@@ -526,7 +526,14 @@ export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, i
   let sepay: Record<string, unknown> | null = null;
   try {
     sepay = stored?.value ? JSON.parse(stored.value) : null;
-  } catch {}
+    if (sepay !== null && (typeof sepay !== 'object' || Array.isArray(sepay))) {
+      sepay = { enabled: false, webhook_token: null };
+    }
+  } catch {
+    /* Round11: present-but-corrupt row != not configured; env SePay
+       must not resurrect into a fresh invoice snapshot. */
+    sepay = { enabled: false, webhook_token: null };
+  }
   const banks = listPaymentBanks();
   /* Env-only SePay (documented production path) must snapshot the same
      account the webhook will match against; empty DB strings fall
@@ -577,7 +584,12 @@ export function isCheckoutAvailable() {
   let sepay: Record<string, unknown> | null = null;
   try {
     sepay = values.sepay_settings ? JSON.parse(values.sepay_settings) : null;
-  } catch {}
+    if (sepay !== null && (typeof sepay !== 'object' || Array.isArray(sepay))) {
+      sepay = { enabled: false, webhook_token: null };
+    }
+  } catch {
+    sepay = { enabled: false, webhook_token: null };
+  }
   const sepayBanks = listPaymentBanks();
   const envSepayCode = (process.env.SEPAY_BANK_CODE ?? '').trim().toUpperCase();
   const sepayBank = sepayBanks.find(
@@ -4452,26 +4464,37 @@ export function startShopScheduler(intervalMs = 15 * 60 * 1000, tickOverride?: (
     recordHeartbeat('billing', intervalMs);
     const billingStarted = performance.now();
     try {
+      /* Round11 phase isolation: phases used to run in one try, so a
+         throw in purge/billing permanently starved schedules and
+         terminated-container deletion on every tick (and vice versa).
+         Each phase now fails alone; the tick still records error. */
+      let phaseFailures = 0;
+      const phase = async <T>(name: string, runPhase: () => Promise<T>, fallback: T): Promise<T> => {
+        try { return await runPhase(); } catch (error) {
+          phaseFailures += 1;
+          log.error('billing.phase_failed', { phase: name, err: error });
+          return fallback;
+        }
+      };
       const auto = getAutomationSettings();
-      const authRecords = await purgeExpiredAuthTokensChunked();
+      const authRecords = await phase('auth-purge', () => purgeExpiredAuthTokensChunked(), 0);
       const { issued, cancelled, suspended, expiredPending, sweptPartials } =
-        await runBillingSweepChunked({
+        await phase('billing-sweep', () => runBillingSweepChunked({
           renewalLeadDays: auto.renewalLeadDays,
           staleInvoiceCancelDays: auto.staleInvoiceCancelDays,
           suspendGraceHours: auto.suspendGraceHours,
-        });
+        }), { issued: 0, cancelled: 0, suspended: 0, expiredPending: 0, sweptPartials: 0, coreStopsQueued: 0 });
       // M5: slot trống do hết hạn/hủy/hold hết hạn cũng phải báo waitlist,
       // không chỉ khi admin bấm tay hay chấm dứt dịch vụ.
-      const notifiedWaitlist = await notifyWaitlistIfSlotFree().catch(() => []);
+      const notifiedWaitlist = await phase('waitlist', () => notifyWaitlistIfSlotFree(), [] as Awaited<ReturnType<typeof notifyWaitlistIfSlotFree>>);
       // M13: tên miền verified quá 30 ngày được kiểm TXT lại định kỳ.
-      await reverifyStaleServiceDomains().catch(() => 0);
-      const schedules = await runDueServerSchedules();
+      await phase('domain-reverify', () => reverifyStaleServiceDomains(), 0);
+      const schedules = await phase('server-schedules', () => runDueServerSchedules(), 0);
       // Bughunt59: terminated game/code containers/files leave the
       // node on this tick (bounded, backoff inside the sweep).
-      await deleteTerminatedServiceContainers().catch((error) => {
-        log.error('terminated_container_delete.tick_failed', { err: error });
-      });
-      recordSchedulerRun('billing', 'ok', (performance.now() - billingStarted) / 1000);
+      await phase('terminated-delete', async () => { await deleteTerminatedServiceContainers(); }, undefined);
+      if (phaseFailures > 0) recordHeartbeatError('billing', intervalMs);
+      recordSchedulerRun('billing', phaseFailures > 0 ? 'error' : 'ok', (performance.now() - billingStarted) / 1000);
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) log.info('billing.run', { issued, cancelled, suspended, schedules, authRecords, expiredPending, sweptPartials, waitlistNotified: notifiedWaitlist.length });
     } catch (error) {
       recordHeartbeatError('billing', intervalMs);
@@ -6601,8 +6624,16 @@ export async function runDueServerSchedules(now = Date.now()) {
         task = await runProxmoxPowerAction(item.proxmox_node, item.proxmox_vmid, item.action);
       }
       statusText = `Đã gửi task ${task.taskId}`;
-      recordServiceEvent(db, item.service_id, null, 'status', 'active', 'active', `Đã gửi lịch "${item.name}" (${item.action}) tới Proxmox · ${task.taskId}`, now);
+      /* Round11: the external task exists from here. Mark sent BEFORE
+         recording the event — an event-insert failure used to land in
+         the catch below, leave sent=false, and the retry window
+         re-fired the power/snapshot/backup action a second time. */
       sent = true;
+      try {
+        recordServiceEvent(db, item.service_id, null, 'status', 'active', 'active', `Đã gửi lịch "${item.name}" (${item.action}) tới Proxmox · ${task.taskId}`, now);
+      } catch (error) {
+        log.error('schedule.event_record_failed', { scheduleId: item.id, err: error });
+      }
     } catch (error) {
       statusText = error instanceof Error ? `Lỗi: ${error.message.slice(0, 120)}` : 'Lỗi gửi tác vụ';
     }
@@ -6629,7 +6660,15 @@ export async function runDueServerSchedules(now = Date.now()) {
       for (;;) {
         const group = groups.shift();
         if (!group) return;
-        for (const item of group) await processSchedule(item);
+        for (const item of group) {
+          try {
+            await processSchedule(item);
+          } catch (error) {
+            /* Round11: a DB failure recording one schedule's outcome
+               must not abort the remaining groups this tick. */
+            log.error('schedule.process_failed', { scheduleId: item.id, err: error });
+          }
+        }
       }
     },
   ));

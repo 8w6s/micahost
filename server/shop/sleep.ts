@@ -1274,8 +1274,13 @@ function convertCore(db: ReturnType<typeof database>, ctx: ServiceCtx, now: numb
   const run = db.transaction(() => {
     // Claim the conversion first so a concurrent double-submit cannot
     // credit twice.
+    /* Round11: enabled=1 in the same claim — conversion and
+       auto-sleep enable are one state change. Previously the caller
+       enabled sleep in a second step; if that threw (expiry race, DB
+       error) the service was pay-by-play with metering disabled:
+       no monthly fee, no play charges, no expiry. */
     const claimed = db.query(
-      "UPDATE service_sleep_settings SET billing_type = 'pay_by_play', converted_at = ?, disk_fee_monthly_vnd = COALESCE(disk_fee_monthly_vnd, ?), metering_minutes = ?, updated_at = ? WHERE service_id = ? AND billing_type = 'monthly'",
+      "UPDATE service_sleep_settings SET billing_type = 'pay_by_play', enabled = 1, converted_at = ?, disk_fee_monthly_vnd = COALESCE(disk_fee_monthly_vnd, ?), metering_minutes = ?, updated_at = ? WHERE service_id = ? AND billing_type = 'monthly'",
     ).run(now, ctx.panel_type === 'code'
         ? (product.diskFeeMonthlyVnd ?? 0)
         : (product.diskFeeMonthlyVnd ?? deriveDiskFeeMonthlyVnd(ctx.ram)),

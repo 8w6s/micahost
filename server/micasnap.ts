@@ -1070,8 +1070,10 @@ async function importSnapshotInner(
     /* Payload replaced the addon dirs; old rows no longer describe
        disk. Clear them, then re-download the manifest set. */
     const db = database();
-    db.query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
-    db.query('DELETE FROM service_modpacks WHERE service_id = ?').run(serviceId);
+    db.transaction(() => {
+      db.query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
+      db.query('DELETE FROM service_modpacks WHERE service_id = ?').run(serviceId);
+    }).immediate();
 
     progress.update({
       phase: 'snap-addons', filesDone: 0,
@@ -1140,8 +1142,13 @@ async function importSnapshotInner(
           capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes,
           { clearPaths: rollback.clearPaths,
             sha256: safety.sha256 ?? await sha256File(safetyFile.filePath) });
-        restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
-        restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
+        const rowsRestored = restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
+        const envRestored = restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
+        if (!rowsRestored || !envRestored) {
+          /* Files are back but bookkeeping is not: never report a
+             clean rollback the DB does not match. */
+          throw new Error('rollback bookkeeping restore failed');
+        }
         log.error('snap.import_failed', { serviceId, message });
         recordSnapEvent(ctx,
           `Nhập bản chụp thất bại; đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,
@@ -1202,20 +1209,29 @@ function captureEnvOverrides(
 
 function restoreEnvOverrides(
   serviceId: string, keys: string[], captured: Map<string, string>,
-) {
-  if (!keys.length) return;
+): boolean {
+  if (!keys.length) return true;
   try {
     const db = database();
-    for (const key of keys) {
-      db.query('DELETE FROM service_env_overrides WHERE service_id = ? AND key = ?')
-        .run(serviceId, key);
-      const value = captured.get(key);
-      if (value !== undefined) {
-        db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
-          .run(serviceId, key, value);
+    /* Round11: delete+reinsert per key was non-atomic and swallowed —
+       a mid-loop failure left a mix of imported and pre-import
+       overrides while the user was told rollback succeeded. */
+    db.transaction(() => {
+      for (const key of keys) {
+        db.query('DELETE FROM service_env_overrides WHERE service_id = ? AND key = ?')
+          .run(serviceId, key);
+        const value = captured.get(key);
+        if (value !== undefined) {
+          db.query('INSERT OR REPLACE INTO service_env_overrides (service_id, key, value) VALUES (?, ?, ?)')
+            .run(serviceId, key, value);
+        }
       }
-    }
-  } catch { /* best-effort; files already restored */ }
+    }).immediate();
+    return true;
+  } catch (error) {
+    log.error('snap.rollback_env_failed', { serviceId, err: error });
+    return false;
+  }
 }
 
 function restoreAddonRows(
@@ -1223,9 +1239,13 @@ function restoreAddonRows(
   oldAddons: InstalledAddon[],
   oldPack: ReturnType<typeof getInstalledModpack>,
   oldPackFiles: ReturnType<typeof listModpackFiles>,
-) {
+): boolean {
   const db = database();
   try {
+   /* Round11: one transaction — a mid-loop failure previously left
+      half the addon/modpack bookkeeping deleted or duplicated while
+      rollback reported success. */
+   db.transaction(() => {
     db.query('DELETE FROM service_addons WHERE service_id = ?').run(serviceId);
     db.query('DELETE FROM service_modpacks WHERE service_id = ?').run(serviceId);
     for (const addon of oldAddons) {
@@ -1272,7 +1292,12 @@ function restoreAddonRows(
             file.sha256, file.size_bytes);
       }
     }
-  } catch { /* rollback of rows is best-effort; files already restored */ }
+   }).immediate();
+   return true;
+  } catch (error) {
+    log.error('snap.rollback_rows_failed', { serviceId, err: error });
+    return false;
+  }
 }
 
 /** Egg variable rules (in:/integer/min:/max:) gate imported values,
@@ -1312,6 +1337,9 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       key TEXT NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY (service_id, key))`);
+   /* Round11: all-or-nothing — a mid-loop DB failure previously
+      applied a prefix of the variables and reported success. */
+   db.transaction(() => {
     for (const [key, value] of Object.entries(manifest.variables)) {
       const variable = editable.get(key);
       if (!variable || looksSecretEnvKey(key) || IDENTITY_KEY_RE.test(key)
@@ -1323,7 +1351,11 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
         .run(ctx.id, key, value);
       applied.push(key);
     }
-  } catch { /* variables are best-effort; files already restored */ }
+   }).immediate();
+  } catch (error) {
+    log.error('snap.variables_apply_failed', { serviceId: ctx.id, err: error });
+    return [];
+  }
   return applied;
 }
 
