@@ -47,11 +47,19 @@ export const REDACTED = '[REDACTED]';
  *  catches `Bearer …`, `Apikey …`, `password=…`, `token: …` in prose. */
 export function scrubSecrets(text: string): string {
   return text
+    // PEM blocks and bare JWTs carry no key= shape to anchor on.
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, REDACTED)
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED)
+    // JSON-shaped provider errors: {"password":"...","client_secret": "..."}
+    .replace(
+      /("(?:[^"]*(?:token|password|passwd|secret|authorization|cookie|api[_-]?key|credential|session|signature|private[_-]?key|otp|pin)[^"]*)"\s*:\s*)"[^"]*"/gi,
+      `$1"${REDACTED}"`,
+    )
     .replace(/\b(Bearer|Apikey|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
     // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
     .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
     .replace(
-      /\b(authorization|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|serial|otp)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b(authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     // Ambiguous short names need an explicit `key=value`/`key: value`
@@ -60,6 +68,7 @@ export function scrubSecrets(text: string): string {
       /\b(code|auth|key)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
+    .replace(/\b(passwordHash|privateKey|clientSecret|accessToken|refreshToken)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g, `$1$2${REDACTED}`)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, `$1${REDACTED}@`);
 }
 
@@ -184,7 +193,8 @@ export function createLogger(options: LoggerOptions = {}): Logger {
           .join(' ');
         sink(`${ts} ${level.toUpperCase()} ${flat(safeMsg)}${extras ? ` ${extras}` : ''}`, level);
       } else {
-        sink(JSON.stringify({ ts, level, msg: safeMsg, ...safe }), level);
+        // Reserved keys last: caller fields must not forge ts/level/msg.
+        sink(JSON.stringify({ ...safe, ts, level, msg: safeMsg }), level);
       }
     } catch {
       /* Logging must never break the request/scheduler it describes. */

@@ -61,7 +61,9 @@ function resetMailTransport() {
  *  without requireTLS nodemailer sends AUTH in cleartext when the
  *  server does not advertise STARTTLS. */
 export function smtpRequireTls(secure: boolean, hasAuth: boolean): boolean {
-  return !secure && hasAuth;
+  // No-auth relays still carry OTP/reset links: require STARTTLS unless
+  // the operator explicitly opted into a private/local relay.
+  return !secure && (hasAuth || !allowPrivateSmtp());
 }
 
 export function maskSmtpPassword(secret: string): string {
@@ -332,8 +334,8 @@ async function mailTransport(): Promise<{ sender: Transporter; from: string; con
   return { sender: transport, from: config.from, config };
 }
 
-export async function verifySmtpConnection(): Promise<SmtpConnectionResult> {
-  if (!allowAdminMailAction('verify', 'global')) {
+export async function verifySmtpConnection(actorId?: number): Promise<SmtpConnectionResult> {
+  if (!allowAdminMailAction('verify', actorId ? `actor:${actorId}` : 'global')) {
     return { ok: false, source: 'none', error: 'Kiểm tra SMTP quá thường xuyên. Hãy thử lại sau ít phút.' };
   }
   let active;
@@ -391,7 +393,10 @@ export async function sendShopEmailDetailed(
       try {
         const url = new URL(origin);
         if (url.protocol === 'https:' || url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
-          link = new URL(path, url).toString();
+          // Same-origin only: '//evil.com/x' must never become a
+          // trusted-mail link to an external host.
+          const resolved = new URL(path, url);
+          if (resolved.origin === url.origin) link = resolved.toString();
         }
       } catch { /* Link bị bỏ qua nếu origin sai, nội dung email vẫn gửi được. */ }
     }
@@ -419,8 +424,8 @@ export async function sendShopEmailDetailed(
   }
 }
 
-export async function sendTestShopEmail(to: string): Promise<{ ok: boolean; error?: string }> {
-  if (!allowAdminMailAction('test', 'global')) {
+export async function sendTestShopEmail(to: string, actorId?: number): Promise<{ ok: boolean; error?: string }> {
+  if (!allowAdminMailAction('test', actorId ? `actor:${actorId}` : 'global')) {
     return { ok: false, error: 'Gửi email kiểm tra quá thường xuyên. Hãy thử lại sau ít phút.' };
   }
   return await sendShopEmailDetailed(
@@ -654,6 +659,7 @@ let emailLogFlushTimer: ReturnType<typeof setTimeout> | undefined;
 const EMAIL_LOG_RETRY_MS = 1_000;
 const EMAIL_LOG_BUFFER_MAX = 5_000;
 let emailLogFlushInFlight = false;
+let emailLogBlockedUntil = 0;
 
 function scheduleEmailLogFlush(ms: number) {
   if (emailLogFlushTimer) return;
@@ -664,6 +670,10 @@ function scheduleEmailLogFlush(ms: number) {
 function flushEmailLogBuffer() {
   if (emailLogFlushTimer) { clearTimeout(emailLogFlushTimer); emailLogFlushTimer = undefined; }
   if (!emailLogBuffer.length || emailLogFlushInFlight) return;
+  if (Date.now() < emailLogBlockedUntil) {
+    scheduleEmailLogFlush(emailLogBlockedUntil - Date.now());
+    return;
+  }
   emailLogFlushInFlight = true;
   const rows = emailLogBuffer.splice(0, emailLogBuffer.length);
   try {
@@ -681,6 +691,9 @@ function flushEmailLogBuffer() {
     // and retry. Bounded: drop oldest past the cap so a dead DB
     // cannot grow memory without limit.
     console.warn('shop: email log flush failed', error instanceof Error ? error.name : 'unknown error');
+    // Back off: without this every subsequent mail re-blocked the event
+    // loop on busy_timeout while the DB stayed locked.
+    emailLogBlockedUntil = Date.now() + EMAIL_LOG_RETRY_MS;
     emailLogBuffer.unshift(...rows);
     if (emailLogBuffer.length > EMAIL_LOG_BUFFER_MAX) {
       emailLogBuffer.splice(0, emailLogBuffer.length - EMAIL_LOG_BUFFER_MAX);

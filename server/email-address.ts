@@ -24,6 +24,11 @@ export function isValidEmailAddressSpec(value: string): boolean {
     if ((displayName.match(/"/g) ?? []).length % 2 !== 0) return false;
     if (displayName.includes('@') && !/^"[^"]*"$/.test(displayName)) return false;
     if (/[<>]/.test(displayName)) return false;
+    // Control/bidi chars in a display name are header-spoofing material.
+    if (/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(displayName)) return false;
+    // Separators must be inside a quoted-string, else the address list
+    // grammar reads them as structure, not name.
+    if (/[,;:]/.test(displayName) && !/^"[^"]*"$/.test(displayName)) return false;
   }
   const at = addr.lastIndexOf('@');
   if (at <= 0 || at !== addr.indexOf('@')) return false;
@@ -38,6 +43,9 @@ export function isValidEmailAddressSpec(value: string): boolean {
   // Domain: dot-separated labels, at least one dot, no empty label
   // (shop@example..com), no leading/trailing hyphen per label.
   const labels = domain.split('.');
-  if (labels.length < 2) return false;
-  return labels.every((label) => /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u.test(label));
+  if (labels.length < 2 || domain.length > 253) return false;
+  // DNS label cap 63; all-numeric TLD is an IP fragment, not a domain.
+  if (/^\d+$/.test(labels[labels.length - 1])) return false;
+  return labels.every((label) => label.length <= 63
+    && /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u.test(label));
 }

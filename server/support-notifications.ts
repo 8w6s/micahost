@@ -144,11 +144,14 @@ export function isCopyrightTicketSubject(subject: string): boolean {
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\ufeff]/g, '')
     .replace(/đ/g, 'd').replace(/Đ/g, 'D')
-    .toLowerCase();
-  return /^\s*[[({\u3010]?\s*(bao mat|security|lo hong|vulnerability|bug bounty)\b/.test(flat)
-    || /[[({\u3010]\s*(bao mat|security|lo hong|vulnerability|bug bounty)\s*[\])}\u3011]/.test(flat);
+    .toLowerCase()
+    .replace(/[-_]+/g, ' ');
+  // Anywhere, not just the published tag position: reporters write
+  // "Báo cáo bảo mật: IDOR…" naturally, and a false positive only
+  // turns one notification subject generic.
+  return /\b(bao mat|security|lo hong|vulnerability|bug bounty|idor|xss|csrf|sql injection|rce)\b/.test(flat);
 }
 
 /** Subject safe to quote in notification email, or null to redact. */

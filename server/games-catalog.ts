@@ -340,7 +340,9 @@ export interface LineupProductLike {
   monthly_price: number | null;
   ram: string;
   locations?: string[];
+  location_remaining?: Record<string, number | null> | null;
   provision_config: {
+    billingType?: string;
     eggId?: string;
     dockerImage?: string;
     image?: string;
@@ -383,12 +385,20 @@ export function liveLineupEntry(
     if (!title || ramGb === null) continue;
     if (!p.locations?.some((loc) => loc.trim())) continue;
     if (!(p.provision_config?.dockerImage || p.provision_config?.image)) continue;
+    // Out of stock everywhere (every tracked location at 0) is not
+    // buyable; untracked (null/absent) locations stay sellable.
+    const remaining = p.location_remaining
+      ? Object.values(p.location_remaining)
+      : [];
+    if (remaining.length && remaining.every((v) => v === 0)) continue;
     session.push({
       title,
       price: posInt(p.provision_config?.session3hPriceVnd)
         ?? sessionPriceForRamVnd(ramGb, 3, cfg),
     });
-    if (p.provision_config?.dockerImage || p.provision_config?.image) {
+    // Hourly anchor only from pay-by-play plans: a monthly-only plan's
+    // derived hourly figure is a price nobody can actually buy at.
+    if (p.provision_config?.billingType === 'pay_by_play') {
       hourly.push({
         title,
         price: posInt(p.provision_config?.hourlyPriceVnd)
@@ -436,9 +446,11 @@ export function isPinnedDockerImage(image: string): boolean {
   const lastSlash = value.lastIndexOf('/');
   const lastColon = value.lastIndexOf(':');
   if (lastColon <= lastSlash) return false;
+  if (value.includes('@')) return false; // malformed digest (valid handled above)
   const tag = value.slice(lastColon + 1);
-  if (!tag || tag.toLowerCase() === 'latest') return false;
-  return /\d+\.\d+/.test(tag);
+  if (!tag || /latest/i.test(tag)) return false;
+  // Version must lead the tag: nightly-1.2 / 1.2-latest are floating.
+  return /^v?\d+\.\d+(\.\d+)?([-.][a-z0-9.]+)?$/i.test(tag);
 }
 
 export function unpinnedImageWarning(image: string): string | null {

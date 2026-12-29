@@ -43,7 +43,7 @@ describe('bughunt25 live lineup entry derivation', () => {
     const live = liveLineupEntry([
       product({
         id: 'game-rust-small', ram: '8 GB', monthly_price: 169_000,
-        provision_config: { eggId: 'rust', dockerImage: 'example/rust:1.0' },
+        provision_config: { eggId: 'rust', dockerImage: 'example/rust:1.0', billingType: 'pay_by_play' },
       }),
     ], cfg);
     expect(live.minHourlyVnd).toBe(680);
@@ -53,7 +53,7 @@ describe('bughunt25 live lineup entry derivation', () => {
     const overridden = liveLineupEntry([
       product({
         provision_config: {
-          eggId: 'factorio', dockerImage: 'example/factorio:1.0',
+          eggId: 'factorio', dockerImage: 'example/factorio:1.0', billingType: 'pay_by_play',
           session3hPriceVnd: 12_000, hourlyPriceVnd: 300,
         },
       }),

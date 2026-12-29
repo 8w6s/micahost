@@ -260,7 +260,10 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
     const range = (label: string, value: unknown, min: number, max: number) => {
       if (value === undefined) return;
       const n = Number(value);
-      if (!Number.isFinite(n) || n < min || n > max) {
+      // Money/bps/percent fields are integers; a fractional value used
+      // to pass range then silently merge back to the default.
+      const integer = label !== 'session5hFactor';
+      if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isSafeInteger(n))) {
         throw new Error(`Giá trị cấu hình giá ${label} ngoài khoảng ${min}–${max}.`);
       }
     };
@@ -296,12 +299,15 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
       range('promo.codeMiniFirstMonthVnd', promo.codeMiniFirstMonthVnd, 1, 100_000_000);
       range('promo.codeMiniTrialDays', promo.codeMiniTrialDays, 0, 90);
     }
-    if (src.monthlyLadderVnd && typeof src.monthlyLadderVnd === 'object') {
-      for (const [gb, price] of Object.entries(src.monthlyLadderVnd as Record<string, unknown>)) {
-        if (!/^\d{1,3}$/.test(gb) || Number(gb) < 1 || Number(gb) > 128) {
-          throw new Error(`Bậc thang giá tháng ${gb}GB không hợp lệ.`);
+    for (const ladderKey of ['monthlyLadderVnd', 'hourlyLadderVnd', 'monthlyCapLadderVnd'] as const) {
+      const ladder = src[ladderKey];
+      if (ladder && typeof ladder === 'object') {
+        for (const [gb, price] of Object.entries(ladder as Record<string, unknown>)) {
+          if (!/^\d{1,3}$/.test(gb) || Number(gb) < 1 || Number(gb) > 128) {
+            throw new Error(`Bậc thang giá ${ladderKey} ${gb}GB không hợp lệ.`);
+          }
+          range(`${ladderKey}.${gb}`, price, 1, 100_000_000);
         }
-        range(`monthlyLadderVnd.${gb}`, price, 1, 100_000_000);
       }
     }
     // Nested numeric groups get the same reject-don't-reset treatment.
@@ -341,21 +347,21 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
       // hardcoded list price that drifts when the plan is repriced.
       const codeMiniBase = db.query<{ monthly_price: number | null }, []>(
         `SELECT monthly_price FROM catalog_products
-         WHERE panel_type = 'code' AND monthly_price > 0
+         WHERE panel_type = 'code' AND monthly_price > 0 AND enabled = 1
            AND (id LIKE '%mini%' OR name LIKE '%Mini%')
          ORDER BY monthly_price ASC LIMIT 1`,
       ).get()?.monthly_price ?? CODE_MINI_LIST_VND;
       if (cfg.promo.codeMiniFirstMonthVnd >= codeMiniBase) {
         throw new Error('Giá Code Mini tháng đầu phải thấp hơn giá gói Code Mini hiện tại.');
       }
-      const miniPercent = Math.min(90, Math.max(1,
-        Math.round((1 - cfg.promo.codeMiniFirstMonthVnd / codeMiniBase) * 100)));
+      // Fixed discount lands exactly on the advertised price; a rounded
+      // percent drifted by a few đồng when the base was not round.
       db.query(
-        `UPDATE coupons SET discount_type = 'percent', discount_value = ?, description = ?
+        `UPDATE coupons SET discount_type = 'fixed', discount_value = ?, description = ?
          WHERE code = ?`,
       ).run(
-        miniPercent,
-        `Code Mini tháng đầu giảm ${miniPercent}% còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+        codeMiniBase - cfg.promo.codeMiniFirstMonthVnd,
+        `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
         PROMO_COUPON_CODE_MINI,
       );
     }
