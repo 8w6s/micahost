@@ -101,7 +101,12 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   }
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const parsed = (await request.json()) as unknown;
+    /* Bughunt8: JSON null/array body used to throw on body.key -> 500. */
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return apiError('invalid data', 400);
+    }
+    body = parsed as Record<string, unknown>;
   } catch {
     return apiError('invalid data', 400);
   }

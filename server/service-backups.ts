@@ -1065,7 +1065,12 @@ async function restoreServiceBackupLocked(
     // small plans still restore, max 200 GiB) instead of the agent's
     // flat 32 GiB — a compressible archive cannot expand past quota.
     const diskBytes = parseDiskBytes(ctx.disk);
-    const maxRestoreBytes = Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes));
+    /* Bughunt8: the 4 GiB floor let Free (512MB) / Mini (2GB) code
+       services restore 4 GiB into the workspace. Code tiers cap at
+       their real disk; game plans keep the floor. */
+    const maxRestoreBytes = ctx.panel_type === 'code' && diskBytes > 0
+      ? Math.min(200 * 1024 ** 3, diskBytes)
+      : Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes));
     /* Only paths actually present in the archive may be cleared and
        rewritten. backup.paths also names paths skipped at backup
        time (e.g. world_nether did not exist yet); passing them made

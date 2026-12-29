@@ -53,6 +53,7 @@ import {
 } from '../../../../../server/mica-agent';
 import { BodyTooLargeError, readTextBody, withBodyCap } from '../../../../../server/http-body';
 import { parseSpecMb } from '../../../../../server/pricing';
+import { codeEgressPowerHold } from '../../../../../server/code-abuse';
 import { RateLimiter } from '../../../../../server/rate-limit';
 import { panelAuditDetail, panelAuditNote, shouldAuditPanelAction } from '../../../../../server/panel-audit';
 import type { InfraNode } from '../../../../../server/shop';
@@ -508,6 +509,12 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
     const guard = panelPowerGuard(service.id, signal);
     if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
+    /* Bughunt8: quota-exceeded code services stay stopped until the
+       next egress period / upgrade (full admin may override). */
+    if ((signal === 'start' || signal === 'restart') && !isFullAdmin(actorId)) {
+      const hold = codeEgressPowerHold(service.id);
+      if (hold) return json({ error: hold, message: hold, code: 'panel.egressQuotaHold', detail: hold }, 409);
+    }
     await runContainerCorePower(node, containerId, signal);
     noteExternalPower(service.id, signal);
     return json({ accepted: true });
@@ -595,7 +602,9 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
       const file = typeof record.file === 'string' ? record.file.trim() : '';
       const mode = typeof record.mode === 'string' ? record.mode.trim() : '';
       if (!file || !/^[0-7]{3,4}$/.test(mode)) return errJson(m, 'chmodInvalid', 400);
-      plannedChmod.push({ file, mode });
+      /* Bughunt8: strip setuid/setgid/sticky — a customer chmod 4755
+         on a root-owned workspace file planted a setuid-root binary. */
+      plannedChmod.push({ file, mode: (Number.parseInt(mode, 8) & 0o777).toString(8).padStart(3, '0') });
     }
     const completed: string[] = [];
     const failed: string[] = [];

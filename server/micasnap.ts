@@ -100,13 +100,15 @@ export function snapConfig(): SnapConfig {
   };
 }
 
-function capsFor(cfg: SnapConfig, disk: string): SnapCaps {
+function capsFor(cfg: SnapConfig, disk: string, panelType?: string): SnapCaps {
   const diskBytes = parseDiskBytes(disk);
   return {
     ...DEFAULT_SNAP_CAPS,
     maxFileBytes: cfg.maxBytes,
-    maxTotalBytes: Math.min(200 * 1024 ** 3,
-      Math.max(4 * 1024 ** 3, diskBytes || 0)),
+    /* Bughunt8: no 4 GiB floor for code tiers (Free disk is 512MB). */
+    maxTotalBytes: panelType === 'code' && diskBytes > 0
+      ? Math.min(200 * 1024 ** 3, diskBytes)
+      : Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes || 0)),
   };
 }
 
@@ -758,7 +760,7 @@ async function exportSnapshotInner(
         return false;
       }
       return true;
-    }, capsFor(cfg, ctx.disk), {
+    }, capsFor(cfg, ctx.disk, ctx.panel_type), {
       /* The portable file carries no allocation: server-port & co.
          are stripped here and re-derived for the target on import. */
       rewriteConfigText: (path, text) =>
@@ -799,7 +801,7 @@ async function exportSnapshotInner(
         totalBytes: filtered.totalBytes,
       },
       service: { panelType: ctx.panel_type, productName: ctx.product_name },
-    }, snapPath, capsFor(cfg, ctx.disk));
+    }, snapPath, capsFor(cfg, ctx.disk, ctx.panel_type));
 
     const stamp = new Date(now).toISOString().replace(/[:.]/g, '-').slice(0, 19);
     recordSnapEvent(ctx,
@@ -905,7 +907,7 @@ async function importSnapshotInner(
   try {
     /* Phase 1: validate everything before touching the target. */
     progress.update({ phase: 'snap-verify' });
-    const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk));
+    const parsed = await parseSnapFile(snapPath, capsFor(cfg, ctx.disk, ctx.panel_type));
     if (options.expectedSha256 && parsed.sha256 !== options.expectedSha256) {
       throw new SnapError('checksum',
         'File bản chụp không khớp với file đã kiểm tra/xếp hàng (checksum khác) nên đã hủy nhập, dữ liệu chưa bị đụng. Tải file lên lại.', 409);
@@ -980,7 +982,7 @@ async function importSnapshotInner(
     const cleaned = await filterTarGz(
       payloadPath, cleanedPath,
       ({ path }) => !isSparkTmpPath(path),
-      capsFor(cfg, ctx.disk),
+      capsFor(cfg, ctx.disk, ctx.panel_type),
       {
         rewriteConfigText: (path, text) =>
           normalizeSnapServerProperties(path, text, importPort),
@@ -989,7 +991,7 @@ async function importSnapshotInner(
       throw new SnapError('invalid',
         'File .micasnap không còn dữ liệu nào sau khi loại file tạm; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
     }
-    const maxRestoreBytes = capsFor(cfg, ctx.disk).maxTotalBytes;
+    const maxRestoreBytes = capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes;
     /* Only paths actually present in the cleaned payload may be
        cleared/rewritten. manifest.paths also names paths the source
        server did not have (skipped at export, e.g. world_nether);
@@ -1073,7 +1075,7 @@ async function importSnapshotInner(
           support.node, ctx.docker_container_id!,
           safety.paths.length ? safety.paths : support.paths,
           fileReadableStream(safetyFile.filePath),
-          capsFor(cfg, ctx.disk).maxTotalBytes);
+          capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes);
         restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
         restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
         log.error('snap.import_failed', { serviceId, message });
@@ -1489,7 +1491,7 @@ export async function previewSnapshotImport(
   if (!before) throw new SnapError('not-found', 'Không tìm thấy dịch vụ.', 404);
   assertOwner(before, options.accountId);
   assertQueueable(before, now);
-  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), before.disk));
+  const parsed = await parseSnapFile(snapPath, capsFor(snapConfig(), before.disk, before.panel_type));
   /* Parsing a large file takes a while: owner/status/egg may have
      changed meanwhile (transfer, suspension, product swap), so the
      compatibility verdict must use fresh state, not the pre-parse row. */
