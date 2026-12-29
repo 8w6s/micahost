@@ -58,7 +58,9 @@ describe('hunt68 cookie/storage hardening', () => {
     expect(mw).toContain("form-action 'self'");
     expect(mw).toContain("object-src 'none'");
     // No external hosts other than Turnstile in the baseline policy.
-    const baseline = mw.split('Hunt68: baseline')[1] ?? '';
+    // Baseline now lives in applyBaselineHeaders (all responses).
+    const baseline = (mw.split('function applyBaselineHeaders')[1] ?? '')
+      .split('const handleRequest')[0];
     const hosts = [...baseline.matchAll(/https:\/\/[a-z0-9.-]+/g)].map((m) => m[0]);
     expect([...new Set(hosts)]).toEqual(['https://challenges.cloudflare.com']);
   });

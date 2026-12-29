@@ -131,7 +131,15 @@ export function isSecretSnapPath(path: string): boolean {
 /* Hunt73: xml/txt ride in real egg backup paths too (7DTD
    myserver.xml ServerPassword/TelnetPassword, Terraria
    serverconfig.txt password=) and used to export unredacted. */
-const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+/* php/lua/js/ts/env configs carry the same bot/DB credentials
+   ($password =, 'token' =>, const apiKey =) and used to ride
+   unredacted; .env.example-style files are allowed to ride but may
+   hold real values pasted into the template. */
+const REDACTABLE_CONFIG_RE = /\.(properties|ya?ml|toml|json|cfg|conf|ini|xml|txt|php|lua|js|mjs|cjs|ts|mts|cts|env)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+const REDACTABLE_ENV_TEMPLATE_RE = /(^|\/)\.env\.(example|sample|template)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+function isRedactableSnapPath(path: string): boolean {
+  return REDACTABLE_CONFIG_RE.test(path) || REDACTABLE_ENV_TEMPLATE_RE.test(path);
+}
 const REDACT_MAX_BYTES = 1024 * 1024;
 const SECRET_KEY_SEGMENTS = new Set([
   'password', 'passwd', 'pass', 'passphrase', 'token', 'secret',
@@ -164,12 +172,56 @@ function isSecretConfigKey(rawKey: string): boolean {
   return !after.some((p) => NON_SECRET_SUFFIXES.has(p));
 }
 
-const CONFIG_LINE_RE = /^(\s*(?:-\s+)?["']?)([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*)(.*)$/;
+const CONFIG_LINE_RE = /^(\s*(?:<\?php\s+)?(?:-\s+)?(?:(?:export|const|let|var|local|public|private|protected|static|final|readonly)\s+)*\$?["']?)([A-Za-z0-9_.-]+)(["']?\s*(?:[:=]|=>)\s*)(.*)$/;
 /** FiveM server.cfg: `set sv_licenseKey "..."`, `setr mysql_connection_string ...` */
 const FIVEM_SET_RE = /^(\s*set[ars]?\s+)([A-Za-z0-9_.-]+)(\s+)(.*)$/;
 /** Minified/flow JSON pairs anywhere in the line: {"token":"...","x":1} */
-const JSON_PAIR_RE = /([{,]\s*["'])([A-Za-z0-9_.-]+)(["']\s*:\s*)("[^"]*"|'[^']*'|[^\s,}\]\[{]+)/g;
+const JSON_PAIR_RE = /([{[,]\s*["'])([A-Za-z0-9_.-]+)(["']\s*(?:[:=]|=>)\s*)("[^"]*"|'[^']*'|[^\s,}\]\[{]+)/g;
+/** Flow YAML / JS object pairs with bare keys: {token: ..., x: 1} */
+const FLOW_PAIR_RE = /([{,]\s*)([A-Za-z0-9_.-]+)(\s*:\s*)("[^"]*"|'[^']*'|[^,\s}\]]+)/g;
+/** PHP define('DB_PASSWORD', '...') and $cfg['password'] = '...' */
+const PHP_DEFINE_RE = /(\bdefine\s*\(\s*["'])([A-Za-z0-9_.-]+)(["']\s*,\s*)("[^"]*"|'[^']*'|[^)\s,]+)/gi;
+const ARRAY_ASSIGN_RE = /(\[\s*["'])([A-Za-z0-9_.-]+)(["']\s*\]\s*=\s*)("[^"]*"|'[^']*'|[^\s;,]+)/g;
+/** Code-file assignments anywhere on the line (multi-statement PHP/JS):
+ *  $password = '...'; config.token = "..."; const apiKey = `...`; */
+const CODE_ASSIGN_RE = /(\$?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*)("[^"]*"|'[^']*'|`[^`]*`)/g;
+const CODE_CONFIG_RE = /\.(php|lua|js|mjs|cjs|ts|mts|cts)(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i;
+/** XML element text: <ServerPassword>...</ServerPassword> (attrs ok). */
+const XML_ELEMENT_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)<\/\1\s*>/g;
+const XML_OPEN_RE = /<([A-Za-z0-9_.-]+)((?:\s+[^>]*)?)>([^<]*)$/;
 const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
+const EXEMPT_VALUE_RE = /^(true|false|null|none|changeme|example)$/i;
+
+function bareValue(value: string): string {
+  const trimmed = value.trim();
+  // Already-blanked value with trailing statements: $password = ""; ...
+  if (/^""|^''/.test(trimmed)) return '';
+  return trimmed.replace(/,$/, '').replace(/^["']|["']$/g, '');
+}
+function isExemptValue(value: string): boolean {
+  const bare = bareValue(value);
+  return !bare || EXEMPT_VALUE_RE.test(bare);
+}
+
+/** Secret string values in a parsed JSON document (any depth), so a
+ *  value on the next line / unicode-escaped key cannot dodge the
+ *  line-based pass. Formatting is preserved by scrubbing the exact
+ *  values out of the text instead of re-stringifying. */
+function collectJsonSecretValues(node: unknown, out: string[]): void {
+  if (Array.isArray(node)) {
+    for (const entry of node) collectJsonSecretValues(entry, out);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (isSecretConfigKey(key) && (typeof value === 'string' || typeof value === 'number')) {
+      const text = String(value);
+      if (text.length >= 4 && !EXEMPT_VALUE_RE.test(text)) out.push(text);
+    } else {
+      collectJsonSecretValues(value, out);
+    }
+  }
+}
 
 /** Blank secret-key values in a config text. Returns null when the
  *  path is not a redactable config; otherwise the rewritten text and
@@ -177,73 +229,201 @@ const URL_CREDENTIAL_RE = /([a-z][a-z0-9+.-]*:\/\/)[^/@\s:]+:[^/@\s]+@/gi;
 export function redactSnapConfigText(
   path: string, text: string,
 ): { text: string; redactions: number } | null {
-  if (!REDACTABLE_CONFIG_RE.test(path)) return null;
+  if (!isRedactableSnapPath(path)) return null;
   let redactions = 0;
-  const lines = text.split('\n').map((rawLine) => {
+  const rawLines = text.split('\n');
+  const lines: string[] = [];
+  /* Continuation state: a secret value that spans lines (YAML block
+     scalar, XML element text, unterminated quoted string, plain
+     scalar / JSON value on following lines) must consume its
+     indented/continuation lines, not just blank the key line. */
+  let blockIndent: number | null = null; // YAML block scalar / plain scalar
+  let xmlCloseTag: string | null = null;
+  let quoteClose: string | null = null;
+  let pendingScalarIndent: number | null = null; // empty value, value may follow
+
+  const scrubUrls = (line: string): string => line
+    .replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
+      redactions += 1;
+      return `${scheme}REDACTED@`;
+    })
+    /* Hunt73: a Discord webhook URL is a credential even under a
+       generic key (url:/endpoint:) — blank the token tail. */
+    .replace(/(discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s"']+/gi,
+      (_m, head: string) => {
+        redactions += 1;
+        return `${head}REDACTED`;
+      });
+
+  for (const rawLine of rawLines) {
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (xmlCloseTag !== null) {
+      const close = new RegExp(`</${xmlCloseTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*>`, 'i');
+      const match = close.exec(rawLine);
+      if (!match) { lines.push(''); continue; }
+      xmlCloseTag = null;
+      lines.push(rawLine.slice(match.index));
+      continue;
+    }
+    if (quoteClose !== null) {
+      const at = rawLine.indexOf(quoteClose);
+      if (at === -1) { lines.push(''); continue; }
+      quoteClose = null;
+      const suffix = rawLine.slice(at + 1).trim();
+      lines.push(/^[,}\]]*$/.test(suffix) ? suffix : '');
+      continue;
+    }
+    if (blockIndent !== null) {
+      if (!rawLine.trim() || indent > blockIndent) { lines.push(''); continue; }
+      blockIndent = null;
+    }
+    if (pendingScalarIndent !== null) {
+      const pending = pendingScalarIndent;
+      pendingScalarIndent = null;
+      /* Value on the next line(s): a more-indented plain/quoted scalar
+         that is not itself a mapping entry (`key:` / `- item`).
+         Nested maps under a secret-ish parent (auth:\n  token: x)
+         stay intact — the inner key redacts itself. */
+      if (rawLine.trim() && indent > pending
+        && !/^\s*(?:-\s+)?["']?[A-Za-z0-9_.-]+["']?\s*[:=]/.test(rawLine)
+        && !/^\s*-\s/.test(rawLine)) {
+        redactions += 1;
+        lines.push('');
+        blockIndent = pending;
+        continue;
+      }
+      // Not a continuation: fall through and process this line.
+    }
+
     let line = rawLine;
     /* Hunt73: XML property form (7DTD myserver.xml):
        <property name="ServerPassword" value="..."/> — the key lives in
-       the name attribute, so the key=value line test never sees it. */
+       the name attribute, so the key=value line test never sees it.
+       .NET appSettings uses key= instead of name=. */
     line = line.replace(
-      /(<[^>]*\bname\s*=\s*)(["'])([^"']+)\2(\s+value\s*=\s*)(["'])([^"']*)\5/gi,
+      /(<[^>]*\b(?:name|key)\s*=\s*)(["'])([^"']+)\2(\s+value\s*=\s*)(["'])([^"']*)\5/gi,
       (whole, pre: string, q1: string, key: string, mid: string, q2: string, value: string) => {
         if (!value || !isSecretConfigKey(key)) return whole;
         redactions += 1;
         return `${pre}${q1}${key}${q1}${mid}${q2}${q2}`;
       });
+    // XML element text, same line: <password>...</password>
+    line = line.replace(XML_ELEMENT_RE,
+      (whole, tag: string, attrs: string, value: string) => {
+        if (!value.trim() || !isSecretConfigKey(tag)) return whole;
+        redactions += 1;
+        return `<${tag}${attrs}></${tag}>`;
+      });
+    // XML element text opening on this line, closing on a later one.
+    const xmlOpen = XML_OPEN_RE.exec(line);
+    if (xmlOpen && isSecretConfigKey(xmlOpen[1]) && !line.includes(`</${xmlOpen[1]}`)) {
+      redactions += 1;
+      xmlCloseTag = xmlOpen[1];
+      line = `${line.slice(0, xmlOpen.index)}<${xmlOpen[1]}${xmlOpen[2]}>`;
+      lines.push(scrubUrls(line));
+      continue;
+    }
     // FiveM `set <key> <value>` (value usually quoted).
     const fivem = FIVEM_SET_RE.exec(line);
     if (fivem && isSecretConfigKey(fivem[2])) {
       const value = fivem[4].trim();
-      const bare = value.replace(/^["']|["']$/g, '');
-      if (bare && !/^(true|false|null|none|changeme|example)$/i.test(bare)) {
+      if (!isExemptValue(value)) {
         redactions += 1;
         const quoted = /^["']/.test(value);
         line = `${fivem[1]}${fivem[2]}${fivem[3]}${quoted ? '""' : ''}`;
       }
     }
+    // PHP define() / $cfg['key'] = forms.
+    for (const re of [PHP_DEFINE_RE, ARRAY_ASSIGN_RE]) {
+      line = line.replace(re,
+        (whole, pre: string, key: string, mid: string, value: string) => {
+          if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
+          redactions += 1;
+          return `${pre}${key}${mid}""`;
+        });
+    }
+    if (CODE_CONFIG_RE.test(path)) {
+      line = line.replace(CODE_ASSIGN_RE,
+        (whole, lhs: string, value: string) => {
+          const key = lhs.replace(/\s*=\s*$/, '').replace(/^\$/, '');
+          if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
+          redactions += 1;
+          return `${lhs}""`;
+        });
+    }
     // Minified JSON on one line: the anchored key=value test only
     // ever sees the first key, and only when the line starts with it.
     line = line.replace(JSON_PAIR_RE,
       (whole, pre: string, key: string, mid: string, value: string) => {
-        if (!isSecretConfigKey(key)) return whole;
-        const bare = value.replace(/^["']|["']$/g, '');
-        if (!bare || /^(true|false|null|none|changeme|example)$/i.test(bare)) {
-          return whole;
-        }
+        if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
         redactions += 1;
-        const quoted = /^["']/.test(value);
-        return `${pre}${key}${mid}${quoted ? '""' : '""'}`;
+        return `${pre}${key}${mid}""`;
       });
+    if (line.includes('{')) {
+      line = line.replace(FLOW_PAIR_RE,
+        (whole, pre: string, key: string, mid: string, value: string) => {
+          if (!isSecretConfigKey(key) || isExemptValue(value)) return whole;
+          redactions += 1;
+          return `${pre}${key}${mid}""`;
+        });
+    }
     const match = CONFIG_LINE_RE.exec(line);
     if (match && isSecretConfigKey(match[2])) {
-      const value = match[4].trim().replace(/,$/, '');
-      const bare = value.replace(/^["']|["']$/g, '');
-      if (bare && !/^(true|false|null|none|changeme|example)$/i.test(bare)) {
+      const value = match[4].trim();
+      const keyIndent = indent;
+      // YAML block scalar: token: | / >- / |2 … value is the
+      // following indented lines.
+      if (/^[|>][+-]?\d*\s*(#.*)?$/.test(value)) {
         redactions += 1;
-        const comma = match[4].trimEnd().endsWith(',') ? ',' : '';
+        blockIndent = keyIndent;
+        lines.push(`${match[1]}${match[2]}${match[3]}`);
+        continue;
+      }
+      if (!value || value === ',') {
+        // Empty value: JSON/YAML may put the scalar on the next line.
+        pendingScalarIndent = keyIndent;
+        lines.push(scrubUrls(line));
+        continue;
+      }
+      if (!isExemptValue(value)) {
+        redactions += 1;
+        const comma = value.endsWith(',') ? ',' : '';
         const quoted = /^["']/.test(value);
-        return `${match[1]}${match[2]}${match[3]}${quoted ? '""' : ''}${comma}`;
+        // Unterminated quote: the value continues on following lines.
+        const quote = value[0];
+        if ((quote === '"' || quote === "'") && !value.slice(1).includes(quote)) {
+          quoteClose = quote;
+        }
+        lines.push(`${match[1]}${match[2]}${match[3]}${quoted ? '""' : ''}${comma}`);
+        continue;
       }
     }
-    return line
-      .replace(URL_CREDENTIAL_RE, (_m, scheme: string) => {
-        redactions += 1;
-        return `${scheme}REDACTED@`;
-      })
-      /* Hunt73: a Discord webhook URL is a credential even under a
-         generic key (url:/endpoint:) — blank the token tail. */
-      .replace(/(discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s"']+/gi,
-        (_m, head: string) => {
-          redactions += 1;
-          return `${head}REDACTED`;
-        });
-  });
-  return { text: lines.join('\n'), redactions };
+    lines.push(scrubUrls(line));
+  }
+  let out = lines.join('\n');
+  /* JSON parse attempt: catches values the line pass cannot see
+     (next-line values at same indent, escaped keys). Scrub the exact
+     secret values (raw + JSON-escaped spelling) from the output. */
+  if (/\.json(\.(bak|old|orig|save|backup)(\.\d+)?)?$/i.test(path)) {
+    try {
+      const secrets: string[] = [];
+      collectJsonSecretValues(JSON.parse(text) as unknown, secrets);
+      for (const secret of new Set(secrets)) {
+        const escaped = JSON.stringify(secret).slice(1, -1);
+        for (const needle of new Set([secret, escaped])) {
+          if (needle && out.includes(needle)) {
+            out = out.split(needle).join('');
+            redactions += 1;
+          }
+        }
+      }
+    } catch { /* JSONC / invalid: line pass already ran */ }
+  }
+  return { text: out, redactions };
 }
 
 export function isRedactableSnapConfig(path: string, size: number): boolean {
-  return size <= REDACT_MAX_BYTES && REDACTABLE_CONFIG_RE.test(path);
+  return size <= REDACT_MAX_BYTES && isRedactableSnapPath(path);
 }
 
 const EXECUTABLE_RE = /\.(sh|bash|zsh|exe|dll|so|dylib|bat|cmd|ps1|com|msi|appimage)$/i;

@@ -1,6 +1,6 @@
 import type { APIContext } from 'astro';
 import { endSession, sessionAccount, startSession } from '../../server/accounts';
-import { envFlagOn } from '../../server/env-validation';
+import { clientIpOf } from './client-ip';
 
 function secure(context: APIContext) {
   return (process.env.MICAHOST_ORIGIN ?? context.url.origin).startsWith('https://');
@@ -26,15 +26,10 @@ export function clearSession(context: APIContext) {
 
 export function setSession(context: APIContext, accountId: number, opts?: { otpVerified?: boolean }) {
   endSession(context.cookies.get(cookieName(context))?.value);
-  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? context.request.headers.get('cf-connecting-ip') : null;
-  let clientIp = cfIp ?? '';
-  if (!clientIp) {
-    try {
-      clientIp = context.clientAddress ?? '';
-    } catch {
-      clientIp = '';
-    }
-  }
+  /* Shared resolution: cf-only recorded the Caddy loopback peer (or a
+     spoofable/unvalidated cf value) as every session's IP. */
+  const resolvedIp = clientIpOf(context);
+  const clientIp = resolvedIp === 'unknown' ? '' : resolvedIp;
   const userAgent = context.request.headers.get('user-agent') ?? '';
   const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp, otpVerified: opts?.otpVerified });
   context.cookies.set(cookieName(context), token, {

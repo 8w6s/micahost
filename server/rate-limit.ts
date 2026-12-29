@@ -16,7 +16,7 @@
  * instead of resetting someone else's limit.
  */
 
-import { envFlagOn } from './env-validation';
+import { resolveClientIp } from './client-ip';
 
 interface Bucket {
   hits: number[];
@@ -139,12 +139,13 @@ export class RateLimiter {
    an amplification/quota drain. One shared per-provider+IP bucket,
    generous enough for provider retry bursts from a few egress IPs;
    a 429 tells the provider to retry later instead of dropping money
-   events silently. IP comes from the socket unless Cloudflare trust
-   is explicitly configured (same rule as wake/guest routes). */
+   events silently. IP resolution is the shared resolveClientIp
+   (same rule as wake/guest routes). */
 function paymentClientIp(clientAddress: string | undefined, request: Request): string {
-  const trustCf = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE');
-  const cfIp = trustCf ? request.headers.get('cf-connecting-ip') : null;
-  return cfIp && /^[0-9a-f.:]+$/i.test(cfIp) ? cfIp : (clientAddress || 'unknown');
+  /* Shared resolution (cf / x-real-ip from the trusted local proxy,
+     isIP-validated): cf-only collapsed every Caddy visitor into one
+     global bucket, and the old charset regex accepted non-IPs. */
+  return resolveClientIp(clientAddress, request.headers);
 }
 
 const webhookLimiter = new RateLimiter();
