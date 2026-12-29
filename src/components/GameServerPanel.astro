@@ -728,18 +728,19 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'files' && <section class="mp-files-shell" data-files>
         <div class="mp-files-head">
           <div class="game-file-nav mp-files-crumb">
-            <button type="button" class="ide-icon-btn" data-file-up data-demo-interactive="true" title={g.parentDirBtn} aria-label={g.parentDirBtn} disabled={!preview && !connected}><Icon name="arrow-right" size={14} /></button>
+            <button type="button" class="ide-icon-btn" data-file-up data-demo-interactive="true" title={g.parentDirBtn} aria-label={g.parentDirBtn} disabled={!preview && !connected}><Icon name="arrow-right" size={16} /></button>
             <code class="ide-path" data-file-path>/</code>
           </div>
           <div class="game-file-search mp-files-search">
+            <Icon name="search" size={16} />
             <input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" placeholder={g.fileSearchPlaceholder} aria-label={g.fileSearchPlaceholder} data-file-search data-demo-interactive="true" disabled={!preview && !connected} />
           </div>
           <div class="game-file-actions">
-            <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={14} /></button>
-            <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={14} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
-            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={14} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
-            {service?.panel_type !== 'code' && <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={14} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>}
-            <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}>{lang === 'en' ? 'Upload' : 'Tải lên'}</button>
+            <button type="button" class="ide-icon-btn" data-files-refresh title={g.refreshBtn} aria-label={g.refreshBtn} disabled={preview || !connected}><Icon name="refresh" size={16} /></button>
+            <button class="game-power-button" type="button" data-file-new-file disabled={preview || !connected}><Icon name="file" size={16} /> {lang === 'en' ? 'New file' : 'Tệp mới'}</button>
+            <button class="game-power-button" type="button" data-file-new-folder disabled={preview || !connected}><Icon name="folder" size={16} /> {lang === 'en' ? 'Folder' : 'Thư mục'}</button>
+            {service?.panel_type !== 'code' && <a class="game-power-button" href={preview ? '/panel/demo/?tab=backups#world-import' : `/panel/${serverId}/?tab=backups#world-import`} title={g.wiDesc}><Icon name="archive-file" size={16} /> {lang === 'en' ? 'Import world .zip' : 'Nhập world .zip'}</a>}
+            <button class="game-power-button start" type="button" data-file-upload-button disabled={preview || !connected}><Icon name="upload" size={16} /> {lang === 'en' ? 'Upload' : 'Tải lên'}</button>
             <input type="file" data-file-upload multiple hidden disabled={preview || !connected} />
           </div>
         </div>
