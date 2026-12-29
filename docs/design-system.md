@@ -371,3 +371,12 @@ canvas stays mid-light grey so content keeps contrast. Hero top
 darkened 2026-12-29 (user: hero area too white): wash runs
 `#c2ccd3` -> `#d2d8dc` -> `--bg`, sky radials deepened/halved, so
 the hero sits at/below canvas tone instead of glaring above it.
+
+## Landing dark (2026-12-29, user: "theo tông đen đi")
+
+Landing only (`body.landing-dark` on `/`): black canvas `--bg #0a0b0d`,
+cards `--surface #141619`, nav `--header-surface #0d0e10`, ink
+`#f2f4f6` (17.9:1), muted `#b8bfc8` (10.6:1), accent sky `#7dd3fc`
+(11.8:1) for eyebrow/headline/links, primary `--brand #0369a1` with
+white text (5.9:1). Typographic hero stays — no receipt, console,
+globe, sparkles or circles. Panel/admin keep the light Color3 tokens.
