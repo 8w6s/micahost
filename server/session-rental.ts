@@ -493,6 +493,19 @@ export function normalizeInviteCode(value: string): string {
   return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
 }
 
+/** Mã mời mới không trùng mã đang dùng (tạo buổi/đổi mã/kick). */
+function freshInviteCode(db: ReturnType<typeof database>, exclude?: string): string {
+  let inviteCode = newInviteCode();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const clash = db.query<{ id: string }, [string]>(
+      'SELECT id FROM rental_sessions WHERE invite_code = ?',
+    ).get(inviteCode);
+    if (!clash && inviteCode !== exclude) break;
+    inviteCode = newInviteCode();
+  }
+  return inviteCode;
+}
+
 function getSessionRow(db: ReturnType<typeof database>, sessionId: string): RentalSession | null {
   return db.query<RentalSession, [string]>('SELECT * FROM rental_sessions WHERE id = ?').get(sessionId) ?? null;
 }
@@ -521,6 +534,15 @@ function guestCreditedTotal(db: ReturnType<typeof database>, sessionId: string):
   return db.query<{ total: number }, [string]>(
     `SELECT COALESCE(SUM(amount), 0) AS total FROM rental_session_payments
      WHERE session_id = ? AND kind = 'guest_share' AND status = 'credited'`,
+  ).get(sessionId)?.total ?? 0;
+}
+
+/** A4: QR khách đang chờ giữ chỗ số tiền còn thiếu — không tạo 10 QR
+ *  cùng mệnh giá rẻ rồi tất cả cùng mua giờ promo khi thanh toán. */
+function guestPendingTotal(db: ReturnType<typeof database>, sessionId: string): number {
+  return db.query<{ total: number }, [string]>(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM rental_session_payments
+     WHERE session_id = ? AND kind = 'guest_share' AND status = 'pending'`,
   ).get(sessionId)?.total ?? 0;
 }
 
@@ -603,6 +625,48 @@ function creditWallet(db: ReturnType<typeof database>, accountId: number, amount
 }
 
 /**
+ * Buổi active đã qua ends_at nhưng sweep chưa kịp kết thúc (sync QR chạy
+ * không qua sweep) phải được coi như đã ended: cộng giờ vào mốc quá khứ
+ * là mất giờ đã trả. Buổi chưa provision xong thì đồng hồ đang dừng
+ * (H6) nên ends_at quá khứ chưa phải hết giờ thật.
+ */
+function sessionEffectivelyEnded(session: RentalSession, now: number): boolean {
+  return session.status === 'active' && session.provisioned_at !== null
+    && session.ends_at !== null && session.ends_at <= now;
+}
+
+function sessionServiceStatus(
+  db: ReturnType<typeof database>, session: RentalSession,
+): { status: string; status_note: string | null } | null {
+  if (!session.service_id) return null;
+  return db.query<{ status: string; status_note: string | null }, [string]>(
+    'SELECT status, status_note FROM services WHERE id = ?',
+  ).get(session.service_id) ?? null;
+}
+
+/**
+ * Chỉ nhận tiền phần chia/khách/cover khi buổi còn chạy thật: đang gom
+ * (chưa có service), service active, hoặc pending/provisioning còn trong
+ * cửa sổ cấp phát. Service failed/terminated/suspended (admin) hoặc quá
+ * cửa sổ cấp phát thì tiền phải ở lại ví người trả / vào refund hold,
+ * không cộng giờ cho một server sẽ không chạy.
+ */
+function sessionAcceptsShareMoney(
+  db: ReturnType<typeof database>, session: RentalSession, now: number,
+): boolean {
+  if (session.status === 'collecting') return !session.service_id;
+  if (session.status !== 'active' || sessionEffectivelyEnded(session, now)) return false;
+  const svc = sessionServiceStatus(db, session);
+  if (!svc) return false;
+  if (svc.status === 'active') return true;
+  if ((svc.status === 'pending' || svc.status === 'provisioning')
+    && (session.provision_deadline_at === null || session.provision_deadline_at > now)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * M2: cancel pending guest QRs (revoke/rotate/close) so a revoked link's
  * QR can no longer be paid into the session; any partial amount already
  * received for such an invoice goes to a refund hold, never the host wallet.
@@ -616,12 +680,31 @@ function cancelPendingGuestPayments(
   const pending = listSessionPayments(db, session.id)
     .filter((payment) => payment.kind === 'guest_share' && payment.status === 'pending');
   for (const payment of pending) {
+    let invoicePaid = false;
     if (payment.invoice_id) {
+      invoicePaid = db.query<{ status: string }, [string]>(
+        'SELECT status FROM invoices WHERE id = ?',
+      ).get(payment.invoice_id)?.status === 'paid';
       const partial = db.query<{ total: number }, [string]>(
         `SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger
          WHERE invoice_id = ? AND disposition = 'partial'`,
       ).get(payment.invoice_id)?.total ?? 0;
-      if (partial > 0) {
+      if (invoicePaid) {
+        /* A1: QR đã được xác nhận paid nhưng chưa sync ghi nhận vào buổi
+           mà link bị thu hồi/đổi hoặc buổi đóng: toàn bộ số tiền khách
+           đã trả vào refund hold (phần partial nếu còn là một phần của
+           khoản này, không hold trùng), payment về trạng thái cuối
+           'refunded' để sync sau không ghi nhận/nhân đôi nữa. */
+        recordGuestRefundHold(db, {
+          sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
+          hostAccountId: session.host_account_id, displayName: payment.display_name,
+          amount: payment.amount, reason: `${reason}:paid_unsynced`, now,
+        });
+        if (partial > 0) {
+          db.query(`UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold'
+            WHERE invoice_id = ? AND disposition = 'partial'`).run(payment.invoice_id);
+        }
+      } else if (partial > 0) {
         recordGuestRefundHold(db, {
           sessionId: session.id, paymentId: payment.id, invoiceId: payment.invoice_id,
           hostAccountId: session.host_account_id, displayName: payment.display_name,
@@ -635,8 +718,10 @@ function cancelPendingGuestPayments(
       db.query("UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE invoice_id = ? AND status = 'pending'")
         .run(now, payment.invoice_id);
     }
-    db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
-      .run(payment.id);
+    db.query(`UPDATE rental_session_payments
+      SET status = ?, credited_at = CASE WHEN ? = 1 THEN ? ELSE credited_at END
+      WHERE id = ? AND status = 'pending'`)
+      .run(invoicePaid ? 'refunded' : 'expired', invoicePaid ? 1 : 0, now, payment.id);
   }
 }
 
@@ -655,7 +740,7 @@ function refundAndClose(
     if (member.status === 'paid' && member.paid_amount > 0) {
       const balanceAfter = creditWallet(db, member.account_id, member.paid_amount);
       walletLedger(db, member.account_id, 'refund', member.paid_amount, balanceAfter, session.id,
-        `Hoàn phần chia buổi chơi ${session.invite_code} (${status === 'expired' ? 'hết hạn chờ gom tiền' : 'host đã huỷ buổi'})`, now);
+        `Hoàn phần chia buổi chơi (${status === 'expired' ? 'hết hạn chờ gom tiền' : 'host đã huỷ buổi'})`, now);
       db.query("UPDATE rental_session_members SET status = 'refunded' WHERE id = ?").run(member.id);
     }
     if (member.invoice_id) {
@@ -677,16 +762,48 @@ function refundAndClose(
         amount: payment.amount, reason: `session_${status}`, now,
       });
       db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
+    } else if (payment.kind === 'extend' && payment.status === 'credited') {
+      /* Gia hạn đã ghi nhận mà buổi đóng trước khi chạy (vd cấp phát
+         thất bại đã xử lý riêng thì trạng thái đã là 'refunded'). */
+      const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+      walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+        'Hoàn khoản gia hạn buổi chơi (buổi đã đóng)', now);
+      db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
     } else if (payment.kind === 'extend' && payment.status === 'pending') {
-      if (payment.invoice_id) {
-        db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(payment.invoice_id);
+      /* A1: QR gia hạn đã paid nhưng chưa sync thì hoàn đủ vào ví host
+         và chốt 'wallet_credited', không expire làm kẹt tiền; sync sau
+         chỉ nhặt 'pending' nên không hoàn hai lần. */
+      const invoicePaid = payment.invoice_id
+        ? db.query<{ status: string }, [string]>(
+          'SELECT status FROM invoices WHERE id = ?',
+        ).get(payment.invoice_id)?.status === 'paid'
+        : false;
+      if (invoicePaid) {
+        const claimed = db.query(
+          "UPDATE rental_session_payments SET status = 'wallet_credited', credited_at = ? WHERE id = ? AND status = 'pending'",
+        ).run(now, payment.id);
+        if (claimed.changes === 1) {
+          const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
+          walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
+            'Hoàn ví khoản gia hạn QR buổi chơi (buổi đã đóng trước khi ghi nhận)', now);
+        }
+      } else {
+        if (payment.invoice_id) {
+          db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(payment.invoice_id);
+        }
+        db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ?").run(payment.id);
       }
-      db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ?").run(payment.id);
     }
   }
   db.query("UPDATE rental_guest_links SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL")
     .run(now, session.id);
-  db.query('UPDATE rental_sessions SET status = ?, updated_at = ? WHERE id = ?').run(status, now, session.id);
+  /* A8: buổi đã có service mà bị đóng (hoàn tiền cấp phát thất bại) vẫn
+     phải được sweep dừng container: reset dấu power để stop sweep nhặt. */
+  db.query(`UPDATE rental_sessions
+    SET status = ?, updated_at = ?,
+      power_synced_at = CASE WHEN service_id IS NOT NULL THEN NULL ELSE power_synced_at END,
+      power_attempts = CASE WHEN service_id IS NOT NULL THEN 0 ELSE power_attempts END
+    WHERE id = ?`).run(status, now, session.id);
 }
 
 /**
@@ -741,7 +858,7 @@ function activateSession(db: ReturnType<typeof database>, session: RentalSession
   db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
     VALUES (?, ?, 'created', NULL, 'pending', ?, ?)`)
     .run(serviceId, session.host_account_id,
-      `Buổi chơi chia tiền ${session.invite_code}: chủ buổi đã trả, server bật với ${paidAmount}/${session.total_amount} ₫ đã gom`, now);
+      `Buổi chơi chia tiền: chủ buổi đã trả, server bật với ${paidAmount}/${session.total_amount} ₫ đã gom`, now);
   db.query(`UPDATE rental_sessions
     SET status = 'active', service_id = ?, order_id = ?, starts_at = ?, ends_at = ?,
         provisioned_at = NULL, provision_deadline_at = ?, updated_at = ?
@@ -770,6 +887,10 @@ function afterSharePayment(
     return activateSession(db, fresh, now, paidTotal(members) + guestCreditedTotal(db, fresh.id));
   }
   if (fresh.status === 'active' && fresh.ends_at && fresh.service_id) {
+    /* A2/A3 phòng thủ cuối: buổi đã qua ends_at (sweep chưa kết thúc)
+       hoặc service không còn chạy thì không cộng giờ vào quá khứ/server
+       chết. Các đường thu tiền đã chặn trước khi trừ/ghi nhận. */
+    if (!sessionAcceptsShareMoney(db, fresh, now)) return null;
     const extraMs = Math.round(fresh.duration_hours * 3_600_000 * (amountJustPaid / fresh.total_amount));
     if (extraMs > 0) {
       const newEndsAt = fresh.ends_at + extraMs;
@@ -799,11 +920,27 @@ export function settleSessionProvisioning(serviceId: string, now = Date.now()): 
     const session = db.query<RentalSession, [string]>(
       'SELECT * FROM rental_sessions WHERE service_id = ?',
     ).get(serviceId);
-    if (!session || session.status !== 'active' || session.provisioned_at) return 'none';
+    if (!session) return 'none';
     const svc = db.query<{ status: string }, [string]>(
       'SELECT status FROM services WHERE id = ?',
     ).get(serviceId);
     if (!svc) return 'none';
+    /* A8: cấp phát xong muộn sau khi buổi đã hoàn tiền/đóng — container
+       đang chạy cho một buổi cancelled phải bị tạm ngưng + dừng thật,
+       không để chạy miễn phí ngoài sweep. */
+    if (session.status === 'cancelled' || session.status === 'expired') {
+      if (['active', 'pending', 'provisioning', 'failed'].includes(svc.status)) {
+        db.query(`UPDATE services SET status = 'suspended',
+          status_note = 'Buổi chơi đã hoàn tiền do không cấp phát được'
+          WHERE id = ?`).run(serviceId);
+        db.query(`UPDATE rental_sessions
+          SET power_synced_at = NULL, power_attempts = 0, updated_at = ?
+          WHERE id = ?`).run(now, session.id);
+        return 'refunded';
+      }
+      return svc.status === 'suspended' && !session.power_synced_at ? 'refunded' : 'none';
+    }
+    if (session.status !== 'active' || session.provisioned_at) return 'none';
     if (svc.status === 'active') {
       const delay = Math.max(0, now - (session.starts_at ?? now));
       if (delay > 0 && session.ends_at) {
@@ -823,7 +960,13 @@ export function settleSessionProvisioning(serviceId: string, now = Date.now()): 
     }
     return 'pending';
   });
-  return run.immediate();
+  const outcome = run.immediate();
+  /* A8: hoàn tiền xong phải dừng container thật ngay (không chờ sweep
+     định kỳ); sweep stop cũng nhặt cancelled nên lỗi ở đây được thử lại. */
+  if (outcome === 'refunded') {
+    void stopEndedSessionContainers(now).catch(() => undefined);
+  }
+  return outcome;
 }
 
 function refundUnprovisionedSession(
@@ -833,19 +976,28 @@ function refundUnprovisionedSession(
   reason: string,
 ) {
   if (session.bundle_id) {
-    // Give the bundle credit back: the session never ran.
-    // L13: a bundle that expired while provisioning was failing gets its
-    // credit back with a 7-day grace instead of silently losing it. A
-    // refunded bundle stays refunded (host already compensated in money).
-    db.query(`UPDATE session_bundles
-      SET sessions_used = MAX(0, sessions_used - 1),
-          status = CASE
-            WHEN status = 'exhausted' AND expires_at > ? THEN 'active'
-            WHEN status = 'expired' THEN 'active'
-            ELSE status END,
-          expires_at = CASE WHEN status = 'expired' THEN MAX(expires_at, ? + 7 * 86400000) ELSE expires_at END,
-          updated_at = ?
-      WHERE id = ?`).run(now, now, now, session.bundle_id);
+    /* Give the bundle credit back: the session never ran.
+       A7: chỉ bundle còn hạn (active/exhausted chưa quá expires_at) mới
+       nhận lại credit dùng tiếp. Bundle đã refunded (phần chưa dùng đã
+       hoàn tiền, credit này chưa), đã expired, hoặc exhausted-quá-hạn
+       thì hoàn riêng credit này vào ví theo price_per_session — không
+       revive toàn bộ credit còn lại đã hết hạn, không để mất credit. */
+    const bundle = db.query<{
+      status: SessionBundleStatus; expires_at: number; price_per_session: number;
+    }, [string]>(
+      'SELECT status, expires_at, price_per_session FROM session_bundles WHERE id = ?',
+    ).get(session.bundle_id);
+    if (bundle && (bundle.status === 'active' || bundle.status === 'exhausted')
+      && bundle.expires_at > now) {
+      db.query(`UPDATE session_bundles
+        SET sessions_used = MAX(0, sessions_used - 1), status = 'active', updated_at = ?
+        WHERE id = ?`).run(now, session.bundle_id);
+    } else if (bundle) {
+      const balanceAfter = creditWallet(db, session.host_account_id, bundle.price_per_session);
+      walletLedger(db, session.host_account_id, 'refund', bundle.price_per_session,
+        balanceAfter, session.bundle_id,
+        'Hoàn 1 buổi gói chưa chạy được (server không cấp phát được)', now, 'session_bundle');
+    }
     // Bundle host member "paid" with a credit, not wallet money: refunding
     // it to the wallet would mint money. Mark refunded without credit.
     db.query(`UPDATE rental_session_members SET status = 'refunded'
@@ -857,7 +1009,7 @@ function refundUnprovisionedSession(
     if (payment.kind === 'extend' && payment.status === 'credited') {
       const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
       walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
-        `Hoàn khoản gia hạn buổi ${session.invite_code} (server không cấp phát được)`, now);
+        'Hoàn khoản gia hạn buổi chơi (server không cấp phát được)', now);
       db.query("UPDATE rental_session_payments SET status = 'refunded' WHERE id = ?").run(payment.id);
     }
   }
@@ -1322,6 +1474,7 @@ export function getRentalSessionView(sessionId: string, accountId: number): Rent
 }
 
 let lastListSweepAt = 0;
+let lastListSyncAt = 0;
 export function listMyRentalSessions(accountId: number): RentalSessionView[] {
   ensureSessionRentalTables();
   // L13: list views re-swept the whole table per render; scheduler and
@@ -1342,7 +1495,12 @@ export function listMyRentalSessions(accountId: number): RentalSessionView[] {
   // syncSessionSharePayments(sessionId) plus ~6 queries (~400 queries,
   // 67ms median for 50 sessions seeded). One global sync (same sweep
   // the 60s scheduler runs) + batched reads build identical views.
-  syncSessionSharePayments(undefined, nowMs);
+  // B7: global sync throttled like the sweep — a list render must not
+  // re-sync every session in the system; detail view syncs its own.
+  if (nowMs - lastListSyncAt >= 10_000) {
+    lastListSyncAt = nowMs;
+    syncSessionSharePayments(undefined, nowMs);
+  }
   const ids = idRows.map((row) => row.id);
   const marks = ids.map(() => '?').join(', ');
   const sessions = new Map(
@@ -1435,9 +1593,11 @@ export function payShareWithWallet(sessionId: string, accountId: number, now = D
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (me.status === 'paid') return { alreadyPaid: true, activatedServiceId: null as string | null };
     if (me.status !== 'unpaid') throw new Error('member not payable');
+    // A2/A3: không thu tiền cho buổi đã qua giờ/service đã chết.
+    if (!sessionAcceptsShareMoney(db, session, now)) throw new Error('session not collecting');
     const balanceAfter = debitWallet(db, accountId, me.share_amount);
     walletLedger(db, accountId, 'payment', -me.share_amount, balanceAfter, session.id,
-      `Trả phần chia buổi chơi ${session.invite_code} (${session.product_name} ${session.duration_hours}h)`, now);
+      `Trả phần chia buổi chơi (${session.product_name} ${session.duration_hours}h)`, now);
     db.query("UPDATE rental_session_members SET status = 'paid', paid_amount = ?, paid_at = ? WHERE id = ?")
       .run(me.share_amount, now, me.id);
     db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
@@ -1470,12 +1630,13 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     if (me.status === 'paid') throw new Error('already paid');
     if (me.status !== 'unpaid') throw new Error('member not payable');
+    if (!sessionAcceptsShareMoney(db, session, now)) throw new Error('session not collecting');
     if (me.invoice_id) {
       const existing = db.query<{ id: string; number: string; amount: number; status: string }, [string]>(
         'SELECT id, number, amount, status FROM invoices WHERE id = ?',
       ).get(me.invoice_id);
       if (existing && existing.status === 'unpaid' && existing.amount === Math.max(me.share_amount, SESSION_QR_MIN_TOPUP_VND)) {
-        return { invoiceId: existing.id, number: existing.number, amount: existing.amount, reused: true };
+        return { invoiceId: existing.id, number: existing.number, amount: existing.amount, shareAmount: me.share_amount, reused: true };
       }
       if (existing && existing.status === 'paid') throw new Error('payment syncing');
     }
@@ -1491,7 +1652,7 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
       VALUES (?, ?, ?, ?, 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
       .run(orderId, accountId, walletTopupProductId,
-        `Phần chia buổi chơi ${session.invite_code}`, topupAmount, topupAmount, now);
+        'Phần chia buổi chơi', topupAmount, topupAmount, now);
     // L4: QR phần chia buổi không hưởng bonus nạp ví (snapshot 0).
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, period_start, period_end, topup_bonus_vnd)
@@ -1530,13 +1691,17 @@ export function syncSessionSharePayments(sessionId?: string, now = Date.now()): 
         // Bughunt24: licensing-held session — do not debit the share;
         // the QR topup stays in the member's wallet.
         if (!sessionProductSellable(db, session.product_id)) return null;
+        // A2/A3: buổi đã qua ends_at hoặc service failed/terminated/
+        // suspended/quá cửa sổ cấp phát thì không trừ ví; tiền nạp ở lại
+        // ví member (host đánh thức lại trong grace thì sync sau trừ).
+        if (!sessionAcceptsShareMoney(db, session, now)) return null;
         const member = db.query<RentalMember, [string]>(
           "SELECT *, '' AS display_name FROM rental_session_members WHERE id = ?",
         ).get(row.member_id);
         if (!member || member.status !== 'unpaid') return null;
         const balanceAfter = debitWallet(db, member.account_id, member.share_amount);
         walletLedger(db, member.account_id, 'payment', -member.share_amount, balanceAfter, session.id,
-          `Trả phần chia buổi chơi ${session.invite_code} qua VietQR`, now);
+          'Trả phần chia buổi chơi qua VietQR', now);
         db.query("UPDATE rental_session_members SET status = 'paid', paid_amount = ?, paid_at = ? WHERE id = ?")
           .run(member.share_amount, now, member.id);
         db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
@@ -1571,10 +1736,21 @@ export function coverRemainingWithWallet(sessionId: string, accountId: number, n
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
     const remaining = session.total_amount - paidTotal(members) - guestCreditedTotal(db, session.id);
-    if (remaining <= 0) return { covered: 0, activatedServiceId: afterSharePayment(db, session, 0, now) };
+    if (remaining <= 0) {
+      /* A5: bạn bè/khách đã trả đủ 100% nhưng host chưa trả phần mình:
+         đánh dấu host đã trả (không trừ ví host — tiền đã gom đủ) rồi
+         kích hoạt, thay vì trả ok mà buổi không bao giờ bật. */
+      if (session.status === 'collecting' && me.status !== 'paid') {
+        db.query("UPDATE rental_session_members SET status = 'paid', paid_at = COALESCE(paid_at, ?) WHERE id = ?")
+          .run(now, me.id);
+      }
+      return { covered: 0, activatedServiceId: afterSharePayment(db, session, 0, now) };
+    }
+    // A2/A3: không cover cho buổi đã qua giờ/service đã chết.
+    if (!sessionAcceptsShareMoney(db, session, now)) throw new Error('session not collecting');
     const balanceAfter = debitWallet(db, accountId, remaining);
     walletLedger(db, accountId, 'payment', -remaining, balanceAfter, session.id,
-      `Host trả nốt phần còn thiếu buổi chơi ${session.invite_code}`, now);
+      'Host trả nốt phần còn thiếu buổi chơi', now);
     db.query(`UPDATE rental_session_members
       SET status = 'paid', paid_amount = paid_amount + ?, paid_at = COALESCE(paid_at, ?)
       WHERE id = ?`).run(remaining, now, me.id);
@@ -1598,14 +1774,7 @@ export function rotateInviteCode(sessionId: string, accountId: number, now = Dat
     const { session } = requireMemberSession(db, sessionId, accountId);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
-    let inviteCode = newInviteCode();
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const clash = db.query<{ id: string }, [string]>(
-        'SELECT id FROM rental_sessions WHERE invite_code = ?',
-      ).get(inviteCode);
-      if (!clash && inviteCode !== session.invite_code) break;
-      inviteCode = newInviteCode();
-    }
+    const inviteCode = freshInviteCode(db, session.invite_code);
     db.query('UPDATE rental_sessions SET invite_code = ?, updated_at = ? WHERE id = ?')
       .run(inviteCode, now, session.id);
     return { inviteCode };
@@ -1646,15 +1815,36 @@ export function leaveRentalSession(
       throw new Error('host only');
     }
     if (target.is_host === 1) throw new Error('host cannot leave');
-    if (target.status === 'paid') throw new Error('paid member cannot leave');
+    /* B10: ghế bundle miễn phí có status 'paid' nhưng paid_amount = 0 —
+       rời/bị đuổi được như member chưa trả; member đã trả tiền thật
+       vẫn không rời được (tránh mất tiền/đòi hoàn ngoài luồng). */
+    const freeBundleSeat = Boolean(session.bundle_id) && target.paid_amount === 0;
+    if (target.status === 'paid' && !freeBundleSeat) throw new Error('paid member cannot leave');
     if (target.invoice_id) {
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'")
         .run(target.invoice_id);
     }
     db.query("UPDATE rental_session_members SET status = 'left', invoice_id = NULL WHERE id = ?")
       .run(target.id);
-    db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
-    return { left: true };
+    /* B5: host đuổi member thì đổi mã mời ngay trong cùng transaction —
+       người bị đuổi không vào lại được bằng mã cũ; member tự rời thì
+       mã giữ nguyên nên vẫn quay lại được. Host nhận thông báo (không
+       chứa mã mới) và xem mã mới trên trang buổi chơi. */
+    const kicked = target.account_id !== accountId;
+    if (kicked) {
+      db.query('UPDATE rental_sessions SET invite_code = ?, updated_at = ? WHERE id = ?')
+        .run(freshInviteCode(db, session.invite_code), now, session.id);
+      db.query(`INSERT INTO rental_session_notices
+        (id, account_id, session_id, kind, title, body, created_at)
+        VALUES (?, ?, ?, 'invite_rotated', ?, ?, ?)`)
+        .run(randomUUID(), session.host_account_id, session.id,
+          'Mã mời đã được đổi',
+          'Mã mời của buổi chơi đã tự động đổi sau khi đuổi thành viên, mã cũ không còn dùng được. Xem mã mới trên trang buổi chơi để chia sẻ lại.',
+          now);
+    } else {
+      db.query('UPDATE rental_sessions SET updated_at = ? WHERE id = ?').run(now, session.id);
+    }
+    return { left: true, inviteRotated: kicked };
   });
   return run.immediate();
 }
@@ -1676,7 +1866,10 @@ function applyExtension(
   if (!session.ends_at || !session.service_id || !session.order_id) {
     throw new Error('session not active');
   }
-  const woke = session.status === 'ended';
+  /* A2: active đã qua ends_at (sync QR không qua sweep) coi như ended —
+     gia hạn tính từ now (wake), không cộng giờ vào quá khứ. Buổi chưa
+     provision xong đồng hồ đang dừng nên vẫn gia hạn từ ends_at. */
+  const woke = session.status === 'ended' || sessionEffectivelyEnded(session, now);
   if (woke && now - session.ends_at > SESSION_WAKE_GRACE_MS) throw new Error('session not active');
   if (woke) {
     const activeCount = db.query<{ n: number }, [number, string]>(
@@ -1694,7 +1887,15 @@ function applyExtension(
   const svc = db.query<{ status: string; status_note: string | null }, [string]>(
     'SELECT status, status_note FROM services WHERE id = ?',
   ).get(session.service_id);
-  if (!svc || svc.status === 'terminated') throw new Error('session not active');
+  // A3: failed cũng như terminated — không thu tiền gia hạn cho server chết;
+  // pending/provisioning chỉ nhận trong cửa sổ cấp phát.
+  if (!svc || svc.status === 'terminated' || svc.status === 'failed') {
+    throw new Error('session not active');
+  }
+  if ((svc.status === 'pending' || svc.status === 'provisioning')
+    && session.provision_deadline_at !== null && session.provision_deadline_at <= now) {
+    throw new Error('session not active');
+  }
   const sessionEndedSuspend = svc.status === 'suspended'
     && /Hết buổi chơi|Hết giờ buổi chơi/.test(svc.status_note ?? '');
   if (svc.status === 'suspended' && !sessionEndedSuspend) {
@@ -1764,13 +1965,14 @@ export function extendRentalSession(
     if (!session.ends_at || !session.service_id || !session.order_id) {
       throw new Error('session not active');
     }
-    if (session.status === 'ended' && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
+    if ((session.status === 'ended' || sessionEffectivelyEnded(session, now))
+      && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
       throw new Error('session not active');
     }
     const price = sessionExtendVnd(session.ram, extraHours, extendOverrideFor(db, session.product_id));
     const balanceAfter = debitWallet(db, accountId, price);
     walletLedger(db, accountId, 'payment', -price, balanceAfter, session.id,
-      `Gia hạn buổi chơi ${session.invite_code} thêm ${extraHours}h`, now);
+      `Gia hạn buổi chơi thêm ${extraHours}h`, now);
     const applied = applyExtension(db, session, extraHours, price, now, 'từ ví');
     const invoiceId = randomUUID();
     const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
@@ -1820,14 +2022,14 @@ function claimEndingWarnings(
       if (claimed.changes !== 1) return [] as typeof emails;
       const minutesLeft = Math.max(1, Math.ceil(((session.ends_at ?? now) - now) / 60_000));
       const title = `Buổi chơi sắp hết giờ (còn ~${minutesLeft} phút)`;
-      const body = `Buổi "${session.title || session.product_name}" (${session.invite_code}) còn khoảng ${minutesLeft} phút nữa là hết giờ. Gia hạn thêm bằng ví hoặc quét VietQR ngay trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.`;
+      const body = `Buổi "${session.title || session.product_name}" còn khoảng ${minutesLeft} phút nữa là hết giờ. Gia hạn thêm bằng ví hoặc quét VietQR ngay trên trang buổi chơi để chơi tiếp — world được giữ nguyên. Hết giờ server sẽ dừng nhưng vẫn đánh thức lại được trong 24 giờ.`;
       // In-app notice stays VI (UI localizes by kind); email is bilingual
       // because accounts store no locale preference.
       const email = bilingualEmail(
         title,
         `Your play session ends in ~${minutesLeft} minutes`,
         body,
-        `Session "${session.title || session.product_name}" (${session.invite_code}) ends in about ${minutesLeft} minutes. Extend it with your wallet or a VietQR scan on the session page to keep playing - your world is preserved. When time runs out the server stops but can be woken again within 24 hours.`,
+        `Session "${session.title || session.product_name}" ends in about ${minutesLeft} minutes. Extend it with your wallet or a VietQR scan on the session page to keep playing - your world is preserved. When time runs out the server stops but can be woken again within 24 hours.`,
       );
       const recipients = listMembers(db, session.id)
         .filter((m) => m.is_host === 1 || m.status === 'paid');
@@ -1864,7 +2066,8 @@ async function sendWarningEmails(
 }
 
 /**
- * Dừng container thật cho các buổi đã ended mà chưa đồng bộ nguồn.
+ * Dừng container thật cho các buổi đã ended (hoặc cancelled/expired đã
+ * hoàn tiền mà vẫn còn service/container — A8) chưa đồng bộ nguồn.
  * syncServiceCorePower tự kiểm tra trạng thái container trước khi stop
  * (idempotent, chỉ stop — không xoá container/volume nên world còn nguyên)
  * và ghi service_event khi lỗi. Service chưa gắn container/node (pending,
@@ -1880,9 +2083,10 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
     `SELECT s.*, sv.docker_container_id, sv.infra_node_id, sv.proxmox_node, sv.proxmox_vmid
      FROM rental_sessions s
      LEFT JOIN services sv ON sv.id = s.service_id
-     WHERE s.status = 'ended' AND s.power_synced_at IS NULL AND s.power_attempts < 30
-       AND s.ends_at IS NOT NULL
-     ORDER BY s.ends_at ASC LIMIT 500`,
+     WHERE s.status IN ('ended', 'cancelled', 'expired')
+       AND s.power_synced_at IS NULL AND s.power_attempts < 30
+       AND (s.status = 'ended' AND s.ends_at IS NOT NULL OR s.service_id IS NOT NULL)
+     ORDER BY COALESCE(s.ends_at, s.updated_at) ASC LIMIT 500`,
   ).all();
   let stopped = 0;
   for (const row of rows) {
@@ -1890,7 +2094,7 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
       || (row.proxmox_node && row.proxmox_vmid));
     if (!row.service_id || !hasCore) {
       db.query('UPDATE rental_sessions SET power_synced_at = ? WHERE id = ? AND status = ?')
-        .run(now, row.id, 'ended');
+        .run(now, row.id, row.status);
       stopped += 1;
       continue;
     }
@@ -1898,17 +2102,27 @@ async function stopEndedSessionContainers(now: number): Promise<number> {
     // 30-attempt budget on the same session.
     const claimed = db.query(`UPDATE rental_sessions
       SET power_attempts = power_attempts + 1, power_claim_until = ?
-      WHERE id = ? AND status = 'ended' AND power_synced_at IS NULL
-        AND (power_claim_until IS NULL OR power_claim_until < ?)`).run(now + 120_000, row.id, now);
+      WHERE id = ? AND status = ? AND power_synced_at IS NULL
+        AND (power_claim_until IS NULL OR power_claim_until < ?)`).run(now + 120_000, row.id, row.status, now);
     if (claimed.changes !== 1) continue;
     let synced = false;
     try {
       const result = await powerSyncImpl(row.service_id, 'suspend');
       if (result.failures.length === 0) {
-        db.query('UPDATE rental_sessions SET power_synced_at = ?, power_claim_until = NULL WHERE id = ? AND status = ?')
-          .run(now, row.id, 'ended');
-        stopped += 1;
-        synced = true;
+        const marked = db.query('UPDATE rental_sessions SET power_synced_at = ?, power_claim_until = NULL WHERE id = ? AND status = ?')
+          .run(now, row.id, row.status);
+        if (marked.changes === 1) {
+          stopped += 1;
+          synced = true;
+        } else {
+          /* Wake chen vào lúc đang stop: buổi đã active lại thì mở
+             container lại, không để stop thắng wake. */
+          const fresh = getSessionRow(db, row.id);
+          if (fresh?.status === 'active') {
+            await powerSyncImpl(row.service_id, 'restore').catch(() => undefined);
+            synced = true;
+          }
+        }
       }
     } catch { /* Lần sweep sau thử lại (power_attempts đã tăng). */ }
     // Claim only guards the attempt itself; a failed attempt must be
@@ -1930,13 +2144,17 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
   ensureSessionRentalTables();
   const db = database();
   const cutoff = now - SESSION_WAKE_GRACE_MS - SESSION_RETENTION_MS;
-  const rows = db.query<RentalSession, [number]>(`
+  /* A8: cancelled/expired đã hoàn tiền mà còn container cũng vào
+     retention (tính từ lúc đóng buổi, không có wake grace). */
+  const cancelledCutoff = now - SESSION_RETENTION_MS;
+  const rows = db.query<RentalSession, [number, number]>(`
     SELECT s.* FROM rental_sessions s
     JOIN services sv ON sv.id = s.service_id
-    WHERE s.status = 'ended' AND s.ends_at IS NOT NULL AND s.ends_at <= ?
+    WHERE ((s.status = 'ended' AND s.ends_at IS NOT NULL AND s.ends_at <= ?)
+        OR (s.status IN ('cancelled', 'expired') AND s.updated_at <= ?))
       AND sv.status <> 'terminated'
-    ORDER BY s.ends_at ASC LIMIT 50
-  `).all(cutoff);
+    ORDER BY COALESCE(s.ends_at, s.updated_at) ASC LIMIT 50
+  `).all(cutoff, cancelledCutoff);
   let terminated = 0;
   for (const session of rows) {
     if (!session.service_id) continue;
@@ -1947,7 +2165,7 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
     }
     const run = db.transaction(() => {
       const fresh = getSessionRow(db, session.id);
-      if (!fresh || fresh.status !== 'ended' || !fresh.service_id) return false;
+      if (!fresh || !['ended', 'cancelled', 'expired'].includes(fresh.status) || !fresh.service_id) return false;
       const svc = db.query<{ status: string; order_id: string }, [string]>(
         'SELECT status, order_id FROM services WHERE id = ?',
       ).get(fresh.service_id);
@@ -1970,7 +2188,9 @@ export async function terminateRetainedSessions(now = Date.now()): Promise<numbe
         VALUES (?, ?, ?, 'retention', ?, ?, ?)`)
         .run(randomUUID(), fresh.host_account_id, fresh.id,
           'World buổi chơi đã được dọn',
-          `Buổi "${fresh.title || fresh.product_name}" đã hết thời gian lưu giữ (24 giờ đánh thức + 7 ngày) nên world/container đã bị xoá để giải phóng tài nguyên.`,
+          fresh.status === 'ended'
+            ? `Buổi "${fresh.title || fresh.product_name}" đã hết thời gian lưu giữ (24 giờ đánh thức + 7 ngày) nên world/container đã bị xoá để giải phóng tài nguyên.`
+            : `Buổi "${fresh.title || fresh.product_name}" đã đóng và hết thời gian lưu giữ nên world/container đã bị xoá để giải phóng tài nguyên.`,
           now);
       return true;
     });
@@ -2191,9 +2411,15 @@ export function buySessionBundle(input: {
   return run.immediate();
 }
 
+let lastBundleListSweepAt = 0;
 export function listMyBundles(accountId: number, now = Date.now()): SessionBundle[] {
   ensureSessionRentalTables();
-  sweepRentalSessions(now);
+  // B7: throttle như listMyRentalSessions — scheduler/action paths vẫn
+  // sweep ngay, list chỉ sweep tối đa mỗi 10 giây.
+  if (now - lastBundleListSweepAt >= 10_000) {
+    lastBundleListSweepAt = now;
+    sweepRentalSessions(now);
+  }
   const db = database();
   return db.query<Omit<SessionBundle, 'version_label'>, [number]>(
     'SELECT * FROM session_bundles WHERE account_id = ? ORDER BY created_at DESC LIMIT 50',
@@ -2387,6 +2613,7 @@ export function createGuestLink(sessionId: string, accountId: number, now = Date
     assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
     if (!['collecting', 'active'].includes(session.status)) throw new Error('session not collecting');
+    if (!sessionAcceptsShareMoney(db, session, now)) throw new Error('session not collecting');
     if (session.bundle_id) throw new Error('bundle session covered');
     // M2: rotating the link cancels QRs issued under the old link.
     cancelPendingGuestPayments(db, session, now, 'guest_link_rotated');
@@ -2488,10 +2715,12 @@ export function shortDisplayName(name: string): string {
 }
 
 export function getGuestSessionView(token: string, now = Date.now()): GuestSessionView | null {
-  sweepForRead(now);
-  syncSessionPayments(undefined, now);
+  /* B2: verify token trước, chỉ sync đúng buổi của token — token rác
+     không kích được sweep/sync toàn cục. */
   const verified = verifyGuestToken(token, now);
   if (!verified) return null;
+  sweepForRead(now);
+  syncSessionPayments(verified.session.id, now);
   const db = database();
   const session = getSessionRow(db, verified.session.id) ?? verified.session;
   const members = listMembers(db, session.id);
@@ -2513,7 +2742,7 @@ export function getGuestSessionView(token: string, now = Date.now()): GuestSessi
     total_amount: session.total_amount,
     paid_total: paid,
     remaining_amount: Math.max(0, session.total_amount - paid),
-    guest_amount: guestShareAmountVnd(session, paid),
+    guest_amount: guestShareAmountVnd(session, paid + guestPendingTotal(db, session.id)),
     status: session.status,
     collect_deadline_at: session.collect_deadline_at,
     ends_at: session.ends_at,
@@ -2566,6 +2795,8 @@ export function createGuestQrPayment(
       throw new Error('session not collecting');
     }
     assertSessionSellable(db, session.product_id);
+    // A2/A3: không tạo QR cho buổi đã qua giờ/service đã chết.
+    if (!sessionAcceptsShareMoney(db, session, now)) throw new Error('session not collecting');
     const existing = db.query<RentalSessionPayment, [string, string]>(
       `SELECT * FROM rental_session_payments
        WHERE link_jti = ? AND guest_key_hash = ? AND status IN ('pending', 'credited')
@@ -2596,13 +2827,16 @@ export function createGuestQrPayment(
       throw new Error('guest payment limit');
     }
     const members = listMembers(db, session.id);
-    const paid = paidTotal(members) + guestCreditedTotal(db, session.id);
+    /* A4: remaining tính cả QR khách đang chờ (paid + pending bị cap ở
+       tổng buổi); QR chờ hết hạn/huỷ thì chỗ được giải phóng. */
+    const paid = paidTotal(members) + guestCreditedTotal(db, session.id)
+      + guestPendingTotal(db, session.id);
     const amount = guestShareAmountVnd(session, paid);
     if (amount <= 0) throw new Error('session fully paid');
     const invoice = insertSessionPaymentInvoice(db, {
       hostAccountId: session.host_account_id,
       productId: session.product_id,
-      productName: `Khách mời ${displayName} · buổi chơi ${session.invite_code}`,
+      productName: `Khách mời ${displayName} · buổi chơi`,
       amount,
       dueAt: now + SESSION_GUEST_QR_TTL_MS,
       now,
@@ -2627,9 +2861,10 @@ export function createGuestQrPayment(
 
 /** Trạng thái khoản khách mời cho trang khách tự cập nhật (chỉ qua token). */
 export function getGuestPaymentStatus(token: string, paymentId: string, now = Date.now()) {
-  syncSessionPayments(undefined, now);
+  /* B2: chữ ký token hợp lệ mới sync, và chỉ sync buổi của token. */
   const payload = parseGuestToken(token);
   if (!payload) return null;
+  syncSessionPayments(payload.sid, now);
   const verified = verifyGuestToken(token, now);
   const payment = database().query<RentalSessionPayment, [string, string]>(
     "SELECT * FROM rental_session_payments WHERE id = ? AND session_id = ? AND kind = 'guest_share'",
@@ -2640,7 +2875,10 @@ export function getGuestPaymentStatus(token: string, paymentId: string, now = Da
      required, payment bound to that link's jti) still recovers the
      join address while the session is active. Pending/refunded
      payments under a dead link stay dead. */
-  if (!verified && (payment.status !== 'credited' || payment.link_jti !== payload.jti)) {
+  /* B3: payment luôn phải thuộc đúng link trong token, kể cả khi link
+     còn sống — token của buổi không đọc được payment của link khác. */
+  if (payment.link_jti !== payload.jti) return null;
+  if (!verified && payment.status !== 'credited') {
     return null;
   }
   // Bughunt42: a credited guest gets the join address (the panel is
@@ -2699,6 +2937,9 @@ export function createExtendQrInvoice(
 ) {
   ensureSessionRentalTables();
   sweepRentalSessions(now);
+  /* A6: QR gia hạn cũ đã paid nhưng chưa sync phải được ghi nhận trước
+     khi tạo QR thứ hai (không gia hạn/trả tiền hai lần cho cùng ý định). */
+  syncSessionPayments(sessionId, now);
   assertSessionSellable(database(), requireMemberSession(database(), sessionId, accountId).session.product_id);
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   const db = database();
@@ -2706,14 +2947,35 @@ export function createExtendQrInvoice(
     const { session } = requireMemberSession(db, sessionId, accountId);
     assertSessionSellable(db, session.product_id);
     if (session.host_account_id !== accountId) throw new Error('host only');
-    if (session.status === 'ended' && session.ends_at && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
+    if ((session.status === 'ended' || sessionEffectivelyEnded(session, now))
+      && session.ends_at && now - session.ends_at > SESSION_WAKE_GRACE_MS) {
       throw new Error('session not active');
     }
     if (!['active', 'ended'].includes(session.status)) throw new Error('session not active');
-    if (session.status === 'ended') {
+    if (session.status === 'ended' || sessionEffectivelyEnded(session, now)) {
       assertLocationStock(db, session.product_id, session.location, now, session.order_id ?? '');
     }
+    // A3: không phát QR gia hạn cho service đã chết/quá cửa sổ cấp phát.
+    const svc = sessionServiceStatus(db, session);
+    if (!svc || svc.status === 'terminated' || svc.status === 'failed'
+      || ((svc.status === 'pending' || svc.status === 'provisioning')
+        && session.provision_deadline_at !== null && session.provision_deadline_at <= now)) {
+      throw new Error('session not active');
+    }
+    if (svc.status === 'suspended'
+      && !/Hết buổi chơi|Hết giờ buổi chơi/.test(svc.status_note ?? '')) {
+      throw new Error('service suspended');
+    }
     const price = sessionExtendVnd(session.ram, extraHours, extendOverrideFor(db, session.product_id));
+    /* A6: bất kỳ QR gia hạn nào đã paid mà chưa ghi nhận (kể cả khác số
+       giờ) đều chặn tạo QR mới cho tới khi sync xong. */
+    const paidUnsynced = db.query<{ id: string }, [string]>(
+      `SELECT p.id FROM rental_session_payments p
+       JOIN invoices i ON i.id = p.invoice_id
+       WHERE p.session_id = ? AND p.kind = 'extend' AND p.status = 'pending'
+         AND i.status = 'paid' LIMIT 1`,
+    ).get(session.id);
+    if (paidUnsynced) throw new Error('payment syncing');
     const existing = db.query<RentalSessionPayment, [string, number]>(
       `SELECT * FROM rental_session_payments
        WHERE session_id = ? AND kind = 'extend' AND extend_hours = ? AND status = 'pending'
@@ -2729,11 +2991,16 @@ export function createExtendQrInvoice(
           number: invoice.number, amount: existing.amount, hours: extraHours, reused: true,
         };
       }
+      /* A6: đã paid mà sync ở trên vẫn chưa ghi nhận được (lỗi tạm) thì
+         báo payment syncing như share-QR, không tạo QR thứ hai. */
+      if (invoice?.status === 'paid') throw new Error('payment syncing');
+      db.query("UPDATE rental_session_payments SET status = 'expired' WHERE id = ? AND status = 'pending'")
+        .run(existing.id);
     }
     const invoice = insertSessionPaymentInvoice(db, {
       hostAccountId: accountId,
       productId: session.product_id,
-      productName: `Gia hạn buổi chơi ${session.invite_code} thêm ${extraHours}h`,
+      productName: `Gia hạn buổi chơi thêm ${extraHours}h`,
       amount: price,
       dueAt: now + SESSION_GUEST_QR_TTL_MS,
       now,
@@ -2786,7 +3053,10 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
         return { serviceId: null as string | null, wokeServiceId: null as string | null };
       };
       if (payment.kind === 'guest_share') {
-        if (!['collecting', 'active'].includes(session.status)
+        /* A2/A3: buổi đã qua ends_at (chưa sweep), đã đóng, hoặc service
+           failed/terminated/suspended/quá cửa sổ cấp phát thì tiền khách
+           vào refund hold, không cộng giờ vào quá khứ/server chết. */
+        if (!sessionAcceptsShareMoney(db, session, now)
           || !sessionProductSellable(db, session.product_id)) {
           // M2: escrow hold, not host wallet.
           const claimed = db.query(
@@ -2812,13 +3082,23 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
       }
       /* extend */
       const extraHours = payment.extend_hours ?? 0;
-      const canExtend = sessionProductSellable(db, session.product_id)
-        && (session.status === 'active'
-        || (session.status === 'ended' && session.ends_at !== null
+      /* A2: active đã qua ends_at trong wake grace vẫn gia hạn được,
+         tính từ now như wake (applyExtension); quá grace thì hoàn ví.
+         A3: service chết/quá cửa sổ cấp phát cũng hoàn ví host. */
+      const svc = sessionServiceStatus(db, session);
+      const serviceOk = Boolean(svc) && svc!.status !== 'terminated' && svc!.status !== 'failed'
+        && !(svc!.status === 'suspended'
+          && !/Hết buổi chơi|Hết giờ buổi chơi/.test(svc!.status_note ?? ''))
+        && !((svc!.status === 'pending' || svc!.status === 'provisioning')
+          && session.provision_deadline_at !== null && session.provision_deadline_at <= now);
+      const canExtend = sessionProductSellable(db, session.product_id) && serviceOk
+        && ((session.status === 'active' && !sessionEffectivelyEnded(session, now))
+        || ((session.status === 'ended' || sessionEffectivelyEnded(session, now))
+          && session.ends_at !== null
           && now - session.ends_at <= SESSION_WAKE_GRACE_MS));
       if (!canExtend || extraHours <= 0) {
         return creditToHostWallet(
-          `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (buổi đã đóng/quá hạn đánh thức)`);
+          'Hoàn ví khoản gia hạn QR buổi chơi (buổi đã đóng/quá hạn đánh thức)');
       }
       const claimed = db.query(
         "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ? AND status = 'pending'",
@@ -2867,7 +3147,7 @@ export function syncSessionPayments(sessionId?: string, now = Date.now()): numbe
             if (claimed.changes !== 1) return false;
             const balanceAfter = creditWallet(db, session.host_account_id, payment.amount);
             walletLedger(db, session.host_account_id, 'refund', payment.amount, balanceAfter, session.id,
-              `Hoàn ví khoản gia hạn QR buổi ${session.invite_code} (buổi không gia hạn được lúc này)`, now);
+              'Hoàn ví khoản gia hạn QR buổi chơi (buổi không gia hạn được lúc này)', now);
             return true;
           });
           if (fallback.immediate()) synced += 1;

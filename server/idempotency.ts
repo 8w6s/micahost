@@ -67,6 +67,10 @@ const TRANSIENT_ERRORS = new Set([
   'product unavailable',
   'game provisioning unavailable',
   'too many collecting sessions',
+  // B9: cap/stock refusals clear when state changes — never cache them
+  // as permanent failures for the same idempotency key.
+  'too many active sessions',
+  'too many bundles',
   'session full',
   'already paid',
   'payment syncing',
@@ -167,7 +171,8 @@ function settleBestEffort(
 
 function handleFailure(input: IdempotentInput, error: unknown): never {
   const message = error instanceof Error ? error.message : 'request failed';
-  if (TRANSIENT_ERRORS.has(message)) {
+  // B9: 'location out of stock: <region>' carries a suffix — prefix match.
+  if (TRANSIENT_ERRORS.has(message) || message.startsWith('location out of stock')) {
     try { releaseClaim(input); } catch { /* lease will expire */ }
   } else {
     settleBestEffort(input, 'failed', { error: message });

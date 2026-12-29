@@ -14,6 +14,8 @@ import { requireIdempotencyKey } from '../../../../server/idempotency';
 import {
   serializeBundle,
   serializeSessionView,
+  sessionBodyInt,
+  sessionBodyObject,
   sessionErrorResponse,
   sessionRateLimited,
 } from './_shared';
@@ -49,19 +51,25 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (sessionRateLimited(account.id, 'create')) {
     return apiError('session create rate limited', 429);
   }
-  let body: Record<string, unknown>;
+  let body: Record<string, unknown> | null;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    body = sessionBodyObject(await request.json());
   } catch {
+    return apiError('invalid data', 400);
+  }
+  const durationHours = body ? sessionBodyInt(body.duration_hours) : null;
+  const splitCount = body ? sessionBodyInt(body.split_count) : null;
+  if (!body || durationHours === null || splitCount === null
+    || typeof body.product_id !== 'string') {
     return apiError('invalid data', 400);
   }
   try {
     const session = createRentalSession({
       idempotencyKey: requireIdempotencyKey(body, request),
       hostAccountId: account.id,
-      productId: String(body.product_id ?? ''),
-      durationHours: Number(body.duration_hours),
-      splitCount: Number(body.split_count),
+      productId: body.product_id,
+      durationHours,
+      splitCount,
       title: typeof body.title === 'string' ? body.title : '',
       location: typeof body.location === 'string' ? body.location : '',
     });

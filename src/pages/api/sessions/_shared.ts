@@ -1,9 +1,8 @@
-import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
 import { RateLimiter } from '../../../../server/rate-limit';
 import type { RentalSessionView, SessionBundle } from '../../../../server/session-rental';
 import { apiError, type ApiErrorCode } from '../../../lib/api-error';
-import { envFlagOn } from '../../../../server/env-validation';
+import { clientIpOf } from '../../../lib/client-ip';
 
 const limiter = new RateLimiter();
 
@@ -26,6 +25,7 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'host only': [403, 'host only'],
   'session not collecting': [409, 'session not collecting'],
   'session not active': [409, 'session not active'],
+  'service suspended': [409, 'session not active'],
   'session full': [409, 'session full'],
   'already paid': [409, 'already paid'],
   'payment syncing': [409, 'payment syncing'],
@@ -59,12 +59,24 @@ const ERROR_MESSAGES: Record<string, [number, ApiErrorCode]> = {
   'invalid location': [400, 'invalid location'],
 };
 
-/** IP khách cho rate-limit trang công khai (chỉ tin cf-connecting-ip khi cấu hình). */
+/**
+ * IP khách cho rate-limit trang công khai. B1: dùng chung clientIpOf
+ * (MICAHOST_TRUST_PROXY sau Caddy + MICAHOST_TRUST_CLOUDFLARE) — bản cũ
+ * chỉ nhìn socket nên sau Caddy mọi khách chung một bucket toàn cục.
+ */
 export function guestClientIp(context: { clientAddress: string }, request: Request): string {
-  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-    ? request.headers.get('cf-connecting-ip')
-    : null;
-  return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
+  return clientIpOf({ clientAddress: context.clientAddress, request });
+}
+
+/** B6: body JSON phải là plain object (null/mảng/số/chuỗi -> 400, không 500). */
+export function sessionBodyObject(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+/** B6: số nguyên thật từ JSON — boolean/chuỗi không bị ép thành số giờ/tiền. */
+export function sessionBodyInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 }
 
 /**
@@ -83,6 +95,12 @@ export function guestRateLimited(ip: string, action: 'view' | 'pay' | 'status', 
   // group of five pollers on one IP.
   const limits = { view: [240, 60 * 60 * 1000], pay: [15, 60 * 60 * 1000], status: [3600, 60 * 60 * 1000] } as const;
   const [limit, windowMs] = limits[action];
+  /* B2: bucket IP thuần trần cao chạy song song với bucket IP+token —
+     xoay token liên tục không thoát được giới hạn theo IP. Trần đủ cho
+     ~25 khách cùng NAT poll 5 giây/lần trong một giờ. */
+  if (action === 'status' && !limiter.allow(`rental-guest:status-ip:${ip}`, 20_000, windowMs)) {
+    return true;
+  }
   const suffix = action === 'status'
     ? `:${createHash('sha256').update(token).digest('hex').slice(0, 16)}`
     : '';

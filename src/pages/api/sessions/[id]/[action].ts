@@ -15,7 +15,7 @@ import {
 } from '../../../../../server/session-rental';
 import { createPaymentQr, getPaymentSettings, paymentMemo } from '../../../../../server/shop';
 import { requireIdempotencyKey } from '../../../../../server/idempotency';
-import { serializeSessionView, sessionErrorResponse, sessionRateLimited } from '../_shared';
+import { serializeSessionView, sessionBodyInt, sessionBodyObject, sessionErrorResponse, sessionRateLimited } from '../_shared';
 
 export const prerender = false;
 
@@ -33,8 +33,20 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   let body: Record<string, unknown> = {};
   try {
     const text = await request.text();
-    if (text) body = JSON.parse(text) as Record<string, unknown>;
+    if (text) {
+      const parsed = sessionBodyObject(JSON.parse(text));
+      if (!parsed) return apiError('invalid data', 400);
+      body = parsed;
+    }
   } catch {
+    return apiError('invalid data', 400);
+  }
+  // B6: kick thiếu member_id không được thành tự rời; giờ phải là số nguyên.
+  if (action === 'kick' && (typeof body.member_id !== 'string' || !body.member_id)) {
+    return apiError('invalid data', 400);
+  }
+  const hours = sessionBodyInt(body.hours);
+  if ((action === 'extend' || action === 'extend-qr') && hours === null) {
     return apiError('invalid data', 400);
   }
   try {
@@ -73,13 +85,13 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         leaveRentalSession(sessionId, account.id);
         break;
       case 'kick':
-        leaveRentalSession(sessionId, account.id, String(body.member_id ?? ''));
+        leaveRentalSession(sessionId, account.id, body.member_id as string);
         break;
       case 'extend':
-        extra = { ...extendRentalSession(sessionId, account.id, Number(body.hours), Date.now(), requireIdempotencyKey(body, request)) };
+        extra = { ...extendRentalSession(sessionId, account.id, hours!, Date.now(), requireIdempotencyKey(body, request)) };
         break;
       case 'extend-qr': {
-        const invoice = createExtendQrInvoice(sessionId, account.id, Number(body.hours));
+        const invoice = createExtendQrInvoice(sessionId, account.id, hours!);
         const settings = getPaymentSettings();
         const qr = await createPaymentQr(
           { number: invoice.number, amount: invoice.amount },
