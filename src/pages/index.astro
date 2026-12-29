@@ -47,7 +47,7 @@ const heroLive = liveEntry.minHourlyVnd !== null && liveEntry.minSession3hVnd !=
 const heroHourlyVnd = heroLive ? liveEntry.minHourlyVnd! : lineupEntry.minHourlyVnd;
 const heroSessionVnd = heroLive ? liveEntry.minSession3hVnd! : lineupEntry.minSession3hVnd;
 const summarizeGroup = (group: typeof plans, fallback: string) => {
-  if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
+  if (!group.length) return lang === 'en' ? 'Out of stock' : 'Hết hàng';
   // Bughunt25: pay-by-play plans carry no monthly fee (monthly_price
   // is the cap anchor) — they must not set a "from X/month" claim.
   const prices = group.filter((p) => p.provision_config?.billingType !== 'pay_by_play')
