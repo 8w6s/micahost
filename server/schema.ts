@@ -29,6 +29,7 @@ import { ensureSupportMailSchema } from './support-notifications';
 import { ensureTelemetrySchema } from './telemetry';
 import { ensureRateLimitSchema } from './rate-limit';
 import { ensureUpdatesSchema } from './updates';
+import { ensureUploadBudgetSchema } from './upload-budget';
 
 /**
  * Create every table/index the application can create lazily.
@@ -65,6 +66,7 @@ export function ensureAllSchema() {
   ensureSupportMailSchema();
   ensureTelemetrySchema();
   ensureServiceLockSchema(db);
+  ensureUploadBudgetSchema(db);
   ensureAbuseColumns();
   ensureHostnameIndex(db);
   // Tables whose ensure step is private to a feature flow: trigger them

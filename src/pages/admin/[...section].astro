@@ -1280,6 +1280,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
           customIp: String(form.get('custom_ip') ?? ''),
           hostname: String(form.get('hostname') ?? ''),
           note: String(form.get('note') ?? ''),
+          idempotencyKey: String(form.get('idempotency_key') ?? '') || null,
         },
         account.id,
       );
@@ -1694,7 +1695,7 @@ if (Astro.request.method === 'POST' && section === 'khach-hang') {
       const deltaAmount = Number(form.get('delta_amount') ?? 0);
       const note = String(form.get('note') ?? '');
       // Audit is written inside adminAdjustAccountBalance's transaction.
-      adminAdjustAccountBalance(targetId, deltaAmount, note, account.id);
+      adminAdjustAccountBalance(targetId, deltaAmount, note, account.id, String(form.get('idempotency_key') ?? '') || null);
       return Astro.redirect('/admin/customers/?saved=1', 303);
     }
   } catch (error) {

@@ -992,6 +992,37 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   <script>
     import '../lib/custom-select';
     const bodyDs = document.body.dataset;
+    /* Đợt 24: disable-on-submit for POST forms — a double-click must
+       not fire two money/state mutations. Skips download forms
+       (target=_blank / data-download, page stays usable) and lets the
+       confirm handler below run first for data-confirm forms (it
+       re-submits via form.submit(), which bypasses this listener, so
+       disable there too). pageshow re-enables for bfcache/back. */
+    const disableSubmitButtons = (form: HTMLFormElement) => {
+      form.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
+        'button[type="submit"], button:not([type]), input[type="submit"]',
+      ).forEach((btn) => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        btn.dataset.disabledOnSubmit = 'true';
+        btn.setAttribute('aria-disabled', 'true');
+      });
+    };
+    document.addEventListener('submit', (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      /* AJAX forms preventDefault at form level (runs before this
+         document bubble listener) and manage their own buttons. */
+      if (event.defaultPrevented) return;
+      if ((form.method || 'get').toLowerCase() !== 'post') return;
+      if (form.target === '_blank' || form.hasAttribute('data-download')) return;
+      if (form.dataset.confirm && form.dataset.confirmed !== 'true') return;
+      if (form.dataset.submitting === 'true') { event.preventDefault(); return; }
+      form.dataset.submitting = 'true';
+      /* Defer disabling past form-data construction: disabling the
+         clicked submitter synchronously can drop its name/value. */
+      setTimeout(() => disableSubmitButtons(form), 0);
+    });
     document.addEventListener('submit', async (event) => {
       const form = event.target;
       if (!(form instanceof HTMLFormElement) || !form.dataset.confirm || form.dataset.confirmed === 'true') return;
@@ -1005,6 +1036,8 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
         : window.confirm(form.dataset.confirm);
       if (!confirmed) return;
       form.dataset.confirmed = 'true';
+      form.dataset.submitting = 'true';
+      disableSubmitButtons(form);
       form.submit();
     });
     const button = document.querySelector<HTMLButtonElement>('.ws-menu');
@@ -1049,6 +1082,14 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       }
     };
     window.addEventListener('pageshow', (event) => {
+      document.querySelectorAll<HTMLFormElement>('form[data-submitting="true"]').forEach((form) => {
+        delete form.dataset.submitting;
+        form.querySelectorAll<HTMLButtonElement | HTMLInputElement>('[data-disabled-on-submit="true"]').forEach((btn) => {
+          btn.disabled = false;
+          delete btn.dataset.disabledOnSubmit;
+          btn.removeAttribute('aria-disabled');
+        });
+      });
       workspaceMain?.classList.remove('is-loading');
       workspaceMain?.removeAttribute('aria-busy');
       if (loadingStatus) loadingStatus.hidden = true;

@@ -44,7 +44,7 @@ export const AGENT_VERSION = 'mica-agent/0.5';
 export const AGENT_PROTOCOL = 1;
 export const AGENT_FEATURES = [
   'egress', 'wake', 'backup-archive', 'resources', 'files', 'token-rotation',
-  'container-runtime', 'request-signing',
+  'container-runtime', 'request-signing', 'restore-sha256',
 ] as const;
 export const MAX_LOG_BYTES = 256 * 1024;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -5535,7 +5535,9 @@ export async function receiveRestoreUpload(
   body: ReadableStream<Uint8Array>,
   tmp: string,
   maxCompressed: number,
+  expectedSha256?: string | null,
 ): Promise<number> {
+  const hash = expectedSha256 ? createHash('sha256') : null;
   const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
   let streamError: Error | null = null;
   let rejectPending: ((error: Error) => void) | null = null;
@@ -5559,6 +5561,7 @@ export async function receiveRestoreUpload(
         });
       if (done) break;
       written += value!.length;
+      hash?.update(value!);
       if (written > maxCompressed) {
         throw new AgentError(413, 'backup archive too large');
       }
@@ -5575,6 +5578,12 @@ export async function receiveRestoreUpload(
       rejectPending = rejectEnd;
       out.end(() => { rejectPending = null; resolveEnd(); });
     });
+    /* Đợt 24: integrity gate BEFORE extract — a corrupted/tampered
+       archive is refused with the live data untouched. */
+    if (hash && expectedSha256
+      && hash.digest('hex') !== expectedSha256.toLowerCase()) {
+      throw new AgentError(409, 'backup archive sha256 mismatch');
+    }
     return written;
   } catch (error) {
     await reader.cancel().catch(() => {});
@@ -5617,12 +5626,18 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
   const maxCompressed = Math.floor(maxBytes * 1.05) + 1024 * 1024;
   const declared = Number(req.headers.get('content-length') ?? 0);
   if (declared > maxCompressed) throw new AgentError(413, 'backup archive too large');
+  /* Đợt 24: optional for old panels; when present it must match the
+     received bytes (checked in receiveRestoreUpload, pre-extract). */
+  const expectedSha256 = req.headers.get('x-mica-backup-sha256');
+  if (expectedSha256 !== null && !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    throw new AgentError(400, 'x-mica-backup-sha256 header must be a sha256 hex digest');
+  }
   if (!req.body) throw new AgentError(400, 'archive body required');
   const tmpDir = path.join(config.dataDir, '.backup-tmp');
   fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    await receiveRestoreUpload(req.body, tmp, maxCompressed);
+    await receiveRestoreUpload(req.body, tmp, maxCompressed, expectedSha256);
     const result = await restoreBackupArchiveFileWithin(
       server.dir, tmp, paths, { ...fileOpts(server), maxBytes, clearPaths });
     return json({ ok: true, ...result });
@@ -5831,6 +5846,20 @@ export function isAgentStreamBodyPath(pathname: string): boolean {
 }
 
 export function agentStreamBodyHash(headers: Headers): string {
+  const sha256 = headers.get('x-mica-backup-sha256');
+  /* Đợt 24 mirror of server/agent-signing.ts: sha256 header present
+     -> v2 signed hash binding it; absent -> legacy v1 (old panel). */
+  if (sha256) {
+    return createHash('sha256')
+      .update([
+        'mica-agent-stream-body-v2',
+        headers.get('x-mica-backup-paths') ?? '',
+        headers.get('x-mica-backup-max-bytes') ?? '',
+        headers.get('x-mica-backup-clear-paths') ?? '',
+        sha256.toLowerCase(),
+      ].join('\n'))
+      .digest('hex');
+  }
   return createHash('sha256')
     .update([
       'mica-agent-stream-body-v1',

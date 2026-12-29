@@ -736,6 +736,11 @@ export function database() {
   // Lifecycle đợt 23: consecutive Proxmox task-read failures; >20
   // fails the job (with cleanup) instead of retrying forever.
   addColumn('proxmox_provision_jobs', 'task_read_failures', 'task_read_failures INTEGER NOT NULL DEFAULT 0');
+  // Đợt 24: cross-process job claim lease (token + expiry). The old
+  // guard was an in-process boolean, so two panel processes could
+  // drive the same job (double configure/start/attach).
+  addColumn('proxmox_provision_jobs', 'claim_token', 'claim_token TEXT');
+  addColumn('proxmox_provision_jobs', 'claimed_until', 'claimed_until INTEGER');
   addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
   addColumn('payments', 'metadata', 'metadata TEXT');
   addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');

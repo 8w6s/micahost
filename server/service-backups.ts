@@ -14,7 +14,7 @@ import { loadGameEggs } from './games-catalog';
 import { codeEggById } from './code-hosting';
 import {
   createAgentBackupArchive, getAgentServerStatus, restoreAgentBackupArchive, runAgentPower,
-  sendAgentConsoleCommand,
+  sendAgentConsoleCommand, type RestoreArchiveOptions,
 } from './mica-agent';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
@@ -450,7 +450,7 @@ export interface BackupDeps {
   archive: (node: InfraNode, containerId: string, paths: string[]) => Promise<{
     stream: ReadableStream<Uint8Array>; included: string[]; skipped: string[]; entries: number;
   }>;
-  restore: (node: InfraNode, containerId: string, paths: string[], archive: ReadableStream<Uint8Array>, maxBytes?: number) => Promise<{ files: number; dirs: number; bytes: number }>;
+  restore: (node: InfraNode, containerId: string, paths: string[], archive: ReadableStream<Uint8Array>, maxBytes?: number, options?: RestoreArchiveOptions) => Promise<{ files: number; dirs: number; bytes: number }>;
   inspectRunning: (node: InfraNode, containerId: string) => Promise<boolean>;
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
@@ -1198,7 +1198,7 @@ export function resolveBackupDownload(
   };
 }
 
-async function sha256File(filePath: string): Promise<string> {
+export async function sha256File(filePath: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer);
   return hash.digest('hex');
@@ -1330,7 +1330,8 @@ async function restoreServiceBackupLocked(
       : (backup.paths.length ? backup.paths : support.paths);
     const result = await deps.restore(
       support.node, ctx.docker_container_id, restorePaths,
-      stream, maxRestoreBytes);
+      stream, maxRestoreBytes,
+      { sha256: backup.sha256 ?? await sha256File(filePath) });
     recordBackupEvent(db, ctx,
       `Đã khôi phục bản sao lưu ${backup.id.slice(0, 8)} (${result.files} tệp); server đang dừng, bản an toàn trước khôi phục: ${safety.id.slice(0, 8)}`,
       options.now ?? Date.now());

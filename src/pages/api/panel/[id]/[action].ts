@@ -1252,7 +1252,7 @@ async function handleSnapPost(service: ShopService, action: string, request: Req
        the module validates the whole file before touching the server.
        Preview is the manifest pre-check behind the confirm dialog;
        import either runs now or queues until provisioning finishes. */
-    uploadPath = await receiveSnapshotUpload(request.body);
+    uploadPath = await receiveSnapshotUpload(request.body, undefined, { contentLength: Number(request.headers.get('content-length')) || null });
     if (action === 'snap-preview') {
       const preview = await previewSnapshotImport(service.id, uploadPath, {
         accountId: service.account_id,
@@ -1334,7 +1334,7 @@ async function handleWorldPost(service: ShopService, action: string, request: Re
   try {
     /* Raw body streams to a capped temp file (no multipart RAM copy);
        the module validates the whole zip before touching the server. */
-    uploadPath = await receiveWorldUpload(request.body);
+    uploadPath = await receiveWorldUpload(request.body, undefined, { contentLength: Number(request.headers.get('content-length')) || null });
     if (action === 'world-preview') {
       const preview = await previewWorldImport(service.id, uploadPath, {
         accountId: service.account_id,

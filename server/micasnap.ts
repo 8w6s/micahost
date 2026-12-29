@@ -21,7 +21,7 @@ import {
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
-  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload, sha256File,
   rollbackRestorePaths,
   type ServiceBackup,
 } from './service-backups';
@@ -48,6 +48,10 @@ import {
 } from './micasnap-format';
 
 export { SnapError } from './micasnap-format';
+import {
+  PANEL_DISK_RESERVE_BYTES, UploadBudgetError, panelFreeBytes,
+  reserveUploadBytes,
+} from './upload-budget';
 export type { SnapManifest } from './micasnap-format';
 
 const log = createLogger({ component: 'micasnap' });
@@ -1037,7 +1041,8 @@ async function importSnapshotInner(
     wroteFiles = true;
     const restored = await deps.restore(
       support.node, ctx.docker_container_id!, importPaths,
-      fileReadableStream(cleanedPath), maxRestoreBytes);
+      fileReadableStream(cleanedPath), maxRestoreBytes,
+      { sha256: await sha256File(cleanedPath) });
 
     /* Payload replaced the addon dirs; old rows no longer describe
        disk. Clear them, then re-download the manifest set. */
@@ -1110,7 +1115,8 @@ async function importSnapshotInner(
           rollback.paths,
           fileReadableStream(safetyFile.filePath),
           capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes,
-          { clearPaths: rollback.clearPaths });
+          { clearPaths: rollback.clearPaths,
+            sha256: safety.sha256 ?? await sha256File(safetyFile.filePath) });
         restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
         restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
         log.error('snap.import_failed', { serviceId, message });
@@ -1301,13 +1307,45 @@ function applySnapshotVariables(ctx: SnapCtx, manifest: SnapManifest): string[] 
 export async function receiveSnapshotUpload(
   body: ReadableStream<Uint8Array> | null,
   cfg = snapConfig(),
+  opts: { contentLength?: number | null } = {},
 ): Promise<string> {
   if (!body) {
     throw new SnapError('invalid', 'Chưa nhận được file .micasnap.', 400);
   }
-  const filePath = tmpPath(cfg, '.upload.micasnap');
+  /* Đợt 24: same free-disk reserve + shared upload budget as world
+     import — previously a snap upload only had a per-file cap, so
+     concurrent uploads could fill the panel disk to ENOSPC. */
+  const declared = opts.contentLength != null && Number.isFinite(opts.contentLength)
+    ? Math.trunc(opts.contentLength) : null;
+  if (declared !== null && declared > cfg.maxBytes) {
+    throw new SnapError('too-large',
+      `File .micasnap vượt quá giới hạn ${Math.round(cfg.maxBytes / 1024 ** 3)} GiB.`, 413);
+  }
+  let reservation;
   try {
-    const size = await streamToFile(body, filePath, cfg.maxBytes);
+    reservation = reserveUploadBytes(
+      Math.min(declared ?? cfg.maxBytes, cfg.maxBytes), { dir: cfg.tmpDir });
+  } catch (error) {
+    if (error instanceof UploadBudgetError) {
+      throw new SnapError('failed',
+        'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file .micasnap. Vui lòng liên hệ hỗ trợ.', 409);
+    }
+    throw error;
+  }
+  const filePath = tmpPath(cfg, '.upload.micasnap');
+  let lastFreeCheckAt = 0;
+  try {
+    const size = await streamToFile(body, filePath, cfg.maxBytes, (total) => {
+      reservation.written(total);
+      if (total - lastFreeCheckAt >= 32 * 1024 * 1024) {
+        lastFreeCheckAt = total;
+        const free = panelFreeBytes(cfg.tmpDir);
+        if (free !== null && free < PANEL_DISK_RESERVE_BYTES) {
+          throw new SnapError('failed',
+            'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file .micasnap. Vui lòng liên hệ hỗ trợ.', 409);
+        }
+      }
+    });
     if (size === 0) {
       rmSync(filePath, { force: true });
       throw new SnapError('invalid', 'File .micasnap rỗng.', 400);
@@ -1317,6 +1355,8 @@ export async function receiveSnapshotUpload(
     rmSync(filePath, { force: true });
     if (error instanceof SnapError) throw error;
     throw new SnapError('failed', 'Tải file .micasnap lên thất bại.', 502);
+  } finally {
+    reservation.release();
   }
 }
 

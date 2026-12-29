@@ -1,4 +1,5 @@
 ---
+import { randomUUID } from 'node:crypto';
 import Badge from './ui/Badge.astro';
 import EmptyState from './ui/EmptyState.astro';
 import Notice from './ui/Notice.astro';
@@ -330,6 +331,7 @@ const capNote = filtered.length > rendered.length
     </div>
     <form method="post" action="/admin/customers/" class="admin-wallet-modal-form">
       <input type="hidden" name="intent" value="adjust-balance" />
+      <input type="hidden" name="idempotency_key" id="admin-wallet-idempotency-key" value={randomUUID()} />
       <input type="hidden" name="account_id" id="admin-wallet-account-id" value="" />
       <div class="admin-wallet-presets">
         <span>{m.quickPickLabel}</span>
@@ -386,6 +388,7 @@ const capNote = filtered.length > rendered.length
   const walletIdInput = document.querySelector<HTMLInputElement>('#admin-wallet-account-id');
   const walletDeltaInput = document.querySelector<HTMLInputElement>('#admin-wallet-delta');
   const walletNoteInput = document.querySelector<HTMLInputElement>('#admin-wallet-note');
+  const walletKeyInput = document.querySelector<HTMLInputElement>('#admin-wallet-idempotency-key');
   const vndFormatter = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN');
 
   document.querySelectorAll<HTMLButtonElement>('[data-wallet-adjust]').forEach((btn) => {
@@ -397,6 +400,9 @@ const capNote = filtered.length > rendered.length
       if (walletCurrentEl) walletCurrentEl.textContent = `${vndFormatter.format(balance)} ₫`;
       walletDeltaInput.value = '';
       walletNoteInput.value = '';
+      /* Fresh key per modal open: reusing one key for a different
+         account/amount would trip the idempotency fingerprint. */
+      if (walletKeyInput) walletKeyInput.value = crypto.randomUUID();
       walletDialog.showModal();
       walletDeltaInput.focus();
     });

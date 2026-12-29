@@ -34,14 +34,33 @@ export function agentRequestBodyHash(body: string | Uint8Array | ArrayBuffer | n
  *  streams it to a temp file. For that one route the signed body
  *  hash binds only the restore headers (paths / byte cap / clear
  *  paths) — method, path, timestamp and nonce are still signed, so
- *  replay is still refused, but the archive bytes themselves are
- *  NOT integrity-bound by the signature (weaker; TLS/private node
- *  network + the agent's archive validation carry that part). */
+ *  replay is still refused. Đợt 24: the panel also sends the archive
+ *  sha256 (x-mica-backup-sha256, feature-gated) bound into the
+ *  signed hash; the agent hashes the received bytes and refuses
+ *  before extract on mismatch. Agents without the feature keep the
+ *  legacy behaviour (TLS/private network + archive validation). */
 export function isAgentStreamBodyPath(path: string): boolean {
   return path.split('?')[0].endsWith('/backup/restore');
 }
 
 export function agentStreamBodyHash(headers: Headers): string {
+  const sha256 = headers.get('x-mica-backup-sha256');
+  /* Đợt 24: when the panel sends the archive sha256 (only to agents
+     advertising 'restore-sha256'), it is bound into the signed hash
+     (v2), so the header cannot be swapped in transit. Without the
+     header the v1 formula is unchanged, so an old panel still signs
+     validly to a new agent and vice versa. */
+  if (sha256) {
+    return createHash('sha256')
+      .update([
+        'mica-agent-stream-body-v2',
+        headers.get('x-mica-backup-paths') ?? '',
+        headers.get('x-mica-backup-max-bytes') ?? '',
+        headers.get('x-mica-backup-clear-paths') ?? '',
+        sha256.toLowerCase(),
+      ].join('\n'))
+      .digest('hex');
+  }
   return createHash('sha256')
     .update([
       'mica-agent-stream-body-v1',
