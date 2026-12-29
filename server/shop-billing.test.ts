@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -366,4 +366,14 @@ test('mica-agent node provisions game service and applies upgrade limits', async
     server.stop(true);
     database().query('UPDATE catalog_products SET provision_config = NULL WHERE id = ?').run('billing-test-product');
   }
+});
+
+test('B3: expiry suspend CAS re-checks expires_at so a mid-sweep renewal wins', () => {
+  // The race (renewal commits between the chunk SELECT and UPDATE)
+  // cannot be interleaved in one process; pin the CAS shape instead.
+  const src = readFileSync(join(import.meta.dir, 'shop.ts'), 'utf8');
+  const chunk = src.slice(src.indexOf('function suspendExpiredChunk'),
+    src.indexOf('function failStaleProvisioningChunk'));
+  expect(chunk).toContain("status = 'active' AND expires_at <= ?");
+  expect(chunk).toContain('EXPIRY_SUSPENSION_NOTE, svc.id, cutoff');
 });

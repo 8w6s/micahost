@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test';
 setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -108,4 +108,54 @@ test('prod3: boot refuses a DB stamped newer than this build (rollback guard)', 
   );
   expect(proc.exitCode).not.toBe(0);
   expect(proc.stderr.toString()).toContain('newer than this build supports');
+});
+
+test('A5: restore --force over a corrupt or empty current DB keeps a raw snapshot', () => {
+  const source = join(dir, 'a5-source.sqlite');
+  const backup = join(dir, 'a5-backup.sqlite');
+  makeDb(source, 'good');
+  backupDatabase(source, backup);
+
+  // Corrupt current DB with WAL/SHM sidecars: VACUUM/verify cannot
+  // snapshot it, but that must not block the fixing restore.
+  const corrupt = join(dir, 'a5-corrupt.sqlite');
+  writeFileSync(corrupt, 'garbage-not-sqlite');
+  writeFileSync(`${corrupt}-wal`, 'wal-bytes');
+  writeFileSync(`${corrupt}-shm`, 'shm-bytes');
+  const result = restoreDatabase(backup, corrupt, { force: true });
+  expect(readMarker(corrupt)).toBe('good');
+  expect(result.preRestoreSnapshot).not.toBeNull();
+  expect(result.warnings.join(' ')).toContain('raw copy');
+  expect(readFileSync(result.preRestoreSnapshot!, 'utf8')).toBe('garbage-not-sqlite');
+  expect(readFileSync(`${result.preRestoreSnapshot}-wal`, 'utf8')).toBe('wal-bytes');
+  expect(readFileSync(`${result.preRestoreSnapshot}-shm`, 'utf8')).toBe('shm-bytes');
+
+  // Empty (0-byte) current DB: same raw-snapshot path.
+  const empty = join(dir, 'a5-empty.sqlite');
+  writeFileSync(empty, '');
+  const emptyResult = restoreDatabase(backup, empty, { force: true });
+  expect(readMarker(empty)).toBe('good');
+  expect(emptyResult.preRestoreSnapshot).not.toBeNull();
+  expect(existsSync(emptyResult.preRestoreSnapshot!)).toBe(true);
+});
+
+test('A5: locked current DB is refused without force, warned with force', () => {
+  const source = join(dir, 'a5-lock-source.sqlite');
+  const backup = join(dir, 'a5-lock-backup.sqlite');
+  makeDb(source, 'unlocked-good');
+  backupDatabase(source, backup);
+  const live = join(dir, 'a5-locked.sqlite');
+  makeDb(live, 'locked-live');
+  const holder = new Database(live, { strict: true });
+  holder.run('BEGIN EXCLUSIVE');
+  holder.query("UPDATE marker SET value = 'locked-live-2'").run();
+  try {
+    expect(() => restoreDatabase(backup, live)).toThrow(/locked|panel/);
+    const result = restoreDatabase(backup, live, { force: true });
+    expect(result.warnings.join(' ')).toContain('locked');
+  } finally {
+    try { holder.run('ROLLBACK'); } catch { /* file replaced under us */ }
+    holder.close();
+  }
+  expect(readMarker(live)).toBe('unlocked-good');
 });

@@ -29,6 +29,7 @@ if (verifyOnly) {
 
 const target = process.env.MICAHOST_DB ?? 'data/micahost.sqlite';
 const result = restoreDatabase(backupArg, target, { force });
+for (const warning of result.warnings) console.error(`Warning: ${warning}`);
 if (result.preRestoreSnapshot) {
   console.log(`Previous database snapshotted to ${result.preRestoreSnapshot}`);
 }

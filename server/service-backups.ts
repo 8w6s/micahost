@@ -47,7 +47,11 @@ const log = createLogger({ component: 'service-backups' });
  *                 (fallback MICAHOST_BACKUP_MANUAL_SLOTS=3); never auto-pruned, the
  *                 customer deletes to free a slot. Cooldown between manual
  *                 creates (MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES=10).
- *   pre-restore — safety copy before a restore, keep 1.
+ *   pre-restore — safety copy before a restore/import, keep
+ *                 MICAHOST_BACKUP_KEEP_PRE_RESTORE (3) newest; pruned
+ *                 after the restore lock is released (pruning under
+ *                 the lock is a no-op, so without that step safety
+ *                 copies accumulated without bound).
  * Byte quota per service: total ready bytes <= clamp(disk * factor, 4GiB,
  * 200GiB), factor MICAHOST_BACKUP_QUOTA_DISK_FACTOR (4). A single archive
  * is also capped by the agent (MICA_AGENT_BACKUP_MAX_BYTES).
@@ -105,6 +109,7 @@ export interface BackupConfig {
   dir: string;
   intervalMs: number;
   keepScheduled: number;
+  keepPreRestore: number;
   manualSlotsFallback: number;
   manualCooldownMs: number;
   quotaDiskFactor: number;
@@ -125,6 +130,7 @@ export function backupConfig(): BackupConfig {
     dir: resolve(process.env.MICAHOST_BACKUP_DIR?.trim() || join('data', 'backups')),
     intervalMs: envInt('MICAHOST_BACKUP_INTERVAL_HOURS', 24, 1, 24 * 30) * 3_600_000,
     keepScheduled: envInt('MICAHOST_BACKUP_KEEP_SCHEDULED', 3, 1, 30),
+    keepPreRestore: envInt('MICAHOST_BACKUP_KEEP_PRE_RESTORE', 3, 1, 10),
     manualSlotsFallback: envInt('MICAHOST_BACKUP_MANUAL_SLOTS', 3, 1, 20),
     manualCooldownMs: envInt('MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES', 10, 0, 24 * 60) * 60_000,
     quotaDiskFactor: envInt('MICAHOST_BACKUP_QUOTA_DISK_FACTOR', 4, 1, 50),
@@ -449,6 +455,60 @@ export function listServiceBackups(serviceId: string): ServiceBackup[] {
   ).all(serviceId).map(toBackup);
 }
 
+interface BackupAggregates {
+  readyBytes: number;
+  manualReady: number;
+  running: boolean;
+  lastManualAt: number | null;
+  lastScheduled: { created_at: number; status: BackupStatus } | null;
+  lastReadyScheduledAt: number | null;
+}
+
+/** Whole-table aggregates for quota/slot/cooldown/status. The display
+ *  list is capped at 100 rows; deriving quota or slots from it went
+ *  blind once a service had >100 rows (old ready bytes stopped
+ *  counting, manual slots looked free). */
+function backupAggregates(db: ReturnType<typeof database>, serviceId: string): BackupAggregates {
+  ensureBackupSchema(db);
+  const agg = db.query<{
+    ready_bytes: number; manual_ready: number; running: number;
+    last_manual_at: number | null; last_ready_scheduled_at: number | null;
+  }, [string]>(`
+    SELECT
+      COALESCE(SUM(CASE WHEN status = 'ready' THEN size_bytes ELSE 0 END), 0) AS ready_bytes,
+      COALESCE(SUM(status = 'ready' AND kind = 'manual'), 0) AS manual_ready,
+      COALESCE(SUM(status = 'running'), 0) AS running,
+      MAX(CASE WHEN kind = 'manual' AND status <> 'failed' THEN created_at END) AS last_manual_at,
+      MAX(CASE WHEN kind = 'scheduled' AND status = 'ready' THEN created_at END) AS last_ready_scheduled_at
+    FROM service_backups WHERE service_id = ?`).get(serviceId)!;
+  const lastScheduled = db.query<{ created_at: number; status: BackupStatus }, [string]>(
+    `SELECT created_at, status FROM service_backups
+     WHERE service_id = ? AND kind = 'scheduled'
+     ORDER BY created_at DESC, id DESC LIMIT 1`).get(serviceId) ?? null;
+  return {
+    readyBytes: agg.ready_bytes,
+    manualReady: agg.manual_ready,
+    running: agg.running > 0,
+    lastManualAt: agg.last_manual_at,
+    lastScheduled,
+    lastReadyScheduledAt: agg.last_ready_scheduled_at,
+  };
+}
+
+/** Bytes the post-create retention prune will free for scheduled
+ *  backups beyond keep-1, computed over the whole table. */
+function prunableScheduledBytes(
+  db: ReturnType<typeof database>, serviceId: string, keepScheduled: number,
+): number {
+  return db.query<{ total: number }, [string, number]>(`
+    SELECT COALESCE(SUM(size_bytes), 0) AS total FROM (
+      SELECT size_bytes FROM service_backups
+      WHERE service_id = ? AND kind = 'scheduled' AND status = 'ready'
+      ORDER BY created_at DESC, id DESC
+      LIMIT -1 OFFSET ?)`)
+    .get(serviceId, Math.max(0, keepScheduled - 1))?.total ?? 0;
+}
+
 export function getBackupStatus(serviceId: string, now = Date.now()): BackupStatusInfo | null {
   const db = database();
   ensureBackupSchema(db);
@@ -460,12 +520,11 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   // (7-day window over, abuse termination, session world deleted) —
   // never list them again; the scheduler purge removes rows+files.
   const backups = ctx.status === 'terminated' ? [] : listServiceBackups(serviceId);
-  const ready = backups.filter((b) => b.status === 'ready');
-  const lastScheduled = backups.find((b) => b.kind === 'scheduled');
+  const agg = backupAggregates(db, serviceId);
+  const lastScheduled = agg.lastScheduled;
   // L12: a FAILED manual attempt must not burn the cooldown.
-  const lastManual = backups.find((b) => b.kind === 'manual' && b.status !== 'failed');
-  const cooldownUntil = lastManual && cfg.manualCooldownMs > 0
-    ? lastManual.created_at + cfg.manualCooldownMs
+  const cooldownUntil = agg.lastManualAt !== null && cfg.manualCooldownMs > 0
+    ? agg.lastManualAt + cfg.manualCooldownMs
     : null;
   // Ux9: next-auto must mirror the scheduler, not just last+interval —
   // suspended/expired/unsupported services are never scheduled (the
@@ -479,8 +538,7 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
   const sleepState = db.query<{ state: string }, [string]>(
     'SELECT state FROM service_sleep_settings WHERE service_id = ?',
   ).get(serviceId)?.state ?? null;
-  const lastReadyScheduled = backups.find(
-    (b) => b.kind === 'scheduled' && b.status === 'ready');
+  const lastReadyScheduledAt = agg.lastReadyScheduledAt;
   const awakeNext = !lastScheduled
     ? now
     : lastScheduled.status === 'failed'
@@ -492,7 +550,7 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
     ? null
     : sleeping
       ? Math.max(awakeNext,
-        (lastReadyScheduled?.created_at ?? ctx.created_at) + cfg.intervalMs * 3)
+        (lastReadyScheduledAt ?? ctx.created_at) + cfg.intervalMs * 3)
       : awakeNext;
   return {
     supported: support.supported,
@@ -504,9 +562,9 @@ export function getBackupStatus(serviceId: string, now = Date.now()): BackupStat
     // payload (the panel renders plain localized failure copy).
     backups: backups.map((b) => ({ ...b, error: null, offsite_error: null })),
     manualSlots: manualSlots(ctx, cfg),
-    manualUsed: ready.filter((b) => b.kind === 'manual').length,
+    manualUsed: agg.manualReady,
     quotaBytes: backupQuotaBytes(ctx, cfg),
-    usedBytes: ready.reduce((sum, b) => sum + b.size_bytes, 0),
+    usedBytes: agg.readyBytes,
     keepScheduled: cfg.keepScheduled,
     intervalHours: Math.round(cfg.intervalMs / 3_600_000),
     lastScheduledAt: lastScheduled?.created_at ?? null,
@@ -607,29 +665,25 @@ async function createServiceBackupInner(
   if (inFlightServices.has(serviceId)) {
     throw new BackupError('conflict', 'Đang có một bản sao lưu đang chạy cho server này.', 409);
   }
-  const existing = listServiceBackups(serviceId);
-  if (existing.some((b) => b.status === 'running')) {
+  const agg = backupAggregates(db, serviceId);
+  if (agg.running) {
     throw new BackupError('conflict', 'Đang có một bản sao lưu đang chạy cho server này.', 409);
   }
-  const ready = existing.filter((b) => b.status === 'ready');
   // Scheduled backups beyond keep-1 are pruned right after this create,
   // so they must not block it via the byte quota (deadlock otherwise).
   const prunableBytes = kind === 'scheduled'
-    ? ready.filter((b) => b.kind === 'scheduled')
-      .slice(Math.max(0, cfg.keepScheduled - 1))
-      .reduce((sum, b) => sum + b.size_bytes, 0)
+    ? prunableScheduledBytes(db, serviceId, cfg.keepScheduled)
     : 0;
-  const usedBytes = ready.reduce((sum, b) => sum + b.size_bytes, 0) - prunableBytes;
+  const usedBytes = agg.readyBytes - prunableBytes;
   const quota = backupQuotaBytes(ctx, cfg);
   if (kind === 'manual' && !options.bypassLimits) {
     const slots = manualSlots(ctx, cfg);
-    if (ready.filter((b) => b.kind === 'manual').length >= slots) {
+    if (agg.manualReady >= slots) {
       throw new BackupError('quota',
         `Đã dùng hết ${slots} ô sao lưu thủ công của gói. Hãy xóa bản cũ trước khi tạo mới.`, 409);
     }
-    const lastManual = existing.find((b) => b.kind === 'manual' && b.status !== 'failed');
-    if (lastManual && cfg.manualCooldownMs > 0 && now - lastManual.created_at < cfg.manualCooldownMs) {
-      const waitMin = Math.ceil((cfg.manualCooldownMs - (now - lastManual.created_at)) / 60_000);
+    if (agg.lastManualAt !== null && cfg.manualCooldownMs > 0 && now - agg.lastManualAt < cfg.manualCooldownMs) {
+      const waitMin = Math.ceil((cfg.manualCooldownMs - (now - agg.lastManualAt)) / 60_000);
       throw new BackupError('cooldown',
         `Vui lòng chờ khoảng ${waitMin} phút nữa trước khi tạo bản sao lưu thủ công tiếp theo.`, 429);
     }
@@ -640,7 +694,11 @@ async function createServiceBackupInner(
   }
   // L6: global panel-disk guard — per-service quotas alone let many
   // services fill the panel disk together. Pre-restore safety copies
-  // are exempt (refusing one would break the restore guarantee).
+  // are exempt from the quota/global caps (refusing one would break
+  // the restore guarantee; retention bounds them instead), but NOT
+  // from the physical free-disk check below: streaming a safety copy
+  // onto a full panel disk fills it completely and then aborts the
+  // restore anyway. Refuse up front, before touching anything.
   if (kind !== 'pre-restore') {
     if (cfg.globalMaxBytes > 0) {
       const globalUsed = db.query<{ total: number }, []>(
@@ -651,16 +709,18 @@ async function createServiceBackupInner(
           'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
       }
     }
-    try {
-      const fsStat = statfsSync(existsSync(cfg.dir) ? cfg.dir : dirname(cfg.dir));
-      if (fsStat.bavail * fsStat.bsize < 1024 ** 3) {
-        throw new BackupError('quota',
-          'Đĩa máy chủ panel sắp đầy, tạm thời không tạo thêm bản sao lưu. Vui lòng liên hệ hỗ trợ.', 409);
-      }
-    } catch (error) {
-      if (error instanceof BackupError) throw error;
-      /* statfs unavailable: per-service quota still applies */
+  }
+  try {
+    const fsStat = statfsSync(existsSync(cfg.dir) ? cfg.dir : dirname(cfg.dir));
+    if (fsStat.bavail * fsStat.bsize < 1024 ** 3) {
+      throw new BackupError('quota',
+        kind === 'pre-restore'
+          ? 'Đĩa máy chủ panel sắp đầy, chưa tạo được bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.'
+          : 'Đĩa máy chủ panel sắp đầy, tạm thời không tạo thêm bản sao lưu. Vui lòng liên hệ hỗ trợ.', 409);
     }
+  } catch (error) {
+    if (error instanceof BackupError) throw error;
+    /* statfs unavailable: per-service quota still applies */
   }
 
   const backupId = randomUUID();
@@ -692,9 +752,10 @@ async function createServiceBackupInner(
     }
     progress.update({ phase: 'backup-archive', bytesDone: 0 });
     const archive = await deps.archive(support.node, ctx.docker_container_id, archivePaths);
-    mkdirSync(dirname(finalPath), { recursive: true });
+    mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
     const hash = createHash('sha256');
     let size = 0;
+    let nextDiskCheckAt = 64 * 1024 * 1024;
     const out = createWriteStream(tmpPath, { flags: 'wx', mode: 0o600 });
     try {
       const reader = archive.stream.getReader();
@@ -705,6 +766,20 @@ async function createServiceBackupInner(
         /* Bytes-so-far only: the archive total is unknowable until
            the stream ends, so no percent is ever derived from this. */
         progress.update({ bytesDone: size });
+        if (kind === 'pre-restore' && size >= nextDiskCheckAt) {
+          nextDiskCheckAt = size + 64 * 1024 * 1024;
+          try {
+            const fsStat = statfsSync(cfg.dir);
+            if (fsStat.bavail * fsStat.bsize < 256 * 1024 * 1024) {
+              await reader.cancel().catch(() => {});
+              throw new BackupError('quota',
+                'Đĩa máy chủ panel sắp đầy trong lúc tạo bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.', 409);
+            }
+          } catch (error) {
+            if (error instanceof BackupError) throw error;
+            /* statfs unavailable mid-stream: keep going */
+          }
+        }
         if (usedBytes + size > quota && kind !== 'pre-restore') {
           await reader.cancel().catch(() => {});
           throw new BackupError('quota',
@@ -761,36 +836,52 @@ async function createServiceBackupInner(
   }
 }
 
-/** Retention: scheduled keep N, pre-restore keep 1, manual never pruned.
- *  Failed rows keep only the newest 5 per service (admin visibility). */
+/** Retention: scheduled keep N, pre-restore keep M (default 3),
+ *  manual never pruned. Failed rows keep only the newest 5 per
+ *  service (admin visibility). Candidate selection is a whole-table
+ *  window query, NOT the 100-row display list: past 100 rows the old
+ *  prune never saw the excess and retention silently stopped. */
 export function pruneBackups(serviceId: string, cfg = backupConfig()): number {
   // M4: retention must not delete the restore target or the safety
-  // copy mid-restore (keep-1 pre-restore pruning after the safety
+  // copy mid-restore (keep-N pre-restore pruning after the safety
   // create would otherwise eat the very backup being restored when
-  // restoring a pre-restore/scheduled-old artifact). Next create
-  // after the restore prunes back to retention.
+  // restoring a pre-restore/scheduled-old artifact). Every flow that
+  // creates a safety copy prunes again after releasing the restore
+  // lock, so this early return cannot leak copies forever.
   if (isRestoreInProgress(serviceId)) return 0;
   const db = database();
   ensureBackupSchema(db);
-  const rows = listServiceBackups(serviceId);
-  const keep = new Map<BackupKind, number>([
-    ['scheduled', cfg.keepScheduled],
-    ['pre-restore', 1],
-    ['manual', Number.POSITIVE_INFINITY],
-  ]);
-  const seen = new Map<string, number>();
+  const excess = db.query<{ id: string }, [string, number, number]>(`
+    SELECT id FROM (
+      SELECT id, status, kind,
+        ROW_NUMBER() OVER (
+          PARTITION BY CASE WHEN status = 'failed' THEN 'failed' ELSE kind END
+          ORDER BY created_at DESC, id DESC) AS rn
+      FROM service_backups WHERE service_id = ?
+    )
+    WHERE status <> 'running' AND rn > CASE
+      WHEN status = 'failed' THEN 5
+      WHEN kind = 'scheduled' THEN ?
+      WHEN kind = 'pre-restore' THEN ?
+      ELSE 9223372036854775807 END`)
+    .all(serviceId, cfg.keepScheduled, cfg.keepPreRestore);
   let pruned = 0;
-  for (const row of rows) {
-    const key = row.status === 'failed' ? 'failed' : row.kind;
-    const limit = row.status === 'failed' ? 5 : keep.get(row.kind)!;
-    const count = (seen.get(key) ?? 0) + 1;
-    seen.set(key, count);
-    if (row.status === 'running' || count <= limit) continue;
+  for (const row of excess) {
     rmSync(assertArtifactInside(cfg, artifactPath(cfg, serviceId, row.id)), { force: true });
     db.query('DELETE FROM service_backups WHERE id = ?').run(row.id);
     pruned += 1;
   }
   return pruned;
+}
+
+/** Prune after a restore/import releases the restore lock. Best
+ *  effort: a prune failure must not fail the completed restore. */
+export function pruneBackupsAfterRestore(serviceId: string): void {
+  try {
+    pruneBackups(serviceId);
+  } catch (error) {
+    log.error('backup.prune_after_restore_failed', { serviceId, err: error });
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -899,6 +990,9 @@ export async function restoreServiceBackup(
         restoreServiceBackupLocked(serviceId, backupId, options, progress));
   } finally {
     releaseRestoreLock(serviceId);
+    // The safety copy's own post-create prune was a no-op under the
+    // lock; enforce retention now or pre-restore copies pile up.
+    pruneBackupsAfterRestore(serviceId);
   }
 }
 
@@ -946,8 +1040,16 @@ async function restoreServiceBackupLocked(
   /* No bytesTotal here: the safety copy's size is unknowable, and the
      restore target's size would read as the copy being written. */
   progress.update({ phase: 'restore-safety' });
+  /* Safety copy must cover everything the restore can delete/write:
+     the backup's own paths (which may predate an egg change) UNION
+     the current egg paths. Archiving only today's egg paths left a
+     path the restore was about to wipe outside the safety copy. */
+  const safetyPaths = [...new Set([
+    ...backup.paths, ...backup.included_paths, ...support.paths,
+  ])];
   const safety = await createServiceBackup(serviceId, 'pre-restore', {
-    accountId: options.accountId, now: options.now, deps, bypassLimits: true, fromRestore: true,
+    accountId: options.accountId, now: options.now, deps, bypassLimits: true,
+    fromRestore: true, pathsOverride: safetyPaths,
   });
 
   progress.update({ phase: 'restore-stop' });
@@ -964,8 +1066,16 @@ async function restoreServiceBackupLocked(
     // flat 32 GiB — a compressible archive cannot expand past quota.
     const diskBytes = parseDiskBytes(ctx.disk);
     const maxRestoreBytes = Math.min(200 * 1024 ** 3, Math.max(4 * 1024 ** 3, diskBytes));
+    /* Only paths actually present in the archive may be cleared and
+       rewritten. backup.paths also names paths skipped at backup
+       time (e.g. world_nether did not exist yet); passing them made
+       the agent delete the live copy and extract nothing back.
+       Legacy rows without included_paths fall back to paths. */
+    const restorePaths = backup.included_paths.length
+      ? backup.included_paths
+      : (backup.paths.length ? backup.paths : support.paths);
     const result = await deps.restore(
-      support.node, ctx.docker_container_id, backup.paths.length ? backup.paths : support.paths,
+      support.node, ctx.docker_container_id, restorePaths,
       stream, maxRestoreBytes);
     recordBackupEvent(db, ctx,
       `Đã khôi phục bản sao lưu ${backup.id.slice(0, 8)} (${result.files} tệp); server đang dừng, bản an toàn trước khôi phục: ${safety.id.slice(0, 8)}`,

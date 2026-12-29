@@ -7936,8 +7936,10 @@ function suspendExpiredChunk(now: number, cutoff: number, limit: number): { sele
   const suspended: ExpiredServiceRow[] = [];
   const run = db.transaction(() => {
     for (const svc of expiredRows) {
-      const changed = db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ? AND status = 'active'")
-        .run(EXPIRY_SUSPENSION_NOTE, svc.id);
+      /* CAS on expiry too: a renewal landing between select and
+         update must win, not be suspended with a future expires_at. */
+      const changed = db.query("UPDATE services SET status = 'suspended', status_note = ? WHERE id = ? AND status = 'active' AND expires_at <= ?")
+        .run(EXPIRY_SUSPENSION_NOTE, svc.id, cutoff);
       if (changed.changes) {
         recordServiceEvent(db, svc.id, null, 'status', 'active', 'suspended', `${svc.product_name}: ${EXPIRY_SUSPENSION_NOTE}`, now);
         suspended.push(svc);

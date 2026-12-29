@@ -20,7 +20,8 @@ import {
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
-  parseDiskBytes, resolveBackupDownload, type ServiceBackup,
+  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  type ServiceBackup,
 } from './service-backups';
 import {
   getInstalledModpack, getInstallerContext, installAddon, installModpack,
@@ -508,7 +509,7 @@ export interface SnapDeps {
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
-  safetyBackup: (serviceId: string, accountId: number) => Promise<ServiceBackup>;
+  safetyBackup: (serviceId: string, accountId: number, paths: string[]) => Promise<ServiceBackup>;
   installAddon: (ctx: InstallerContext, artifact: SnapArtifact, actorId: number)
     => Promise<{ addon: InstalledAddon }>;
   installModpack: (ctx: InstallerContext, pack: NonNullable<SnapManifest['modpack']>, actorId: number)
@@ -523,9 +524,9 @@ const defaultDeps: SnapDeps = {
   power: (node, containerId, action) => runAgentPower(node, containerId, action),
   consoleCommand: sendAgentConsoleCommand,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-  safetyBackup: (serviceId, accountId) => createServiceBackup(
+  safetyBackup: (serviceId, accountId, paths) => createServiceBackup(
     serviceId, 'pre-restore',
-    { accountId, bypassLimits: true, fromRestore: true }),
+    { accountId, bypassLimits: true, fromRestore: true, pathsOverride: paths }),
   installAddon: (ctx, artifact, actorId) => installAddon(ctx, {
     source: 'modrinth', kind: artifact.kind,
     projectId: artifact.projectId, versionId: artifact.versionId,
@@ -551,7 +552,7 @@ function recordSnapEvent(ctx: SnapCtx, note: string, now: number) {
 }
 
 function tmpPath(cfg: SnapConfig, suffix: string): string {
-  mkdirSync(cfg.tmpDir, { recursive: true });
+  mkdirSync(cfg.tmpDir, { recursive: true, mode: 0o700 });
   return join(cfg.tmpDir, `${randomUUID()}${suffix}`);
 }
 
@@ -946,7 +947,13 @@ async function importSnapshotInner(
     oldEnvOverrides = captureEnvOverrides(serviceId, manifestKeys);
 
     progress.update({ phase: 'snap-safety' });
-    safety = await deps.safetyBackup(serviceId, ctx.account_id);
+    /* Safety copy covers everything the import can delete/write: the
+       manifest paths UNION the target's snapshot paths (egg paths +
+       Minecraft root configs). The old default archived only egg
+       backup paths, so server.properties/ops.json/… the import was
+       about to overwrite were outside the safety copy. */
+    safety = await deps.safetyBackup(serviceId, ctx.account_id,
+      [...new Set([...manifest.paths, ...manifest.includedPaths, ...support.paths])]);
 
     progress.update({ phase: 'snap-stop' });
     /* Inspect failure aborts before any write: treating it as
@@ -983,9 +990,21 @@ async function importSnapshotInner(
         'File .micasnap không còn dữ liệu nào sau khi loại file tạm; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
     }
     const maxRestoreBytes = capsFor(cfg, ctx.disk).maxTotalBytes;
+    /* Only paths actually present in the cleaned payload may be
+       cleared/rewritten. manifest.paths also names paths the source
+       server did not have (skipped at export, e.g. world_nether);
+       passing them made the agent delete the target's live copy and
+       extract nothing back. Ground truth is the cleaned entry list
+       (spark-tmp filtering already applied), not manifest claims. */
+    const importPaths = manifest.paths.filter((path) =>
+      cleaned.entries.some((e) => e.path === path || e.path.startsWith(`${path}/`)));
+    if (!importPaths.length) {
+      throw new SnapError('invalid',
+        'File .micasnap không còn dữ liệu nào trong các đường dẫn đã khai báo; nhập đã hủy, dữ liệu chưa bị đụng.', 422);
+    }
     wroteFiles = true;
     const restored = await deps.restore(
-      support.node, ctx.docker_container_id!, manifest.paths,
+      support.node, ctx.docker_container_id!, importPaths,
       fileReadableStream(cleanedPath), maxRestoreBytes);
 
     /* Payload replaced the addon dirs; old rows no longer describe
@@ -1047,6 +1066,9 @@ async function importSnapshotInner(
       try {
         progress.update({ phase: 'snap-rollback' });
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
+        /* Rollback intentionally clears the FULL safety path set, not
+           only included_paths: a path absent before the import but
+           created by it must be removed again to undo the import. */
         await deps.restore(
           support.node, ctx.docker_container_id!,
           safety.paths.length ? safety.paths : support.paths,
@@ -1085,7 +1107,11 @@ async function importSnapshotInner(
     rmSync(payloadPath, { force: true });
     rmSync(cleanedPath, { force: true });
     inFlight.delete(serviceId);
-    if (restoreLocked) releaseRestoreLock(serviceId);
+    if (restoreLocked) {
+      releaseRestoreLock(serviceId);
+      // Safety-copy retention was a no-op under the lock; enforce now.
+      pruneBackupsAfterRestore(serviceId);
+    }
   }
 }
 function captureEnvOverrides(
@@ -1185,7 +1211,7 @@ function restoreAddonRows(
 
 /** Egg variable rules (in:/integer/min:/max:) gate imported values,
  *  same shapes the recipe validator enforces. */
-function variableValueAllowed(rules: string, value: string): boolean {
+export function variableValueAllowed(rules: string, value: string): boolean {
   const parts = rules.split('|').map((r) => r.trim());
   if (parts.includes('secret')) return false;
   const inRule = parts.find((r) => r.startsWith('in:'));
@@ -1196,7 +1222,10 @@ function variableValueAllowed(rules: string, value: string): boolean {
     const min = parts.find((r) => r.startsWith('min:'));
     const max = parts.find((r) => r.startsWith('max:'));
     if (min && n < Number(min.slice(4))) return false;
-    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) return false;
+    /* Small max bounds the value too (MAX_PLAYERS integer|min:1|max:8);
+       the old >=10 guard silently dropped it. PORT-style max:5 length
+       rules never reach here: allocation variables are not applied. */
+    if (max && n > Number(max.slice(4))) return false;
   } else {
     const max = parts.find((r) => r.startsWith('max:'));
     if (max && value.length > Number(max.slice(4))) return false;

@@ -21,6 +21,7 @@ const T0 = Date.UTC(2026, 0, 15, 12, 0, 0);
 const HOUR = 3_600_000;
 
 const archivePayloads: Uint8Array[] = [];
+const archivePathsCalls: string[][] = [];
 const restoreCalls: Array<{ paths: string[]; bytes: number }> = [];
 const powerCalls: string[] = [];
 const consoleCalls: string[] = [];
@@ -32,6 +33,7 @@ let archiveSize = 128;
 function fakeDeps(): import('./service-backups').BackupDeps {
   return {
     archive: async (_node, _containerId, paths) => {
+      archivePathsCalls.push([...paths]);
       const payload = new Uint8Array(archiveSize).fill(archivePayloads.length + 1);
       archivePayloads.push(payload);
       return {
@@ -378,4 +380,97 @@ test('admin summary aggregates totals, failures and offsite state', async () => 
   expect(summary.failed7d).toBeGreaterThanOrEqual(1);
   expect(summary.recentBackups.length).toBeGreaterThan(0);
   expect(summary.recentFailures.length).toBeGreaterThanOrEqual(1);
+});
+
+test('A1/A2: prune sees past the 100-row list; pre-restore retention keeps newest 3', () => {
+  const { serviceId } = insertService();
+  const db = database();
+  backups.ensureBackupSchema(db);
+  const insert = (kind: string, status: string, createdAt: number, size = 10) => {
+    const id = crypto.randomUUID();
+    db.query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, serviceId, accountId, kind, status, size, createdAt);
+    return id;
+  };
+  const preIds = Array.from({ length: 8 }, (_, i) =>
+    insert('pre-restore', 'ready', T0 + i * HOUR));
+  for (let i = 0; i < 120; i++) insert('manual', 'failed', T0 + i * 60_000);
+  for (let i = 0; i < 6; i++) insert('scheduled', 'ready', T0 + i * HOUR);
+  const pruned = backups.pruneBackups(serviceId);
+  expect(pruned).toBeGreaterThan(100);
+  const count = (kind: string, status: string) => db.query<{ n: number }, [string, string, string]>(
+    'SELECT COUNT(*) AS n FROM service_backups WHERE service_id = ? AND kind = ? AND status = ?',
+  ).get(serviceId, kind, status)!.n;
+  expect(count('pre-restore', 'ready')).toBe(3);
+  expect(count('manual', 'failed')).toBe(5);
+  expect(count('scheduled', 'ready')).toBe(3);
+  const keptPre = db.query<{ id: string }, [string]>(
+    "SELECT id FROM service_backups WHERE service_id = ? AND kind = 'pre-restore'",
+  ).all(serviceId).map((r) => r.id);
+  expect(keptPre.sort()).toEqual(preIds.slice(-3).sort());
+});
+
+test('A2: quota/slot/status aggregates count rows beyond the 100-row display list', async () => {
+  const { serviceId } = insertService();
+  const db = database();
+  backups.ensureBackupSchema(db);
+  const insert = (kind: string, createdAt: number, size: number) =>
+    db.query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, ?, 'ready', ?, ?)`)
+      .run(crypto.randomUUID(), serviceId, accountId, kind, size, createdAt);
+  // Two manual backups fill both slots, then 100 newer scheduled rows
+  // push them out of the display list entirely.
+  insert('manual', T0, 1000);
+  insert('manual', T0 + HOUR, 2000);
+  for (let i = 0; i < 100; i++) insert('scheduled', T0 + 2 * HOUR + i * 60_000, 10);
+  const status = backups.getBackupStatus(serviceId, T0 + 30 * HOUR)!;
+  expect(status.backups.length).toBe(100);
+  expect(status.manualUsed).toBe(2);
+  expect(status.usedBytes).toBe(3000 + 100 * 10);
+  await expect(backups.createServiceBackup(serviceId, 'manual', {
+    accountId, now: T0 + 30 * HOUR, deps: fakeDeps(),
+  })).rejects.toThrow(/hết 2 ô sao lưu/);
+});
+
+test('A1/A3/A4: restore prunes safety copies after lock, clears only included paths, safety covers union', async () => {
+  const { serviceId } = insertService();
+  const backup = await backups.createServiceBackup(serviceId, 'manual', {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const db = database();
+  /* Backup taken when world_nether/custom_old did not exist: they are
+     in paths (requested) but not included_paths (present). */
+  db.query('UPDATE service_backups SET paths_json = ?, included_json = ?, skipped_json = ? WHERE id = ?')
+    .run(JSON.stringify(['world', 'world_nether', 'custom_old']),
+      JSON.stringify(['world']),
+      JSON.stringify(['world_nether', 'custom_old']), backup.id);
+  // Five stale safety copies the restore must retention-prune.
+  for (let i = 0; i < 5; i++) {
+    db.query(`INSERT INTO service_backups
+      (id, service_id, account_id, kind, status, size_bytes, created_at)
+      VALUES (?, ?, ?, 'pre-restore', 'ready', 10, ?)`)
+      .run(crypto.randomUUID(), serviceId, accountId, T0 + i * HOUR);
+  }
+  archivePathsCalls.length = 0;
+  restoreCalls.length = 0;
+  running = true;
+  const result = await backups.restoreServiceBackup(serviceId, backup.id, {
+    accountId, now: T0 + 10 * HOUR, deps: fakeDeps(),
+  });
+  // A3: agent is told to clear/rewrite only what the archive holds.
+  expect(restoreCalls.length).toBe(1);
+  expect(restoreCalls[0].paths).toEqual(['world']);
+  // A4: safety archive covers backup paths + current egg paths.
+  expect(archivePathsCalls.length).toBe(1);
+  expect(archivePathsCalls[0]).toContain('custom_old');
+  expect(archivePathsCalls[0]).toContain('world_nether');
+  expect(archivePathsCalls[0]).toContain('plugins');
+  // A1: retention enforced after the lock was released (5 old + 1 new -> 3).
+  const pre = backups.listServiceBackups(serviceId)
+    .filter((b) => b.kind === 'pre-restore' && b.status === 'ready');
+  expect(pre.length).toBe(3);
+  expect(pre.map((b) => b.id)).toContain(result.preRestoreBackupId);
 });

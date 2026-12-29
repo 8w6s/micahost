@@ -257,6 +257,7 @@ Cấu hình (env của API process, mặc định trong ngoặc):
 | `MICAHOST_BACKUP_DIR` | Thư mục artifact trên panel (`data/backups`) — đặt trên đĩa riêng nếu có |
 | `MICAHOST_BACKUP_INTERVAL_HOURS` | Chu kỳ sao lưu tự động (24) |
 | `MICAHOST_BACKUP_KEEP_SCHEDULED` | Giữ N bản tự động gần nhất (3); bản thủ công không tự xóa |
+| `MICAHOST_BACKUP_KEEP_PRE_RESTORE` | Giữ N bản an toàn trước khôi phục/nhập gần nhất (3); prune chạy sau khi nhả khóa khôi phục |
 | `MICAHOST_BACKUP_MANUAL_SLOTS` | Ô sao lưu thủ công khi đơn không đặt `ptero_backups` (3); slot lấy từ snapshot của đơn, sửa gói không đổi dịch vụ đã mua |
 | `MICAHOST_BACKUP_MANUAL_COOLDOWN_MINUTES` | Chờ giữa 2 lần tạo thủ công (10) |
 | `MICAHOST_BACKUP_QUOTA_DISK_FACTOR` | Hạn mức dung lượng = đĩa gói × hệ số, kẹp 4–200GiB (4) |
