@@ -1,11 +1,8 @@
 import type { APIRoute } from 'astro';
 import { apiError } from '../../../../../lib/api-error';
 import { createGuestQrPayment } from '../../../../../../server/session-rental';
-import {
-  createPaymentQr,
-  getPaymentSettings,
-  paymentMemo,
-} from '../../../../../../server/shop';
+import { getAdminInvoiceById } from '../../../../../../server/shop';
+import { createInvoicePaymentQr } from '../../../../../../server/payments';
 import {
   guestClientIp,
   guestRateLimited,
@@ -40,20 +37,23 @@ export const POST: APIRoute = async (context) => {
     if (payment.status === 'credited') {
       return Response.json({ ok: true, already_credited: true, ...payment });
     }
-    const settings = getPaymentSettings();
-    const qr = await createPaymentQr(
-      { number: payment.number, amount: payment.amount },
-      settings,
+    /* QR from the invoice payment snapshot (SePay/manual), like the
+       customer invoice page — not the live manual bank settings. */
+    const invoiceQr = await createInvoicePaymentQr(
+      (payment.invoiceId ? getAdminInvoiceById(payment.invoiceId) : null)
+        ?? { number: payment.number, amount: payment.amount, payment_bank_name: null, payment_bank_bin: null, payment_account_number: null, payment_account_name: null, payment_note: null, payment_sepay_snapshot_version: null, payment_sepay_enabled: null, payment_sepay_bank_code: null, payment_sepay_bank_name: null, payment_sepay_account_number: null, payment_sepay_account_name: null, payment_sepay_memo_prefix: null },
+      payment.amount,
     );
     return Response.json({
       ok: true,
       payment_id: payment.paymentId,
       amount: payment.amount,
-      memo: paymentMemo(payment.number),
-      qr,
-      bank_name: settings.bank_name,
-      account_number: settings.account_number,
-      account_name: settings.account_name,
+      memo: invoiceQr.memo,
+      qr: invoiceQr.qr,
+      bank_name: invoiceQr.bank_name,
+      account_number: invoiceQr.account_number,
+      account_name: invoiceQr.account_name,
+      payment_method: invoiceQr.method,
       expires_at: payment.expiresAt,
     });
   } catch (error) {

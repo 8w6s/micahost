@@ -876,7 +876,17 @@ export function verifyCardCallbackSignature(
   env: Env = process.env,
   settings: CardTopupSettings = getCardTopupSettings(),
 ): boolean {
-  const secret = env.MICAHOST_CARD_CALLBACK_SECRET?.trim() || settings.callback_secret;
+  /* Kill-switch: MICAHOST_CARD_ENABLED=0 / disabled / unconfigured
+     provider (resolveCardProviderConfig() === null) must not accept
+     callbacks, even correctly signed ones from a previously configured
+     gateway. */
+  const config = resolveCardProviderConfig(env, settings);
+  if (!config) return false;
+  const secret = config.callbackSecret;
+  /* A configured-but-weak secret is never acceptable (save enforces
+     >=16 for settings, but an env-only secret bypassed that check).
+     Empty secret keeps only the explicit dev/mock bypass below. */
+  if (secret && secret.length < 16) return false;
   if (!secret) {
     // Fail closed trừ khi dev/test tường minh hoặc mock bật tường minh:
     // "không phải production" (thiếu NODE_ENV, chạy tay sau proxy) từng
@@ -902,10 +912,19 @@ export interface CardCallbackPayload {
 }
 
 /** Callback cổng thẻ: replay-safe nhờ applyCardProviderResult. */
-export function processCardCallback(payload: CardCallbackPayload): {
+export function processCardCallback(
+  payload: CardCallbackPayload,
+  env: Env = process.env,
+  settings: CardTopupSettings = getCardTopupSettings(),
+): {
   ok: boolean; status: number; applied?: boolean; topupStatus?: CardTopupStatus; reason?: string;
   reconciliationHoldId?: string | null;
 } {
+  if (!resolveCardProviderConfig(env, settings)) {
+    // 503 (not ack-drop): provider can retry after re-enable; nothing
+    // is credited or queued while the kill-switch is on.
+    return { ok: false, status: 503, reason: 'card provider disabled' };
+  }
   // Cổng có thể echo request_id viết hoa: chuẩn hoá trước khi tra DB,
   // nếu không callback đúng chữ ký vẫn 404 và không bao giờ credit.
   const requestId = String(payload.request_id ?? '').trim().toLowerCase();

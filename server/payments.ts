@@ -4,11 +4,14 @@ import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
 import { recordPaymentReconciliationHold, resolvePaymentReconciliationHoldByExternal } from './payment-reconciliation';
 import { isProductionEnv } from './env-validation';
+import { isSepayPaymentReady } from './payment-readiness';
 import { createLogger } from './logger';
 
 const log = createLogger({ component: 'payments' });
 import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import {
+  createPaymentQr,
+  demoProductId,
   findAdminInvoicesByNumbers,
   getAdminInvoiceById,
   getPaymentSettings,
@@ -159,6 +162,35 @@ export function maskSecret(value: string) {
   return value.trim() ? '••••••••' : '';
 }
 
+/* Cleared-credential sentinel: an admin clearing a gateway credential
+   stores JSON null, which must never fall back to the env value (env
+   resurrection). Legacy blank/missing stored values still fall back to
+   env (documented env-only deployment). `blankStoredWins` preserves
+   PayPal webhook_id's historical `??` semantics (stored '' = cleared). */
+function credentialWithEnvFallback(
+  stored: unknown, envValue: string | undefined, blankStoredWins = false,
+): string {
+  if (stored === null) return '';
+  if (typeof stored === 'string' && (stored.trim() || blankStoredWins)) return stored.trim();
+  return (envValue ?? '').trim();
+}
+
+/* Resolve what to persist for a credential field: undefined input keeps
+   the stored state exactly (including the null cleared sentinel and
+   env-only blank/missing, without copying an env secret into the DB);
+   blank input is an explicit clear (null sentinel); the mask keeps the
+   stored state; anything else is the new value. */
+function resolveSavedCredential(
+  incoming: string | null | undefined, stored: unknown,
+): string | null | undefined {
+  if (incoming === undefined) return stored as string | null | undefined;
+  if (incoming === null) return null;
+  const trimmed = incoming.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('••••')) return stored as string | null | undefined;
+  return trimmed;
+}
+
 function sha256Equal(a: string, b: string) {
   const left = createHash('sha256').update(a).digest();
   const right = createHash('sha256').update(b).digest();
@@ -269,18 +301,25 @@ export function getSepaySettings(): SepaySettings {
   };
 }
 
-export function saveSepaySettings(input: Partial<SepaySettings> & { keepExistingToken?: boolean }) {
-  const current = getSepaySettings();
+export function saveSepaySettings(
+  input: Partial<SepaySettings> & { keepExistingToken?: boolean },
+): { resnapshottedUnpaidInvoices: number } {
+  const storedRaw = readSetting<Record<string, unknown>>('sepay_settings');
   const bankCode = (input.bank_code ?? '').trim().toUpperCase().slice(0, 24);
   const accountNumber = (input.account_number ?? '').replace(/[\s-]/g, '');
   const accountName = (input.account_name ?? '').trim().replace(/\s+/g, ' ');
   const memoPrefix = (input.memo_prefix ?? 'MH').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MH';
   const tokenInput = (input.webhook_token ?? '').trim();
-  const webhookToken: string | null = tokenInput && !tokenInput.includes('••••')
+  /* Blank + keepExistingToken=false is the admin clear path; blank/mask
+     with keep preserves the stored state exactly — including a prior
+     null clear, which must not degrade to '' and resurrect the env
+     token on the next ordinary save. */
+  const savedToken: string | null | undefined = tokenInput && !tokenInput.includes('••••')
     ? tokenInput
-    : input.keepExistingToken !== false
-      ? current.webhook_token
-      : null;
+    : input.keepExistingToken === false && !tokenInput.includes('••••')
+      ? null
+      : storedRaw?.webhook_token as string | null | undefined;
+  const webhookToken = credentialWithEnvFallback(savedToken, process.env.SEPAY_WEBHOOK_TOKEN);
   if (input.enabled) {
     if (!listPaymentBanks().some((bank) => bank.code.toUpperCase() === bankCode) || !/^\d{6,24}$/.test(accountNumber) || accountName.length < 2) {
       throw new Error('invalid sepay settings');
@@ -289,15 +328,50 @@ export function saveSepaySettings(input: Partial<SepaySettings> & { keepExisting
   if (webhookToken && webhookToken.length < 32) throw new Error('invalid sepay token');
   // S3: enabling without a token the admin actually knows (typed or
   // kept) leaves QR payments arriving while every webhook 401s.
-  if (input.enabled && (webhookToken?.length ?? 0) < 32) throw new Error('invalid sepay token');
+  if (input.enabled && webhookToken.length < 32) throw new Error('invalid sepay token');
   writeSetting('sepay_settings', {
     enabled: Boolean(input.enabled),
     bank_code: bankCode,
     account_number: accountNumber,
     account_name: accountName,
-    webhook_token: webhookToken,
+    webhook_token: savedToken,
     memo_prefix: memoPrefix,
   });
+  /* Account rotation: unpaid invoices issued under the old SePay
+     account carry its snapshot, so their QRs (customer + session) and
+     webhook account match would keep pointing at the old account after
+     the admin rotates. When the saved config is enabled+ready,
+     re-snapshot every still-unpaid, non-demo invoice whose SePay
+     snapshot differs to the new account. Bounded to invoices that had
+     a SePay snapshot (manual-bank invoices are untouched); a transfer
+     already sent to the old account then lands in the reconciliation
+     queue as account_mismatch instead of vanishing. Idempotent: a
+     save with no rotation changes 0 rows. */
+  let resnapshottedUnpaidInvoices = 0;
+  const next = getSepaySettings();
+  if (next.enabled && isSepayPaymentReady(next)) {
+    resnapshottedUnpaidInvoices = database().query(`
+      UPDATE invoice_payment_details SET
+        sepay_snapshot_version = 1, sepay_enabled = 1,
+        sepay_bank_code = ?, sepay_bank_name = ?,
+        sepay_account_number = ?, sepay_account_name = ?,
+        sepay_memo_prefix = ?
+      WHERE sepay_snapshot_version = 1 AND sepay_enabled = 1
+        AND (sepay_bank_code IS NOT ? OR sepay_bank_name IS NOT ?
+          OR sepay_account_number IS NOT ? OR sepay_account_name IS NOT ?
+          OR sepay_memo_prefix IS NOT ?)
+        AND invoice_id IN (
+          SELECT i.id FROM invoices i JOIN orders o ON o.id = i.order_id
+          WHERE i.status = 'unpaid' AND o.product_id <> ?
+            AND o.product_name NOT LIKE 'DEMO %'
+        )`).run(
+      next.bank_code, next.bank_name, next.account_number, next.account_name,
+      next.memo_prefix,
+      next.bank_code, next.bank_name, next.account_number, next.account_name,
+      next.memo_prefix, demoProductId,
+    ).changes;
+  }
+  return { resnapshottedUnpaidInvoices };
 }
 
 export function sepayPaymentCode(invoiceNumber: string, prefix = 'MH'): string {
@@ -573,8 +647,8 @@ export function getCryptoSettings(): CryptoSettings {
     mode: stored?.mode === 'nowpayments' || stored?.mode === 'both' ? stored.mode : 'direct',
     default_fiat: fiat,
     markup_percent: Math.min(20, Math.max(0, Number(stored?.markup_percent ?? 0) || 0)),
-    nowpayments_api_key: (stored?.nowpayments_api_key || process.env.NOWPAYMENTS_API_KEY || '').trim(),
-    nowpayments_ipn_secret: (stored?.nowpayments_ipn_secret || process.env.NOWPAYMENTS_IPN_SECRET || '').trim(),
+    nowpayments_api_key: credentialWithEnvFallback(stored?.nowpayments_api_key, process.env.NOWPAYMENTS_API_KEY),
+    nowpayments_ipn_secret: credentialWithEnvFallback(stored?.nowpayments_ipn_secret, process.env.NOWPAYMENTS_IPN_SECRET),
     coin_usd_rates: rates,
     wallets,
   };
@@ -590,17 +664,9 @@ export function saveCryptoSettings(input: Partial<CryptoSettings>) {
   const markup = Number(input.markup_percent ?? current.markup_percent);
   if (!Number.isFinite(markup) || markup < 0 || markup > 20) throw new Error('invalid markup');
 
-  const keepOrSet = (incoming: string | undefined, fallback: string) => {
-    const trimmed = (incoming ?? '').trim();
-    if (!trimmed) return '';
-    return trimmed.includes('••••') ? fallback : trimmed;
-  };
-  const apiKey = input.nowpayments_api_key !== undefined
-    ? keepOrSet(input.nowpayments_api_key, current.nowpayments_api_key)
-    : current.nowpayments_api_key;
-  const ipnSecret = input.nowpayments_ipn_secret !== undefined
-    ? keepOrSet(input.nowpayments_ipn_secret, current.nowpayments_ipn_secret)
-    : current.nowpayments_ipn_secret;
+  const storedRaw = readSetting<Record<string, unknown>>('crypto_settings');
+  const apiKey = resolveSavedCredential(input.nowpayments_api_key, storedRaw?.nowpayments_api_key);
+  const ipnSecret = resolveSavedCredential(input.nowpayments_ipn_secret, storedRaw?.nowpayments_ipn_secret);
 
   const nextRates = { ...current.coin_usd_rates };
   if (input.coin_usd_rates) {
@@ -721,7 +787,11 @@ function sortObjectKeys(obj: unknown): unknown {
 
 export function verifyNowPaymentsSignature(rawBody: string, signatureHeader: string | null): boolean {
   const settings = getCryptoSettings();
-  if (!settings.nowpayments_ipn_secret || !signatureHeader) return false;
+  /* Kill-switch: disabled crypto or direct-only mode must not accept
+     IPN even with a valid signature from a previously configured
+     gateway (create already gates the same way). */
+  if (!settings.enabled || settings.mode === 'direct'
+    || !settings.nowpayments_ipn_secret || !signatureHeader) return false;
   try {
     const parsed = JSON.parse(rawBody);
     const sorted = JSON.stringify(sortObjectKeys(parsed));
@@ -812,6 +882,12 @@ export function processNowPaymentsWebhook(payload: {
   order_id?: string;
   invoice_id?: number | string;
 }): GatewayWebhookOutcome {
+  const settings = getCryptoSettings();
+  if (!settings.enabled || settings.mode === 'direct') {
+    // 503 (not ack-drop): the gateway can retry after re-enable, and no
+    // settle/hold is recorded while the kill-switch is on.
+    return { ok: false, status: 503, ignored: 'nowpayments_disabled', reason: 'nowpayments_disabled' };
+  }
   const status = String(payload.payment_status ?? '').toLowerCase();
   const rawOrderId = String(payload.order_id ?? '').trim();
   const [invoiceId, attemptReference = ''] = rawOrderId.split(':', 2) as [string, string?];
@@ -1056,9 +1132,9 @@ export function getPaypalSettings(): PaypalSettings {
   return {
     enabled: Boolean(stored?.enabled),
     mode: stored?.mode === 'live' ? 'live' : stored?.mode === 'sandbox' ? 'sandbox' : envMode,
-    client_id: (stored?.client_id || process.env.PAYPAL_CLIENT_ID || '').trim(),
-    client_secret: (stored?.client_secret || process.env.PAYPAL_CLIENT_SECRET || '').trim(),
-    webhook_id: (stored?.webhook_id ?? process.env.PAYPAL_WEBHOOK_ID ?? '').trim(),
+    client_id: credentialWithEnvFallback(stored?.client_id, process.env.PAYPAL_CLIENT_ID),
+    client_secret: credentialWithEnvFallback(stored?.client_secret, process.env.PAYPAL_CLIENT_SECRET),
+    webhook_id: credentialWithEnvFallback(stored?.webhook_id, process.env.PAYPAL_WEBHOOK_ID, true),
     currency,
     fee_percent: Math.min(15, Math.max(0, Number(stored?.fee_percent ?? 0) || 0)),
   };
@@ -1073,18 +1149,12 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
   const feePercent = Number(input.fee_percent ?? current.fee_percent);
   if (!Number.isFinite(feePercent) || feePercent < 0 || feePercent > 15) throw new Error('invalid paypal fee');
 
-  const keepOrSet = (incoming: string | undefined, fallback: string) => {
-    const trimmed = (incoming ?? '').trim();
-    if (!trimmed) return '';
-    return trimmed.includes('••••') ? fallback : trimmed;
-  };
-  const clientIdRaw = (input.client_id ?? current.client_id).trim();
-  const clientId = clientIdRaw.includes('••••') ? current.client_id : clientIdRaw;
-  const clientSecret = input.client_secret !== undefined
-    ? keepOrSet(input.client_secret, current.client_secret)
-    : current.client_secret;
-  const webhookIdRaw = (input.webhook_id ?? current.webhook_id).trim();
-  const webhookId = webhookIdRaw.includes('••••') ? current.webhook_id : webhookIdRaw;
+  const storedRaw = readSetting<Record<string, unknown>>('paypal_settings');
+  const clientIdSaved = resolveSavedCredential(input.client_id, storedRaw?.client_id);
+  const clientSecretSaved = resolveSavedCredential(input.client_secret, storedRaw?.client_secret);
+  const webhookIdSaved = resolveSavedCredential(input.webhook_id, storedRaw?.webhook_id);
+  const clientId = credentialWithEnvFallback(clientIdSaved, process.env.PAYPAL_CLIENT_ID);
+  const clientSecret = credentialWithEnvFallback(clientSecretSaved, process.env.PAYPAL_CLIENT_SECRET);
   const effectiveEnabled = input.enabled === undefined ? current.enabled : Boolean(input.enabled);
   if (effectiveEnabled && (!clientId || !clientSecret)) {
     throw new Error('invalid paypal credentials');
@@ -1095,9 +1165,9 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
   writeSetting('paypal_settings', {
     enabled: input.enabled === undefined ? current.enabled : Boolean(input.enabled),
     mode,
-    client_id: clientId,
-    client_secret: clientSecret,
-    webhook_id: webhookId,
+    client_id: clientIdSaved,
+    client_secret: clientSecretSaved,
+    webhook_id: webhookIdSaved,
     currency,
     fee_percent: Math.round(feePercent * 100) / 100,
   });
@@ -1703,4 +1773,73 @@ export async function createSepayBankQr(
     media: 'png',
   });
   return result.data.code === '00' ? result.data.data.qrDataURL : null;
+}
+
+export interface InvoicePaymentQr {
+  qr: string | null;
+  memo: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  method: 'sepay' | 'manual';
+}
+
+/**
+ * Build the bank QR for an invoice from its payment snapshot, exactly
+ * like the customer invoice page: a ready SePay snapshot wins (snapshot
+ * account + memo prefix, current webhook token for readiness), else the
+ * manual-bank snapshot fields, each falling back to current settings
+ * only when the invoice has no snapshot value. Session/guest QR routes
+ * previously always used the live manual bank settings, so after an
+ * account rotation their QR pointed at a different account/memo than
+ * the snapshot the SePay webhook matches against.
+ */
+export async function createInvoicePaymentQr(
+  invoice: Pick<InvoiceRow,
+    'number' | 'amount' | 'payment_bank_name' | 'payment_bank_bin'
+    | 'payment_account_number' | 'payment_account_name' | 'payment_note'
+    | 'payment_sepay_snapshot_version' | 'payment_sepay_enabled'
+    | 'payment_sepay_bank_code' | 'payment_sepay_bank_name'
+    | 'payment_sepay_account_number' | 'payment_sepay_account_name'
+    | 'payment_sepay_memo_prefix'>,
+  amount: number = invoice.amount,
+): Promise<InvoicePaymentQr> {
+  const currentSepay = getSepaySettings();
+  const hasSepaySnapshot = invoice.payment_sepay_snapshot_version === 1
+    && invoice.payment_sepay_enabled === 1;
+  const sepaySettings: SepaySettings = hasSepaySnapshot ? {
+    ...currentSepay,
+    enabled: true,
+    bank_code: invoice.payment_sepay_bank_code ?? '',
+    bank_name: invoice.payment_sepay_bank_name ?? '',
+    account_number: invoice.payment_sepay_account_number ?? '',
+    account_name: invoice.payment_sepay_account_name ?? '',
+    memo_prefix: invoice.payment_sepay_memo_prefix || 'MH',
+  } : currentSepay;
+  if (isSepayPaymentReady(sepaySettings)) {
+    return {
+      qr: await createSepayBankQr({ number: invoice.number, amount }, sepaySettings),
+      memo: sepayPaymentCode(invoice.number, sepaySettings.memo_prefix),
+      bank_name: sepaySettings.bank_name,
+      account_number: sepaySettings.account_number,
+      account_name: sepaySettings.account_name,
+      method: 'sepay',
+    };
+  }
+  const currentManual = getPaymentSettings();
+  const manual = {
+    bank_name: invoice.payment_bank_name ?? currentManual.bank_name,
+    bank_bin: invoice.payment_bank_bin ?? currentManual.bank_bin,
+    account_number: invoice.payment_account_number ?? currentManual.account_number,
+    account_name: invoice.payment_account_name ?? currentManual.account_name,
+    note: invoice.payment_note ?? currentManual.note,
+  };
+  return {
+    qr: await createPaymentQr({ number: invoice.number, amount }, manual),
+    memo: paymentMemo(invoice.number),
+    bank_name: manual.bank_name,
+    account_number: manual.account_number,
+    account_name: manual.account_name,
+    method: 'manual',
+  };
 }

@@ -145,6 +145,8 @@ const savedMessages: Record<string, string> = {
   'ovh-backup': ovhEnabled ? m.savedOvhOn : m.savedOvhOff,
 };
 const sepayTest = Astro.url.searchParams.get('sepay_test') ?? '';
+const sepayResnapshottedRaw = Astro.url.searchParams.get('sepay_resnapshotted');
+const sepayResnapshotted = sepayResnapshottedRaw !== null && /^\d+$/.test(sepayResnapshottedRaw) ? Number(sepayResnapshottedRaw) : null;
 const orderQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase(searchLocale);
 const visibleOrders = orders.filter((order) => !orderQuery || `${order.id} ${order.email} ${order.product_name} ${order.location}`.toLocaleLowerCase(searchLocale).includes(orderQuery));
 const invoiceStatus = Astro.url.searchParams.get('status') ?? 'all';
@@ -1858,6 +1860,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
       <span class:list={['ws-status', gatewayTone(sepayReady, sepaySettings.enabled)]}>{gatewayLabel(sepayReady, sepaySettings.enabled)}</span>
     </div>
     {sepaySettings.enabled && !sepayReady && <Notice tone="warning" title={m.sepayNotReadyTitle}>{m.sepayNotReadyDesc}</Notice>}
+    {sepayResnapshotted !== null && sepayResnapshotted > 0 && <Notice tone="success" title={m.sepayTitle}>{m.sepayResnapshottedPre}{sepayResnapshotted}{m.sepayResnapshottedPost}</Notice>}
     <div class="gateway-webhook-box payment-detail">
       <div>
         <small>{m.sepayWebhookHint}</small>
@@ -1889,8 +1892,9 @@ const rowCapNote = (shown: number, total: number) => total > shown
       <label>Webhook Bearer / API Key Token
         <input name="sepay_webhook_token" type="password" autocomplete="new-password" maxlength="200" value={maskSecret(sepaySettings.webhook_token)} placeholder={m.sepayTokenPlaceholder} />
       </label>
+      <label class="admin-publish"><input type="checkbox" name="sepay_clear_token" value="1" /> {m.sepayClearTokenLabel}</label>
       <div class="client-form-foot">
-        <small>{m.sepayTokenHint1} <code>Authorization: Apikey &lt;token&gt;</code> {m.sepayTokenHint2} <code>••••</code>.</small>
+        <small>{m.sepayTokenHint1} <code>Authorization: Apikey &lt;token&gt;</code> {m.sepayTokenHint2} <code>••••</code>. {m.sepayClearTokenHint}</small>
         <button class="ws-primary" type="submit">{m.saveSepayBtn}</button>
       </div>
     </form>

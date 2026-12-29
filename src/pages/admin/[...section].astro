@@ -1057,16 +1057,17 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       // money lands; reads are full-admin only, writes must be too
       // (bit 6 previously rewrote STK/wallet/secret via crafted POST).
       if (!fullAdmin) throw new Error(rm.noPermission);
-      saveSepaySettings({
+      const sepaySave = saveSepaySettings({
         enabled: form.get('sepay_enabled') === '1',
         bank_code: String(form.get('sepay_bank_code') ?? ''),
         account_number: String(form.get('sepay_account_number') ?? ''),
         account_name: String(form.get('sepay_account_name') ?? ''),
         memo_prefix: String(form.get('sepay_memo_prefix') ?? 'MH'),
         webhook_token: String(form.get('sepay_webhook_token') ?? ''),
+        keepExistingToken: form.get('sepay_clear_token') !== '1',
       });
-      recordAdminAudit(account.id, 'Cập nhật SePay', 'settings', 'sepay', `Bật=${form.get('sepay_enabled') === '1'} · STK=${String(form.get('sepay_account_number') ?? '')}`, account.email);
-      return Astro.redirect('/admin/settings/?saved=sepay#sepay', 303);
+      recordAdminAudit(account.id, 'Cập nhật SePay', 'settings', 'sepay', `Bật=${form.get('sepay_enabled') === '1'} · STK=${String(form.get('sepay_account_number') ?? '')} · Xóa token=${form.get('sepay_clear_token') === '1'} · Hóa đơn chưa trả chụp lại=${sepaySave.resnapshottedUnpaidInvoices}`, account.email);
+      return Astro.redirect(`/admin/settings/?saved=sepay&sepay_resnapshotted=${sepaySave.resnapshottedUnpaidInvoices}#sepay`, 303);
     }
     if (intent === 'test-sepay') {
       // This settles a real invoice through the real webhook path, so it is
