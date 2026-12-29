@@ -212,12 +212,22 @@ function readJsonSetting<T>(key: string): T | null {
   if (!row?.value) return null;
   try {
     const parsed = JSON.parse(row.value) as T;
-    if (key === OVH_SETTINGS_KEY && parsed && typeof parsed === 'object') {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('settings row is not a JSON object');
+    }
+    if (key === OVH_SETTINGS_KEY) {
       return decryptSettingSecrets(key, parsed as Record<string, unknown>, OVH_SECRET_FIELDS).value as T;
     }
     return parsed;
   } catch {
-    return null;
+    /* Round11: present-but-corrupt != not configured. Null here made
+       getOvhCloudSettings resurrect env credentials (and a later
+       keep-secret save would persist them into the DB). The sentinel
+       disables OVH and clears credentials until an admin re-saves. */
+    return {
+      enabled: false, appKey: null, appSecret: null, consumerKey: null,
+      __micahostCorruptSetting: true,
+    } as T;
   }
 }
 
@@ -244,9 +254,9 @@ export function getOvhCloudSettings(): OvhCloudSettings {
     enabled: stored?.enabled !== undefined ? Boolean(stored.enabled) : DEFAULT_OVH_SETTINGS.enabled,
     endpoint,
     subsidiary,
-    appKey: (stored?.appKey ?? process.env.OVH_APP_KEY ?? '').trim(),
-    appSecret: (stored?.appSecret ?? process.env.OVH_APP_SECRET ?? '').trim(),
-    consumerKey: (stored?.consumerKey ?? process.env.OVH_CONSUMER_KEY ?? '').trim(),
+    appKey: stored?.appKey === null ? '' : (stored?.appKey ?? process.env.OVH_APP_KEY ?? '').trim(),
+    appSecret: stored?.appSecret === null ? '' : (stored?.appSecret ?? process.env.OVH_APP_SECRET ?? '').trim(),
+    consumerKey: stored?.consumerKey === null ? '' : (stored?.consumerKey ?? process.env.OVH_CONSUMER_KEY ?? '').trim(),
     sourceCurrency,
     exchangeRateVnd: Number.isFinite(exchangeRate) && exchangeRate >= 100 ? exchangeRate : DEFAULT_CURRENCY_RATES[sourceCurrency],
     markupPercent: Number.isFinite(markup) && markup >= -50 && markup <= 500 ? markup : DEFAULT_OVH_SETTINGS.markupPercent,

@@ -99,7 +99,12 @@ export function isRestoreInProgress(serviceId: string): boolean {
     ).get(serviceId);
     return Boolean(row && row.heartbeat_at >= Date.now() - LOCK_TTL_MS);
   } catch {
-    return false;
+    /* Round11 fail-closed: an unreadable lock table (DB locked past
+       busy_timeout, schema damage) must refuse power/backup/delete
+       briefly rather than let a start land in half-restored files.
+       lockDb() creates the table, so this only fires on real DB
+       failure — exactly when proceeding is least safe. */
+    return true;
   }
 }
 
@@ -117,15 +122,8 @@ export const RESTORE_IN_PROGRESS_MESSAGE =
  * cross-process preemption window between check and unlink.
  */
 export function restoreLockHeld(serviceId: string): boolean {
-  if (held.has(serviceId)) return true;
-  try {
-    const row = lockDb().query<{ heartbeat_at: number }, [string]>(
-      'SELECT heartbeat_at FROM service_restore_locks WHERE service_id = ?',
-    ).get(serviceId);
-    return Boolean(row && row.heartbeat_at >= Date.now() - LOCK_TTL_MS);
-  } catch {
-    return false;
-  }
+  /* Same fail-closed rule as isRestoreInProgress (round11). */
+  return isRestoreInProgress(serviceId);
 }
 
 /**

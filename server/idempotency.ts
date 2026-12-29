@@ -141,7 +141,21 @@ function claim<T>(input: IdempotentInput): Claim<T> {
       ).run(now, token, input.accountId, input.action, input.key!);
       return { kind: 'run', token };
     }
-    const stored = existing.result_json ? JSON.parse(existing.result_json) as unknown : null;
+    let stored: unknown = null;
+    if (existing.result_json) {
+      try {
+        stored = JSON.parse(existing.result_json) as unknown;
+      } catch {
+        /* Round11: a corrupt result row (partial write, manual edit,
+           restore skew) threw a raw SyntaxError at every retry for
+           the whole 30-day replay window. The action's outcome is
+           already decided: completed must never re-run (money), so
+           replay a generic success marker; failed replays a generic
+           failure. Neither re-executes. */
+        if (existing.status === 'failed') throw new Error('request failed');
+        return { kind: 'replay', value: { ok: true, idempotentReplay: true } as T };
+      }
+    }
     if (existing.status === 'failed') {
       const message = (stored as { error?: string } | null)?.error ?? 'request failed';
       throw new Error(message);
@@ -154,9 +168,21 @@ function claim<T>(input: IdempotentInput): Claim<T> {
 function settle(input: IdempotentInput, token: string, status: 'completed' | 'failed', payload: unknown): void {
   const db = database();
   ensureIdempotencySchema(db);
+  let resultJson: string;
+  try {
+    resultJson = JSON.stringify(payload ?? null);
+  } catch {
+    /* Round11: a non-serializable result (BigInt/circular) made
+       settle throw on both attempts, leaving the claim pending —
+       after the lease expired a retry re-executed the money action.
+       Persist a generic marker instead; replay must never re-run. */
+    resultJson = JSON.stringify(status === 'completed'
+      ? { ok: true, idempotentReplay: true }
+      : { error: 'request failed' });
+  }
   db.query(`UPDATE money_idempotency SET status = ?, result_json = ?, updated_at = ?
     WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending' AND claim_token = ?`)
-    .run(status, JSON.stringify(payload ?? null), Date.now(),
+    .run(status, resultJson, Date.now(),
       input.accountId, input.action, input.key!, token);
 }
 

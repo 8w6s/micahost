@@ -154,13 +154,26 @@ function validateSmtpFields(input: {
   };
 }
 
-function readSmtpPanelConfigRaw(): StoredSmtpConfig | null {
+/* Round11: present-but-corrupt/invalid panel SMTP is not "not
+ * configured" — falling through to env SMTP would send OTP/reset
+ * mail through a server the admin replaced in the panel. Only a
+ * missing row (never saved, or explicitly cleared) may use env. */
+const SMTP_PANEL_CORRUPT = Symbol('smtp-panel-corrupt');
+function readSmtpPanelConfigRaw(): StoredSmtpConfig | typeof SMTP_PANEL_CORRUPT | null {
+  let row: { value: string } | null;
   try {
-    const row = database().query<{ value: string }, [string]>(
+    row = database().query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?',
     ).get(SMTP_PANEL_SETTING_KEY);
-    if (!row?.value) return null;
+  } catch {
+    return SMTP_PANEL_CORRUPT;
+  }
+  if (!row?.value) return null;
+  try {
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return SMTP_PANEL_CORRUPT;
+    }
     // M11: mật khẩu SMTP mã hoá at-rest.
     const { value } = decryptSettingSecrets(SMTP_PANEL_SETTING_KEY, parsed, ['password']);
     return validateSmtpFields({
@@ -170,14 +183,15 @@ function readSmtpPanelConfigRaw(): StoredSmtpConfig | null {
       username: typeof value.username === 'string' ? value.username : '',
       password: typeof value.password === 'string' ? value.password : '',
       from: typeof value.from === 'string' ? value.from : '',
-    });
+    }) ?? SMTP_PANEL_CORRUPT;
   } catch {
-    return null;
+    return SMTP_PANEL_CORRUPT;
   }
 }
 
 function getEffectiveSmtpConfig(): EffectiveSmtpConfig | null {
   const panelCfg = readSmtpPanelConfigRaw();
+  if (panelCfg === SMTP_PANEL_CORRUPT) return null;
   if (panelCfg) {
     return {
       source: 'panel',
@@ -258,7 +272,8 @@ export function saveSmtpPanelSettings(input: {
   password: string;
   from: string;
 }): SmtpPanelSettings {
-  const prev = readSmtpPanelConfigRaw();
+  const prevRaw = readSmtpPanelConfigRaw();
+  const prev = prevRaw === SMTP_PANEL_CORRUPT ? null : prevRaw;
   const rawPass = String(input.password ?? '');
   const keepStoredPassword = !rawPass.trim() || rawPass.includes('••••');
   if (keepStoredPassword && prev?.password) {
