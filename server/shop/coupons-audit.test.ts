@@ -49,8 +49,10 @@ test('external review: NaN subtotal, bad discount_value, expires unit, appliesTo
   saveAdminCoupon({ code: 'OK10', discountType: 'percent', discountValue: 10 });
   expect(evaluateCoupon('OK10', Number.NaN, 'game').valid).toBe(false);
   expect(evaluateCoupon('OK10', -1, 'game').valid).toBe(false);
-  database().query("UPDATE coupons SET discount_value = 150 WHERE code = 'OK10'").run();
-  expect(evaluateCoupon('OK10', 100_000, 'game').valid).toBe(false);
+  // B5 money guard: the DB itself now refuses a >100% percent coupon.
+  expect(() => database().query("UPDATE coupons SET discount_value = 150 WHERE code = 'OK10'").run())
+    .toThrow(/money guard/);
+  expect(evaluateCoupon('OK10', 100_000, 'game').valid).toBe(true);
   expect(() => saveAdminCoupon({ code: 'SEC', discountType: 'percent', discountValue: 10, expiresAt: Math.floor(Date.now()/1000) })).toThrow();
   expect(() => saveAdminCoupon({ code: 'BAD', discountType: 'percent', discountValue: 10, appliesTo: 'code ' as never })).toThrow();
   saveAdminCoupon({ code: 'CODEONLY', discountType: 'percent', discountValue: 10, appliesTo: 'code' });

@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import QRCode from 'qrcode';
 import { database } from './accounts';
 import { isConfiguredCoinUsdRate, isConfiguredFxRate } from './payment-rates';
@@ -16,6 +16,7 @@ import {
   listPaymentBanks,
   paymentMemo,
   settleInvoiceAutomatically,
+  settleInvoiceCoveredByGatewayPartials,
   type InvoiceRow,
 } from './shop';
 
@@ -117,6 +118,7 @@ const SETTING_SECRET_FIELDS: Record<string, string[]> = {
   sepay_settings: ['webhook_token'],
   crypto_settings: ['nowpayments_api_key', 'nowpayments_ipn_secret'],
   paypal_settings: ['client_secret'],
+  paypal_settings_previous: ['client_secret'],
 };
 
 function readSetting<T>(key: string): T | null {
@@ -800,6 +802,42 @@ export interface GatewayWebhookOutcome {
   [key: string]: unknown;
 }
 
+/**
+ * Money backlog đợt 21 (A4): a NOWPayments partial coin payment is
+ * gateway money in hand — record it in the ledger (external id
+ * crypto-partial:<payment_id>) so the invoice remainder drops, a
+ * later finished payment settles without double-counting, and the
+ * stranded-partial sweep can credit it if the invoice is cancelled.
+ * Upsert-max on the cumulative actually_paid proportion: replays and
+ * out-of-order smaller notices never double or shrink it, and a row
+ * already settled/credited is never resurrected to partial.
+ */
+function recordCryptoPartialLedger(
+  invoice: InvoiceRow, paymentId: string, amountVnd: number,
+): number {
+  const db = database();
+  const externalId = `crypto-partial:${paymentId}`;
+  db.query(`INSERT INTO gateway_payment_ledger
+      (id, provider, external_id, invoice_id, account_id, amount_vnd, disposition, created_at)
+    VALUES (?, 'crypto', ?, ?, ?, ?, 'partial', ?)
+    ON CONFLICT(provider, external_id) DO UPDATE SET
+      amount_vnd = MAX(gateway_payment_ledger.amount_vnd, excluded.amount_vnd)
+    WHERE gateway_payment_ledger.disposition = 'partial'`)
+    .run(randomUUID(), externalId, invoice.id, invoice.account_id,
+      Math.max(1, Math.trunc(amountVnd)), Date.now());
+  return db.query<{ amount_vnd: number }, [string]>(
+    "SELECT amount_vnd FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ?",
+  ).get(externalId)?.amount_vnd ?? amountVnd;
+}
+
+function cryptoPartialLedgerRow(paymentId: string) {
+  try {
+    return database().query<{ amount_vnd: number; disposition: string }, [string]>(
+      "SELECT amount_vnd, disposition FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ?",
+    ).get(`crypto-partial:${paymentId}`);
+  } catch { return undefined; }
+}
+
 export function processNowPaymentsWebhook(payload: {
   payment_id?: number | string;
   payment_status?: string;
@@ -868,6 +906,10 @@ export function processNowPaymentsWebhook(payload: {
         ).get(externalId);
         if (settled) return { ok: true, status: 200, ignored: 'duplicate' };
       } catch { /* ledger not created yet */ }
+      const partialRow = cryptoPartialLedgerRow(externalId);
+      if (partialRow && partialRow.disposition !== 'partial') {
+        return { ok: true, status: 200, ignored: 'duplicate' };
+      }
     }
     const invoice = getAdminInvoiceById(invoiceId);
     if (!invoice || invoice.is_demo) {
@@ -896,14 +938,35 @@ export function processNowPaymentsWebhook(payload: {
           "SELECT id FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ? AND disposition IN ('settled', 'credited_wallet', 'guest_refund_hold')",
         ).get(externalId));
       } catch { /* ledger not created yet */ }
-      if (!settledHere) return { ok: true, status: 200, ignored: 'status_refunded' };
+      const partialRow = cryptoPartialLedgerRow(externalId);
+      if (partialRow && partialRow.disposition !== 'partial') settledHere = true;
+      if (!settledHere) {
+        // A4: reverse the recorded partial so the stranded sweep
+        // cannot credit refunded coin to the wallet later.
+        if (partialRow?.disposition === 'partial') {
+          database().query(
+            "DELETE FROM gateway_payment_ledger WHERE provider = 'crypto' AND external_id = ? AND disposition = 'partial'",
+          ).run(`crypto-partial:${externalId}`);
+        }
+        resolvePaymentReconciliationHoldByExternal(
+          'crypto', `crypto:${externalId}`, 'NOWPayments refunded the partial payment');
+        return { ok: true, status: 200, ignored: 'status_refunded' };
+      }
       const holdId = recordPaymentReconciliationHold({
-        provider: 'crypto', externalId: `crypto:${externalId}`, amount: quoteAmountVnd,
+        provider: 'crypto', externalId: `crypto:${externalId}`,
+        amount: partialRow && partialRow.disposition !== 'partial'
+          ? Math.max(1, partialRow.amount_vnd) : quoteAmountVnd,
         invoiceNumbers: [invoice.number], reason: 'crypto_refunded_after_settle',
         payload: JSON.stringify(payload),
       });
       return { ok: true, status: 200, ignored: 'status_refunded', reconciliationHoldId: holdId };
     }
+    // A4: book the partial coin in the gateway ledger (upsert-max);
+    // the invoice remainder drops by the cumulative amount.
+    const recordedPartial = recordCryptoPartialLedger(invoice, externalId, amountVnd);
+    const totalPartial = database().query<{ total: number }, [string]>(
+      "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+    ).get(invoice.id)?.total ?? recordedPartial;
     const reason = status === 'partially_paid' ? 'crypto_partially_paid'
       : status === 'failed' ? 'crypto_payment_failed'
       : status === 'expired' ? 'crypto_payment_expired'
@@ -919,7 +982,11 @@ export function processNowPaymentsWebhook(payload: {
       resolvePaymentReconciliationHoldByExternal(
         'crypto', `crypto-partial:${externalId}`, `NOWPayments payment ${status}`);
     }
-    return { ok: true, status: 200, ignored: `status_${status}`, reconciliationHoldId: holdId };
+    return {
+      ok: true, status: 200, ignored: `status_${status}`, reconciliationHoldId: holdId,
+      receivedAmount: totalPartial,
+      remainingAmount: Math.max(0, invoice.amount - totalPartial),
+    };
   }
   if (!invoiceId || !externalId) return { ok: false, status: 400, reason: 'missing_fields' };
 
@@ -992,13 +1059,35 @@ export function processNowPaymentsWebhook(payload: {
     return { ok: true, status: 200, ignored: 'underpaid', reconciliationHoldId: holdId };
   }
 
+  // A4: a partial already booked for this same payment counts toward
+  // the quote — finished settles only the un-booked remainder, and
+  // the partial row flips to settled inside settleInvoiceAutomatically.
+  // Settling the full quote on top would overpay-credit the partial.
+  const partialRow = cryptoPartialLedgerRow(externalId);
+  if (partialRow?.disposition === 'settled') {
+    return { ok: true, status: 200, ignored: 'duplicate' };
+  }
+  const bookedPartial = partialRow?.amount_vnd ?? 0;
+  const effectiveAmountVnd = quoteAmountVnd - bookedPartial;
+  if (effectiveAmountVnd <= 0) {
+    // Partial(s) already cover the invoice: settle in place once.
+    if (settleInvoiceCoveredByGatewayPartials(invoice.id)) {
+      resolvePaymentReconciliationHoldByExternal(
+        'crypto', `crypto-partial:${externalId}`, 'NOWPayments payment finished and settled');
+      resolvePaymentReconciliationHoldByExternal(
+        'crypto', `crypto:${externalId}`, 'NOWPayments payment finished and settled');
+      return { ok: true, status: 200, settled: true, invoiceId: invoice.id };
+    }
+    const holdId = holdFinished('crypto_unsettled', Math.max(1, quoteAmountVnd));
+    return { ok: true, status: 200, ignored: 'crypto_unsettled', reconciliationHoldId: holdId };
+  }
   const display = `${payload.pay_amount ?? ''} ${String(payload.pay_currency ?? 'CRYPTO').toUpperCase()}`.trim();
   const outcome = settleInvoiceAutomatically({
     invoiceId: invoice.id,
     provider: 'crypto',
     externalId,
     reference: `NOWPAY-${externalId}`,
-    amountVnd: quoteAmountVnd,
+    amountVnd: effectiveAmountVnd,
     currency: String(payload.pay_currency ?? 'CRYPTO').toUpperCase(),
     amountDisplay: display || `${invoice.amount} VND`,
     metadata: {
@@ -1035,7 +1124,7 @@ export function processNowPaymentsWebhook(payload: {
     }
     return { ok: true, status: 200, ...outcome };
   }
-  const holdId = holdFinished('crypto_unsettled', quoteAmountVnd);
+  const holdId = holdFinished('crypto_unsettled', effectiveAmountVnd);
   return { ok: true, status: 200, ...outcome, reconciliationHoldId: holdId };
 }
 
@@ -1062,6 +1151,44 @@ export function getPaypalSettings(): PaypalSettings {
     currency,
     fee_percent: Math.min(15, Math.max(0, Number(stored?.fee_percent ?? 0) || 0)),
   };
+}
+
+/**
+ * Money backlog đợt 21 (B1): the previous PayPal configuration, kept
+ * (secret encrypted like current settings) whenever save rotates /
+ * disables / re-modes PayPal, so webhooks for captures made under the
+ * old webhook_id/mode/credentials still verify instead of 401-ing
+ * real money into silence. Only one previous generation is retained.
+ */
+export function getPreviousPaypalSettings(): PaypalSettings | null {
+  const stored = readSetting<Partial<PaypalSettings>>('paypal_settings_previous');
+  if (!stored?.client_id || !stored?.client_secret || !stored?.webhook_id) return null;
+  const currency = PAYPAL_CURRENCIES.includes(stored.currency as PaypalCurrency)
+    ? (stored.currency as PaypalCurrency) : 'USD';
+  return {
+    enabled: Boolean(stored.enabled),
+    mode: stored.mode === 'live' ? 'live' : 'sandbox',
+    client_id: String(stored.client_id).trim(),
+    client_secret: String(stored.client_secret).trim(),
+    webhook_id: String(stored.webhook_id).trim(),
+    currency,
+    fee_percent: Math.min(15, Math.max(0, Number(stored.fee_percent ?? 0) || 0)),
+  };
+}
+
+/** Verify candidates: current first, then previous, deduped. */
+function paypalVerifyCandidates(): PaypalSettings[] {
+  const current = getPaypalSettings();
+  const previous = getPreviousPaypalSettings();
+  const seen = new Set<string>();
+  return [current, ...(previous ? [previous] : [])].filter((cfg) => {
+    if (!cfg.webhook_id || !cfg.client_id || !cfg.client_secret) return false;
+    if (paypalSandboxBlockedInProduction(cfg.mode)) return false;
+    const key = [cfg.mode, cfg.client_id, cfg.client_secret, cfg.webhook_id].join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export function savePaypalSettings(input: Partial<PaypalSettings>) {
@@ -1092,7 +1219,7 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
   if (effectiveEnabled && paypalSandboxBlockedInProduction(mode)) {
     throw new Error('Không thể bật PayPal sandbox trên môi trường production: tiền sandbox là tiền giả. Hãy chọn Live và dùng thông tin PayPal thật.');
   }
-  writeSetting('paypal_settings', {
+  const next = {
     enabled: input.enabled === undefined ? current.enabled : Boolean(input.enabled),
     mode,
     client_id: clientId,
@@ -1100,7 +1227,20 @@ export function savePaypalSettings(input: Partial<PaypalSettings>) {
     webhook_id: webhookId,
     currency,
     fee_percent: Math.round(feePercent * 100) / 100,
-  });
+  };
+  // B1: retain the outgoing configuration for webhook verification
+  // whenever anything verification-relevant changes (rotate, disable,
+  // mode switch). A no-op save must not overwrite an older previous.
+  const verificationRelevantChange = current.enabled !== next.enabled
+    || current.mode !== next.mode
+    || current.client_id !== next.client_id
+    || current.client_secret !== next.client_secret
+    || current.webhook_id !== next.webhook_id;
+  if (verificationRelevantChange && current.client_id && current.client_secret
+    && current.webhook_id) {
+    writeSetting('paypal_settings_previous', current);
+  }
+  writeSetting('paypal_settings', next);
 }
 
 export function computePaypalQuote(amountVnd: number, settings = getPaypalSettings(), lang: 'vi' | 'en' = 'vi') {
@@ -1357,13 +1497,18 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
   }
   if (invoice.status !== 'unpaid') throw new Error('invoice unavailable');
 
-  const settings = getPaypalSettings();
-  if (!settings.enabled || !settings.client_id || !settings.client_secret
-    || paypalSandboxBlockedInProduction(settings.mode)
-    || paypalSandboxBlockedInProduction(order.mode)) {
+  const currentSettings = getPaypalSettings();
+  // B1: disabling blocks NEW captures; a mode switch does not strand
+  // an order created under the old mode while PayPal stays enabled —
+  // capture with the retained configuration matching order.mode.
+  if (!currentSettings.enabled || paypalSandboxBlockedInProduction(order.mode)) {
     throw new Error('paypal disabled');
   }
-  if (settings.mode !== order.mode) throw new Error('PayPal mode changed');
+  const settings = [currentSettings, getPreviousPaypalSettings()]
+    .find((cfg): cfg is PaypalSettings => Boolean(cfg
+      && cfg.mode === order.mode && cfg.client_id && cfg.client_secret
+      && !paypalSandboxBlockedInProduction(cfg.mode)));
+  if (!settings) throw new Error('PayPal mode changed');
   /* R4/P3: an order quoted before a partial payment through another
      channel would capture more than the current remainder. Refuse
      before money moves; customer creates a fresh order. */
@@ -1423,9 +1568,13 @@ export async function capturePaypalCheckoutOrder(paypalOrderId: string, expected
 }
 
 export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: string): Promise<boolean> {
-  const settings = getPaypalSettings();
-  if (!settings.enabled || !settings.webhook_id || !settings.client_id || !settings.client_secret
-    || paypalSandboxBlockedInProduction(settings.mode)) return false;
+  /* B1: verification must not depend on `enabled` — disabling PayPal
+     blocks new create/capture, but captures/disputes already in flight
+     still arrive and must verify (current config, then the retained
+     previous one, including its old mode). A forged signature still
+     fails every candidate and the route answers 401 with no hold. */
+  const candidates = paypalVerifyCandidates();
+  if (!candidates.length) return false;
   /* Hunt61: cheap local rejects BEFORE any outbound PayPal call — a
      flood of unsigned POSTs used to mint an access token + verify
      call each. Real PayPal deliveries always carry all five
@@ -1441,30 +1590,31 @@ export async function verifyPaypalWebhookSignature(headers: Headers, rawBody: st
     return false;
   }
   if (!event || typeof event !== 'object' || Array.isArray(event)) return false;
-  try {
-    const token = await fetchPaypalAccessToken(settings);
-    const res = await fetch(`${paypalBaseUrl(settings.mode)}/v1/notifications/verify-webhook-signature`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        auth_algo: headers.get('paypal-auth-algo') ?? '',
-        cert_url: headers.get('paypal-cert-url') ?? '',
-        transmission_id: headers.get('paypal-transmission-id') ?? '',
-        transmission_sig: headers.get('paypal-transmission-sig') ?? '',
-        transmission_time: headers.get('paypal-transmission-time') ?? '',
-        webhook_id: settings.webhook_id,
-        webhook_event: event,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = (await res.json()) as { verification_status?: string };
-    return res.ok && data.verification_status === 'SUCCESS';
-  } catch {
-    return false;
+  for (const settings of candidates) {
+    try {
+      const token = await fetchPaypalAccessToken(settings);
+      const res = await fetch(`${paypalBaseUrl(settings.mode)}/v1/notifications/verify-webhook-signature`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          auth_algo: headers.get('paypal-auth-algo') ?? '',
+          cert_url: headers.get('paypal-cert-url') ?? '',
+          transmission_id: headers.get('paypal-transmission-id') ?? '',
+          transmission_sig: headers.get('paypal-transmission-sig') ?? '',
+          transmission_time: headers.get('paypal-transmission-time') ?? '',
+          webhook_id: settings.webhook_id,
+          webhook_event: event,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = (await res.json()) as { verification_status?: string };
+      if (res.ok && data.verification_status === 'SUCCESS') return true;
+    } catch { /* try the previous configuration */ }
   }
+  return false;
 }
 
 interface PaypalWebhookEvent {
@@ -1617,19 +1767,19 @@ export function processPaypalWebhook(event: PaypalWebhookEvent): GatewayWebhookO
     reason,
     payload: JSON.stringify(event),
   });
-  // H4: capture sandbox / mode đã đổi so với cấu hình hiện tại không settle.
-  if (paypalSandboxBlockedInProduction(order.mode)
-    || getPaypalSettings().mode !== order.mode) {
+  // H4 + B1: settle/hold follows the ORDER's mode, not the current
+  // configuration — a capture made before a mode switch/disable still
+  // settles; only a sandbox capture in production is held.
+  if (paypalSandboxBlockedInProduction(order.mode)) {
     const holdId = recordPaymentReconciliationHold({
       provider: 'paypal',
       externalId: `paypal-capture:${captureId}`,
       amount: order.invoice_amount,
       invoiceNumbers: invoiceForHold ? [invoiceForHold.number] : [],
-      reason: paypalSandboxBlockedInProduction(order.mode)
-        ? 'paypal_sandbox_in_production' : 'paypal_mode_mismatch',
+      reason: 'paypal_sandbox_in_production',
       payload: JSON.stringify(event),
     });
-    return { ok: true, status: 200, ignored: 'paypal_mode_mismatch', reconciliationHoldId: holdId };
+    return { ok: true, status: 200, ignored: 'paypal_sandbox_in_production', reconciliationHoldId: holdId };
   }
   if (invoiceId && invoiceId !== order.invoice_id) {
     const holdId = holdCapture('paypal_capture_invoice_mismatch');

@@ -718,6 +718,12 @@ export function database() {
   addColumn('accounts', 'ban_reason', "ban_reason TEXT NOT NULL DEFAULT ''");
   addColumn('accounts', 'email_verified_at', 'email_verified_at INTEGER');
   addColumn('accounts', 'password_set', 'password_set INTEGER NOT NULL DEFAULT 1');
+  /* Money backlog đợt 21: diff-credit already paid out against a
+     renewal invoice (upgrade refund), so refunding that renewal later
+     only returns the remainder; and the once-only coupon slot return
+     claim for an order. */
+  addColumn('invoices', 'diff_credited_amount', 'diff_credited_amount INTEGER NOT NULL DEFAULT 0');
+  addColumn('orders', 'coupon_slot_returned', 'coupon_slot_returned INTEGER NOT NULL DEFAULT 0');
   // B8: legacy mixed-case emails/usernames. Normalize emails that do
   // not collide case-insensitively; clear later duplicate usernames
   // (keep lowest id, they can still sign in by email) so the unique
@@ -925,6 +931,53 @@ export function database() {
       `);
     });
     migrateCoupons.immediate();
+  }
+  /* Money backlog đợt 21 (B5): gateway ledger is core money schema,
+     not lazy — create it at boot (same DDL shop.ts ensureGatewayLedger
+     used) so the guard triggers below always have their table. */
+  db!.run(`
+    CREATE TABLE IF NOT EXISTS gateway_payment_ledger (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL,
+      account_id INTEGER NOT NULL,
+      amount_vnd INTEGER NOT NULL,
+      disposition TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (provider, external_id)
+    );
+    CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition);
+  `);
+  /* B5: money guard triggers instead of rebuilding large tables for
+     CHECK constraints. BEFORE INSERT/UPDATE OF the guarded columns
+     only, so a legacy violating row does not block unrelated updates;
+     writing the guarded column itself must bring it back in range.
+     Idempotent: runs every boot. FK / ON DELETE policy is unchanged
+     (owner decision still open). */
+  const moneyGuards: Array<[string, string, string]> = [
+    // [trigger suffix, table + timing clause, WHEN condition]
+    ['accounts_balance_insert', 'BEFORE INSERT ON accounts', 'NEW.balance < 0'],
+    ['accounts_balance_update', 'BEFORE UPDATE OF balance ON accounts', 'NEW.balance < 0'],
+    ['invoices_amount_insert', 'BEFORE INSERT ON invoices', 'NEW.amount < 0'],
+    ['invoices_amount_update', 'BEFORE UPDATE OF amount ON invoices', 'NEW.amount < 0'],
+    ['orders_amount_insert', 'BEFORE INSERT ON orders', 'NEW.amount < 0 OR NEW.monthly_price < 0'],
+    ['orders_amount_update', 'BEFORE UPDATE OF amount, monthly_price ON orders', 'NEW.amount < 0 OR NEW.monthly_price < 0'],
+    ['wallet_tx_insert', 'BEFORE INSERT ON wallet_transactions', 'NEW.balance_after < 0 OR NEW.amount = 0'],
+    ['wallet_tx_update', 'BEFORE UPDATE OF balance_after, amount ON wallet_transactions', 'NEW.balance_after < 0 OR NEW.amount = 0'],
+    ['gateway_ledger_insert', 'BEFORE INSERT ON gateway_payment_ledger',
+      "NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')"],
+    ['gateway_ledger_update', 'BEFORE UPDATE OF amount_vnd, disposition ON gateway_payment_ledger',
+      "NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')"],
+    ['coupons_percent_insert', 'BEFORE INSERT ON coupons',
+      "NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)"],
+    ['coupons_percent_update', 'BEFORE UPDATE OF discount_type, discount_value ON coupons',
+      "NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)"],
+  ];
+  for (const [suffix, clause, when] of moneyGuards) {
+    db!.run(`CREATE TRIGGER IF NOT EXISTS money_guard_${suffix}
+      ${clause} WHEN ${when}
+      BEGIN SELECT RAISE(ABORT, 'money guard: ${suffix}'); END`);
   }
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;

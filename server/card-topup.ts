@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { database, isFullAdmin } from './accounts';
-import { envFlagOn, isProductionEnv } from './env-validation';
+import { envFlagOn, isProductionEnv, isStrongSecret } from './env-validation';
 import { idempotencyFingerprint, requireIdempotencyKey, runIdempotent } from './idempotency';
 import { getPricingConfig } from './pricing';
 import { RateLimiter } from './rate-limit';
@@ -209,8 +209,15 @@ export function saveCardTopupSettings(
   // mới phát hiện mọi callback bị 401 (fail-closed) hoặc secret yếu dễ dò.
   const effectiveCallbackSecret = process.env.MICAHOST_CARD_CALLBACK_SECRET?.trim()
     || next.callback_secret;
-  if (next.enabled && next.mode === 'http' && effectiveCallbackSecret.length < 16) {
-    throw new Error('Cổng thẻ HTTP cần callback secret ít nhất 16 ký tự (Admin hoặc env MICAHOST_CARD_CALLBACK_SECRET) trước khi bật.');
+  // B3: length alone is not strength — 'a'*16 passed before. A weak
+  // env secret overriding strong settings also blocks enabling.
+  const explicitSecret = (input.callback_secret ?? '').trim();
+  if (explicitSecret && !explicitSecret.includes('••••')
+    && !isStrongSecret(explicitSecret, 16)) {
+    throw new Error('Cổng thẻ HTTP cần callback secret ít nhất 16 ký tự và không yếu/lặp (vd. aaaaaaaaaaaaaaaa bị từ chối).');
+  }
+  if (next.enabled && next.mode === 'http' && !isStrongSecret(effectiveCallbackSecret, 16)) {
+    throw new Error('Cổng thẻ HTTP cần callback secret ít nhất 16 ký tự và không yếu/lặp (Admin hoặc env MICAHOST_CARD_CALLBACK_SECRET) trước khi bật.');
   }
   const db = database();
   db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
@@ -261,6 +268,11 @@ export function resolveCardProviderConfig(
     const loopback = parsed && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname);
     if (!parsed || (parsed.protocol !== 'https:' && !loopback)
       || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+    // B3: a present-but-weak callback secret (env overriding strong
+    // settings, or a legacy weak DB value) disables the gateway
+    // instead of authenticating callbacks with a guessable secret.
+    // A missing secret stays poll-only, as before.
+    if (callbackSecret && !isStrongSecret(callbackSecret, 16)) return null;
     return { kind: 'http', baseUrl, partnerId, apiKey, callbackSecret };
   }
   if (envMock || settingsMock) {
@@ -479,22 +491,99 @@ export function createCardProvider(
 /* ------------------------------------------------------------------ */
 
 const PEPPER_KEY = 'card_hash_pepper_v1';
-const pepperCache = new WeakMap<object, string>();
+const PEPPER_ENV_FINGERPRINT_KEY = 'card_hash_pepper_env_fingerprint_v1';
 /**
  * M6 (bughunt11): duplicate-card hashes use a dedicated stable pepper
  * (env override or a DB-stored secret-box-encrypted value generated
  * once), NOT the session secret — rotating MICAHOST_SESSION_SECRET no
  * longer lets a used card be resubmitted as new.
+ *
+ * Money backlog đợt 21 (B4): pepper loss/change must fail closed, not
+ * silently re-pepper (every used card would look new again):
+ *  - DB pepper row missing while card_topups already has rows: throw,
+ *    never auto-generate a replacement.
+ *  - The env pepper in use is fingerprinted (sha256, marked used once
+ *    a card is actually written under it). Changing/removing/shortening
+ *    the env pepper after that throws an explicit error instead of
+ *    deduping against the wrong hashes. Adding an env pepper for the
+ *    first time stays allowed (DB-pepper hashes still match).
  */
 function envCardPepper(env: Env): string {
   const fromEnv = (env.MICAHOST_CARD_HASH_PEPPER ?? '').trim();
   return fromEnv.length >= 32 ? fromEnv : '';
 }
 
+function cardTopupsHaveData(db: ReturnType<typeof database>): boolean {
+  const table = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'card_topups'",
+  ).get();
+  if (!table) return false;
+  return (db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM card_topups').get()?.n ?? 0) > 0;
+}
+
+interface EnvPepperFingerprint { fingerprint: string; used: boolean }
+
+function readEnvPepperFingerprint(db: ReturnType<typeof database>): EnvPepperFingerprint | null {
+  const row = db.query<{ value: string }, [string]>(
+    'SELECT value FROM shop_settings WHERE key = ?').get(PEPPER_ENV_FINGERPRINT_KEY);
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value) as Partial<EnvPepperFingerprint>;
+    if (typeof parsed.fingerprint === 'string' && parsed.fingerprint) {
+      return { fingerprint: parsed.fingerprint, used: Boolean(parsed.used) };
+    }
+  } catch { /* corrupt fingerprint row: fail closed below via mismatch */ }
+  return { fingerprint: '', used: true };
+}
+
+function writeEnvPepperFingerprint(
+  db: ReturnType<typeof database>, fingerprint: string, used: boolean,
+): void {
+  db.query(`INSERT INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+    .run(PEPPER_ENV_FINGERPRINT_KEY, JSON.stringify({ fingerprint, used }), Date.now());
+}
+
+/** Validate/record the env pepper against its fingerprint. Returns
+ *  the usable env pepper ('' when none configured and none required). */
+function checkedEnvCardPepper(env: Env): string {
+  const db = database();
+  const pepper = envCardPepper(env);
+  const stored = readEnvPepperFingerprint(db);
+  if (stored?.used) {
+    if (!pepper) {
+      throw new Error('card hash pepper changed: MICAHOST_CARD_HASH_PEPPER was removed or shortened after cards were written with it; restore the original env pepper (duplicate-card protection would otherwise break)');
+    }
+    const fingerprint = createHash('sha256').update(pepper).digest('hex');
+    if (fingerprint !== stored.fingerprint) {
+      throw new Error('card hash pepper changed: MICAHOST_CARD_HASH_PEPPER differs from the pepper cards were written with; restore the original env pepper (duplicate-card protection would otherwise break)');
+    }
+    return pepper;
+  }
+  if (pepper) {
+    // First use (or still unused): record/refresh the fingerprint.
+    // `used` flips only when a card row is written under it (submit).
+    const fingerprint = createHash('sha256').update(pepper).digest('hex');
+    if (stored?.fingerprint !== fingerprint) {
+      writeEnvPepperFingerprint(db, fingerprint, false);
+    }
+  }
+  return pepper;
+}
+
+/** Mark the env pepper as load-bearing once a card is written. */
+function markEnvPepperUsed(env: Env): void {
+  const pepper = envCardPepper(env);
+  if (!pepper) return;
+  const db = database();
+  const fingerprint = createHash('sha256').update(pepper).digest('hex');
+  const stored = readEnvPepperFingerprint(db);
+  if (stored?.used && stored.fingerprint === fingerprint) return;
+  writeEnvPepperFingerprint(db, fingerprint, true);
+}
+
 function dbCardPepper(): string {
   const db = database();
-  const cached = pepperCache.get(db);
-  if (cached) return cached;
   const read = (): { exists: boolean; pepper: string } => {
     const row = db.query<{ value: string }, [string]>(
       'SELECT value FROM shop_settings WHERE key = ?').get(PEPPER_KEY);
@@ -510,13 +599,17 @@ function dbCardPepper(): string {
     // hỏng dữ liệu): sinh pepper tạm không lưu sẽ làm hash đổi mỗi
     // restart và chống trùng thẻ vỡ. Fail-closed thay vì âm thầm.
     if (exists) throw new Error('card hash pepper unavailable');
+    // B4: row mất mà đã có thẻ ghi bằng pepper cũ — sinh pepper mới
+    // sẽ cho gửi lại mọi thẻ đã dùng. Fail-closed, không tự sinh.
+    if (cardTopupsHaveData(db)) {
+      throw new Error('card hash pepper unavailable: pepper row is missing but card_topups already has data; restore the pepper row instead of generating a new one');
+    }
     const generated = randomBytes(32).toString('hex');
     db.query(`INSERT OR IGNORE INTO shop_settings (key, value, updated_at) VALUES (?, ?, ?)`)
       .run(PEPPER_KEY, JSON.stringify(encryptSettingSecrets(PEPPER_KEY, { pepper: generated }, ['pepper'])), Date.now());
     ({ pepper } = read());
     if (pepper.length < 32) throw new Error('card hash pepper unavailable');
   }
-  pepperCache.set(db, pepper);
   return pepper;
 }
 
@@ -529,7 +622,7 @@ function legacyCardHash(kind: 'serial' | 'pin', cardType: string, value: string,
 }
 
 function cardPepper(env: Env = process.env): string {
-  return envCardPepper(env) || dbCardPepper();
+  return checkedEnvCardPepper(env) || dbCardPepper();
 }
 
 function hashWithPepper(pepper: string, kind: 'serial' | 'pin', cardType: string, value: string): string {
@@ -806,6 +899,9 @@ export async function submitCardTopup(
             id, accountId, provider.kind, cardType.id, denominationVnd, creditBps, creditVnd,
             serialHash, serial.slice(-4), pinHash, pin.slice(-4), now, now,
           );
+        // B4: this row's hashes are peppered by the env pepper (when
+        // set) — from now on changing/removing it must fail closed.
+        markEnvPepperUsed(env);
       });
       create.immediate();
 
@@ -877,6 +973,10 @@ export function verifyCardCallbackSignature(
   settings: CardTopupSettings = getCardTopupSettings(),
 ): boolean {
   const secret = env.MICAHOST_CARD_CALLBACK_SECRET?.trim() || settings.callback_secret;
+  // B3: fail closed on a weak secret from ANY source (weak env over
+  // strong settings, legacy weak DB row) — even a correctly-signed
+  // callback under 'abc'/'a'*16 proves nothing.
+  if (secret && !isStrongSecret(secret, 16)) return false;
   if (!secret) {
     // Fail closed trừ khi dev/test tường minh hoặc mock bật tường minh:
     // "không phải production" (thiếu NODE_ENV, chạy tay sau proxy) từng
@@ -908,32 +1008,45 @@ export function processCardCallback(payload: CardCallbackPayload): {
 } {
   // Cổng có thể echo request_id viết hoa: chuẩn hoá trước khi tra DB,
   // nếu không callback đúng chữ ký vẫn 404 và không bao giờ credit.
-  const requestId = String(payload.request_id ?? '').trim().toLowerCase();
-  if (!/^[0-9a-f-]{36}$/.test(requestId)) {
-    return { ok: false, status: 400, reason: 'invalid request_id' };
-  }
+  const rawRequestId = String(payload.request_id ?? '').trim();
+  const requestId = rawRequestId.toLowerCase();
   const actualDenominationVnd = parseCardAmount(payload.amount);
   const transRaw = payload.trans_id ?? payload.transaction_id;
   const transId = typeof transRaw === 'string' || typeof transRaw === 'number'
     ? String(transRaw).slice(0, 128) : '';
+  const mappedEarly = mapChargingStatus(payload.status);
+  /* Money backlog đợt 21 (B2): a signed credited/wrong_amount callback
+     whose amount is missing/corrupt or whose request_id is malformed
+     is still a card charged somewhere — it must land in the admin
+     queue (placeholder amount 1, safe payload with amount:null,
+     hashed external id for malformed ids), not vanish as 400/404.
+     Replay dedupes on the external id (one pending hold). */
+  const holdUnknown = (externalId: string, safeRequestId: string | null) => (
+    mappedEarly === 'credited' || mappedEarly === 'wrong_amount'
+      ? recordPaymentReconciliationHold({
+        provider: 'card', externalId,
+        amount: actualDenominationVnd ?? 1, invoiceNumbers: [],
+        reason: 'card_unknown_request',
+        payload: JSON.stringify({
+          request_id: safeRequestId, status: payload.status ?? null,
+          amount: actualDenominationVnd ?? null,
+          trans_id: transId,
+        }),
+      })
+      : null
+  );
+  if (!/^[0-9a-f-]{36}$/.test(requestId)) {
+    const fingerprint = createHash('sha256').update(rawRequestId).digest('hex').slice(0, 40);
+    const holdId = holdUnknown(`card-unknown:hash:${fingerprint}`, null);
+    return { ok: false, status: 400, reason: 'invalid request_id', reconciliationHoldId: holdId };
+  }
   const row = getCardTopup(requestId);
   if (!row) {
     /* Hunt75: a signed callback for a request we have no record of can
        mean a card was charged against a lost row. Queue it for admin
        (safe fields only — never store a raw card callback, it may
        carry serial/PIN) and keep the 404 so the provider retries. */
-    const holdId = actualDenominationVnd
-      ? recordPaymentReconciliationHold({
-        provider: 'card', externalId: `card-unknown:${requestId}`,
-        amount: actualDenominationVnd, invoiceNumbers: [],
-        reason: 'card_unknown_request',
-        payload: JSON.stringify({
-          request_id: requestId, status: payload.status ?? null,
-          amount: actualDenominationVnd,
-          trans_id: transId,
-        }),
-      })
-      : null;
+    const holdId = holdUnknown(`card-unknown:${requestId}`, requestId);
     return { ok: false, status: 404, reason: 'unknown request_id', reconciliationHoldId: holdId };
   }
   const mapped = mapChargingStatus(payload.status);
