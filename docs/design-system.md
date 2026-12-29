@@ -356,3 +356,14 @@ nav links are 40px pills with soft hover and inset-ring active state,
 actions split by a hairline divider, mobile rows 48px with the open
 menu button in brand) so logo/nav read clearly without glare; hero has no circle/sparkle decoration. Pure white is reserved for text on brand and
 QR codes.
+
+
+## Color3 (2026-12-29, user: background too blue)
+
+Desaturate the canvas toward neutral grey/off-white: `--bg #e0e3e6`,
+`--surface #f2f3f4`, `--surface-raised #e7eaec`, header
+`--header-surface #ccd4da` with `--header-border #687b89`, neutral
+borders/shadows, hero sky wash halved. Sky blue remains only where it
+means something: primary buttons, nav active state, links, focus and
+status/category accents — not the page background. Not brighter:
+canvas stays mid-light grey so content keeps contrast.
