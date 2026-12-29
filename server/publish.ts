@@ -650,7 +650,7 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     JOIN accounts a ON a.id = w.account_id
     WHERE (w.status = 'waiting'
         OR (w.status = 'notified' AND (w.hold_until IS NULL OR w.hold_until > ?)))
-      AND COALESCE(a.banned_at, 0) = 0
+      AND COALESCE(a.banned_at, 0) <= 0
       AND cp.monthly_price > 0
       AND NOT EXISTS (
         SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
@@ -692,7 +692,7 @@ export function precommitGateState(now = Date.now()): PrecommitGateState {
     JOIN catalog_products cp ON cp.id = i.product_id
     JOIN accounts a ON a.id = i.account_id
     WHERE i.status IN ('active', 'notified')
-      AND COALESCE(a.banned_at, 0) = 0
+      AND COALESCE(a.banned_at, 0) <= 0
       AND NOT EXISTS (
         SELECT 1 FROM services s JOIN orders o ON o.id = s.order_id
         WHERE s.account_id = i.account_id AND o.product_id = i.product_id
@@ -1455,7 +1455,7 @@ export function joinWaitlist(accountId: number, productId: string): WaitlistEntr
   ensurePublishSchema(db);
   const account = db.query<{ id: number; banned_at: number | null }, [number]>(
     'SELECT id, banned_at FROM accounts WHERE id = ?').get(accountId);
-  if (!account || account.banned_at) throw new PublishError('forbidden', 'Cần đăng nhập để vào danh sách chờ.');
+  if (!account || (account.banned_at !== null && account.banned_at > 0)) throw new PublishError('forbidden', 'Cần đăng nhập để vào danh sách chờ.');
   const product = db.query<CandidateRow, [string]>(
     `SELECT * FROM catalog_products WHERE id = ? AND panel_type = 'game'`,
   ).get(productId);
@@ -1691,7 +1691,7 @@ export async function notifyWaitlistIfSlotFree(options: {
         ).all(retryBefore, now);
     const claimed: WaitlistEntry[] = [];
     for (const entry of queue) {
-      if (entry.banned_at) continue;
+      if (entry.banned_at !== null && entry.banned_at > 0) continue;
       const isRetry = entry.status === 'notified';
       if (!isRetry) {
         const state = quotaState(now);
@@ -1992,7 +1992,7 @@ export function registerInterest(
   ensurePublishSchema(db);
   const account = db.query<{ id: number; banned_at: number | null }, [number]>(
     'SELECT id, banned_at FROM accounts WHERE id = ?').get(accountId);
-  if (!account || account.banned_at) throw new PublishError('forbidden', 'Cần đăng nhập để đăng ký quan tâm.');
+  if (!account || (account.banned_at !== null && account.banned_at > 0)) throw new PublishError('forbidden', 'Cần đăng nhập để đăng ký quan tâm.');
   if (!['monthly', 'session', 'hourly'].includes(billingType)) {
     throw new PublishError('invalid-billing', 'Cách trả không hợp lệ.');
   }
@@ -2206,7 +2206,7 @@ export async function notifyInterestIfSalesOpen(options: {
     ).all(now - 3_600_000);
     const claimed: InterestEntry[] = [];
     for (const row of queue) {
-      if (row.banned_at) continue;
+      if ((row.banned_at ?? 0) > 0) continue;
       // GSP + orderability (bughunt26): demand-only/held, template,
       // location-less or image-less plans are never notified "now on
       // sale" while createOrder would reject them. The entry stays

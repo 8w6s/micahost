@@ -786,7 +786,7 @@ export function collectLaunchSnapshot(
     // L5: only a non-banned FULL admin can do launch/pricing/card/env
     // actions — limited staff must not make this check pass.
     adminCount: countQuery(snapshotErrors, 'admin count',
-      "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND staff_role_id IS NULL AND banned_at IS NULL"),
+      "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND staff_role_id IS NULL AND COALESCE(banned_at, 0) <= 0"),
     adminPasswordEnvSet: Boolean((env.MICAHOST_ADMIN_PASSWORD ?? '').trim()),
     demoAccountCount: countQuery(snapshotErrors, 'demo accounts',
       `SELECT COUNT(*) AS count FROM accounts
