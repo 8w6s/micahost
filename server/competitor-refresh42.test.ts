@@ -52,11 +52,11 @@ describe('comp42 chargeback/dispute truth anchored to code', () => {
     expect(legalVi).toContain('Đơn đầu tiên: yêu cầu trong vòng 72 giờ');
     expect(legalVi).toContain('4. Tranh chấp qua ngân hàng hoặc PayPal (chargeback)');
     expect(legalVi).toContain('chưa có chính sách chargeback riêng');
-    expect(legalVi).toContain('"/#faq-q33"');
+    expect(legalVi).toContain('"/faq/#faq-q33"');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalEn).toContain('4. Bank or PayPal disputes (chargebacks)');
     expect(legalEn).toContain('does not have a separate chargeback policy yet');
-    expect(legalEn).toContain('"/#faq-q33"');
+    expect(legalEn).toContain('"/faq/#faq-q33"');
   });
 
   test('FAQ q33 publishes the truth VI+EN with chip and count', () => {
@@ -80,7 +80,7 @@ describe('comp42 chargeback/dispute truth anchored to code', () => {
     expect(en).toContain('only filters these 35 questions');
     expect(vi).toContain("faqTopicDispute: 'Tranh chấp thanh toán'");
     expect(en).toContain("faqTopicDispute: 'Payment disputes'");
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q33, m.landing.faq.a33]');
     expect(index).toContain('href="#faq-q33"');
   });

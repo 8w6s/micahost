@@ -113,7 +113,7 @@ describe('competitor-refresh22 account-security truth is public and true', () =>
     expect(en).toContain('does not send an email alert for new sign-ins');
     expect(en).toContain('session lasts at most 7 days');
     expect(en).toContain('a new registration must also enter the OTP');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q13, m.landing.faq.a13]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q13, m.landing.faq.a13]');
     // Terms + privacy carry the same truth.
     expect(read('src/lib/locales/legal-vi.ts')).toContain('Bảo mật tài khoản: Micahost chưa có xác thực hai lớp');
     expect(read('src/lib/locales/legal-en.ts')).toContain('Account security: Micahost does not yet offer authenticator-app');

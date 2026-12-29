@@ -73,7 +73,7 @@ describe('comp28 api/developer-access truth anchored to code', () => {
   test('copy surfaces: FAQ q19, order notes, panel card, tab aliases', () => {
     expect(read('src/lib/locales/vi.ts')).toContain("q19: 'Micahost có API key, REST API, CLI, webhook hay deploy từ Git không?'");
     expect(read('src/lib/locales/en.ts')).toContain("q19: 'Does Micahost have API keys, a REST API, a CLI, webhooks or Git deploy?'");
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q19, m.landing.faq.a19]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q19, m.landing.faq.a19]');
     const vi = read('src/lib/locales/surfaces-vi.ts');
     const en = read('src/lib/locales/surfaces-en.ts');
     expect(vi).toContain('apiShort:');

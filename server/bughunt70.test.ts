@@ -92,7 +92,7 @@ describe('hunt70 accessibility claims anchored to code', () => {
       expect(read(file), file).toContain('class="visually-hidden"');
       expect(read(file), file).not.toContain('<th></th>');
     }
-    expect(read('src/pages/index.astro')).not.toContain('<h4>');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).not.toContain('<h4>');
     // q28 limits now also name caption-less tables and menu arrow keys;
     // the no-WCAG-claim wording must not be upgraded.
     const vi = read('src/lib/locales/vi.ts');

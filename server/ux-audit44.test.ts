@@ -58,7 +58,7 @@ describe('ux44 copyright/DMCA comprehension', () => {
     expect(en.landing.faq.a35).toContain('by default until 7 days after expiry');
     expect(en.landing.faq.a35).toContain('Once a service is terminated, neither .micasnap export nor backup download is available');
     // Anchor/chip/count survive.
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q35, m.landing.faq.a35]');
     expect(index).toContain('href="#faq-q35"');
   });
@@ -86,11 +86,11 @@ describe('ux44 copyright/DMCA comprehension', () => {
   test('terms s3 and contact copyright blocks read as short blocks VI+EN', () => {
     for (const legal of [legalVi, legalEn]) {
       const terms = (legal.terms.sections[2].bullets ?? []).filter((b: string) =>
-        b.includes('/#faq-q35') || b.startsWith('Báo cáo bản quyền:') || b.startsWith('Copyright reports:'));
+        b.includes('/faq/#faq-q35') || b.startsWith('Báo cáo bản quyền:') || b.startsWith('Copyright reports:'));
       expect(terms.length).toBe(2);
       for (const b of terms) expect(b.length).toBeLessThan(560);
       const contact = legal.contact.sections[0].paragraphs.filter((p: string) =>
-        p.includes('/#faq-q35') || p.startsWith('Bản quyền và DMCA:') || p.startsWith('Copyright and DMCA:') ||
+        p.includes('/faq/#faq-q35') || p.startsWith('Bản quyền và DMCA:') || p.startsWith('Copyright and DMCA:') ||
         p.startsWith('Nội dung trên server của khách vi phạm quyền') || p.startsWith('If content on a customer server infringes'));
       expect(contact.length).toBe(3);
       for (const p of contact) expect(p.length).toBeLessThan(420);

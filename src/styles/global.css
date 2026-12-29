@@ -713,6 +713,8 @@ button, a, summary, input, select, label { touch-action: manipulation; }
 @media (max-width: 640px) { .faq-list details p { padding-right: 0; } }
 /* Ux42: inline FAQ links measured 38px tall at 390px; 14px block
    padding brings the tap target to ~46px without moving lines. */
+.faq-more { margin: 20px 0 0; }
+.faq-more a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .faq-inline-link { color: var(--brand); font-weight: 600; overflow-wrap: anywhere; padding-block: 14px; }
 .faq-list details[open] p { animation: faq-open .18s ease; }
 @keyframes faq-open { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }

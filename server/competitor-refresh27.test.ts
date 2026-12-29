@@ -74,7 +74,7 @@ describe('comp27 console/panel/scheduled-tasks truth anchored to code', () => {
     expect(en).toContain('no button-based player manager for kick/ban/OP/whitelist');
     expect(en).toContain('the game/code panel has no schedule to restart');
     expect(en).toContain('up to 12 daily or weekly schedules in Vietnam time');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q18, m.landing.faq.a18]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q18, m.landing.faq.a18]');
     const svi = read('src/lib/locales/surfaces-vi.ts');
     const sen = read('src/lib/locales/surfaces-en.ts');
     for (const key of ['panelShort:', 'codePanelShort:', 'vpsPanelShort:', 'panelStickyTag:']) {

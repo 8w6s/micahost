@@ -1,0 +1,102 @@
+---
+import Icon from './Icon.astro';
+import SectionDrawer from './SectionDrawer.astro';
+import { getMessages } from '../lib/i18n';
+import { loadHomePlans } from '../lib/home-plans';
+import { splitLegalText } from '../lib/legal-links';
+
+interface Props { lang: 'vi' | 'en'; mode?: 'teaser' | 'full'; }
+const { lang, mode = 'full' } = Astro.props;
+const m = getMessages(lang);
+const { vpsEnabled, plans, checkoutAvailable } = loadHomePlans();
+const hasPublishedPlans = plans.length > 0;
+const questions = [
+  vpsEnabled
+    ? [m.landing.faq.q1, m.landing.faq.a1]
+    : lang === 'en'
+      ? ['How is App & Web Hosting managed?', 'In the client area: attach domains, check expiry, renew, upgrade and view activity history.']
+      : ['Quản lý gói Hosting như thế nào?', 'Trong khu vực khách hàng: gắn tên miền, xem ngày hết hạn, gia hạn, nâng cấp và xem lịch sử hoạt động.'],
+  [m.landing.faq.q2, !hasPublishedPlans ? m.landing.faq.a2Empty : checkoutAvailable ? m.landing.faq.a2Open : m.landing.faq.a2Paused],
+  [m.landing.faq.q3, m.landing.faq.a3],
+  [m.landing.faq.q4, m.landing.faq.a4],
+  [m.landing.faq.q5, m.landing.faq.a5],
+  [m.landing.faq.q6, m.landing.faq.a6],
+  [m.landing.faq.q7, m.landing.faq.a7],
+  [m.landing.faq.q8, m.landing.faq.a8],
+  [m.landing.faq.q9, m.landing.faq.a9],
+  [m.landing.faq.q10, m.landing.faq.a10],
+  [m.landing.faq.q11, m.landing.faq.a11],
+  [m.landing.faq.q12, m.landing.faq.a12],
+  [m.landing.faq.q13, m.landing.faq.a13],
+  [m.landing.faq.q14, m.landing.faq.a14],
+  [m.landing.faq.q15, m.landing.faq.a15],
+  [m.landing.faq.q16, m.landing.faq.a16],
+  [m.landing.faq.q17, m.landing.faq.a17],
+  [m.landing.faq.q18, m.landing.faq.a18],
+  [m.landing.faq.q19, m.landing.faq.a19],
+  [m.landing.faq.q20, m.landing.faq.a20],
+  [m.landing.faq.q21, m.landing.faq.a21],
+  [m.landing.faq.q22, m.landing.faq.a22],
+  [m.landing.faq.q23, m.landing.faq.a23],
+    [m.landing.faq.q24, m.landing.faq.a24],
+    [m.landing.faq.q25, m.landing.faq.a25],
+    [m.landing.faq.q26, m.landing.faq.a26],
+    [m.landing.faq.q27, m.landing.faq.a27],
+    [m.landing.faq.q28, m.landing.faq.a28],
+    [m.landing.faq.q29, m.landing.faq.a29],
+    [m.landing.faq.q30, m.landing.faq.a30],
+    [m.landing.faq.q31, m.landing.faq.a31],
+    [m.landing.faq.q32, m.landing.faq.a32],
+    [m.landing.faq.q33, m.landing.faq.a33],
+    [m.landing.faq.q34, m.landing.faq.a34],
+    [m.landing.faq.q35, m.landing.faq.a35],
+];
+// Landing teaser only: availability, fees, renewal, location, address.
+const essential = [2, 15, 4, 6, 16];
+const shown = mode === 'teaser'
+  ? essential.map((n) => [n, questions[n - 1]] as const)
+  : questions.map((q, i) => [i + 1, q] as const);
+const allLabel = lang === 'en' ? `See all ${questions.length} questions` : `Xem tất cả ${questions.length} câu hỏi`;
+---
+    <section class="faq-section section" id="faq"><div class="container faq-layout"><div><h2>{m.landing.faqHeading}</h2><p class="faq-intro">{m.landing.faqIntro}</p>{mode === 'full' && <>{/* UX37: 17 topic/help chips collapsed into one drawer on mobile (desktop keeps the chip rows via SectionDrawer). */}<SectionDrawer label={m.landing.faqTopicsLabel} closeLabel={lang === 'en' ? 'Close topics' : 'Đóng danh sách chủ đề'} class="faq-contents"><nav class="faq-help-links" data-faq-topics aria-label={m.landing.faqTopicsLabel}><a href="/#payment-flow">{m.landing.faqTopicPay}</a><a href="#faq-q16">{m.landing.faqTopicJoin}</a><a href="#faq-q8">{m.landing.faqTopicPlugin}</a><a href="#faq-q3">{m.landing.faqTopicBackup}</a><a href="#faq-q19">{m.landing.faqTopicToken}</a><a href="/refund/">{m.landing.faqTopicRefund}</a><a href="#faq-q25">{m.landing.faqTopicLocale}</a><a href="#faq-q26">{m.landing.faqTopicPrivacy}</a><a href="#faq-q27">{m.landing.faqTopicSecurity}</a><a href="#faq-q28">{m.landing.faqTopicAccessibility}</a><a href="#faq-q29">{m.landing.faqTopicSubprocessors}</a><a href="#faq-q30">{m.landing.faqTopicResources}</a><a href="#faq-q31">{m.landing.faqTopicClone}</a><a href="#faq-q32">{m.landing.faqTopicDomain}</a><a href="#faq-q33">{m.landing.faqTopicDispute}</a><a href="#faq-q34">{m.landing.faqTopicAge}</a><a href="#faq-q35">{m.landing.faqTopicCopyright}</a></nav><nav class="faq-help-links" data-help-entry-points aria-label={m.landing.faqHelpLabel}><a href="/services/#guide">{m.landing.footerGuide}</a><a href="/games/">{m.landing.faqHelpGames}</a><a href="/recipes/">{m.landing.faqHelpRecipes}</a><a href="/status/">{m.landing.footerStatus}</a><a href="/contact/">{m.landing.faqHelpContact}</a><a href="/customer/support/new/">{m.landing.footerTicket}</a></nav></SectionDrawer></>}</div><div>{mode === 'full' && <><div class="faq-filter" data-faq-filter><label class="visually-hidden" for="faq-filter-input">{m.landing.faqFilterLabel}</label><input id="faq-filter-input" type="search" placeholder={m.landing.faqFilterPlaceholder} autocomplete="off" /><button type="button" data-faq-filter-clear hidden>{m.landing.faqFilterClear}</button><span data-faq-filter-count data-template={m.landing.faqFilterCount} role="status" aria-live="polite"></span></div><p class="faq-no-results" data-faq-no-results hidden>{m.landing.faqNoResults} <a class="faq-inline-link" href="/refund/">{m.landing.faqTopicRefund}</a> · <a class="faq-inline-link" href="/customer/support/new/">{m.landing.footerTicket}</a></p></>}<div class="faq-list">{shown.map(([n, [question, answer]]) => <details id={`faq-q${n}`} data-faq-item><summary>{question}<Icon name="plus" class="faq-icon" /></summary>{answer.split(/\n\n+/).map((para) => <p>{splitLegalText(para).map((part) => part.href ? <a class="faq-inline-link" href={part.href}>{(m.legal.links as Record<string, string>)[part.href] || (m.legal.links as Record<string, string>)[part.href.split('?')[0]] || part.text}</a> : part.text)}</p>)}</details>)}</div>{mode === 'teaser' && <p class="faq-more"><a class="button button-secondary" href="/faq/">{allLabel} <Icon name="arrow-right" /></a></p>}</div></div></section>
+  {mode === 'full' && <script>
+    // UX32: client filter over the existing 24 FAQ items only (no KB
+    // CMS, feature freeze). Diacritic-insensitive so "sao luu" finds
+    // "sao lưu"; hash #faq-qN opens that answer (topic chips + deep
+    // links from other pages land on the answer, not the list top).
+    (() => {
+      const input = document.querySelector<HTMLInputElement>('#faq-filter-input');
+      const items = [...document.querySelectorAll<HTMLDetailsElement>('[data-faq-item]')];
+      if (!input || !items.length) return;
+      const clear = document.querySelector<HTMLButtonElement>('[data-faq-filter-clear]');
+      const count = document.querySelector<HTMLElement>('[data-faq-filter-count]');
+      const none = document.querySelector<HTMLElement>('[data-faq-no-results]');
+      const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0111/g, 'd');
+      const hay = items.map((el) => fold(el.textContent ?? ''));
+      const hayQ = items.map((el) => fold(el.querySelector('summary')?.textContent ?? ''));
+      const countTpl = count?.dataset.template ?? '';
+      const apply = () => {
+        const terms = fold(input.value.trim()).split(/\s+/).filter(Boolean);
+        let shown = 0;
+        items.forEach((el, i) => {
+          const hit = terms.every((term) => hay[i].includes(term));
+          el.hidden = !hit;
+          // Answer-only mentions (e.g. "sao lưu" in 11 answers) rank
+          // below questions that actually ask about it.
+          el.style.order = terms.length && terms.every((term) => hayQ[i].includes(term)) ? '0' : '1';
+          if (hit) shown += 1;
+        });
+        if (clear) clear.hidden = !terms.length;
+        if (none) none.hidden = shown > 0;
+        if (count) count.textContent = terms.length ? countTpl.replace('{shown}', String(shown)).replace('{total}', String(items.length)) : '';
+      };
+      input.addEventListener('input', apply);
+      clear?.addEventListener('click', () => { input.value = ''; apply(); input.focus(); });
+      const openFromHash = () => {
+        const el = document.getElementById(location.hash.slice(1));
+        if (el instanceof HTMLDetailsElement) { el.open = true; el.scrollIntoView(); }
+      };
+      addEventListener('hashchange', openFromHash);
+      if (location.hash.startsWith('#faq-q')) openFromHash();
+    })();
+  </script>}

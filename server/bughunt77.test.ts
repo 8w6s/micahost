@@ -137,7 +137,7 @@ describe('bughunt77 copyright/DMCA adversarial truth', () => {
       expect(text).not.toContain('remove within 24');
       expect(text).not.toContain('remove within 72');
     }
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q35, m.landing.faq.a35]');
     expect(index).toContain('href="#faq-q35"');
     expect(read('src/lib/locales/vi.ts')).toContain('chỉ lọc 35 câu hiện có');

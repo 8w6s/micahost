@@ -29,15 +29,15 @@ const allSrc = () => readdirSync(join(root, 'src'), { recursive: true })
 // Discord/forum community; Discord = OAuth sign-in + bot hosting.
 describe('comp33 help/docs truth anchored to code', () => {
   test('no KB/docs/help route, community or video surface exists', () => {
-    for (const route of ['help', 'docs', 'knowledgebase', 'kb', 'guides', 'tutorials', 'wiki', 'faq', 'community', 'forum']) {
+    for (const route of ['help', 'docs', 'knowledgebase', 'kb', 'guides', 'tutorials', 'wiki', 'community', 'forum']) {
       expect(existsSync(join(root, 'src/pages', route))).toBe(false);
     }
     const src = allSrc();
     expect(src).not.toMatch(/discord\.gg|discord\.com\/invite|youtube\.com|youtu\.be/i);
     // UX32: FAQ gained a client filter over the existing 24 items
     // only — still no KB/article search (recipes/services is other data).
-    const index = read('src/pages/index.astro');
-    const faqSection = index.slice(index.indexOf('faq-section'), index.indexOf('</main>'));
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
+    const faqSection = index.slice(index.indexOf('faq-section'));
     expect(faqSection).toContain('data-faq-filter');
     expect(faqSection).toContain('id="faq"');
   });
@@ -69,15 +69,15 @@ describe('comp33 help/docs truth anchored to code', () => {
         expect(copy).toContain(path);
       }
     }
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q24, m.landing.faq.a24]');
     expect(index).toContain('data-help-entry-points');
     for (const href of ['/services/#guide', '/games/', '/recipes/', '/status/', '/contact/', '/customer/support/new/']) {
       expect(index).toContain(`href="${href}"`);
     }
     // Consolidation: footer, legal related nav and 404 reach the FAQ.
-    expect(read('src/components/LegalPage.astro')).toContain('href="/#faq"');
-    expect(read('src/components/SiteNotFound.astro')).toContain('href="/#faq"');
+    expect(read('src/components/LegalPage.astro')).toContain('href="/faq/"');
+    expect(read('src/components/SiteNotFound.astro')).toContain('href="/faq/"');
     // Contact copy states the gap and linkifies the anchors.
     expect(read('src/lib/locales/legal-vi.ts')).toContain('chưa có kho kiến thức');
     expect(read('src/lib/locales/legal-en.ts')).toContain('has no knowledge base');

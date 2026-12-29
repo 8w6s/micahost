@@ -70,13 +70,13 @@ describe('ux43 age/parent comprehension', () => {
   test('terms s1 / privacy s1 / contact age blocks read as short blocks VI+EN', () => {
     for (const legal of [legalVi, legalEn]) {
       const termsAge = (legal.terms.sections[0].bullets ?? []).filter((b: string) =>
-        b.includes('/#faq-q34') || b.includes('Độ tuổi và phụ huynh: Micahost hiện') || b.includes('Age and parents: Micahost does not currently'));
+        b.includes('/faq/#faq-q34') || b.includes('Độ tuổi và phụ huynh: Micahost hiện') || b.includes('Age and parents: Micahost does not currently'));
       expect(termsAge.length).toBe(2);
       for (const b of termsAge) expect(b.length).toBeLessThan(650);
-      const privacyAge = legal.privacy.sections[0].paragraphs.filter((p: string) => p.includes('/#faq-q34') || p.includes('trẻ em và độ tuổi') || p.includes("Children's data and age"));
+      const privacyAge = legal.privacy.sections[0].paragraphs.filter((p: string) => p.includes('/faq/#faq-q34') || p.includes('trẻ em và độ tuổi') || p.includes("Children's data and age"));
       expect(privacyAge.length).toBe(2);
       for (const p of privacyAge) expect(p.length).toBeLessThan(400);
-      const contactAge = legal.contact.sections[0].paragraphs.filter((p: string) => p.includes('/#faq-q34') || p.includes('Độ tuổi và phụ huynh: Micahost chưa') || p.includes('Age and parents: Micahost does not publish'));
+      const contactAge = legal.contact.sections[0].paragraphs.filter((p: string) => p.includes('/faq/#faq-q34') || p.includes('Độ tuổi và phụ huynh: Micahost chưa') || p.includes('Age and parents: Micahost does not publish'));
       expect(contactAge.length).toBe(2);
     }
     // Labelled prefill links already exist for both tags/locales.

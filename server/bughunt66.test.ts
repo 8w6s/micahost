@@ -61,7 +61,7 @@ describe('bughunt66 help/links adversarial', () => {
         }
       }
     }
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('splitLegalText(para)'); // UX34: answers split into paragraphs, each linkified
     expect(index).toContain('faq-inline-link');
     // Anchor targets exist and clear the sticky header.
@@ -80,12 +80,12 @@ describe('bughunt66 help/links adversarial', () => {
     ]) {
       const src = read(rel);
       const footer = src.slice(src.lastIndexOf('<footer'));
-      expect(footer).toContain('href="/#faq"');
+      expect(footer).toContain('href="/faq/"');
       expect(footer).toContain('href="/contact/"');
     }
     // 404 recovery: services, home, FAQ, contact.
     const notFound = read('src/components/SiteNotFound.astro');
-    for (const href of ['/services/', '/', '/#faq', '/contact/']) {
+    for (const href of ['/services/', '/', '/faq/', '/contact/']) {
       expect(notFound).toContain(`href="${href}"`);
     }
   });

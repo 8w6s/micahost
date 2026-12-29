@@ -65,14 +65,14 @@ describe('comp36 security-disclosure truth anchored to code', () => {
     // a24 filter count stays truthful after q27 lands.
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q27, m.landing.faq.a27]');
     expect(index).toContain('href="#faq-q27"');
     const legalVi = read('src/lib/locales/legal-vi.ts');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('Báo lỗ hổng bảo mật: Micahost chưa có hộp thư security@ riêng');
-    expect(legalVi).toContain('/#faq-q27');
+    expect(legalVi).toContain('/faq/#faq-q27');
     expect(legalEn).toContain('Reporting a security vulnerability: Micahost has no dedicated security@ mailbox');
-    expect(legalEn).toContain('/#faq-q27');
+    expect(legalEn).toContain('/faq/#faq-q27');
   });
 });

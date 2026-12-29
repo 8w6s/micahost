@@ -71,7 +71,7 @@ describe('comp34 language/currency/international truth anchored to code', () => 
     // Payment heading no longer promises PayPal while it is gated off.
     expect(vi).toContain("paymentHeading: 'Cách thanh toán'");
     expect(en).toContain("paymentHeading: 'Ways to pay'");
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q25, m.landing.faq.a25]');
     const order = read('src/pages/order/index.astro');
     expect(order).toContain('data-order-locale-note');

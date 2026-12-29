@@ -58,7 +58,7 @@ describe('bughunt76 age/parent truth re-audit', () => {
   test('anchor #faq-q34, FAQ count 34 and [Tuổi]/[Age] Billing prefill hold', () => {
     const vi = read('src/lib/locales/vi.ts');
     const en = read('src/lib/locales/en.ts');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('href="#faq-q34"');
     expect(index).toContain('[m.landing.faq.q34, m.landing.faq.a34]');
     expect(vi).toContain('chỉ lọc 35 câu hiện có');

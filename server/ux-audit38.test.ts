@@ -45,7 +45,7 @@ describe('ux38 data-sharing comprehension', () => {
       for (const p of sec.paragraphs) expect(p.length).toBeLessThan(700);
       for (const b of sec.bullets ?? []) expect(b.length).toBeLessThan(700);
       // Summary carries the negative truth + prefill before the list.
-      expect(sec.paragraphs[0]).toContain('/#faq-q29');
+      expect(sec.paragraphs[0]).toContain('/faq/#faq-q29');
       expect(sec.paragraphs[0]).toContain('/customer/support/new/?department=Technical&subject=');
     }
     expect(legalVi.privacy.sections[3].navLabel).toBe('Bên thứ ba & DPA');
@@ -63,7 +63,7 @@ describe('ux38 data-sharing comprehension', () => {
       expect(faq.landing.faq.a29).toContain('/privacy/#sharing');
       expect(faq.landing.faq.a29).not.toContain('trang Bảo mật /privacy/ ');
       expect((legal.links as Record<string, string>)['/privacy/#sharing']).toBeTruthy();
-      expect((legal.links as Record<string, string>)['/#faq-q29']).toBeTruthy();
+      expect((legal.links as Record<string, string>)['/faq/#faq-q29']).toBeTruthy();
     }
   });
 

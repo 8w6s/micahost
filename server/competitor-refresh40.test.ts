@@ -34,7 +34,7 @@ describe('comp40 clone/split/template truth anchored to code', () => {
   test('no customer clone surface; .micasnap + recipe copy states limits', () => {
     const game = read('src/components/GameServerPanel.astro');
     expect(game).toContain('data-msnap-clone-note');
-    expect(game).toContain('href="/#faq-q31"');
+    expect(game).toContain('href="/faq/#faq-q31"');
     expect(read('src/lib/locales/panel-vi.ts')).toContain(
       'Chưa có nút nhân bản server hay chia gói',
     );
@@ -69,10 +69,10 @@ describe('comp40 clone/split/template truth anchored to code', () => {
     expect(en).toContain('pre-fills the [Clone] subject tag');
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q31, m.landing.faq.a31]');
     expect(index).toContain('href="#faq-q31"');
-    expect(read('src/lib/locales/legal-vi.ts')).toContain('"/#faq-q31"');
-    expect(read('src/lib/locales/legal-en.ts')).toContain('"/#faq-q31"');
+    expect(read('src/lib/locales/legal-vi.ts')).toContain('"/faq/#faq-q31"');
+    expect(read('src/lib/locales/legal-en.ts')).toContain('"/faq/#faq-q31"');
   });
 });

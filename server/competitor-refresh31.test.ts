@@ -75,7 +75,7 @@ describe('comp31 status/uptime/incident truth anchored to code', () => {
     ] as const) {
       for (const needle of needles) expect(copy).toContain(needle);
     }
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q22, m.landing.faq.a22]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q22, m.landing.faq.a22]');
     expect(read('src/lib/locales/surfaces-vi.ts')).toContain('statusShort:');
     expect(read('src/lib/locales/surfaces-en.ts')).toContain('statusStickyTag:');
     expect(read('src/components/CustomerWorkspace.astro')).toContain('data-order-status-note');

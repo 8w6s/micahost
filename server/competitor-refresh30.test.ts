@@ -101,7 +101,7 @@ describe('comp30 ownership transfer truth anchored to code', () => {
     expect(en).toContain("q21: 'Can I transfer a server to a friend, change my account email, merge accounts, or move wallet balance?'");
     expect(en).toContain('Micahost does not promise to perform a transfer over a ticket');
     expect(en).toContain('Changing the email changes who controls the whole account');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q21, m.landing.faq.a21]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q21, m.landing.faq.a21]');
 
     const surfacesVi = read('src/lib/locales/surfaces-vi.ts');
     const surfacesEn = read('src/lib/locales/surfaces-en.ts');

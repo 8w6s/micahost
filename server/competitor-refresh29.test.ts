@@ -135,7 +135,7 @@ describe('comp29 referral/affiliate/coupon/promo truth anchored to code', () => 
   test('copy surfaces: FAQ q20, order notes, sticky tag, terms, placeholder', () => {
     expect(read('src/lib/locales/vi.ts')).toContain("q20: 'Giới thiệu bạn bè, affiliate, tích điểm và mã giảm giá hoạt động thế nào?'");
     expect(read('src/lib/locales/en.ts')).toContain("q20: 'How do friend referrals, affiliates, loyalty points and coupon codes work?'");
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q20, m.landing.faq.a20]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q20, m.landing.faq.a20]');
     const vi = read('src/lib/locales/surfaces-vi.ts');
     const en = read('src/lib/locales/surfaces-en.ts');
     for (const src of [vi, en]) {

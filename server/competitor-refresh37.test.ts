@@ -32,7 +32,7 @@ describe('comp37 accessibility truth anchored to code', () => {
   test('no accessibility statement page; the features q28 names exist', () => {
     expect(existsSync(join(root, 'src/pages/accessibility'))).toBe(false);
     expect(existsSync(join(root, 'public/accessibility.html'))).toBe(false);
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('class="skip-link" href="#main"');
     expect(index).not.toContain('maximum-scale');
     expect(index).not.toContain('user-scalable=no');
@@ -72,14 +72,14 @@ describe('comp37 accessibility truth anchored to code', () => {
     // a24 filter count stays truthful after q28 lands.
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q28, m.landing.faq.a28]');
     expect(index).toContain('href="#faq-q28"');
     const legalVi = read('src/lib/locales/legal-vi.ts');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('Rào cản trợ năng: Micahost chưa có tuyên bố trợ năng riêng');
-    expect(legalVi).toContain('/#faq-q28');
+    expect(legalVi).toContain('/faq/#faq-q28');
     expect(legalEn).toContain('Accessibility barriers: Micahost has no separate accessibility statement yet');
-    expect(legalEn).toContain('/#faq-q28');
+    expect(legalEn).toContain('/faq/#faq-q28');
   });
 });

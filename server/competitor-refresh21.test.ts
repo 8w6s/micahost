@@ -94,7 +94,7 @@ describe('competitor-refresh21 update/maintenance truth is public and true', () 
     expect(en).toContain('update in one click');
     expect(en).toContain('no fixed maintenance window and does not promise a specific number of notice hours');
     expect(en).toContain('no scheduled restart cycle');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q12, m.landing.faq.a12]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q12, m.landing.faq.a12]');
   });
 
   test('terms section 4 carries the update/maintenance bullet in VI and EN', () => {

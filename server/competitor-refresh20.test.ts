@@ -87,7 +87,7 @@ describe('competitor-refresh20 bandwidth truth is public and true', () => {
     expect(en).toContain('only publishes a port speed (for example 1 Gbps) when the plan page states it explicitly');
     expect(en).toContain('Free 2 Mbps and 10 GB/month; paid plans 5–50 Mbps and 50–600 GB/month');
     expect(en).toContain('past 100% the egress speed is throttled to 1 Mbps until the next period when node rate shaping is enabled');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q11, m.landing.faq.a11]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q11, m.landing.faq.a11]');
   });
 
   test('terms and buying surfaces publish the same model in VI and EN', () => {

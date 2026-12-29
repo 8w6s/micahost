@@ -44,7 +44,7 @@ describe('ux34 privacy/cookie comprehension', () => {
     // FAQ q26 deep-links the cookie section, chip reaches q26.
     expect(read('src/lib/locales/en.ts')).toContain('/privacy/#cookies');
     expect(read('src/lib/locales/vi.ts')).toContain('/privacy/#cookies');
-    expect(read('src/pages/index.astro')).toContain('href="#faq-q26"');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('href="#faq-q26"');
   });
 
   test('account surfaces telemetry truth and anchored privacy links', () => {
@@ -101,7 +101,7 @@ describe('ux34 readability (user feedback: hard to read)', () => {
   test('body reading text is larger, brighter, looser', () => {
     const css = read('src/styles/global.css');
     expect(css).toContain('.faq-list details p { color: var(--ink-soft); font-size: 15px; line-height: 1.75;');
-    expect(read('src/pages/index.astro')).toContain('answer.split(/\\n\\n+/)');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('answer.split(/\\n\\n+/)');
     const legal = read('src/components/LegalPage.astro');
     // UX37 loosened legal paragraph line-height 1.75 -> 1.8.
     expect(legal).toContain('.legal-card p { margin: 0; color: var(--ink-soft); font-size: 15px; line-height: 1.8;');

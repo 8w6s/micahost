@@ -180,7 +180,7 @@ export const PUBLIC_NAV = [
   { href: '/status/', key: 'status' },
   // UX32: FAQ was footer-only, so mobile help meant scrolling the
   // whole page; one nav entry makes it menu -> FAQ (2 taps).
-  { href: '/#faq', key: 'faq' },
+  { href: '/faq/', key: 'faq' },
 ] as const;
 
 export type PublicNavKey = (typeof PUBLIC_NAV)[number]['key'];

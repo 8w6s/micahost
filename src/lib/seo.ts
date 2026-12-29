@@ -58,7 +58,7 @@ export function sitemapPaths(options: { gameSlugs: string[]; vpsEnabled: boolean
   const paths = [
     '/', '/services/', '/games/', '/code/', '/hosting/', '/game-server/',
     ...(options.vpsEnabled ? ['/vps/'] : []),
-    '/status/', '/contact/', '/terms/', '/privacy/', '/refund/', '/sla/',
+    '/status/', '/faq/', '/contact/', '/terms/', '/privacy/', '/refund/', '/sla/',
     ...options.gameSlugs
       .filter((slug) => /^[a-z0-9][a-z0-9-]*$/i.test(slug))
       .map((slug) => `/games/${slug}/`),

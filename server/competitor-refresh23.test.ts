@@ -171,6 +171,6 @@ describe('competitor-refresh23 AUP/abuse/appeal truth is public and true', () =>
     expect(surfVi).toContain('abuseStickyTag:');
     expect(surfEn).toContain('abuseShort:');
     expect(surfEn).toContain('abuseStickyTag:');
-    expect(read('src/pages/index.astro')).toContain('m.landing.faq.q14');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('m.landing.faq.q14');
   });
 });

@@ -51,7 +51,7 @@ describe('competitor-refresh13 renewal/expiry timeline is public and true', () =
     expect(legal).toContain('Gia hạn gói tháng (game/code, không gồm buổi chơi và gói trả theo giờ chơi)');
     expect(legal).toContain('kỳ mới cộng dồn vào ngày hết hạn hiện tại nên không mất ngày đã trả');
     expect(legal).toContain('Khách hàng có mặc định 7 ngày kể từ ngày hết hạn để xuất file .micasnap');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q4, m.landing.faq.a4],');
   });
 

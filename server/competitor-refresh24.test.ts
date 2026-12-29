@@ -87,7 +87,7 @@ describe('comp24 price/tax/fee truth anchored to code', () => {
     const surfEn = read('src/lib/locales/surfaces-en.ts');
     const customer = read('src/components/CustomerWorkspace.astro');
     const admin = read('src/components/AdminCommerce.astro');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
 
     expect(index).toContain('[m.landing.faq.q15, m.landing.faq.a15]');
     for (const s of [vi, legalVi]) {

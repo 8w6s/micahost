@@ -48,7 +48,7 @@ describe('competitor-refresh14 panel sharing truth is public and true', () => {
     expect(vi).toContain('Micahost chưa có người dùng phụ hay phân quyền panel cho bạn bè, nên đừng chia sẻ mật khẩu');
     expect(vi).toContain('link chỉ đánh thức chứ không mở panel');
     expect(vi).toContain('chủ server đổi link mới hoặc thu hồi bất cứ lúc nào');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q5, m.landing.faq.a5],');
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('panel chỉ dành cho chủ tài khoản — Micahost chưa có người dùng phụ hay phân quyền panel cho người khác');
