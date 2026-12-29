@@ -148,7 +148,7 @@ test('enable gates: mock never, bare hostname never, unhealthy never, then ok', 
   await expect(prov.enableProvisionedNode(p.id, {
     actor: actor(), healthCheck: async () => true,
   })).rejects.toThrow('HTTPS hostname');
-  const node = shop.getInfraNode(done.infraNodeId)!;
+  const node = shop.getInfraNodeWithToken(done.infraNodeId)!;
   shop.saveInfraNode({
     id: node.id, name: node.name, driver: node.driver,
     endpoint: 'https://node1.example.com', authToken: node.auth_token,

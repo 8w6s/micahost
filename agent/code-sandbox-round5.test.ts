@@ -15,10 +15,10 @@ import {
 
 const egg = {
   schema: 'mica-egg/1', id: 'discord-bot-node',
-  dockerImages: { d: 'node:22-slim' }, startup: 'node index.js',
+  dockerImages: { d: 'debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726' }, startup: 'node index.js',
   variables: [], mica: { tags: ['code-hosting', 'outbound-only'], ports: [], files: {} },
   installScript: 'timeout 300 npm install --ignore-scripts',
-  installContainer: 'node:22-slim', installEntrypoint: 'bash',
+  installContainer: 'debian@sha256:f3581b726059847d7b8f3f6b060e35c226aedd8d0b66970371b279f4777ce726', installEntrypoint: 'bash',
 };
 const limits = {
   user: '10001:10001', readonlyRootfs: true, tmpfsMb: 64, pidsLimit: 64,

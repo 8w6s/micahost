@@ -18,7 +18,7 @@ import { ensurePublishSchema } from './publish';
 import { ensureBackupSchema } from './service-backups';
 import { ensureSessionRentalTables } from './session-rental';
 import { ensureServiceLockSchema } from './service-locks';
-import { getCustomPlanPricing, listAdminInvoices } from './shop';
+import { ensureServiceSecretSchema, getCustomPlanPricing, listAdminInvoices } from './shop';
 import { ensureAbuseColumns } from './shop/abuse';
 import { ensureHostnameIndex } from './shop/wake-proxy';
 import { listServiceDomains } from './shop/domains';
@@ -27,6 +27,7 @@ import { ensureSubdomainSchema } from './shop/subdomain';
 import { ensureWakeLinkSchema } from './shop/wake-link';
 import { ensureSupportMailSchema } from './support-notifications';
 import { ensureTelemetrySchema } from './telemetry';
+import { ensureRateLimitSchema } from './rate-limit';
 import { ensureUpdatesSchema } from './updates';
 
 /**
@@ -49,6 +50,8 @@ export function ensureAllSchema() {
   ensureSessionRentalTables();
   ensureAddonTables();
   ensureCodeEnvSchema(db);
+  ensureServiceSecretSchema(db);
+  ensureRateLimitSchema(db);
   ensureCardTopupSchema(db);
   ensurePaymentReconciliationSchema(db);
   ensurePendingImportSchema();

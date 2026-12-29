@@ -52,9 +52,9 @@
     },
     {
       "name": "Mật khẩu RCON",
-      "description": "rcon_password, bắt buộc đổi",
+      "description": "rcon_password, Micahost tự sinh riêng cho từng dịch vụ, xem/đổi trong panel",
       "envVariable": "RCON_PASSWORD",
-      "defaultValue": "doi-mat-khau-rcon",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:8|max:64"

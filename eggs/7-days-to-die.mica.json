@@ -45,7 +45,7 @@
       "name": "Mật khẩu telnet",
       "description": "TelnetPassword, bắt buộc nếu mở telnet",
       "envVariable": "TELNET_PASSWORD",
-      "defaultValue": "doi-mat-khau-telnet",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:8|max:64"
@@ -144,7 +144,9 @@
       ]
     },
     "files": {
-      "templates": {},
+      "templates": {
+        "myserver.xml": "<?xml version=\"1.0\"?>\n<ServerSettings>\n  <property name=\"ServerName\" value=\"Micahost 7DTD\"/>\n  <property name=\"ServerMaxPlayerCount\" value=\"{{MAX_PLAYERS}}\"/>\n  <property name=\"ServerPassword\" value=\"\"/>\n  <property name=\"TelnetEnabled\" value=\"true\"/>\n  <property name=\"TelnetPort\" value=\"8081\"/>\n  <property name=\"TelnetPassword\" value=\"{{TELNET_PASSWORD}}\"/>\n</ServerSettings>\n"
+      },
       "backupPaths": [
         "Saves",
         "GeneratedWorlds",

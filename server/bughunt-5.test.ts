@@ -446,7 +446,8 @@ test('M7: endpoint change is full-admin only and needs token re-entry', () => {
     id: node.id, name: 'bh5-node-1-renamed', driver: 'mica-agent',
     endpoint: moved.endpoint, actorId: staffId,
   });
-  expect(renamed.auth_token).toBe(tokenA);
+  expect('auth_token' in renamed).toBe(false);
+  expect(shop.getInfraNodeWithToken(node.id)!.auth_token).toBe(tokenA);
 });
 
 test('M7: endpoint validation rejects http-public, userinfo, metadata', () => {

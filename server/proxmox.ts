@@ -283,10 +283,19 @@ export function getProxmoxPanelSettings(): ProxmoxPanelSettings {
   };
 }
 
-export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; tokenSecret: string; actorId?: number }): ProxmoxPanelSettings {
+export function saveProxmoxPanelSettings(input: {
+  url: string; tokenId: string; tokenSecret: string;
+  /** Required fail-closed: admin account id, or explicit 'system'
+   *  for trusted internal callers. Missing/invalid throws. */
+  actorId: number | 'system';
+}): ProxmoxPanelSettings {
   // Full-admin only: whoever controls this URL receives the stored API
   // token on the next request. Limited infra staff must not repoint it.
-  if (input.actorId !== undefined && !isFullAdmin(input.actorId)) {
+  if (input.actorId !== 'system'
+    && !(typeof input.actorId === 'number' && Number.isInteger(input.actorId) && input.actorId > 0)) {
+    throw new Error('saveProxmoxPanelSettings requires an explicit actorId (admin account id or \'system\')');
+  }
+  if (input.actorId !== 'system' && !isFullAdmin(input.actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được lưu cấu hình Proxmox Panel.');
   }
   const prev = readPanelConfigRaw();
@@ -322,8 +331,12 @@ export function saveProxmoxPanelSettings(input: { url: string; tokenId: string; 
   return getProxmoxPanelSettings();
 }
 
-export function clearProxmoxPanelSettings(actorId?: number) {
-  if (actorId !== undefined && !isFullAdmin(actorId)) {
+export function clearProxmoxPanelSettings(actorId: number | 'system') {
+  if (actorId !== 'system'
+    && !(typeof actorId === 'number' && Number.isInteger(actorId) && actorId > 0)) {
+    throw new Error('clearProxmoxPanelSettings requires an explicit actorId (admin account id or \'system\')');
+  }
+  if (actorId !== 'system' && !isFullAdmin(actorId)) {
     throw new Error('Chỉ quản trị tối cao mới được xóa cấu hình Proxmox Panel.');
   }
   database().query('DELETE FROM shop_settings WHERE key = ?').run(PROXMOX_PANEL_SETTING_KEY);

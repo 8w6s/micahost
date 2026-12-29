@@ -380,6 +380,14 @@ describe('world import level-name + casing', () => {
 describe('known placeholder admin passwords', () => {
   const ark = JSON.parse(readFileSync(
     join(import.meta.dir, '..', 'eggs', 'ark-evolved.mica.json'), 'utf8')) as MicaEgg;
+  /* Legacy egg shape: placeholder default still in the file. Shipped
+     eggs now ship empty secret defaults (authz backlog); the guard
+     must still catch a placeholder if one reappears. */
+  for (const variable of ark.variables) {
+    if (variable.envVariable === 'ADMIN_PASSWORD') {
+      variable.defaultValue = 'doi-mat-khau-admin';
+    }
+  }
 
   test('provisioning replaces placeholder with a persisted per-service secret', () => {
     const db = new Database(':memory:');

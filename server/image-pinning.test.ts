@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import {
   RegistryClient,
   collectEggImageRefs,
+  isAllowedTokenRealm,
   emptyPinManifest,
   hasDigestPin,
   imagePinStatus,
@@ -288,4 +289,94 @@ test('pin: manifest merge giữ resolvedAt khi digest không đổi + status UI'
   expect(imagePinStatus('oven/bun:1', manifest)?.kind).toBe('floating');
   expect(imagePinStatus('jammsen/x:latest', manifest)?.kind).toBe('floating');
   expect(imagePinStatus('', manifest)).toBeNull();
+});
+
+test('pin: mọi fetch redirect error; realm lạ/metadata/http bị chặn không fetch token', async () => {
+  const redirects: unknown[] = [];
+  const okClient = clientWith((url, init) => {
+    redirects.push(init.redirect);
+    if (url.startsWith('https://auth.docker.io/token')) {
+      return Response.json({ token: 'anon-token' });
+    }
+    const headers = init.headers as Record<string, string>;
+    if (!headers.authorization) {
+      return new Response(null, {
+        status: 401,
+        headers: {
+          'www-authenticate': 'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/debian:pull"',
+        },
+      });
+    }
+    return new Response(null, {
+      status: 200,
+      headers: { 'docker-content-digest': DIGEST, 'content-type': 'application/vnd.oci.image.manifest.v1+json' },
+    });
+  });
+  expect((await okClient.resolveDigest('debian:bookworm-slim')).ok).toBe(true);
+  expect(redirects.length).toBeGreaterThan(0);
+  expect(redirects.every((r) => r === 'error')).toBe(true);
+
+  // Realm allowlist unit checks.
+  expect(isAllowedTokenRealm('https://auth.docker.io/token', 'registry-1.docker.io')).toBe(true);
+  expect(isAllowedTokenRealm('https://ghcr.io/token', 'ghcr.io')).toBe(true);
+  expect(isAllowedTokenRealm('https://auth.example.com/token', 'registry.example.com')).toBe(true);
+  expect(isAllowedTokenRealm('https://evil.example.net/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('https://169.254.169.254/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('https://metadata.google.internal/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('http://ghcr.io/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('https://user:pass@ghcr.io/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('https://192.168.1.10/token', 'ghcr.io')).toBe(false);
+  expect(isAllowedTokenRealm('https://9.9.3.4/token', '1.2.3.4')).toBe(false);
+
+  // A hostile challenge realm is never fetched.
+  for (const realm of ['https://evil.example.net/token', 'https://169.254.169.254/token', 'http://ghcr.io/token']) {
+    const fetched: string[] = [];
+    const client = clientWith((url) => {
+      fetched.push(url);
+      return new Response(null, {
+        status: 401,
+        headers: {
+          'www-authenticate': `Bearer realm="${realm}",service="ghcr.io",scope="repository:parkervcp/yolks:pull"`,
+        },
+      });
+    });
+    const result = await client.resolveDigest('ghcr.io/parkervcp/yolks:debian');
+    expect(result.ok).toBe(false);
+    expect(result.failure).toBe('unauthorized');
+    expect(fetched.some((u) => u.startsWith(realm))).toBe(false);
+  }
+});
+
+test('pin: body manifest/token quá cap bị chặn, không đoán digest', async () => {
+  // Token response over cap -> unauthorized, manifest never retried with it.
+  const bigToken = clientWith((url, init) => {
+    if (url.startsWith('https://ghcr.io/token')) {
+      return new Response(JSON.stringify({ token: 'x'.repeat(300 * 1024) }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const headers = init.headers as Record<string, string>;
+    expect(headers.authorization).toBeUndefined();
+    return new Response(null, {
+      status: 401,
+      headers: {
+        'www-authenticate': 'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:parkervcp/yolks:pull"',
+      },
+    });
+  });
+  const denied = await bigToken.resolveDigest('ghcr.io/parkervcp/yolks:debian');
+  expect(denied.ok).toBe(false);
+  expect(denied.failure).toBe('unauthorized');
+
+  // Manifest GET body over cap (no digest header) -> registry-error.
+  const bigManifest = clientWith((_url, init) => init.method === 'HEAD'
+    ? new Response(null, { status: 200 })
+    : new Response('x'.repeat(4 * 1024 * 1024 + 1), {
+      status: 200,
+      headers: { 'content-type': 'application/vnd.oci.image.manifest.v1+json' },
+    }));
+  const result = await bigManifest.resolveDigest('oven/bun:1');
+  expect(result.ok).toBe(false);
+  expect(result.failure).toBe('registry-error');
+  expect(result.digest).toBeNull();
 });

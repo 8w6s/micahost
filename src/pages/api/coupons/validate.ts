@@ -1,11 +1,12 @@
 import type { APIRoute } from 'astro';
 import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, isCatalogProductOrderable, listCatalogProducts, normalizeCouponCode, notifyReleasedCouponHolds, PROMO_COUPON_CODES, releaseExpiredCouponHolds } from '../../../../server/shop';
 import { resolveLang } from '../../../lib/i18n';
-import { RateLimiter } from '../../../../server/rate-limit';
+import { SqliteRateLimiter } from '../../../../server/rate-limit';
+import { database } from '../../../../server/accounts';
 import { apiErrorMessage, type ApiErrorCode } from '../../../lib/api-error';
 import { clientIpOf } from '../../../lib/client-ip';
 
-const couponLimiter = new RateLimiter();
+const couponLimiter = new SqliteRateLimiter(() => database());
 
 export const prerender = false;
 

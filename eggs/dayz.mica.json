@@ -52,9 +52,9 @@
     },
     {
       "name": "Mật khẩu admin",
-      "description": "passwordAdmin, bắt buộc đổi",
+      "description": "passwordAdmin, Micahost tự sinh riêng cho từng dịch vụ, xem/đổi trong panel",
       "envVariable": "ADMIN_PASSWORD",
-      "defaultValue": "doi-mat-khau-admin",
+      "defaultValue": "",
       "userViewable": true,
       "userEditable": true,
       "rules": "required|string|min:8|max:64"

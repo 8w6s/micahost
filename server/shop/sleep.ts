@@ -23,7 +23,7 @@ import {
   type PrimaryPortHints,
 } from '../mica-agent';
 import { publicDisplayHost } from '../../src/lib/public-address';
-import { getInfraNode, isLegacyDemoProduct, isValidServiceId, primaryContainerPortForService, type InfraNode } from '../shop';
+import { getInfraNodeWithToken, isLegacyDemoProduct, isValidServiceId, primaryContainerPortForService, type InfraNode } from '../shop';
 import { discordWakeWebhookUrl, revokeWakeLinks, sendDiscordWakeWebhook, wakeLinkInfo, wakeLinkSecret, type DiscordWakeInfo } from './wake-link';
 import {
   codeTierHourlyVnd,
@@ -1405,7 +1405,7 @@ export async function setSleepSettings(
     // sleeping and the owner wakes it from the panel.
     let running = false;
     try {
-      const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+      const node = ctx.infra_node_id ? getInfraNodeWithToken(ctx.infra_node_id) : null;
       if (node && ctx.docker_container_id) running = (await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) })).state === 'running';
     } catch { running = ctx.state === 'awake' || ctx.state === 'idle_warning'; }
     db.query('UPDATE service_sleep_settings SET enabled = 1, idle_minutes = ?, updated_at = ? WHERE service_id = ?')
@@ -1453,7 +1453,7 @@ async function wakeInternal(
   if (ctx.last_sleep_at && ctx.sleep_reason !== 'enabled_while_stopped' && now - ctx.last_sleep_at < SLEEP_WAKE_COOLDOWN_MS) {
     throw new Error('Server vừa ngủ, vui lòng chờ vài giây rồi đánh thức lại.');
   }
-  const node = getInfraNode(ctx.infra_node_id!);
+  const node = getInfraNodeWithToken(ctx.infra_node_id!);
   if (!node) throw new Error('Node hạ tầng không còn tồn tại.');
   if (!claimState(db, ctx.service_id, ['sleeping'], 'waking', now)) {
     throw new Error('Server đang thức hoặc đang được đánh thức.');
@@ -1569,7 +1569,7 @@ async function performSleep(
   if (isRestoreInProgress(ctx.service_id)) return false;
   if (!claimState(db, ctx.service_id, ['awake', 'idle_warning'], 'stopping', now)) return false;
   ctx.state = 'stopping';
-  const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+  const node = ctx.infra_node_id ? getInfraNodeWithToken(ctx.infra_node_id) : null;
   try {
     if (node && ctx.docker_container_id) {
       const before = await deps.inspect(node, ctx.docker_container_id, { publishedHostPort: ctx.published_host_port, primaryContainerPort: primaryContainerPortForService(ctx.service_id) });
@@ -1689,7 +1689,7 @@ async function tickOne(db: ReturnType<typeof database>, ctx: ServiceCtx, now: nu
     }
   }
 
-  const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;
+  const node = ctx.infra_node_id ? getInfraNodeWithToken(ctx.infra_node_id) : null;
   if (!node || !ctx.docker_container_id) return;
 
   // Suspended / expired / terminated: force sleep, never wake. Expiry stops

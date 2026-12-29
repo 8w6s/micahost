@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { canStartInvoicePayment, getCustomerInvoice } from '../../../../../server/shop';
 import { createPaypalCheckoutOrder } from '../../../../../server/payments';
 import { paymentCheckoutRateLimited } from '../../../../../server/rate-limit';
+import { database } from '../../../../../server/accounts';
 import { configuredPublicOrigin } from '../../../../../server/public-origin';
 import { createLogger } from '../../../../../server/logger';
 
@@ -13,7 +14,7 @@ export const POST: APIRoute = async ({ request, locals, clientAddress, redirect 
   const account = locals.account;
   if (!account) return redirect('/login/', 303);
   if (!['customer', 'admin'].includes(account.role)) return redirect('/', 303);
-  if (paymentCheckoutRateLimited('paypal-create', account.id, clientAddress, request)) {
+  if (paymentCheckoutRateLimited('paypal-create', account.id, clientAddress, request, () => database())) {
     return redirect('/customer/invoices/?error=paypal', 303);
   }
 

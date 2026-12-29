@@ -6,7 +6,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { database } from './accounts';
 import { parseSpecMb } from './pricing';
-import { getInfraNode, isValidServiceId, type InfraNode } from './shop';
+import { getInfraNodeWithToken, isValidServiceId, type InfraNode } from './shop';
 import { ensureSleepSchema, isPayByPlayService, noteExternalPower } from './shop/sleep';
 import { loadGameEggs } from './games-catalog';
 import { codeEggById } from './code-hosting';
@@ -323,7 +323,7 @@ function supportInfo(ctx: ServiceCtx): SupportInfo {
   if (!ctx.docker_container_id || !ctx.infra_node_id) {
     return { ...base, supported: false, reason: 'unlinked' };
   }
-  const node = getInfraNode(ctx.infra_node_id);
+  const node = getInfraNodeWithToken(ctx.infra_node_id);
   if (!node) return { ...base, supported: false, reason: 'node-missing' };
   if (!node.enabled) return { ...base, node, supported: false, reason: 'node-disabled' };
   if (node.driver !== 'mica-agent') return { ...base, node, supported: false, reason: 'not-agent' };

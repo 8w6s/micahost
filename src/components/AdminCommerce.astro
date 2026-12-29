@@ -3,7 +3,7 @@ import Icon from './Icon.astro';
 import Notice from './ui/Notice.astro';
 import Field from './ui/Field.astro';
 import AdminDirectAdminProvisionForm from './AdminDirectAdminProvisionForm.astro';
-import { getCustomPlanPricing, isCatalogProductOrderable, VPS_OS_OPTIONS, listAdminPaymentAttemptsForInvoices, listLocations, listPaymentBanks, type CatalogProduct, type InfraNode, type InvoiceRow, type IpPoolRow, type PaymentAttempt, type PaymentSettings, type ShopOrder, type ShopService } from '../../server/shop';
+import { getCustomPlanPricing, isCatalogProductOrderable, VPS_OS_OPTIONS, listAdminPaymentAttemptsForInvoices, listLocations, listPaymentBanks, type CatalogProduct, type InfraNodePublic, type InvoiceRow, type IpPoolRow, type PaymentAttempt, type PaymentSettings, type ShopOrder, type ShopService } from '../../server/shop';
 import type { AdminAccountRow } from '../../server/accounts';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, maskSecret, type CryptoSettings, type FiatCode, type PaypalSettings, type SepaySettings } from '../../server/payments';
 import type { OvhCatalogPlan, OvhCloudSettings } from '../../server/ovhcloud';
@@ -28,7 +28,7 @@ interface Props {
   error: boolean;
   directAdminConfigured?: boolean;
   ipPool?: IpPoolRow[];
-  infraNodes?: InfraNode[];
+  infraNodes?: InfraNodePublic[];
   adminAccounts?: AdminAccountRow[];
   serviceErrorDetail?: string;
   opsSummary?: string;

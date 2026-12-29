@@ -1,7 +1,7 @@
 import { database, hasStaffPermission, isFullAdmin } from '../../../../../server/accounts';
 import { customerDisplayHost, customerPanelUrl } from '../../../../lib/public-address';
 import type { APIRoute } from 'astro';
-import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNode, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
+import { checkSubdomainAvailability, claimGameSubdomain, convertToPayByPlay, getCustomerService, customerGameSubdomainView, getGameSubdomain, releaseGameSubdomain, renameGameSubdomain, revokeWakeLinks, rotateWakeLink, getInfraNodeWithToken, getSleepStatus, isPayByPlayService, noteExternalPower, panelPowerGuard, primaryContainerPortForService, recordPanelOperation, setSleepSettings, sleepServiceNow, SubdomainError, syncGameSubdomainForService, wakeService, type ShopService } from '../../../../../server/shop';
 import {
   createProxmoxBackup,
   createProxmoxSnapshot,
@@ -317,7 +317,7 @@ async function filesNeedRunning(node: InfraNode, containerId: string, action: st
 }
 
 async function handleGameDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
@@ -426,7 +426,7 @@ function uploadBytesRelease(accountId: number, serviceId: string, bytes: number)
 }
 
 async function handleGameDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const containerId = service.docker_container_id!;
   if (await filesNeedRunning(node, containerId, action)) return errJson(m, 'filesNeedRunning', 409);
@@ -734,7 +734,7 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
 }
 
 async function handleDockerGet(service: ShopService, action: string | undefined, url: URL, m: ApiMessages) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   if (action === 'status' || action === 'resources') {
     return json(await inspectContainerCore(node, service.docker_container_id!, { publishedHostPort: service.published_host_port, primaryContainerPort: primaryContainerPortForService(service.id) }));
@@ -777,7 +777,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
 }
 
 async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
-  const node = getInfraNode(service.infra_node_id!);
+  const node = getInfraNodeWithToken(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const body = await payload(request);
   if (action === 'power') {

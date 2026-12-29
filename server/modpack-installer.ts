@@ -32,7 +32,6 @@ import {
 } from './upstream-throttle';
 import { provisionedVersionLabel, resolvedProvisionEnv } from './version-profile';
 import { javaPropertyValue, stripJavaPropertyKeys } from './java-properties';
-import { placeholderSecretKeys } from './egg-secrets';
 import { loadGameEggs, slotInfoForEgg, type SlotMode } from './games-catalog';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
@@ -51,7 +50,7 @@ import {
   renameDockerPath,
   writeDockerFileBytes,
 } from './docker';
-import { getInfraNode, isPayByPlayService, type InfraNode } from './shop';
+import { getInfraNodeWithToken, isPayByPlayService, type InfraNode } from './shop';
 import { parseSpecMb } from './pricing';
 
 /**
@@ -238,11 +237,6 @@ export interface InstallerContext {
    *  resource card (plan/recipe MAX_PLAYERS wins over the egg default;
    *  config-mode values may since have been edited in the file manager). */
   slotInfo: { max: number; mode: SlotMode; fromPlan: boolean } | null;
-  /** Security round5: per-service generated admin/RCON/join passwords
-   *  (egg placeholder defaults replaced at provisioning), for the
-   *  owner panel only. Callers must not serialize this to staff or
-   *  API responses — the addons API picks fields explicitly. */
-  adminSecrets: Array<{ key: string; value: string }>;
   reason: InstallerReason;
   /** Mutations allowed right now (active + not expired + linked). */
   operable: boolean;
@@ -327,11 +321,6 @@ export function getInstallerContext(serviceId: string, now = Date.now()): Instal
     slotInfo: row.panel_type === 'game' && eggId
       ? slotInfoForEgg(loadGameEggs().find((e) => e.id === eggId), env)
       : null,
-    adminSecrets: row.panel_type === 'game' && eggId
-      ? placeholderSecretKeys(loadGameEggs().find((e) => e.id === eggId))
-        .filter((key) => env[key] && !env[key].startsWith('doi-mat-khau'))
-        .map((key) => ({ key, value: env[key] }))
-      : [],
     reason,
     operable: Boolean(profile) && row.status === 'active' && !expired
       && Boolean(row.docker_container_id && row.infra_node_id),
@@ -1504,7 +1493,7 @@ async function resolveModrinthDependencyNames(versions: AddonVersion[]) {
 /* ------------------------------------------------------------------ */
 
 function nodeFor(ctx: InstallerContext): InfraNode {
-  const node = ctx.nodeId ? getInfraNode(ctx.nodeId) : null;
+  const node = ctx.nodeId ? getInfraNodeWithToken(ctx.nodeId) : null;
   if (!node || !ctx.containerId) fail('unlinked', 'Server chưa gắn container/node nên chưa cài được.', 409);
   return node!;
 }

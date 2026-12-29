@@ -38,7 +38,7 @@ import {
   writeAgentFile,
   writeAgentFileBytes,
 } from './mica-agent';
-import { autoProvisionService, getInfraNode } from './shop';
+import { autoProvisionService, getInfraNodeWithToken } from './shop';
 import { idempotencyFingerprint, runIdempotent, runIdempotentSync } from './idempotency';
 import { assertMonthlyQuotaForOrder } from './publish';
 import { assertLocationStock, locationRemaining, resolveStockedLocation } from './location-stock';
@@ -1500,7 +1500,7 @@ async function installFilesDefault(input: {
   if (!svc?.docker_container_id || !svc.infra_node_id) {
     throw new Error('Server chưa gắn container/node nên chưa cài được công thức.');
   }
-  const node = getInfraNode(svc.infra_node_id);
+  const node = getInfraNodeWithToken(svc.infra_node_id);
   if (!node) throw new Error('Node hạ tầng không còn tồn tại.');
   const containerId = svc.docker_container_id;
   const agent = node.driver === 'mica-agent';

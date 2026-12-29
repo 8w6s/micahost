@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isProductionEnv, validateProductionEnv } from './env-validation';
+import { isDangerousEnvKey } from './dangerous-env';
 
 export interface EnvEntry {
   key: string;
@@ -119,7 +120,11 @@ const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'MICAHOST_CUSTOM_',
 
 export function isBlockedEnvKey(rawKey: string): boolean {
   const key = rawKey.trim().toUpperCase();
-  return BLOCKED_ENV_KEYS.has(key) || BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+  // Panel-specific keys above + the shared dangerous-env blocklist
+  // (PYTHONPATH/JAVA_TOOL_OPTIONS/RUBYOPT/NPM_CONFIG_*/…).
+  return BLOCKED_ENV_KEYS.has(key)
+    || BLOCKED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))
+    || isDangerousEnvKey(key);
 }
 
 /** Bughunt14: a panel edit must not introduce a production config error

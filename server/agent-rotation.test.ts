@@ -33,7 +33,7 @@ beforeAll(async () => {
   const node = shop.saveInfraNode({
     name: 'rotation-node', driver: 'mica-agent',
     endpoint: 'https://node1.example.com', authToken: OLD_TOKEN,
-    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true,
+    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true, actorId: 'system',
   });
   nodeId = node.id;
 });
@@ -90,7 +90,7 @@ test('rotation: begin stores encrypted, failed confirm changes nothing', async (
   await expect(rotation.confirmTokenRotation(nodeId, {
     actor: actor(), probe: async () => false,
   })).rejects.toThrow('token cũ vẫn dùng bình thường');
-  expect(shop.getInfraNode(nodeId)!.auth_token).toBe(OLD_TOKEN);
+  expect(shop.getInfraNodeWithToken(nodeId)!.auth_token).toBe(OLD_TOKEN);
   expect(rotation.getTokenRotation(nodeId)?.state).toBe('pending');
 
   // Cancel before swap is clean; a fresh begin issues a new token.
@@ -110,7 +110,7 @@ test('rotation: confirm swaps panel token, grace keeps wake callbacks verifying'
   });
   expect(confirmed.state).toBe('grace');
   expect(confirmed.graceExpiresAt).toBeGreaterThan(Date.now());
-  const node = shop.getInfraNode(nodeId)!;
+  const node = shop.getInfraNodeWithToken(nodeId)!;
   expect(node.auth_token).toBe(probedToken);
   expect(node.auth_token).not.toBe(OLD_TOKEN);
   expect(rotation.wakeGraceToken(nodeId)).toBe(OLD_TOKEN);
@@ -172,13 +172,13 @@ test('M4: begin refuses to overwrite pending; confirm CAS vs concurrent cancel',
   expect(begun.envSnippet).toContain('MICA_AGENT_TOKEN_NEXT_EXPIRES_AT=');
   expect(() => rotation.beginTokenRotation(nodeId, { actor: actor() }))
     .toThrow(/đang chờ xác nhận/);
-  const tokenBefore = shop.getInfraNode(nodeId)!.auth_token;
+  const tokenBefore = shop.getInfraNodeWithToken(nodeId)!.auth_token;
   /* Cancel lands while confirm is probing: confirm must not swap. */
   await expect(rotation.confirmTokenRotation(nodeId, {
     actor: actor(),
     probe: async () => { rotation.cancelTokenRotation(nodeId); return true; },
   })).rejects.toThrow(/vừa thay đổi/);
-  expect(shop.getInfraNode(nodeId)!.auth_token).toBe(tokenBefore);
+  expect(shop.getInfraNodeWithToken(nodeId)!.auth_token).toBe(tokenBefore);
   expect(rotation.getTokenRotation(nodeId)).toBeNull();
 });
 
@@ -192,11 +192,11 @@ test('M4/L3: pending expires; complete probes old token actually removed', async
   expect(rotation.getTokenRotation(nodeId)).toBeNull();
 
   const begun = rotation.beginTokenRotation(nodeId, { actor: actor() });
-  const oldToken = shop.getInfraNode(nodeId)!.auth_token;
+  const oldToken = shop.getInfraNodeWithToken(nodeId)!.auth_token;
   await rotation.confirmTokenRotation(nodeId, {
     actor: actor(), probe: async () => true,
   });
-  expect(shop.getInfraNode(nodeId)!.auth_token).toBe(begun.newToken);
+  expect(shop.getInfraNodeWithToken(nodeId)!.auth_token).toBe(begun.newToken);
   expect(rotation.wakeGraceToken(nodeId)).toBe(oldToken);
   /* Old token still accepted on agent -> complete refused. */
   await expect(rotation.completeTokenRotation(nodeId, {
@@ -215,12 +215,12 @@ test('M4/L3: pending expires; complete probes old token actually removed', async
 test('M4: legacy partial swap recovery does not store new token as grace', async () => {
   const begun = rotation.beginTokenRotation(nodeId, { actor: actor() });
   /* Simulate pre-atomic crash: panel already swapped, row still pending. */
-  const node = shop.getInfraNode(nodeId)!;
+  const node = shop.getInfraNodeWithToken(nodeId)!;
   shop.saveInfraNode({
     id: node.id, name: node.name, driver: node.driver, endpoint: node.endpoint,
     authToken: begun.newToken, location: node.location,
     cpuCores: node.cpu_cores, ramGb: node.ram_gb, diskGb: node.disk_gb,
-    enabled: node.enabled === 1,
+    enabled: node.enabled === 1, actorId: 'system',
   });
   const confirmed = await rotation.confirmTokenRotation(nodeId, {
     actor: actor(), probe: async () => true,
@@ -236,7 +236,7 @@ test('L7: expired grace does not block a new rotation forever', async () => {
   const node = shop.saveInfraNode({
     name: 'rotation-node-grace', driver: 'mica-agent',
     endpoint: 'https://node2.example.com', authToken: 'b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2',
-    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true,
+    location: 'OVH SGP', cpuCores: 6, ramGb: 32, diskGb: 512, enabled: true, actorId: 'system',
   });
   const t0 = Date.now();
   rotation.beginTokenRotation(node.id, { actor: actor(), now: t0 });

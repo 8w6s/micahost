@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { authBindingFor, cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validMailboxEmail, type Role } from './accounts';
 import { resolveClientIp } from './client-ip';
 import { RateLimiter } from './rate-limit';
@@ -28,24 +28,70 @@ export function allowOAuthAttempt(flow: 'initiate' | 'callback', ip: string): bo
  *  customer subdomain (Domain=parent cookie), planting a known
  *  state in the victim's browser and defeating the login-CSRF
  *  state check; browsers reject Domain= on __Host- cookies.
- *  Plain names remain only for http dev origins. */
+ *  Plain names remain only for http dev origins.
+ *  Plain names remain only for http dev origins where __Host-
+ *  would be rejected by the browser (Secure + Path=/ + no Domain
+ *  on https, mirroring the session cookie). */
 export function oauthCookieNames(secure: boolean): { state: string; next: string } {
   return secure
     ? { state: '__Host-micahost_oauth_state', next: '__Host-micahost_oauth_next' }
     : { state: 'micahost_oauth_state', next: 'micahost_oauth_next' };
 }
 
-/** State cookie value binds the state to its provider (mix-up guard). */
-export function oauthStateCookieValue(provider: OAuthProvider, state: string): string {
-  return `${provider}.${state}`;
+/** PKCE (RFC 7636) S256 pair for Google. Discord is left without
+ *  PKCE: nothing in this repo/docs confirms Discord's token endpoint
+ *  accepts code_verifier for confidential clients, and sending an
+ *  unsupported parameter risks breaking sign-in. */
+export function generateOAuthPkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  return { verifier, challenge: oauthCodeChallenge(verifier) };
+}
+
+export function oauthCodeChallenge(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url');
+}
+
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9\-._~]{43,128}$/;
+
+/** State cookie value binds the state to its provider (mix-up guard)
+ *  and, for Google, carries the PKCE verifier in the same HttpOnly
+ *  cookie: `provider.state[.verifier]` (state/verifier contain no
+ *  dots, so the split is unambiguous). */
+export function oauthStateCookieValue(
+  provider: OAuthProvider,
+  state: string,
+  codeVerifier?: string,
+): string {
+  return codeVerifier ? `${provider}.${state}.${codeVerifier}` : `${provider}.${state}`;
+}
+
+function parseOAuthStateCookie(
+  provider: OAuthProvider,
+  cookieValue: string,
+): { state: string; codeVerifier: string | null } | null {
+  const parts = cookieValue.split('.');
+  if (parts.length < 2 || parts.length > 3 || parts[0] !== provider || !parts[1]) return null;
+  const codeVerifier = parts.length === 3 ? parts[2] : null;
+  if (codeVerifier !== null && !PKCE_VERIFIER_RE.test(codeVerifier)) return null;
+  return { state: parts[1], codeVerifier };
 }
 
 export function oauthStateMatches(provider: OAuthProvider, state: string, cookieValue: string): boolean {
-  const dot = cookieValue.indexOf('.');
-  if (dot <= 0 || cookieValue.slice(0, dot) !== provider) return false;
-  const expected = Buffer.from(cookieValue.slice(dot + 1));
+  const parsed = parseOAuthStateCookie(provider, cookieValue);
+  if (!parsed) return false;
+  const expected = Buffer.from(parsed.state);
   const actual = Buffer.from(state);
   return expected.length > 0 && expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+/** PKCE verifier bound to this exact provider+state cookie, or null. */
+export function oauthPkceVerifier(
+  provider: OAuthProvider,
+  state: string,
+  cookieValue: string,
+): string | null {
+  if (!oauthStateMatches(provider, state, cookieValue)) return null;
+  return parseOAuthStateCookie(provider, cookieValue)?.codeVerifier ?? null;
 }
 
 export function getOAuthProviders() {
@@ -67,7 +113,12 @@ function providerConfig(provider: OAuthProvider) {
   };
 }
 
-export function buildOAuthAuthorizeUrl(provider: OAuthProvider, origin: string, state: string): string | null {
+export function buildOAuthAuthorizeUrl(
+  provider: OAuthProvider,
+  origin: string,
+  state: string,
+  codeChallenge?: string,
+): string | null {
   const { clientId, clientSecret } = providerConfig(provider);
   if (!clientId || !clientSecret) return null;
   const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
@@ -79,6 +130,9 @@ export function buildOAuthAuthorizeUrl(provider: OAuthProvider, origin: string, 
       scope: 'openid email profile',
       state,
       prompt: 'select_account',
+      ...(codeChallenge
+        ? { code_challenge: codeChallenge, code_challenge_method: 'S256' }
+        : {}),
     });
     return `https://accounts.google.com/o/oauth2/v2/auth?${qs.toString()}`;
   }
@@ -96,9 +150,15 @@ export async function exchangeOAuthCode(
   provider: OAuthProvider,
   code: string,
   origin: string,
+  codeVerifier?: string,
 ): Promise<{ email: string; name: string } | null> {
   const { clientId, clientSecret } = providerConfig(provider);
   if (!clientId || !clientSecret || !code) return null;
+  // Google flows are PKCE-bound at authorize time; an exchange
+  // without the matching verifier must fail closed, not downgrade.
+  if (provider === 'google' && !(codeVerifier && PKCE_VERIFIER_RE.test(codeVerifier))) {
+    return null;
+  }
   const redirectUri = `${origin}/api/auth/oauth/${provider}/callback`;
   const tokenUrl = provider === 'google'
     ? 'https://oauth2.googleapis.com/token'
@@ -114,6 +174,9 @@ export async function exchangeOAuthCode(
       code,
       grant_type: 'authorization_code',
       redirect_uri: redirectUri,
+      ...(provider === 'google' && codeVerifier
+        ? { code_verifier: codeVerifier }
+        : {}),
     }),
   });
   if (!tokenRes.ok) return null;
