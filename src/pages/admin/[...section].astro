@@ -638,11 +638,11 @@ if (detailId && Astro.request.method === 'POST') {
         `/customer/support/${detailId}/`,
       );
     } else {
-      replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
+      const replyInserted = replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
       if (form.get('intent') === 'reply-close') {
         setSupportTicketStatus(detailId, 'closed', account.id);
       }
-      if (account.role === 'admin' && ticket && claimSupportMailBudget(1) === 1) {
+      if (replyInserted && account.role === 'admin' && ticket && claimSupportMailBudget(1) === 1) {
         const closing = form.get('intent') === 'reply-close';
         void sendShopEmailBilingual(
           ticket.email,
@@ -1179,6 +1179,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
         loginBannerEnabled: bannerEnabled,
         loginBannerText: bannerText,
         keepSessionToken: currentSessionToken(Astro),
+        expectedUpdatedAt: Number(form.get('expected_updated_at') ?? NaN),
       });
       // Hunt64: audit the banner itself — it is public sign-in-page text
       // any settings-permission staff can change; OTP= alone left no

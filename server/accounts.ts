@@ -26,6 +26,32 @@ export interface Account {
    *  mandatory admin OTP) — a session minted before promotion, before
    *  enrollment, or by password alone carries null and is gated. */
   session_otp_verified_at?: number | null;
+  /** Only populated by authenticate()/createAccount(): opaque binding
+   *  to the credential state that was just proven (email+role+password
+   *  hash). Session/OTP minting rechecks it in its transaction, so a
+   *  login verified against the old password cannot mint a session
+   *  after the owner changed it and revoked every session (round7).
+   *  Never populated by sessionAccount(), never sent to clients. */
+  authBinding?: string;
+}
+
+/** Round7: credential-state binding for session/OTP minting. */
+export function authBindingFor(row: { email: string; role: string; password_hash: string }): string {
+  return createHash('sha256')
+    .update(`auth-binding:v1:${row.email.toLowerCase()}:${row.role}:${row.password_hash}`)
+    .digest('hex');
+}
+
+function assertAuthBinding(
+  db: ReturnType<typeof database>, accountId: number, authBinding: string | undefined,
+): void {
+  if (!authBinding) return;
+  const current = db.query<{ email: string; role: Role; password_hash: string }, [number]>(
+    'SELECT email, role, password_hash FROM accounts WHERE id = ?',
+  ).get(accountId);
+  if (!current || authBindingFor(current) !== authBinding) {
+    throw new Error('account unavailable');
+  }
 }
 
 const sessionSeconds = 7 * 24 * 60 * 60;
@@ -1064,6 +1090,8 @@ export interface SupportTicket {
   service_ip?: string | null;
   /** Mã sản phẩm M*-xRRX của dịch vụ gắn với ticket (nhân viên đọc nhanh). */
   service_product_code?: string | null;
+  /** Round7: createSupportTicket dedupe replay flag (not a column). */
+  duplicate?: boolean;
 }
 
 export interface SupportReply {
@@ -1099,6 +1127,8 @@ export function cleanTicketSubject(value: string): string {
     .trim();
 }
 
+export const TICKET_DEDUPE_WINDOW_MS = 60_000;
+
 export function createSupportTicket(accountId: number, subject: string, department: string, body: string, serviceId = '') {
   const departments = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'];
   subject = cleanTicketSubject(subject);
@@ -1108,6 +1138,21 @@ export function createSupportTicket(accountId: number, subject: string, departme
   }
   const db = database();
   const run = db.transaction(() => {
+    // Round7 double-submit: an identical ticket from the same account
+    // inside the dedupe window is the same submission (double-click,
+    // refresh repost, retry) — return it flagged duplicate so callers
+    // do not send a second pair of emails. Checked before the rate
+    // cap so a retry at the cap still replays instead of erroring.
+    const duplicate = db.query<SupportTicket, [number, string, string, string, number, string]>(`
+      SELECT t.id, t.subject, t.department, t.body, t.status, t.created_at
+      FROM support_tickets t
+      WHERE t.account_id = ? AND t.subject = ? AND t.department = ? AND t.body = ?
+        AND t.created_at > ?
+        AND COALESCE((SELECT ts.service_id FROM support_ticket_services ts
+                      WHERE ts.ticket_id = t.id LIMIT 1), '') = ?
+      ORDER BY t.id DESC LIMIT 1
+    `).get(accountId, subject, department, body, Date.now() - TICKET_DEDUPE_WINDOW_MS, serviceId);
+    if (duplicate) return { ...duplicate, duplicate: true };
     // Each ticket sends 2 emails; cap creation per account so one scripted
     // account cannot flood the support inbox / SMTP quota (admin M3).
     // Counted in the DB inside the transaction: survives restarts and
@@ -1125,7 +1170,7 @@ export function createSupportTicket(accountId: number, subject: string, departme
     `).get(accountId, subject, department, body, Date.now());
     if (!ticket) throw new Error('ticket not created');
     if (serviceId) db.query('INSERT INTO support_ticket_services (ticket_id, service_id) VALUES (?, ?)').run(ticket.id, serviceId);
-    return ticket;
+    return { ...ticket, duplicate: false };
   });
   return run.immediate();
 }
@@ -1218,11 +1263,14 @@ export function listSupportReplies(ticketId: number, accountId?: number) {
   `).all(ticketId);
 }
 
-export function replyToSupportTicket(ticketId: number, account: Account, body: string) {
+/** Returns true when a reply was inserted; false for an identical
+ *  double-submit inside the dedupe window (round7) so callers skip
+ *  the duplicate notification email. */
+export function replyToSupportTicket(ticketId: number, account: Account, body: string): boolean {
   body = body.trim();
   if (!Number.isSafeInteger(ticketId) || ticketId < 1 || body.length < 10 || body.length > 5000) throw new Error('invalid reply');
   const store = database();
-  const run = store.transaction(() => {
+  const run = store.transaction((): boolean => {
     const ticket = store.query<{ status: string; account_id: number }, [number]>(
       'SELECT status, account_id FROM support_tickets WHERE id = ?'
     ).get(ticketId);
@@ -1235,6 +1283,14 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
     if (ticket.account_id !== account.id && !hasStaffPermission(account.id, 4)) {
       throw new Error('ticket not found');
     }
+    // Round7: identical reply from the same author moments ago is a
+    // double-submit, even if staff closed the ticket in between.
+    const duplicate = store.query<{ id: number }, [number, number, string, number]>(
+      `SELECT id FROM support_replies
+       WHERE ticket_id = ? AND account_id = ? AND body = ? AND created_at > ?
+       ORDER BY id DESC LIMIT 1`,
+    ).get(ticketId, account.id, body, Date.now() - TICKET_DEDUPE_WINDOW_MS);
+    if (duplicate) return false;
     if (ticket.status === 'closed' && account.role === 'customer') throw new Error('ticket closed');
     if (account.role === 'customer') {
       const recent = store.query<{ n: number }, [number, number]>(
@@ -1245,8 +1301,9 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
     store.query('INSERT INTO support_replies (ticket_id, account_id, author_role, body, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(ticketId, account.id, account.role, body, Date.now());
     store.query("UPDATE support_tickets SET status = 'open' WHERE id = ?").run(ticketId);
+    return true;
   });
-  run.immediate();
+  return run.immediate();
 }
 
 /**
@@ -1337,12 +1394,20 @@ export function createPasswordReset(email: string) {
     'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
   ).get(account.id, now);
   if (recent && now - recent.created_at < 120_000) return null;
-  const run = db.transaction(() => {
+  const run = db.transaction((): boolean => {
+    // Round7: recheck inside the write transaction — two concurrent
+    // forgot-password posts (web + API processes) both passed the
+    // outer recent check and the second invalidated the first link.
+    const fresh = db.query<{ created_at: number }, [number, number]>(
+      'SELECT created_at FROM password_reset_tokens WHERE account_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+    ).get(account.id, now);
+    if (fresh && now - fresh.created_at < 120_000) return false;
     db.query('DELETE FROM password_reset_tokens WHERE expires_at <= ? OR account_id = ?').run(now, account.id);
     db.query('INSERT INTO password_reset_tokens (token_hash, account_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
       .run(tokenHash(token), account.id, now + 30 * 60 * 1000, now);
+    return true;
   });
-  run.immediate();
+  if (!run.immediate()) return null;
   return { accountId: account.id, token };
 }
 
@@ -1590,11 +1655,14 @@ export async function createAccount(email: string, password: string, role: Role,
     if (taken) return null;
   }
   try {
-    return db.query<Account, [string, string, string, Role, string, number]>(`
+    const inserted = db.query<Account, [string, string, string, Role, string, number]>(`
       INSERT INTO accounts (email, username, password_hash, role, full_name, created_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(email) DO NOTHING
       RETURNING id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name, COALESCE(created_at, 0) AS created_at
     `).get(email, cleanUsername, hash, role, cleanName, Date.now()) ?? null;
+    return inserted
+      ? { ...inserted, authBinding: authBindingFor({ email, role, password_hash: hash }) }
+      : null;
   } catch (error) {
     /* Concurrent registration with the same username (different email)
        hits the LOWER(username) unique index, which ON CONFLICT(email)
@@ -1658,6 +1726,7 @@ export async function authenticate(identifier: string, password: string): Promis
     full_name: row.full_name,
     created_at: row.created_at,
     banned_at: row.banned_at,
+    authBinding: authBindingFor(row),
   };
 }
 
@@ -1787,7 +1856,7 @@ export async function purgeExpiredAuthTokensChunked(
  *  20 is far above a person's real devices. */
 export const MAX_SESSIONS_PER_ACCOUNT = 20;
 
-export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean }) {
+export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean; authBinding?: string }) {
   const token = randomBytes(32).toString('hex');
   const hash = tokenHash(token);
   const now = Date.now();
@@ -1801,6 +1870,10 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     const acc = store.query<{ banned_at: number | null }, [number]>(
       'SELECT banned_at FROM accounts WHERE id = ?').get(accountId);
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) throw new Error('account unavailable');
+    // Round7: the credential proven at authenticate/OAuth/OTP time
+    // must still be the current one — a password/email/role change
+    // that revoked every session must not be outrun by this mint.
+    assertAuthBinding(store, accountId, meta?.authBinding);
     // Perf3: bounded cleanup on the login path — a backlog of expired
     // sessions is the retention purge's job, not one login's latency.
     store.query(`DELETE FROM sessions WHERE token_hash IN
@@ -2684,13 +2757,22 @@ export function updateSecuritySettings(input: {
    *  OTP enable so a broken mailbox cannot lock the only admin out of
    *  the settings page that turns OTP back off. */
   keepSessionToken?: string;
+  /** Round7 stale-form guard: updated_at the form was rendered with.
+   *  A mismatch means another admin saved in between — refuse rather
+   *  than silently reverting their OTP/banner change. */
+  expectedUpdatedAt?: number;
 }) {
   const ttl = Math.max(3, Math.min(60, Math.round(Number(input.otpTtlMinutes) || 10)));
   const banner = cleanLoginBannerText(input.loginBannerText);
   const now = Date.now();
   const db = database();
   const run = db.transaction(() => {
-    const before = getSecuritySettings().require_customer_login_otp === 1;
+    const current = getSecuritySettings();
+    if (input.expectedUpdatedAt !== undefined
+      && input.expectedUpdatedAt !== current.updated_at) {
+      throw new Error('security settings changed');
+    }
+    const before = current.require_customer_login_otp === 1;
     // Toggling customer OTP can sign out every session (or drop the
     // second factor): full admin only. Banner/TTL stay bit 6.
     if (before !== input.requireCustomerLoginOtp) {
@@ -2706,7 +2788,8 @@ export function updateSecuritySettings(input: {
        ON CONFLICT(id) DO UPDATE SET require_customer_login_otp = excluded.require_customer_login_otp,
          otp_ttl_minutes = excluded.otp_ttl_minutes, login_banner_enabled = excluded.login_banner_enabled,
          login_banner_text = excluded.login_banner_text, updated_at = excluded.updated_at`
-    ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner, now);
+    ).run(input.requireCustomerLoginOtp ? 1 : 0, ttl, input.loginBannerEnabled ? 1 : 0, banner,
+      Math.max(now, current.updated_at + 1));
     if (!before && input.requireCustomerLoginOtp) {
       // Hunt55: sessions minted before OTP existed would otherwise keep
       // bypassing it for up to 7 days. Enabling OTP signs out every
@@ -2779,7 +2862,7 @@ function recentFailureCount(db: ReturnType<typeof database>, accountId: number, 
   ).get(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS)?.n ?? 0;
 }
 
-export function createLoginOtpChallenge(accountId: number, nextPath = '') {
+export function createLoginOtpChallenge(accountId: number, nextPath = '', authBinding?: string) {
   const db = database();
   const settings = getSecuritySettings();
   const now = Date.now();
@@ -2788,6 +2871,10 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const code = String(randomInt(100_000, 1_000_000));
   const codeHash = otpCodeHash(challengeId, code);
   const run = db.transaction(() => {
+    // Round7: a stale authenticate must not issue a fresh challenge
+    // after the password changed (the change deleted old challenges;
+    // this would mint a new one under the old proof).
+    assertAuthBinding(db, accountId, authBinding);
     if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);
     }
@@ -2800,13 +2887,13 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
-export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string } | null {
+export function verifyLoginOtpChallenge(challengeId: string, code: string, expectedAccountId?: number): { accountId: number; role: Role; nextPath: string; authBinding: string } | null {
   if (!/^[a-f0-9]{48}$/.test(challengeId) || !/^\d{6}$/.test(code.trim())) return null;
   const db = database();
   const now = Date.now();
   // Immediate transaction: attempts/claim stay atomic even with
   // several web processes sharing the SQLite file.
-  const run = db.transaction((): { accountId: number; role: Role; nextPath: string } | null => {
+  const run = db.transaction((): { accountId: number; role: Role; nextPath: string; authBinding: string } | null => {
     const row = db
       .query<{ challenge_id: string; account_id: number; code_hash: string; next_path: string; expires_at: number; attempts: number }, [string]>(
         'SELECT challenge_id, account_id, code_hash, next_path, expires_at, attempts FROM login_otp_challenges WHERE challenge_id = ?'
@@ -2832,8 +2919,8 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
       return null;
     }
     const acc = db
-      .query<{ id: number; role: Role; banned_at: number | null }, [number]>(
-        'SELECT id, role, banned_at FROM accounts WHERE id = ?'
+      .query<{ id: number; email: string; role: Role; banned_at: number | null; password_hash: string }, [number]>(
+        'SELECT id, email, role, banned_at, password_hash FROM accounts WHERE id = ?'
       )
       .get(row.account_id);
     db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
@@ -2842,7 +2929,10 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
     db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
     // Legitimate success resets the cumulative failure budget.
     db.query('DELETE FROM login_otp_failures WHERE account_id = ?').run(acc.id);
-    return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path) };
+    return {
+      accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path),
+      authBinding: authBindingFor(acc),
+    };
   });
   return run.immediate();
 }

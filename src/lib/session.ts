@@ -24,14 +24,14 @@ export function clearSession(context: APIContext) {
   context.cookies.delete(name, { path: '/', secure: secure(context), httpOnly: true, sameSite: 'lax' });
 }
 
-export function setSession(context: APIContext, accountId: number, opts?: { otpVerified?: boolean }) {
+export function setSession(context: APIContext, accountId: number, opts?: { otpVerified?: boolean; authBinding?: string }) {
   endSession(context.cookies.get(cookieName(context))?.value);
   /* Shared resolution: cf-only recorded the Caddy loopback peer (or a
      spoofable/unvalidated cf value) as every session's IP. */
   const resolvedIp = clientIpOf(context);
   const clientIp = resolvedIp === 'unknown' ? '' : resolvedIp;
   const userAgent = context.request.headers.get('user-agent') ?? '';
-  const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp, otpVerified: opts?.otpVerified });
+  const { token, maxAge } = startSession(accountId, { userAgent, ipAddress: clientIp, otpVerified: opts?.otpVerified, authBinding: opts?.authBinding });
   context.cookies.set(cookieName(context), token, {
     path: '/', httpOnly: true, sameSite: 'lax', secure: secure(context), maxAge,
   });

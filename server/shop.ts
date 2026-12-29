@@ -1264,18 +1264,39 @@ export function listCustomerSshKeys(accountId: number): CustomerSshKey[] {
   ).all(accountId);
 }
 
+export const MAX_CUSTOMER_SSH_KEYS = 20;
+
 export function saveCustomerSshKey(accountId: number, labelInput: string, publicKeyInput: string) {
   const normalized = normalizeSshPublicKey(publicKeyInput);
   if (!normalized) throw new Error('invalid SSH public key');
   const label = labelInput.trim().replace(/\s+/g, ' ').slice(0, 60) || normalized.split(/\s+/)[2]?.slice(0, 60) || 'SSH Key';
   const fingerprint = sshKeyFingerprint(normalized);
-  const id = randomUUID();
-  database().query(
-    `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key`,
-  ).run(id, accountId, label, normalized, fingerprint, Date.now());
-  return { id, label, fingerprint, public_key: normalized };
+  const db = database();
+  // Round7: cap + upsert in one immediate transaction (concurrent
+  // saves could not race past the cap), and RETURNING the real row id
+  // — the conflict-update path previously returned a fresh phantom id
+  // that delete-by-id could never find.
+  const run = db.transaction(() => {
+    const existing = db.query<{ id: string }, [number, string]>(
+      'SELECT id FROM customer_ssh_keys WHERE account_id = ? AND fingerprint = ?',
+    ).get(accountId, fingerprint);
+    if (!existing) {
+      const count = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM customer_ssh_keys WHERE account_id = ?',
+      ).get(accountId)?.n ?? 0;
+      if (count >= MAX_CUSTOMER_SSH_KEYS) {
+        throw new Error(`Mỗi tài khoản lưu tối đa ${MAX_CUSTOMER_SSH_KEYS} khóa SSH. Hãy xóa khóa cũ trước.`);
+      }
+    }
+    return db.query<{ id: string }, [string, number, string, string, string, number]>(
+      `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key
+       RETURNING id`,
+    ).get(randomUUID(), accountId, label, normalized, fingerprint, Date.now())!;
+  });
+  const row = run.immediate();
+  return { id: row.id, label, fingerprint, public_key: normalized };
 }
 
 export const VPS_OS_OPTIONS = [
