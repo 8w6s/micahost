@@ -63,7 +63,7 @@ về host (khuyến nghị qua Cloudflare, SSL Full (strict); khi đó đặt
 ```sh
 # Máy dev: build + đóng gói release (không kèm node_modules/.env/data)
 bun run build
-tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs \
+tar -czf micahost-release.tar.gz package.json bun.lock bunfig.toml astro.config.mjs \
   tsconfig.json dist server src public scripts eggs deploy
 
 # Panel host

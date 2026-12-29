@@ -24,7 +24,7 @@ Hỗ trợ cả **Ubuntu 22.04/24.04 ARM64 (Ampere A1 Free Tier)** và **x86_64 
 ```bash
 # Trên máy local: build & tạo gói release (không kèm node_modules, .env, data)
 bun run build
-tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs tsconfig.json dist server src public scripts eggs deploy
+tar -czf micahost-release.tar.gz package.json bun.lock bunfig.toml astro.config.mjs tsconfig.json dist server src public scripts eggs deploy
 
 # Upload lên Oracle VPS rồi cài đặt
 scp micahost-release.tar.gz ubuntu@<VPS_IP>:/tmp/

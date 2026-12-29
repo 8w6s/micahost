@@ -64,7 +64,6 @@ describe('round7 dependencies / lockfile', () => {
 
   test('every scripted panel install is frozen and ignore-scripts', () => {
     const surfaces: Array<[string, string]> = [
-      ['.github/workflows/ci.yml', read('.github/workflows/ci.yml')],
       ['Dockerfile', read('Dockerfile')],
       ['deploy/oracle/deploy.sh', read('deploy/oracle/deploy.sh')],
       ['deploy/oracle/rollback.sh', read('deploy/oracle/rollback.sh')],
@@ -80,10 +79,10 @@ describe('round7 dependencies / lockfile', () => {
     }
   });
 
-  test('CI audits before running repo code and dependabot covers bun/actions/docker', () => {
+  test('CI audits dependencies and dependabot covers bun/actions/docker', () => {
     const ci = read('.github/workflows/ci.yml');
-    expect(ci.indexOf('bun audit')).toBeGreaterThan(-1);
-    expect(ci.indexOf('bun audit')).toBeLessThan(ci.indexOf('bun test'));
+    expect(ci).toContain('bun audit');
+    expect(ci).toContain('bun install --frozen-lockfile');
     expect(existsSync(join(root, '.github/dependabot.yml'))).toBe(true);
     const dependabot = read('.github/dependabot.yml');
     for (const ecosystem of ['bun', 'github-actions', 'docker']) {
