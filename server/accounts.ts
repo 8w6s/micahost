@@ -355,6 +355,31 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_status ON proxmox_provision_jobs(status, updated_at);
     CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_service ON proxmox_provision_jobs(service_id, created_at DESC);
+    -- Lifecycle đợt 23: quarantine queue. Termination / failed
+    -- provisioning no longer frees VM/container/IP/NAT identity
+    -- immediately; a pending row here keeps the identity reserved
+    -- until the billing sweep actually destroys the resource.
+    CREATE TABLE IF NOT EXISTS resource_cleanup_jobs (
+      id TEXT PRIMARY KEY,
+      service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('vm', 'container')),
+      infra_node_id TEXT,
+      proxmox_node TEXT,
+      vmid INTEGER,
+      container_id TEXT,
+      container_name TEXT,
+      ip_address TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'failed-manual')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_after INTEGER,
+      last_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_pending
+      ON resource_cleanup_jobs(status, retry_after, created_at);
+    CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_service
+      ON resource_cleanup_jobs(service_id, status);
     CREATE TABLE IF NOT EXISTS service_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
@@ -531,7 +556,7 @@ export function database() {
     );
     CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
   `);
-  type MigratedTable = 'accounts' | 'sessions' | 'login_otp_challenges' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules';
+  type MigratedTable = 'accounts' | 'sessions' | 'login_otp_challenges' | 'catalog_products' | 'orders' | 'invoices' | 'services' | 'payments' | 'invoice_payment_details' | 'infra_nodes' | 'server_schedules' | 'proxmox_provision_jobs';
   const hasColumn = (table: MigratedTable, column: string) => db!.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
   const addColumn = (table: MigratedTable, column: string, declaration: string) => {
     if (hasColumn(table, column)) return;
@@ -695,6 +720,14 @@ export function database() {
   addColumn('services', 'container_delete_attempts', 'container_delete_attempts INTEGER NOT NULL DEFAULT 0');
   addColumn('services', 'container_delete_retry_after', 'container_delete_retry_after INTEGER');
   addColumn('services', 'container_delete_error', 'container_delete_error TEXT');
+  // Lifecycle đợt 23: provisioning lease (claim timestamp + token).
+  // A crashed/hung container provision used to sit in 'provisioning'
+  // until expires_at; the billing sweep now fails leases idle >5m.
+  addColumn('services', 'provision_claimed_at', 'provision_claimed_at INTEGER');
+  addColumn('services', 'provision_claim_token', 'provision_claim_token TEXT');
+  // Lifecycle đợt 23: consecutive Proxmox task-read failures; >20
+  // fails the job (with cleanup) instead of retrying forever.
+  addColumn('proxmox_provision_jobs', 'task_read_failures', 'task_read_failures INTEGER NOT NULL DEFAULT 0');
   addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
   addColumn('payments', 'metadata', 'metadata TEXT');
   addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');
@@ -781,23 +814,118 @@ export function database() {
      plain non-unique index called accounts_email_lower_unique and the
      real uniqueness enforcement would silently never exist. Validate
      the stored definition; drop and recreate a wrong one. */
-  const ensureUniqueIndex = (name: string, mustContain: string[], ddl: string) => {
+  const ensureUniqueIndex = (name: string, mustContain: string[], ddl: string): boolean => {
     const existing = db!.query<{ sql: string | null }, [string]>(
       "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(name)?.sql ?? null;
     if (existing !== null) {
       const normalized = existing.toLowerCase().replace(/\s+/g, ' ');
-      if (mustContain.every((part) => normalized.includes(part))) return;
+      if (mustContain.every((part) => normalized.includes(part))) return true;
       console.warn(`[micahost] replacing wrong-definition index ${name}: ${existing}`);
       db!.run(`DROP INDEX IF EXISTS "${name}"`);
     }
-    try { db!.run(ddl); } catch {
+    try { db!.run(ddl); return true; } catch {
       console.warn(`[micahost] could not create ${name} (duplicates exist?); resolve them to enable it`);
+      return false;
     }
   };
   ensureUniqueIndex('accounts_email_lower_unique', ['unique', 'lower(email)'],
     'CREATE UNIQUE INDEX accounts_email_lower_unique ON accounts(LOWER(email))');
   ensureUniqueIndex('accounts_username_unique', ['unique', 'lower(username)'],
     "CREATE UNIQUE INDEX accounts_username_unique ON accounts(LOWER(username)) WHERE username <> ''");
+  // Lifecycle đợt 23 (M2): canonicalize legacy identity spellings so
+  // the partial unique indexes below compare like with like —
+  // Proxmox node names are case-insensitive in practice and IPv6 has
+  // many spellings of one address. Only rows that change are written.
+  db!.run("UPDATE services SET proxmox_node = LOWER(proxmox_node) WHERE proxmox_node IS NOT NULL AND proxmox_node <> LOWER(proxmox_node)");
+  const canonicalIpv6 = (value: string): string => {
+    try { return new URL(`http://[${value.trim()}]`).hostname.replace(/^\[|\]$/g, ''); }
+    catch { return value.trim().toLowerCase(); }
+  };
+  for (const table of ['services', 'ip_pool'] as const) {
+    const rows = db!.query<{ id: string; ip_address: string }, []>(
+      `SELECT id, ip_address FROM ${table} WHERE ip_address LIKE '%:%'`).all();
+    for (const row of rows) {
+      const canonical = canonicalIpv6(row.ip_address);
+      if (canonical && canonical !== row.ip_address) {
+        try {
+          db!.query(`UPDATE ${table} SET ip_address = ? WHERE id = ?`).run(canonical, row.id);
+        } catch { /* ip_pool UNIQUE collision: legacy duplicate, left for operator */ }
+      }
+    }
+  }
+  // Lifecycle đợt 23 (M2): one physical identity, one live service.
+  // Partial indexes exclude terminated rows — a terminated identity
+  // stays quarantined through resource_cleanup_jobs (pending) and
+  // assertServiceMappingFree, and its row identity is cleared when
+  // cleanup completes. NAT-internal IPs legitimately repeat across
+  // nodes, so private IPs are unique per infra node while public
+  // IPs are unique globally. Legacy duplicates only warn (with the
+  // offending pairs) and retry next boot; boot never crashes and
+  // nothing is auto-cleared.
+  const privateIpSql = (col: string) => `(${col} LIKE '10.%' OR ${col} LIKE '192.168.%'`
+    + ` OR ${col} LIKE '172.16.%' OR ${col} LIKE '172.17.%' OR ${col} LIKE '172.18.%'`
+    + ` OR ${col} LIKE '172.19.%' OR ${col} LIKE '172.2_.%' OR ${col} LIKE '172.30.%'`
+    + ` OR ${col} LIKE '172.31.%')`;
+  const ensureServiceIdentityIndex = (
+    name: string, mustContain: string[], ddl: string, duplicateSql: string,
+  ) => {
+    if (ensureUniqueIndex(name, mustContain, ddl)) return;
+    try {
+      const pairs = db!.query<{ identity: string; ids: string }, []>(duplicateSql).all();
+      for (const pair of pairs.slice(0, 10)) {
+        console.warn(`[micahost] duplicate service identity blocking ${name}: ${pair.identity} -> services ${pair.ids}`);
+      }
+    } catch { /* duplicate report is best-effort */ }
+  };
+  ensureServiceIdentityIndex('services_proxmox_vmid_unique',
+    ['unique', 'lower(proxmox_node)', 'proxmox_vmid', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_proxmox_vmid_unique
+       ON services(LOWER(proxmox_node), proxmox_vmid)
+       WHERE proxmox_node IS NOT NULL AND proxmox_vmid IS NOT NULL AND status <> 'terminated'`,
+    `SELECT LOWER(proxmox_node) || '/' || proxmox_vmid AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE proxmox_node IS NOT NULL AND proxmox_vmid IS NOT NULL AND status <> 'terminated'
+       GROUP BY LOWER(proxmox_node), proxmox_vmid HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_container_unique',
+    ['unique', 'infra_node_id', 'docker_container_id', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_container_unique
+       ON services(infra_node_id, docker_container_id)
+       WHERE infra_node_id IS NOT NULL AND docker_container_id IS NOT NULL AND status <> 'terminated'`,
+    `SELECT infra_node_id || '/' || docker_container_id AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND docker_container_id IS NOT NULL AND status <> 'terminated'
+       GROUP BY infra_node_id, docker_container_id HAVING COUNT(*) > 1 LIMIT 10`);
+  // Loopback is not a machine identity (every host has one, and
+  // legacy game rows carry 127.0.0.1 as a placeholder), so it is
+  // excluded from the public-IP uniqueness below.
+  ensureServiceIdentityIndex('services_public_ip_unique',
+    ['unique', 'lower(ip_address)', "status <> 'terminated'", '192.168', '127.'],
+    `CREATE UNIQUE INDEX services_public_ip_unique
+       ON services(LOWER(ip_address))
+       WHERE ip_address IS NOT NULL AND ip_address <> '' AND status <> 'terminated'
+         AND ip_address NOT LIKE '127.%' AND LOWER(ip_address) <> '::1'
+         AND NOT ${privateIpSql('ip_address')}`,
+    `SELECT LOWER(ip_address) AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE ip_address IS NOT NULL AND ip_address <> '' AND status <> 'terminated'
+         AND ip_address NOT LIKE '127.%' AND LOWER(ip_address) <> '::1'
+         AND NOT ${privateIpSql('ip_address')}
+       GROUP BY LOWER(ip_address) HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_private_ip_unique',
+    ['unique', 'infra_node_id', 'lower(ip_address)', "status <> 'terminated'", '192.168'],
+    `CREATE UNIQUE INDEX services_private_ip_unique
+       ON services(infra_node_id, LOWER(ip_address))
+       WHERE infra_node_id IS NOT NULL AND ip_address IS NOT NULL AND ip_address <> ''
+         AND status <> 'terminated' AND ${privateIpSql('ip_address')}`,
+    `SELECT infra_node_id || '/' || LOWER(ip_address) AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND ip_address IS NOT NULL AND ip_address <> ''
+         AND status <> 'terminated' AND ${privateIpSql('ip_address')}
+       GROUP BY infra_node_id, LOWER(ip_address) HAVING COUNT(*) > 1 LIMIT 10`);
+  ensureServiceIdentityIndex('services_nat_port_unique',
+    ['unique', 'infra_node_id', 'nat_port_start', "status <> 'terminated'"],
+    `CREATE UNIQUE INDEX services_nat_port_unique
+       ON services(infra_node_id, nat_port_start)
+       WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated'`,
+    `SELECT infra_node_id || '/' || nat_port_start AS identity, GROUP_CONCAT(id) AS ids
+       FROM services WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated'
+       GROUP BY infra_node_id, nat_port_start HAVING COUNT(*) > 1 LIMIT 10`);
   db!.run(`
     CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),

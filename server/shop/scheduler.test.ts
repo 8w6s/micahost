@@ -60,7 +60,9 @@ afterAll(() => {
 /* 10:00 giờ Việt Nam ngày 2026-01-15. */
 const scheduledAt = Date.UTC(2026, 0, 15, 3, 0, 0);
 
+let scheduleSeq = 0;
 function insertSchedule(): string {
+  scheduleSeq += 1;
   const db = database();
   const now = Date.now();
   const orderId = crypto.randomUUID();
@@ -68,8 +70,8 @@ function insertSchedule(): string {
   const scheduleId = crypto.randomUUID();
   db.query("INSERT INTO orders (id, account_id, product_id, product_name, kind, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at) VALUES (?, ?, 'scheduler-test', 'Scheduler test', 'vps', 'test', '-', '-', '-', 1, 10_000, 10_000, 'active', ?)")
     .run(orderId, accountId, now);
-  db.query("INSERT INTO services (id, order_id, account_id, product_name, kind, location, cpu, ram, disk, status, created_at, expires_at, proxmox_node, proxmox_vmid) VALUES (?, ?, ?, 'Scheduler test', 'vps', 'test', '-', '-', '-', 'active', ?, ?, 'pve1', 101)")
-    .run(serviceId, orderId, accountId, now, scheduledAt + 30 * 86_400_000);
+  db.query("INSERT INTO services (id, order_id, account_id, product_name, kind, location, cpu, ram, disk, status, created_at, expires_at, proxmox_node, proxmox_vmid) VALUES (?, ?, ?, 'Scheduler test', 'vps', 'test', '-', '-', '-', 'active', ?, ?, 'pve1', ?)")
+    .run(serviceId, orderId, accountId, now, scheduledAt + 30 * 86_400_000, 100 + scheduleSeq);
   // Hunt60: fixture schedule pre-exists its slot (a schedule created
   // after the slot must not retro-fire inside the catch-up window).
   db.query("INSERT INTO server_schedules (id, service_id, account_id, name, action, frequency, weekday, run_hour, run_minute, enabled, created_at) VALUES (?, ?, ?, 'Test reboot', 'reboot', 'daily', NULL, 10, 0, 1, ?)")

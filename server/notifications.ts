@@ -822,6 +822,16 @@ export function customerEmailQueueDrained(): Promise<void> {
   return drained;
 }
 
+/** Đợt 23 shutdown: persist the in-memory outbox buffer and flush
+ *  buffered email-log rows synchronously, so a SIGTERM inside the
+ *  200ms flush window does not lose queued mail or its log lines.
+ *  Rows that cannot flush (locked DB) stay buffered for the retry
+ *  timer; persisted outbox rows drain on next boot. */
+export function flushCustomerEmailBuffers(): void {
+  flushEmailOutboxBuffer();
+  flushEmailLogBuffer();
+}
+
 export function customerEmailQueueDepth(): number {
   const pending = pendingEmailCount();
   // Bughunt23: unknown depth (DB unreachable) must read as deep, not

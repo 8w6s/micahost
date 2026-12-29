@@ -66,7 +66,7 @@ function seedService(opts: {
       opts.containerId === undefined ? `ctr-r6-${seq}` : opts.containerId,
       opts.containerId === null ? null : nodeId,
       opts.proxmoxNode ?? null, opts.proxmoxVmid ?? null,
-      opts.ip === undefined ? '203.0.113.9' : opts.ip);
+      opts.ip === undefined ? `203.0.113.${9 + seq}` : opts.ip);
   return { orderId, serviceId, expiresAt, now };
 }
 
