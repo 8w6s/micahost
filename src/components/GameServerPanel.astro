@@ -107,6 +107,8 @@ const bytesUsed = (bytes: number, max: number) => !Number.isFinite(bytes)
   ? (max > 0 ? `— / ${formatBytes(max)}` : '—')
   : max > 0 ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
 const serviceLabel = service?.status === 'active' ? g.svcActive : service?.status === 'pending' ? g.svcPending : service?.status === 'provisioning' ? g.svcProvisioning : service?.status === 'suspended' ? g.svcSuspended : service?.status === 'failed' ? g.svcFailed : service?.status === 'terminated' ? g.svcTerminated : g.svcNotReady;
+const terminalStatus = preview ? (lang === 'en' ? 'Preview' : 'Bản xem trước') : connected ? g.conBadgeConnected : g.conBadgeDisconnected;
+const terminalNote = lang === 'en' ? 'Fullscreen is for reading logs. Full-screen apps such as vim/top need SSH when your plan includes it.' : 'Toàn màn hình để đọc log. Ứng dụng toàn màn hình như vim/top cần SSH nếu gói của bạn có.';
 const runtimeLabel = preview ? g.rtPreview : connected ? liveStateLabel : connectionError ? g.rtUnsynced : !service ? g.rtPreview : service.expires_at <= Date.now() && !active ? g.rtExpired : service.status !== 'active' ? serviceLabel : g.rtUnlinked;
 /* Hunt60: Minecraft quick commands only where they exist (preview /
    Minecraft Java) — code bots and other games got wrong-syntax chips. */
@@ -389,6 +391,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
         </section>}
         <div class:list={["gp-workspace-grid", { "is-idle": !preview && !connected }]}>
           <section class:list={["game-panel-card", "gp-terminal-card", { "is-idle": !preview && !connected }]}>
+            <div class="gp-terminal-head"><span class="gp-terminal-prompt">container@micahost:~#</span><span class:list={["gp-terminal-status", { "is-on": connected || preview }]}><i aria-hidden="true"></i>{terminalStatus}</span><span class="gp-terminal-note">{terminalNote}</span><button type="button" class="gp-terminal-full" data-terminal-fullscreen aria-label={lang === 'en' ? 'Open console fullscreen' : 'Mở console toàn màn hình'}>{lang === 'en' ? 'Fullscreen' : 'Toàn màn hình'}</button></div>
             <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
               {preview ? (
                 <>
@@ -419,7 +422,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             </div>}
             <p class="gp-console-feedback" role="status" data-console-feedback hidden></p>
             <form class="gp-terminal-cmd" data-console-command>
-              <span class="gp-cmd-prefix" aria-hidden="true">&gt;</span>
+              <span class="gp-cmd-prefix" aria-hidden="true">container@micahost:~#</span>
               <input id="game-command" name="command" maxlength="500" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder={preview ? g.conPlaceholderPreview : g.conPlaceholderLive} disabled={preview || !connected} aria-label={g.conInputLabel} />
               <button class="gp-cmd-send" type="submit" disabled={preview || !connected} aria-label={g.conSendBtn}><Icon name="arrow-right" size={15} /></button>
             </form>
@@ -696,6 +699,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
       {tab === 'console' && <section class="game-panel-card game-tab-card">
         <div class="game-card-heading"><div><span class="game-panel-eyebrow">{preview ? g.conSampleEyebrow : g.conLiveEyebrow}</span><h2>{g.tabConsole}</h2><p>{g.conDesc}</p></div>{!preview && <Badge tone={connected ? 'success' : 'neutral'} dot>{connected ? g.conBadgeConnected : g.conBadgeDisconnected}</Badge>}</div>
         {preview && <Notice tone="info" title={g.conSampleNoticeTitle}>{g.conSampleNoticeDesc}</Notice>}
+        <div class="gp-terminal-head"><span class="gp-terminal-prompt">container@micahost:~#</span><span class:list={["gp-terminal-status", { "is-on": connected || preview }]}><i aria-hidden="true"></i>{terminalStatus}</span><span class="gp-terminal-note">{terminalNote}</span><button type="button" class="gp-terminal-full" data-terminal-fullscreen aria-label={lang === 'en' ? 'Open console fullscreen' : 'Mở console toàn màn hình'}>{lang === 'en' ? 'Fullscreen' : 'Toàn màn hình'}</button></div>
         <div class="game-console-screen game-console-full" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
           {preview ? (
             <>
@@ -1506,6 +1510,13 @@ import { slugifySubdomain } from '../lib/addon-ux';
     for (const btn of logLatestButtons) btn.addEventListener('click', () => {
       for (const output of consoleOutputs) output.scrollTop = output.scrollHeight;
       syncLogLatest();
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-terminal-fullscreen]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.closest<HTMLElement>('.gp-terminal-card, .game-tab-card') ?? btn.parentElement;
+        if (document.fullscreenElement) void document.exitFullscreen();
+        else void target?.requestFullscreen?.();
+      });
     });
     const scheduleConsoleRetry = (message: string) => {
       setConsolePlaceholder(message);

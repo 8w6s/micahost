@@ -234,7 +234,7 @@
   overflow: hidden;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: #0b2545;
+  background: #050607;
   min-width: 0;
   min-height: clamp(320px, 46vh, 440px);
 }
@@ -242,7 +242,7 @@
   flex: 1 1 0;
   border: 0;
   border-radius: 0;
-  background: #0b2545;
+  background: #050607;
   min-height: 0;
   max-height: none;
   padding: 16px 18px;
@@ -385,7 +385,7 @@
 .game-card-heading > a { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); font-size: 11px; text-decoration: none; white-space: nowrap; }
 .game-card-heading > a svg { width: 15px; height: 15px; }
 .game-panel-eyebrow { color: var(--muted); font-size: 11px; letter-spacing: .1em; }
-.game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: var(--radius-sm); background: #0b2545; color: #c3cedd; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+.game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: var(--radius-sm); background: #050607; color: #c3cedd; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 .game-console-placeholder { margin: 0; color: #e8eef7; font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.5; }
 .game-console-empty { margin: auto; display: grid; justify-items: center; gap: 10px; max-width: 460px; padding: 28px 20px; text-align: center; }
 .game-console-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(147,197,253,.45); background: rgba(147,197,253,.14); color: #93c5fd; }
@@ -942,7 +942,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #0b2545;
+  background: #050607;
 }
 .mp-monaco-host[hidden] { display: none; }
 .mp-monaco-host .minimap {
@@ -2441,3 +2441,19 @@ body:has(.mica-tray:not([hidden])) .mp-editor-reopen { bottom: 86px; }
   .mp-files-head .game-file-actions > :nth-child(3) { grid-column: 1 / 3; }
   .mp-files-head .game-file-actions > :nth-child(4) { grid-column: 3 / 4; }
 }
+
+/* Altare-referenced terminal chrome, Mica's own implementation. */
+.gp-terminal-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border:1px solid #222933;border-bottom:0;border-radius:var(--radius-sm) var(--radius-sm) 0 0;background:#0a0b0d;color:#d7dde6;font-family:var(--font-mono);font-size:12px}
+.gp-terminal-card .gp-terminal-head{border:0;border-bottom:1px solid #222933;border-radius:0}
+.gp-terminal-prompt{color:#4ade80;font-weight:700}
+.gp-terminal-status{display:inline-flex;align-items:center;gap:6px;color:#fbbf24}
+.gp-terminal-status i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.gp-terminal-status.is-on{color:#4ade80}
+.gp-terminal-note{flex:1;min-width:220px;color:#9aa7b5;font-family:inherit}
+.gp-terminal-full{min-height:32px;padding:0 10px;border:1px solid #374151;border-radius:var(--radius-sm);background:#141619;color:#e5e7eb;cursor:pointer}
+.gp-terminal-full:hover{border-color:#4ade80;color:#fff}
+.game-console-full{border-radius:0 0 var(--radius-sm) var(--radius-sm)}
+.gp-cmd-prefix{color:#4ade80;white-space:nowrap}
+.gp-terminal-card:fullscreen,.game-tab-card:fullscreen{background:#050607;padding:12px;overflow:auto}
+.gp-terminal-card:fullscreen .gp-terminal-screen{min-height:calc(100vh - 150px)}
+@media(max-width:680px){.gp-terminal-note{order:3;flex-basis:100%}.gp-cmd-prefix{font-size:11px}}
