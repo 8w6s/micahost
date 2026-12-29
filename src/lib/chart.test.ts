@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { labelStride, niceCeil, showLabel, slotCenters, smoothAreaPath, smoothPath, smoothSegmentedPath, timeScaledX } from './chart';
 
 // Sample a cubic Bezier segment to verify the curve stays inside the

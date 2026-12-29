@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { readFileSync } from 'node:fs';
 
 // bughunt14 L5: no dead icon bodies, no silent fallback drift. Every

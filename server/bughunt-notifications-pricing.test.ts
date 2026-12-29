@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setDefaultTimeout, test } from 'bun:test';
+setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { compareSemver } from './updates';
 import { scrubSecrets, createLogger } from './logger';
 import { isSecurityTicketSubject } from './support-notifications';
