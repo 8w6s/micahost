@@ -65,8 +65,8 @@ describe('comp29 referral/affiliate/coupon/promo truth anchored to code', () => 
     const evaluate = read('server/shop/coupons-audit.ts');
     expect(evaluate).toContain("row.enabled !== 1");
     expect(evaluate).toContain('row.expires_at !== null && row.expires_at <= Date.now()');
-    expect(evaluate).toContain("code === PROMO_COUPON_FIRST_MONTH && panelType !== 'game'");
-    expect(evaluate).toContain("code === PROMO_COUPON_CODE_MINI && panelType !== 'code'");
+    expect(evaluate).toContain("code === promoFirst && panelType !== 'game'");
+    expect(evaluate).toContain("code === promoMini && panelType !== 'code'");
     expect(evaluate).toContain("prod.code_tier === 'mini'");
     expect(evaluate).toContain('Mã ưu đãi tháng đầu chỉ dùng một lần cho mỗi tài khoản.');
     expect(evaluate).toContain('Mã ưu đãi chỉ dành cho đơn game/code đầu tiên của tài khoản.');

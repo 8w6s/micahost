@@ -128,7 +128,7 @@ CREATE TABLE coupons (
       discount_value INTEGER NOT NULL CHECK (discount_value > 0),
       max_discount INTEGER NOT NULL DEFAULT 0 CHECK (max_discount >= 0),
       min_amount INTEGER NOT NULL DEFAULT 0 CHECK (min_amount >= 0),
-      applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game')),
+      applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game', 'code')),
       max_uses INTEGER NOT NULL DEFAULT 0 CHECK (max_uses >= 0),
       used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
       expires_at INTEGER,
