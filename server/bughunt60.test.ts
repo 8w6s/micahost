@@ -201,12 +201,12 @@ describe('hunt60 copy truth anchored to code', () => {
     expect(JSON.parse(read('eggs/rust.mica.json')).mica.tags).toContain('sleep:none');
     const vi = read('src/lib/locales/vi.ts');
     const en = read('src/lib/locales/en.ts');
-    expect(vi).toContain('Server game crash thì tự bật lại; gói code tự bật lại có trần chống vòng lặp');
+    expect(vi).toContain('Server game đang chạy crash thì tự bật lại (đang ngủ/dừng/hết buổi không tự thức; crash lặp liên tục có thể bị giữ dừng); gói code tự bật lại có trần chống vòng lặp');
     expect(vi).toContain('khi node và egg hỗ trợ; tab Sao lưu báo rõ nếu chưa hỗ trợ');
     expect(vi).toContain('trừ game gắn không tự ngủ như Rust');
     expect(vi).toContain('sửa tệp cron.json trong trình quản lý tệp');
     expect(vi).toContain('chỉ bù trong 30 phút sau giờ hẹn');
-    expect(en).toContain('A crashed game server starts again by itself; code plans restart with a crash-loop cap');
+    expect(en).toContain('A running game server that crashes starts again by itself (sleeping/stopped/session-ended servers do not wake; repeated crash loops may be kept stopped); code plans restart with a crash-loop cap');
     expect(en).toContain('except games tagged no-auto-sleep such as Rust');
     expect(en).toContain('edit cron.json in the file manager');
     expect(en).toContain('caught up only within 30 minutes');

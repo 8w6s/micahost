@@ -1720,7 +1720,6 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
         'monthly_quota_percent', 'topup_bonus_min', 'topup_bonus_percent',
         'card_credit_percent', 'split_topup_push',
         'promo_first_session', 'promo_first_month_percent', 'promo_code_mini',
-        'promo_code_trial_days',
       ];
       const missing = requiredFields.filter((name) => !form.has(name) || String(form.get(name)).trim() === '');
       if (missing.length) throw new Error(`Thiếu trường cấu hình giá: ${missing.join(', ')}`);
@@ -1750,7 +1749,6 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
           firstSessionVnd: num('promo_first_session'),
           firstMonthDiscountPercent: num('promo_first_month_percent'),
           codeMiniFirstMonthVnd: num('promo_code_mini'),
-          codeMiniTrialDays: num('promo_code_trial_days'),
         },
       }, account.id);
       recordAdminAudit(account.id, 'Lưu cấu hình giá (giờ chơi + trần/buổi/promo)', 'setting', 'pricing_config_v1',

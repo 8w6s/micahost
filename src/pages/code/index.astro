@@ -9,6 +9,7 @@ import { isCatalogProductOrderable, isCheckoutAvailable, listCatalogProducts } f
 import { PublishError, hasEnabledInfraNode, freePoolState, myInterests, registerInterest, withdrawInterest } from '../../../server/publish';
 import InterestBox from '../../components/InterestBox.astro';
 import { cardTopupAvailability } from '../../../server/card-topup';
+import { CODE_TIER_HOURLY_VND, getPricingConfig } from '../../../server/pricing';
 import {
   CODE_TIERS,
   FREE_CODE_TIER,
@@ -75,6 +76,15 @@ const discordEgg = eggs.find((e) => e.id === 'discord-bot-node') ?? eggs[0];
 const cardTopup = cardTopupAvailability();
 const cardTopupOpen = cardTopup.available && cardTopup.kind === 'http';
 const cardCreditPercent = cardTopup.creditBps / 100;
+// Round12 doc-truth: billing note numbers come from live pricing config
+// + tier hourly table, never hard-coded copy that drifts after repricing.
+const billingNote = fmt(t.billingNote, {
+  miniFirst: fmtVnd(getPricingConfig().promo.codeMiniFirstMonthVnd),
+  miniHourly: fmtVnd(CODE_TIER_HOURLY_VND.mini),
+  standardHourly: fmtVnd(CODE_TIER_HOURLY_VND.standard),
+  plusHourly: fmtVnd(CODE_TIER_HOURLY_VND.plus),
+  proHourly: fmtVnd(CODE_TIER_HOURLY_VND.pro),
+});
 const freeVcpu = lang === 'en'
   ? String(FREE_CODE_TIER.cpuPercent / 100)
   : String(FREE_CODE_TIER.cpuPercent / 100).replace('.', ',');
@@ -272,7 +282,7 @@ const freeVcpu = lang === 'en'
           <article class="code-rule-card"><h3><Icon name="mica-shield" size={16} /> {t.rules[index]?.title || rule.title}</h3><p>{t.rules[index]?.body || rule.body}</p></article>
         ))}
       </div>
-      <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> {t.billingNote}</p>
+      <p class="code-billing-note"><Icon name="mica-wallet" size={16} /> {billingNote}</p>
       </details>
     </section>
     <div class="code-sticky-cta">

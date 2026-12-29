@@ -413,7 +413,7 @@ với tài khoản giả — không tiền thật, không node thật):
 | Seed fresh DB | 113 nháp (57 game + 50 code + 3 VPS + 3 web), 0 bật sẵn, 0 tài khoản |
 | Admin create + launch gates | tạo được (mật khẩu yếu/chứa từ phổ biến bị từ chối); ban đầu **4 mục chặn** đúng kỳ vọng |
 | Pricing preset | lưu cấu hình giá đã duyệt (360₫/h, trần 95k @4GB) qua form Admin |
-| Interest | khách đăng ký quan tâm gói game + code khi chưa có node; readout cam kết 0₫, còn thiếu 1.242.000₫ tới cổng 60% |
+| Interest | khách đăng ký quan tâm gói game + code khi chưa có node; readout nhu cầu tham khảo (mốc 60% cũ không còn là cổng đặt node — cổng cứng ở mục 0) |
 | Publish subset | Minecraft Paper 3GB 75k + Terraria 2GB 55k + code Mini 9k, location Singapore; catalog API hiện đúng 3 gói (diễn tập 2026-12-26, trước rà soát giấy phép — Terraria nay chặn giấy phép, subset hiện hành ở production-deploy.md mục 7) |
 | Node + quota | đăng ký node fake-agent qua Admin → Hạ tầng; probe `unknown`→`up` sau ~60s; lưu quota 32GB/30% → interest được báo một lần |
 | Launch gates sau | **0 mục chặn**, 10 sẵn sàng, 7 cảnh báo, 3 thủ công (sau fix SePay env dưới đây) |

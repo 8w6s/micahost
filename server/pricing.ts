@@ -23,11 +23,11 @@ import { database, isFullAdmin } from './accounts';
  */
 
 export interface PricingConfig {
-  /** Giá buổi 3h theo RAM (sàn 20k cho tier nhỏ nhất). */
+  /** Giá buổi 3h theo RAM (≤4GB 8.000 ₫ ở mặc định đã duyệt). */
   session3hVnd: { le4Gb: number; gb6To8: number; gb12: number; gb16: number };
   /** Buổi 5h = hệ số này × buổi 3h (làm tròn lên nghìn). */
   session5hFactor: number;
-  /** Gia hạn +1h trong buổi theo RAM — KHÔNG chạm sàn buổi 20k. */
+  /** Gia hạn +1h trong buổi theo RAM (≤4GB 2.000 ₫ ở mặc định). */
   sessionExtendHourlyVnd: { le4Gb: number; gb6To8: number; gb12: number; gb16: number };
   /** Chiết khấu gói buổi (bps): 5/10/20 buổi. */
   bundleDiscountBps: { sessions5: number; sessions10: number; sessions20: number };
@@ -64,9 +64,8 @@ export interface PricingConfig {
     firstSessionVnd: number;
     /** Mã tháng đầu gói game -% (coupon THANGDAU25, một lần/tài khoản). */
     firstMonthDiscountPercent: number;
-    /** Code Mini tháng đầu (coupon CODEMINI50 -> còn giá này) / trial. */
+    /** Code Mini tháng đầu (coupon CODEMINI50 -> còn giá này). */
     codeMiniFirstMonthVnd: number;
-    codeMiniTrialDays: number;
   };
 }
 
@@ -107,7 +106,6 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
     firstSessionVnd: 4_000,
     firstMonthDiscountPercent: 25,
     codeMiniFirstMonthVnd: 4_500,
-    codeMiniTrialDays: 7,
   },
 };
 
@@ -215,7 +213,6 @@ export function mergePricingConfig(raw: unknown): PricingConfig {
       firstMonthDiscountPercent: posInt(
         src.promo?.firstMonthDiscountPercent, d.promo.firstMonthDiscountPercent, 90),
       codeMiniFirstMonthVnd: posInt(src.promo?.codeMiniFirstMonthVnd, d.promo.codeMiniFirstMonthVnd),
-      codeMiniTrialDays: nonNegInt(src.promo?.codeMiniTrialDays, d.promo.codeMiniTrialDays, 90),
       // L11 (bughunt13): refundWindowHours knob removed (was unenforced);
       // old stored values are ignored.
     },
@@ -241,7 +238,7 @@ export function getPricingConfig(): PricingConfig {
        (fresh install) still gets full defaults above. */
     const cfg = structuredClone(DEFAULT_PRICING_CONFIG);
     cfg.topupBonusBps = 0;
-    cfg.promo = { ...cfg.promo, firstSessionEnabled: false, firstMonthDiscountPercent: 0, codeMiniTrialDays: 0 };
+    cfg.promo = { ...cfg.promo, firstSessionEnabled: false, firstMonthDiscountPercent: 0 };
     return cfg;
   }
 }
@@ -310,7 +307,6 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
       range('promo.firstSessionVnd', promo.firstSessionVnd, 1, 100_000_000);
       range('promo.firstMonthDiscountPercent', promo.firstMonthDiscountPercent, 1, 90);
       range('promo.codeMiniFirstMonthVnd', promo.codeMiniFirstMonthVnd, 1, 100_000_000);
-      range('promo.codeMiniTrialDays', promo.codeMiniTrialDays, 0, 90);
     }
     for (const ladderKey of ['monthlyLadderVnd', 'hourlyLadderVnd', 'monthlyCapLadderVnd'] as const) {
       const ladder = src[ladderKey];

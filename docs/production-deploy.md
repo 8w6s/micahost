@@ -387,8 +387,9 @@ từng bước ở mục 3 + `docs/launch-checklist.md`, không lặp lại):
    đang chặn giấy phép, chỉ nhận interest demand-only), location
    Singapore.
 3. Điền SePay env + khai webhook (mục 5) → mục Cổng thanh toán xanh.
-4. Cổng tiền mục 3 bước 0: readout pre-commitment ở thẻ waitlist
-   (Admin → Xuất bản & quota) chạm 60–70% mới đặt node OVH (bước 3),
+4. Cổng cứng mục 3 bước 0: tiền đã thu đạt ngưỡng tiền mặt tháng đầu
+   (Admin → Xuất bản & quota; readout 60–70% cũ chỉ tham khảo) **và**
+   stock Singapore orderable mới đặt node OVH (bước 3),
    đăng ký Mica Agent, node health xanh, tắt lại cờ đặt hàng.
 5. Backup + restore drill (bước 5), smoke từ máy ngoài, demo route
    404 khi chưa đăng nhập.

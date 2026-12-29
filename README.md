@@ -60,7 +60,7 @@ After running `bun run build`, start both services with `bun run start` on a per
 
 ## Catalog & Billing Flow
 
-- Starter catalog templates have no price or locations assigned so they remain unpublished drafts. Go to **Admin → Products** to configure pricing, locations, stock limits, and publish plans.
+- Seeded catalog rows stay unpublished drafts with no locations assigned: web/VPS templates have no price, game/code drafts carry suggested prices from the approved ladder (`docs/pricing.md`). Review prices, locations and stock in **Admin → Publish & quota** (and the catalog editor) before publishing any plan.
 - New invoices snapshot payment instructions at creation time so changing bank settings later does not affect existing invoices.
 - **VietQR (offline)**: Providing a 6-digit bank BIN renders an offline VietQR code with the exact amount and transfer memo—no external API key required.
 - **SePay (automated VietQR)**: Configure `SEPAY_BANK_CODE`, `SEPAY_ACCOUNT_NUMBER`, `SEPAY_ACCOUNT_NAME`, `SEPAY_WEBHOOK_TOKEN`, and `SEPAY_MEMO_PREFIX` in `.env` (or in **Admin → Settings**), then point your SePay webhook to `https://<domain>/api/payments/sepay/webhook` with header `Authorization: Apikey <SEPAY_WEBHOOK_TOKEN>`.
@@ -72,7 +72,7 @@ After running `bun run build`, start both services with `bun run start` on a per
 | Integration | Configuration | Status in Micahost |
 | --- | --- | --- |
 | **Mica Agent + Mica Egg (Game Servers)** | Per-node bearer token (≥32 chars) configured in Admin; eggs in `eggs/` | Custom Docker-core panel: container lifecycle, console/logs, stats, and file API on each node over HTTPS + token; Docker itself is only reachable via the node's unix socket. Egg recipes round-trip with Pterodactyl PTDL_v2 import/export (`docs/mica-egg.md`). See `agent/README.md`. |
-| **OVHcloud dedicated source (behind flags)** | `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY` (empty = mock), `MICAHOST_OVH_ALLOW_ORDER=0` | Rise-Game/SYS-GAME node provisioning adapter + margin calculator in Admin → OVH source; real ordering hard-locked by default. See `docs/ovh-source.md`. |
+| **OVHcloud dedicated source (behind flags)** | `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_OVH_APP_KEY/APP_SECRET/CONSUMER_KEY` (empty = mock), `MICAHOST_OVH_ALLOW_ORDER=0` | KS-GAME/RISE-GAME-1 Singapore node provisioning adapter (SYS-GAME has no Singapore variant in the SG catalog — see `docs/ovh-source.md`) + margin calculator in Admin → OVH source; real ordering hard-locked by default. See `docs/ovh-source.md`. |
 | **Proxmox VE (VPS, behind flags)** | `MICAHOST_ENABLE_VPS=1`, `MICAHOST_ENABLE_INFRA=1`, `MICAHOST_PROXMOX_URL`, `MICAHOST_PROXMOX_TOKEN_ID`, `MICAHOST_PROXMOX_TOKEN_SECRET` | Hidden by default. When enabled: template cloning, Cloud-Init, task tracking, power controls, RRD stats, snapshots, backups, schedules, `onboot`, and WebSocket **noVNC** bridge (`/ws/vnc`). |
 | **DirectAdmin (Shared Hosting)** | `MICAHOST_DIRECTADMIN_URL`, `MICAHOST_DIRECTADMIN_USERNAME`, `MICAHOST_DIRECTADMIN_LOGIN_KEY` | Backend support for automated account creation using a restricted Login Key. Not the current product focus (game servers first). |
 | **Automated Payments** | SePay webhook token; NOWPayments API key & IPN secret; PayPal client ID, secret & webhook ID | Webhooks verify signatures, amounts, and currencies before settling invoices. Manual bank transfer and direct crypto wallets require admin confirmation. |

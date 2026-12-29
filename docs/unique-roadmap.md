@@ -1,6 +1,12 @@
 # Lộ trình độc đáo của Micahost (chốt 2026-12-25)
 
-Khách mục tiêu: học sinh VN, ít tiền, chơi theo nhóm bạn.
+> Tài liệu lịch sử: giá buổi và trạng thái prototype dưới đây đã bị
+> thay bởi `docs/pricing.md` (giá duyệt 2026-12-26) và code hiện tại;
+> định vị cũng đã mở rộng thành nền tảng cung cấp cho nhiều nhu cầu,
+> không chỉ nhóm bạn chơi game. Đọc file này để biết nguồn gốc ý
+> tưởng, không dùng số liệu trong này để bán hàng.
+
+Khách mục tiêu ban đầu: học sinh VN, ít tiền, chơi theo nhóm bạn.
 Độc đáo đến từ mô hình bán + vận hành, không chỉ giao diện.
 
 ## 1. Thuê theo buổi + chia tiền nhóm bạn
@@ -30,7 +36,7 @@ Khách mục tiêu: học sinh VN, ít tiền, chơi theo nhóm bạn.
 Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
 1 -> 2 -> 3. Mỗi phần xong gửi ảnh demo như thường lệ.
 
-## Trạng thái mục 1 (prototype, nhánh loop/session)
+## Trạng thái mục 1 (đã vào code chính; ghi chép prototype gốc)
 - Đã dựng end-to-end: tạo buổi từ gói game đang bật (1–12h, chia 1–10 người),
   link/mã mời, trang nhóm xem ai đã trả, trả bằng ví hoặc VietQR
   (nạp tối thiểu 10.000 ₫ vào ví, trừ đúng phần chia, dư ở lại ví).
@@ -38,9 +44,9 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   tiền đã gom; mỗi bạn trả thêm cộng thêm giờ, không chờ gom đủ mới chơi.
 - Chủ chưa trả mà hết hạn chờ 2h (hoặc huỷ trước khi bật): hoàn ví người đã trả.
   Hết buổi: tạm ngưng service, giữ world; host gia hạn thêm giờ bằng ví.
-- Giá buổi theo RAM (nghiên cứu giá 2026-12-26, `docs/pricing.md`): buổi
-  3h ≤4GB 20.000 ₫ sàn / 6–8GB 25.000 / 12GB 35.000 / 16GB 45.000, buổi
-  5h = 1,5×; gia hạn +1h 5–13k theo RAM (không chạm sàn buổi). Phần chia
+- Giá buổi theo RAM (giá duyệt hiện hành ở `docs/pricing.md`): buổi
+  3h ≤4GB 8.000 ₫ / 6–8GB 14.000 / 12GB 20.000 / 16GB 26.000, buổi
+  5h = 1,5×; gia hạn +1h 2.000–6.500 ₫ theo RAM. Phần chia
   bạn bè = floor(tổng/số người), host trả phần dư.
 - Round 2 (nhánh loop/session2): gói buổi 5/10/20 buổi mua bằng ví giảm
   5/10/15% (hạn 90/180/365 ngày, đổi 1 credit bật ngay buổi host bao trọn,
@@ -50,11 +56,12 @@ Sau đợt sửa critical/high và Mica Agent chạy thật trên node:
   chủ động trước 15 phút qua email + thông báo trong app; gia hạn QR một
   chạm; hết buổi dừng container thật qua Docker/Mica Agent (stop, giữ
   world), gia hạn trong 24h đánh thức lại.
-- Chưa làm (bước sau): hoàn tự động cho khách mời không tài khoản (hiện giữ
-  ở ví chủ buổi để hoàn tay), nhắc sắp hết hạn gói buổi, gia hạn bằng credit
-  gói, trả hộ phần của bạn cụ thể qua link khách.
+- Chưa làm (bước sau): hoàn tự động cho khách mời không tài khoản (hiện
+  tiền khách mời vào khoản giữ hoàn riêng để admin hoàn tay, không vào
+  ví chủ buổi), nhắc sắp hết hạn gói buổi, gia hạn bằng credit gói, trả
+  hộ phần của bạn cụ thể qua link khách.
 
-## Trạng thái mục 3 (prototype, nhánh loop/eggs)
+## Trạng thái mục 3 (đã vào code chính; ghi chép prototype gốc)
 - Đã dựng end-to-end: định dạng công thức `mica-recipe/1` (egg gốc allowlist
   + plugin/mod/datapack ghim phiên bản Modrinth/URL (Hangar legacy chỉ còn công thức đã đăng) kèm sha256 +
   ghi đè cấu hình + biến), mã chia sẻ gọn `MICA1.…` + file JSON, thư viện
