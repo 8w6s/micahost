@@ -386,10 +386,16 @@
 .game-card-heading > a svg { width: 15px; height: 15px; }
 .game-panel-eyebrow { color: var(--muted); font-size: 11px; letter-spacing: .1em; }
 .game-console-screen { display: flex; flex-direction: column; gap: 4px; min-height: 180px; max-height: 250px; overflow: auto; padding: 13px 15px; border: 1px solid #222933; border-radius: var(--radius-sm); background: #0b2545; color: #c3cedd; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
-.game-console-placeholder { margin: 0; color: var(--muted); font-family: inherit; }
-.game-console-empty { margin: auto; display: grid; justify-items: center; gap: 8px; max-width: 440px; padding: 24px 16px; text-align: center; }
-.game-console-empty-icon { display: grid; place-items: center; color: var(--dim); }
-.game-console-empty-hint { margin: 0; color: var(--muted); font-family: inherit; font-size: 13px; line-height: 1.65; }
+.game-console-placeholder { margin: 0; color: #e8eef7; font-family: inherit; font-size: 15px; font-weight: 650; line-height: 1.5; }
+.game-console-empty { margin: auto; display: grid; justify-items: center; gap: 10px; max-width: 460px; padding: 28px 20px; text-align: center; }
+.game-console-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(147,197,253,.45); background: rgba(147,197,253,.14); color: #93c5fd; }
+.game-console-empty-hint { margin: 0; color: #b9c9de; font-family: inherit; font-size: 13.5px; line-height: 1.65; }
+.gp-terminal-card.is-idle { min-height: 260px; }
+.gp-workspace-grid.is-idle { align-items: start; }
+.gp-workspace-grid.is-idle .gp-terminal-card { height: 300px; }
+.gp-stat-val-wrap { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.45; }
+.gp-chart-nodata { position: absolute; inset: 8px 0 14px; display: grid; place-items: center; padding: 0 18px; text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.5; z-index: 2; background: var(--surface); }
+.gp-next-step { font-size: 13.5px; color: var(--ink-soft); font-weight: 550; }
 /* Bottom-anchor log lines like a real terminal; margin-top:auto keeps
    overflow scrollable (unlike justify-content:flex-end). */
 .gp-terminal-screen > :first-child, .game-console-full > :first-child { margin-top: auto; }
@@ -2224,7 +2230,7 @@
 
 /* adhd4 first-run panel: one primary action per state, status + next
    step unmistakable, destructive actions quiet and separated. */
-.gp-next-step { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.gp-next-step { margin: 6px 0 0; color: var(--ink-soft); font-size: 13.5px; font-weight: 550; line-height: 1.55; }
 .game-panel-power-actions .game-power-button[hidden] { display: none; }
 .game-power-button.stop { border-color: var(--border); background: transparent; color: var(--danger); }
 .game-power-button.stop:hover:not(:disabled) { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
