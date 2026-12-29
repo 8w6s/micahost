@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database } from '../accounts';
 import { listLocations } from '../shop';
-import { foldSearchText } from '../search-fold';
+import { ensureSearchFoldFunction, foldedLikeContains } from '../search-fold';
+import { clampLimit, clampOffset } from '../pagination';
 
 /** Canonical IP spelling: IPv6 compressed/lowercase via URL parsing,
  *  IPv4 unchanged. One address must have exactly one stored form or
@@ -67,36 +68,58 @@ export interface IpPoolRow {
   service_hostname?: string | null;
 }
 
-export function listIpPool(filters?: { status?: string; location?: string; query?: string }): IpPoolRow[] {
-  const rows = database().query<IpPoolRow, []>(`
+export function listIpPool(filters?: {
+  status?: string; location?: string; query?: string;
+  limit?: number; offset?: number;
+}): IpPoolRow[] {
+  /* Đợt 24: filter + LIMIT in SQL. The old version loaded the whole
+     pool (with joins) and filtered in JS on every admin/export hit. */
+  const db = database();
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  const statusFilter = (filters?.status ?? '').trim();
+  const locFilter = (filters?.location ?? '').trim();
+  if (statusFilter && statusFilter !== 'all') {
+    where.push('ip.status = ?');
+    params.push(statusFilter);
+  }
+  if (locFilter && locFilter !== 'all') {
+    where.push('ip.location = ?');
+    params.push(locFilter);
+  }
+  if (filters?.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filters.query);
+    where.push(`(mica_fold(ip.ip_address) LIKE ? ESCAPE '\\'
+      OR mica_fold(ip.gateway) LIKE ? ESCAPE '\\'
+      OR mica_fold(ip.node) LIKE ? ESCAPE '\\'
+      OR mica_fold(ip.location) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(a.email, '')) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(s.hostname, '')) LIKE ? ESCAPE '\\'
+      OR mica_fold(ip.notes) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like, like, like, like);
+  }
+  params.push(clampLimit(filters?.limit ?? 1000, 1000, 5000),
+    clampOffset(filters?.offset ?? 0));
+  const rows = db.query<IpPoolRow, Array<string | number>>(`
     SELECT ip.*, s.product_name AS service_name, s.hostname AS service_hostname, a.email AS service_email
     FROM ip_pool ip
     LEFT JOIN services s ON s.id = ip.service_id
     LEFT JOIN accounts a ON a.id = s.account_id
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY
       CASE ip.status WHEN 'available' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END,
       ip.location ASC,
       ip.ip_address ASC
-  `).all();
-  const statusFilter = (filters?.status ?? '').trim();
-  const locFilter = (filters?.location ?? '').trim();
-  const query = foldSearchText((filters?.query ?? '').trim());
-  const filtered = rows.filter((row) => {
-    if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
-    if (locFilter && locFilter !== 'all' && row.location !== locFilter) return false;
-    if (query) {
-      const hay = foldSearchText(`${row.ip_address} ${row.gateway} ${row.node} ${row.location} ${row.service_email ?? ''} ${row.service_hostname ?? ''} ${row.notes}`);
-      if (!hay.includes(query)) return false;
-    }
-    return true;
-  });
+    LIMIT ? OFFSET ?
+  `).all(...params);
   // Round7: SQL text order puts 10.0.0.100 before 10.0.0.2; sort
   // numerically within the status/location groups SQL established.
   const ipNum = (ip: string) => ip.split('.').reduce(
     (acc, part) => acc * 256 + (Number.parseInt(part, 10) || 0), 0);
   const statusRank = (row: IpPoolRow) =>
     row.status === 'available' ? 0 : row.status === 'assigned' ? 1 : 2;
-  return filtered.sort((a, b) =>
+  return rows.sort((a, b) =>
     statusRank(a) - statusRank(b)
     || a.location.localeCompare(b.location)
     || ipNum(a.ip_address) - ipNum(b.ip_address)

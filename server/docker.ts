@@ -814,21 +814,52 @@ function decodeDockerStream(buffer: Uint8Array): string {
   return stripped ? chunks.join('') : decoder.decode(buffer);
 }
 
+/**
+ * Đợt 24: ownership proof before a force delete by id/name. The
+ * container must carry mica.managed=true and an identity label
+ * (mica.name from the panel docker driver, mica.server from the
+ * agent) matching its own container name. A foreign container that
+ * reused a mica-* name is refused, never deleted. Legacy containers
+ * without labels are refused too (fail-closed): remove them manually
+ * on the node once, or recreate so they gain labels.
+ */
+export function assertManagedContainerForRemoval(
+  info: Record<string, any> | null | undefined,
+): void {
+  const labels = info?.Config?.Labels ?? {};
+  const containerName = String(info?.Name ?? '').replace(/^\//, '');
+  const identity = labels['mica.name'] ?? labels['mica.server'];
+  if (labels['mica.managed'] !== 'true'
+    || typeof identity !== 'string' || !identity
+    || (identity !== containerName && `mica-${identity}` !== containerName)) {
+    throw new DockerEngineError(
+      'Container không có nhãn sở hữu Micahost khớp tên; từ chối xóa để tránh xóa nhầm container lạ. '
+      + 'Container cũ chưa có nhãn cần xóa tay trên node hoặc tạo lại để gắn nhãn.', 409);
+  }
+}
+
 export async function removeDockerContainer(node: InfraNode, containerId: string): Promise<void> {
   // M5: capture the per-container bridge(s) before removal and delete
   // them afterwards, or every deleted service leaks a bridge/subnet
   // until Docker's address pools exhaust. A network still attached to
   // another container refuses deletion (409) and is left alone.
   let networks: string[] = [];
+  let info: Record<string, any>;
   try {
-    const info = await dockerJson<Record<string, any>>(
+    info = await dockerJson<Record<string, any>>(
       node, `/containers/${encodeURIComponent(containerId)}/json`, {}, 10_000,
     );
-    const attached = info?.NetworkSettings?.Networks;
-    if (attached && typeof attached === 'object') {
-      networks = Object.keys(attached).filter((name) => name.startsWith('mica-'));
-    }
-  } catch { /* container may already be gone; removal below decides */ }
+  } catch (error) {
+    // Already gone: nothing to delete. Never fall through to a blind
+    // DELETE by name — a foreign container may have taken the name.
+    if (error instanceof DockerEngineError && error.status === 404) return;
+    throw error;
+  }
+  assertManagedContainerForRemoval(info);
+  const attached = info?.NetworkSettings?.Networks;
+  if (attached && typeof attached === 'object') {
+    networks = Object.keys(attached).filter((name) => name.startsWith('mica-'));
+  }
   try {
     await dockerJson(node, `/containers/${encodeURIComponent(containerId)}?force=true&v=true`, { method: 'DELETE' }, 45_000);
   } catch (error) {

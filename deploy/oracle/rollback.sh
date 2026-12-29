@@ -90,7 +90,8 @@ cp "$APP_DIR/deploy/oracle/micahost-wake-proxy.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl start micahost-api micahost-web
 # Bughunt19: rollback used to leave the wake proxy stopped forever.
-if grep -qE '^MICAHOST_WAKE_PROXY_PORT=[0-9]+' "$APP_DIR/.env" 2>/dev/null; then
+if grep -qE '^MICAHOST_WAKE_PROXY_PORT=[0-9]+' "$APP_DIR/.env" 2>/dev/null \
+  && ! grep -qE '^MICAHOST_WAKE_PROXY_EMBEDDED=1' "$APP_DIR/.env" 2>/dev/null; then
   systemctl start micahost-wake-proxy || true
 fi
 sleep 3

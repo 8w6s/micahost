@@ -175,7 +175,10 @@ kỳ thành số dư chơi). Chưa làm: checkout 0 ₫/nạp ví trực tiếp 
   đệm rồi splice hai chiều — người chơi vào thẳng không cần kết nối lại.
 - **Bị từ chối**: gửi gói login-disconnect kèm lý do tiếng Việt.
 - Bật bằng `MICAHOST_WAKE_PROXY_PORT` (mặc định tắt; production nên chạy
-  trên node cạnh Mica Agent). Resolver mặc định map `services.hostname` →
+  trên node cạnh Mica Agent). Ở mode `panel`, proxy chạy bằng unit riêng
+  `micahost-wake-proxy`; process API chỉ nhúng proxy khi đặt rõ
+  `MICAHOST_WAKE_PROXY_EMBEDDED=1` (khi đó phải tắt unit riêng — hai
+  process tranh một cổng, bên thua sẽ exit lỗi thay vì im lặng). Resolver mặc định map `services.hostname` →
   cổng host của container Docker. Giới hạn: Bedrock (UDP) chưa hỗ trợ;
   cổng backend khi container đang dừng lấy từ inspect, không có thì mặc
   định 25565 — cần node thật + client Minecraft thật để kiểm chứng đầu-cuối

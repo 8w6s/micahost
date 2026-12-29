@@ -3,7 +3,7 @@ import { publicCatalogProduct } from './catalog-public';
 import { getProxmoxVncUpstreamConfig, verifyVncWsToken } from './proxmox';
 import { database, isFullAdmin, sessionAccount, sessionCanAccessAdmin } from './accounts';
 import { isAllowedVncOrigin, RfbAuthBridge } from './vnc-bridge';
-import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv } from './shop';
+import { isCatalogProductOrderable, listCatalogProducts, startProxmoxProvisionScheduler, startShopScheduler, startSleepScheduler, startSubdomainScheduler, startWakeNodeSync, startWakeProxyFromEnv, stopShopScheduler, stopSleepScheduler } from './shop';
 import { sweepRentalSessionsAsync, syncSessionSharePayments } from './session-rental';
 import { assertProductionEnv } from './env-validation';
 import { startCodeAbuseScheduler } from './code-abuse';
@@ -532,8 +532,13 @@ const vncSweepTimer = setInterval(() => {
 vncSweepTimer.unref?.();
 // I6: one scheduler's synchronous prologue throwing must not kill
 // the API or prevent every later scheduler from starting.
-const startSafely = (name: string, start: () => void) => {
-  try { start(); } catch (error) { log.error('scheduler.start-failed', { scheduler: name, err: error }); }
+const startSafely = (name: string, start: () => void | Promise<unknown>) => {
+  try {
+    const started = start();
+    if (started instanceof Promise) {
+      started.catch((error) => log.error('scheduler.start-failed', { scheduler: name, err: error }));
+    }
+  } catch (error) { log.error('scheduler.start-failed', { scheduler: name, err: error }); }
 };
 startSafely('shop', startShopScheduler);
 /* Buổi chơi: đồng bộ thanh toán QR + hoàn ví khi hết hạn gom tiền + đóng buổi hết giờ.
@@ -589,7 +594,9 @@ startSafely('card-topup', startCardTopupScheduler);
    panel đẩy config + ký callback) hoặc panel (proxy tại panel host,
    fallback qua MICAHOST_WAKE_PROXY_PORT). Chỉ một mode chạy. */
 startSafely('wake-node-sync', startWakeNodeSync);
-startSafely('wake-proxy', startWakeProxyFromEnv);
+/* Đợt 24: embedded wake proxy is opt-in (MICAHOST_WAKE_PROXY_EMBEDDED=1);
+   by default the standalone micahost-wake-proxy unit owns the port. */
+startSafely('wake-proxy', () => startWakeProxyFromEnv());
 /* Free game subdomain DNS reconcile (no-op unless MICAHOST_GAME_DOMAIN). */
 startSafely('subdomain', startSubdomainScheduler);
 
@@ -604,9 +611,9 @@ const shutdown = (signal: string) => {
   setTimeout(() => process.exit(1), 10_000).unref?.();
   /* Đợt 23: stop the intervals this process owns and the backup/
      snapshot schedulers first, so no new tick starts mid-drain.
-     (Shop/sleep/proxmox/code-abuse/agent-health/card-topup/wake/
-     subdomain schedulers expose no stop handle yet — a tick of
-     theirs already running can still be cut at exit; residual.) */
+     (Proxmox/code-abuse/agent-health/card-topup/wake/subdomain
+     schedulers expose no stop handle yet — a tick of theirs already
+     running can still be cut at exit; residual.) */
   clearInterval(vncSweepTimer);
   clearInterval(rentalSweepTimer);
   for (const state of vncBridges.values()) {
@@ -638,6 +645,8 @@ const shutdown = (signal: string) => {
         },
       },
       { name: 'rental-sweep', run: async () => { await rentalSweepPromise; } },
+      { name: 'shop', run: () => stopShopScheduler() },
+      { name: 'sleep', run: () => stopSleepScheduler() },
       { name: 'backup', run: () => stopBackupScheduler() },
       { name: 'snapshot', run: () => stopSnapshotScheduler() },
       emailDrainTask(),

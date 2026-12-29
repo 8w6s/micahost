@@ -7,6 +7,11 @@ import { RateLimiter } from './rate-limit';
 const telemetryLimiter = new RateLimiter();
 export const TELEMETRY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 export const TELEMETRY_MAX_ROWS = 100_000;
+/** Đợt 24: per-account row cap. The old global cap evicted the
+ *  oldest rows overall, so one flooding account could erase every
+ *  other account's telemetry. Now a flooder only purges its own
+ *  oldest rows; total size is bounded by accounts x this cap. */
+export const TELEMETRY_MAX_ROWS_PER_ACCOUNT = 1_000;
 
 export interface DeviceTelemetryInput {
   accountId?: number | null;
@@ -61,6 +66,7 @@ export function ensureTelemetrySchema() {
     )
   `);
   db.run('CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC)');
+  db.run('CREATE INDEX IF NOT EXISTS idx_device_telemetry_account ON device_telemetry(account_id, id DESC)');
   initializedDbs.add(db);
   return db;
 }
@@ -108,8 +114,6 @@ function purgeExpired(db: ReturnType<typeof database>, now = Date.now()) {
   db.query('DELETE FROM device_telemetry WHERE created_at < ?').run(now - TELEMETRY_RETENTION_MS);
 }
 
-let insertsSinceCapSweep = 0;
-
 export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
   const vw = Math.max(0, Math.min(16384, Math.round(Number(input.viewportW) || 0)));
   const vh = Math.max(0, Math.min(16384, Math.round(Number(input.viewportH) || 0)));
@@ -153,24 +157,20 @@ export function recordDeviceTelemetry(input: DeviceTelemetryInput): void {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(input.accountId ?? null, vw, vh, sw, sh, dpr, maxTouch, orientation, path, ua, ip, now);
 
-  /* Retention: drop rows past the window; hard row cap as backstop.
-     Round6: COUNT(*) over up to 100k rows ran on EVERY insert — a
-     signed-in flooder turned each beacon into a full index scan.
-     The expiry purge is indexed and stays per-insert; the count/cap
-     sweep runs every 64 inserts (cap overshoot bounded by 63 rows). */
+  /* Retention: drop rows past the window, then enforce the
+     per-account cap by purging THIS account's oldest rows only
+     (đợt 24 — never another account's). The account index keeps
+     the offset scan bounded by the cap. */
   purgeExpired(db, now);
-  insertsSinceCapSweep += 1;
-  if (insertsSinceCapSweep >= 64) {
-    insertsSinceCapSweep = 0;
-    const count = db.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM device_telemetry').get()?.n ?? 0;
-    if (count > TELEMETRY_MAX_ROWS) {
-      db.query(
-        `DELETE FROM device_telemetry WHERE id IN (
-           SELECT id FROM device_telemetry ORDER BY created_at ASC LIMIT ?
-         )`,
-      ).run(count - TELEMETRY_MAX_ROWS);
-    }
-  }
+  db.query(
+    `DELETE FROM device_telemetry
+     WHERE account_id IS ? AND id IN (
+       SELECT id FROM device_telemetry
+       WHERE account_id IS ?
+       ORDER BY id DESC LIMIT -1 OFFSET ?
+     )`,
+  ).run(input.accountId ?? null, input.accountId ?? null,
+    TELEMETRY_MAX_ROWS_PER_ACCOUNT);
 }
 
 

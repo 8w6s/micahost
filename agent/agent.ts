@@ -2389,14 +2389,38 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
   }, 201);
 }
 
+/**
+ * Đợt 24: delete-by-name ownership proof for the youki fallback.
+ * A meta file alone is not proof: it must name THIS server and carry
+ * the youki runtime snapshot (a Docker-era meta, or a meta planted
+ * for another name, must not authorize removing a youki container
+ * that happens to share the name). Exported for tests.
+ */
+export function youkiDeleteOwnershipOk(
+  meta: ServerMeta | null, name: string,
+): boolean {
+  return Boolean(meta && meta.name === name
+    && meta.runtime?.backend === 'youki');
+}
+
 async function deleteServer(idOrName: string, keepFiles: boolean): Promise<Response> {
   if (youkiMode()) {
     const server = await resolveYouki(idOrName).catch(() => null);
     const name = server?.name ?? idOrName.replace(/^mica-/, '');
-    if (!server && !readMeta(name)) throw new AgentError(404, 'server not found');
+    if (!NAME_RE.test(name)) throw new AgentError(404, 'server not found');
+    const meta = server?.meta ?? readMeta(name);
+    if (!youkiDeleteOwnershipOk(meta, name)) {
+      throw new AgentError(404, 'server not found');
+    }
     if (server) await stopYoukiServer(server, true).catch(() => false);
-    await youki().remove(youkiId(name)).catch(() => null);
-    await youki().remove(`${youkiId(name)}-install`).catch(() => null);
+    /* Only remove youki containers whose bundle dir is ours: without
+       it, mica-<name> may be a foreign container sharing the name. */
+    if (fs.existsSync(youkiBundleDir(name))) {
+      await youki().remove(youkiId(name)).catch(() => null);
+    }
+    if (fs.existsSync(path.join(config.dataDir, '.youki', name, 'install-bundle'))) {
+      await youki().remove(`${youkiId(name)}-install`).catch(() => null);
+    }
     fs.rmSync(path.join(config.dataDir, '.youki', name), { recursive: true, force: true });
     youkiIpam().release(name);
     if (!keepFiles) {

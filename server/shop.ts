@@ -8,7 +8,7 @@ import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunk
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
-import { clampLimit, type AdminListFilter } from './pagination';
+import { clampLimit, clampOffset, type AdminListFilter } from './pagination';
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
@@ -4416,17 +4416,20 @@ export async function runBillingSweepChunked(options: {
 }
 
 let scheduler: ReturnType<typeof setInterval> | undefined;
+let schedulerTickPromise: Promise<void> | null = null;
+let schedulerStopped = false;
 
-export function startShopScheduler() {
+export function startShopScheduler(intervalMs = 15 * 60 * 1000, tickOverride?: () => Promise<void>) {
   if (scheduler) return;
+  schedulerStopped = false;
   // Perf3: drain sweep mail persisted by a previous process before
   // the first sweep adds more (durable email outbox).
   resumeCustomerEmailQueue();
   let running = false;
   const run = async () => {
-    if (running) return;
+    if (running || schedulerStopped) return;
     running = true;
-    recordHeartbeat('billing', 15 * 60 * 1000);
+    recordHeartbeat('billing', intervalMs);
     const billingStarted = performance.now();
     try {
       const auto = getAutomationSettings();
@@ -4451,27 +4454,48 @@ export function startShopScheduler() {
       recordSchedulerRun('billing', 'ok', (performance.now() - billingStarted) / 1000);
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) log.info('billing.run', { issued, cancelled, suspended, schedules, authRecords, expiredPending, sweptPartials, waitlistNotified: notifiedWaitlist.length });
     } catch (error) {
-      recordHeartbeatError('billing', 15 * 60 * 1000);
+      recordHeartbeatError('billing', intervalMs);
       recordSchedulerRun('billing', 'error', (performance.now() - billingStarted) / 1000);
       log.error('billing.run_failed', { err: error });
     } finally {
       running = false;
     }
   };
-  void run();
-  scheduler = setInterval(() => void run(), 15 * 60 * 1000);
+  const tick = () => {
+    if (schedulerStopped || schedulerTickPromise) return;
+    schedulerTickPromise = (tickOverride ?? run)().finally(() => { schedulerTickPromise = null; });
+  };
+  tick();
+  scheduler = setInterval(tick, intervalMs);
+  scheduler.unref?.();
   log.info('billing.scheduler_started');
 }
 
-export function listCustomerServices(accountId: number) {
+/** Đợt 24 shutdown: stop ticking, resolve once the in-flight billing
+ *  tick settles (same pattern as stopBackupScheduler). */
+export async function stopShopScheduler(): Promise<void> {
+  schedulerStopped = true;
+  if (scheduler) clearInterval(scheduler);
+  scheduler = undefined;
+  await schedulerTickPromise?.catch(() => {});
+}
+
+export function listCustomerServices(
+  accountId: number,
+  opts: { limit?: number; offset?: number } = {},
+) {
   const db = database();
-  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host
+  /* Đợt 24: bounded (default newest 200) — this loads on every
+     customer page; an account with thousands of services paid the
+     full scan + batched lookups per render. */
+  const rows = db.query<ShopService & { order_product_id: string }, [number, number, number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
     LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
-    WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
+    WHERE s.account_id = ? ORDER BY s.created_at DESC LIMIT ? OFFSET ?`)
+    .all(accountId, clampLimit(opts.limit ?? 200, 200, 1000), clampOffset(opts.offset ?? 0));
   if (!rows.length) return [];
   // Bughunt39: batched eligibility + open-invoice truth. Ux12 ran
   // 3-4 queries per service here (session/sleep/catalog), and this

@@ -1965,14 +1965,17 @@ export async function runSleepTick(now = Date.now(), deps: SleepDeps = defaultDe
 }
 
 let sleepScheduler: ReturnType<typeof setInterval> | undefined;
+let sleepTickPromise: Promise<void> | null = null;
+let sleepSchedulerStopped = false;
 
-export function startSleepScheduler() {
+export function startSleepScheduler(intervalMs = 60_000, tickOverride?: () => Promise<void>) {
   if (sleepScheduler) return;
+  sleepSchedulerStopped = false;
   let running = false;
   const run = async () => {
-    if (running) return;
+    if (running || sleepSchedulerStopped) return;
     running = true;
-    recordHeartbeat('auto-sleep', 60_000);
+    recordHeartbeat('auto-sleep', intervalMs);
     const sleepStarted = performance.now();
     try {
       const summary = await runSleepTick();
@@ -1981,14 +1984,28 @@ export function startSleepScheduler() {
         log.info('sleep.tick', { checked: summary.checked, slept: summary.slept, warned: summary.warned, chargedVnd: summary.chargedVnd, forcedSleep: summary.forcedSleep, errors: summary.errors });
       }
     } catch (error) {
-      recordHeartbeatError('auto-sleep', 60_000);
+      recordHeartbeatError('auto-sleep', intervalMs);
       recordSchedulerRun('auto-sleep', 'error', (performance.now() - sleepStarted) / 1000);
       log.error('sleep.scheduler_failed', { err: error });
     } finally {
       running = false;
     }
   };
-  void run();
-  sleepScheduler = setInterval(() => void run(), 60_000);
+  const tick = () => {
+    if (sleepSchedulerStopped || sleepTickPromise) return;
+    sleepTickPromise = (tickOverride ?? run)().finally(() => { sleepTickPromise = null; });
+  };
+  tick();
+  sleepScheduler = setInterval(tick, intervalMs);
+  sleepScheduler.unref?.();
   log.info('sleep.scheduler_started');
+}
+
+/** Đợt 24 shutdown: stop ticking, resolve once the in-flight sleep
+ *  tick settles (same pattern as stopBackupScheduler). */
+export async function stopSleepScheduler(): Promise<void> {
+  sleepSchedulerStopped = true;
+  if (sleepScheduler) clearInterval(sleepScheduler);
+  sleepScheduler = undefined;
+  await sleepTickPromise?.catch(() => {});
 }

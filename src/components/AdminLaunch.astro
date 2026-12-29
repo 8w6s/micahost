@@ -51,17 +51,19 @@ const blockers = readiness.checks.filter((c) => c.status === 'block');
 const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (c.status === 'warn' || c.status === 'manual') && c.href);
 ---
 <div class="lnc-stack">
-  <section class:list={['ws-card', 'lnc-summary', readiness.readyToSell ? 'ready' : 'blocked']} aria-labelledby="lnc-summary-title">
+  <section class:list={['ws-card', 'lnc-summary', readiness.verdict]} aria-labelledby="lnc-summary-title">
     <div class="lnc-summary-main">
       <span class="lnc-summary-icon"><Icon name={readiness.readyToSell ? 'mica-rocket' : 'mica-warning'} size={28} /></span>
       <div>
-        <h2 id="lnc-summary-title">{readiness.readyToSell
-          ? (lang === 'en'
-            ? `No blockers — ready to open sales${counts.warn || counts.manual ? ` (${counts.warn} warning(s), ${counts.manual} manual drill(s) remain)` : ''}`
-            : `Không còn mục chặn — sẵn sàng mở bán${counts.warn || counts.manual ? ` (còn ${counts.warn} cảnh báo, ${counts.manual} bước thủ công)` : ''}`)
-          : !readiness.production && counts.block === 0
-            ? (lang === 'en' ? 'Preview only: no blockers on this dev host — not a launch verdict' : 'Chỉ là xem trước: máy dev không còn mục chặn — chưa phải kết luận mở bán')
-            : (lang === 'en' ? `${counts.block} blocker(s) before opening sales` : `Còn ${counts.block} mục chặn trước khi mở bán`)}</h2>
+        <h2 id="lnc-summary-title">{readiness.verdict === 'ready'
+          ? (lang === 'en' ? 'Ready to open sales' : 'Sẵn sàng mở bán')
+          : readiness.verdict === 'conditional'
+            ? (lang === 'en'
+              ? `Not ready yet: no blockers, but ${counts.warn} warning(s) and ${counts.manual} manual drill(s) remain`
+              : `Chưa sẵn sàng: không còn mục chặn, nhưng còn ${counts.warn} cảnh báo và ${counts.manual} bước thủ công`)
+            : !readiness.production && counts.block === 0
+              ? (lang === 'en' ? 'Preview only: no blockers on this dev host — not a launch verdict' : 'Chỉ là xem trước: máy dev không còn mục chặn — chưa phải kết luận mở bán')
+              : (lang === 'en' ? `${counts.block} blocker(s) before opening sales` : `Còn ${counts.block} mục chặn trước khi mở bán`)}</h2>
         <p>{lang === 'en'
           ? 'Aggregates env validation, payment readiness, publish/quota state, node health and backup/SMTP checks. Warnings and manual drills still deserve a pass before announcing publicly. Full ordered runbook: docs/launch-checklist.md.'
           : 'Tổng hợp kiểm tra env, cổng thanh toán, xuất bản/quota, sức khỏe node và backup/SMTP. Cảnh báo và các bước thủ công vẫn nên rà xong trước khi công khai. Runbook đầy đủ theo thứ tự: docs/launch-checklist.md.'}</p>
@@ -213,6 +215,7 @@ const nextCheck = blockers.find((c) => c.href) ?? readiness.checks.find((c) => (
   .lnc-summary { display: grid; gap: .9rem; }
   .lnc-summary.ready { border-color: var(--success-border); }
   .lnc-summary.blocked { border-color: var(--danger-border); }
+  .lnc-summary.conditional { border-color: var(--warning-border, var(--danger-border)); }
   .lnc-summary-main { display: flex; gap: .9rem; align-items: flex-start; }
   .lnc-summary-main h2 { margin: 0 0 .3rem; font-size: 1.2rem; }
   .lnc-summary-main p { margin: 0; opacity: .85; max-width: 72ch; }
