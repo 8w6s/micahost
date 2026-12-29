@@ -149,8 +149,8 @@ test('H2: mining CPU samples and crash loop produce reports / hold', async () =>
       : { state: 'exited', cpuPercent: 0, netRxBytes: 0, netTxBytes: 0, restartCount: 0 },
     stop: async () => { stopped++; },
   };
-  for (let i = 0; i <= 6; i++) {
-    await abuse.runCodeAbuseSweep(t0 + i * 6 * 60_000, deps);
+  for (let i = 0; i <= 12; i++) {
+    await abuse.runCodeAbuseSweep(t0 + i * 3 * 60_000, deps);
   }
   expect(reportsFor(serviceId).some((r) => r.category === 'mining')).toBe(true);
   restarts = 6; // 6 crashes inside the window
@@ -158,4 +158,58 @@ test('H2: mining CPU samples and crash loop produce reports / hold', async () =>
   expect(s.crashHeld).toBeGreaterThanOrEqual(1);
   expect(stopped).toBeGreaterThanOrEqual(1);
   expect(reportsFor(serviceId).some((r) => r.summary.includes('crash-loop'))).toBe(true);
+});
+
+test('bughunt8: stats-unavailable sample does not double-count egress', async () => {
+  const serviceId = insertCodeService();
+  const t0 = Date.UTC(2026, 11, 15, 0, 0, 0);
+  let tx = 0;
+  let statsOk = true;
+  let stopped = 0;
+  const deps = {
+    inspect: async (_n: unknown, cid: string) => cid === `ctr-${serviceId.slice(0, 8)}`
+      ? {
+          state: 'running', cpuPercent: statsOk ? 1 : 0,
+          netRxBytes: 0, netTxBytes: statsOk ? tx : 0,
+          restartCount: 0, statsAvailable: statsOk,
+        }
+      : { state: 'exited', cpuPercent: 0, netRxBytes: 0, netTxBytes: 0, restartCount: 0 },
+    stop: async () => { stopped++; },
+  };
+  await abuse.runCodeAbuseSweep(t0, deps); // baseline
+  tx = 40 * 1024 ** 3; // 80% of mini 50GB, spread over days (no rate stop)
+  await abuse.runCodeAbuseSweep(t0 + 10 * 86_400_000, deps);
+  statsOk = false; // stats read fails: placeholder zeros
+  await abuse.runCodeAbuseSweep(t0 + 10 * 86_400_000 + 60_000, deps);
+  statsOk = true;
+  tx = 40.1 * 1024 ** 3;
+  const s = await abuse.runCodeAbuseSweep(t0 + 10 * 86_400_000 + 120_000, deps);
+  // Before the fix the zero sample reset last_tx_counter and the whole
+  // 40.1GB was counted again -> exceeded -> wrongful stop.
+  expect(stopped).toBe(0);
+  expect(s.egressStopped).toBe(0);
+  const row = database().query<{ tx_bytes_period: number }, [string]>(
+    'SELECT tx_bytes_period FROM code_usage_state WHERE service_id = ?',
+  ).get(serviceId);
+  expect(row!.tx_bytes_period).toBeLessThan(41 * 1024 ** 3);
+});
+
+test('bughunt8: egress power hold blocks restart until quota resets', async () => {
+  const serviceId = insertCodeService();
+  const now = Date.now();
+  // No usage yet: no hold.
+  expect(abuse.codeEgressPowerHold(serviceId, now)).toBeNull();
+  const t0 = now - 60_000;
+  let tx = 0;
+  const deps = {
+    inspect: async (_n: unknown, cid: string) => cid === `ctr-${serviceId.slice(0, 8)}`
+      ? { state: 'running', cpuPercent: 1, netRxBytes: 0, netTxBytes: tx, restartCount: 0 }
+      : { state: 'exited', cpuPercent: 0, netRxBytes: 0, netTxBytes: 0, restartCount: 0 },
+    stop: async () => {},
+  };
+  await abuse.runCodeAbuseSweep(t0, deps);
+  tx = 55 * 1024 ** 3; // over mini 50GB quota
+  await abuse.runCodeAbuseSweep(now, deps);
+  const hold = abuse.codeEgressPowerHold(serviceId, now);
+  expect(hold).toContain('quota egress');
 });

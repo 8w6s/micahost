@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { database } from './accounts';
 import {
   assertCodeServiceAccess,
-  codeTier,
+  codeTierStrict,
+  FREE_CODE_TIER,
   egressCycleAnchorDayFor,
   evaluateCrashLoop,
   evaluateEgressUsage,
@@ -55,6 +56,12 @@ export interface CodeUsageSample {
   netRxBytes: number;
   netTxBytes: number;
   restartCount?: number;
+  /** Bughunt8: false when the stats read failed and counters/CPU are
+   *  placeholder zeros (Hunt72). Such a sample must never be metered:
+   *  recording last_tx_counter=0 makes the next real counter count
+   *  the whole period again (double-count -> wrongful stop), and a
+   *  0% CPU row poisons the mining window. */
+  statsAvailable?: boolean;
 }
 
 export interface CodeAbuseDeps {
@@ -232,13 +239,30 @@ export async function runCodeAbuseSweep(
     egressRestored: 0, rateStopped: 0, miningFlagged: 0, crashHeld: 0,
     idle: 0, errors: 0,
   };
+  /* Bughunt8: purge retained secrets/usage of terminated code services.
+     assertEnvWritable already refuses NEW tokens on a terminated
+     service as a retention risk, but the old token rows (and usage
+     state) lived forever unless the service row itself was deleted. */
+  try {
+    db.run(`DELETE FROM service_code_env WHERE service_id IN
+      (SELECT id FROM services WHERE panel_type = 'code' AND status = 'terminated')`);
+    db.run(`DELETE FROM code_usage_state WHERE service_id IN
+      (SELECT id FROM services WHERE panel_type = 'code' AND status = 'terminated')`);
+    db.run(`DELETE FROM code_cpu_samples WHERE service_id IN
+      (SELECT id FROM services WHERE panel_type = 'code' AND status IN ('terminated', 'suspended'))`);
+  } catch { /* tables may not exist on a fresh DB; schema ensured above */ }
+  /* Bughunt8: rotate the 500-service window by oldest sample first.
+     A bare LIMIT 500 returned the same set every minute, so service
+     501+ was never metered at all (permanent quota bypass). */
   const services = db.query<CodeServiceRow, []>(`
     SELECT s.id, s.account_id, s.docker_container_id, s.infra_node_id, cp.provision_config, s.created_at, s.activated_at
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
+    LEFT JOIN code_usage_state u ON u.service_id = s.id
     WHERE s.panel_type = 'code' AND s.status = 'active'
       AND s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL
+    ORDER BY COALESCE(u.last_sample_at, 0) ASC
     LIMIT 500
   `).all();
   // L11: refresh `now` per service on live sweeps (a long sequential
@@ -268,17 +292,42 @@ export async function runCodeAbuseSweep(
     try {
       const nodeRow = db.query<InfraNode, [string]>('SELECT * FROM infra_nodes WHERE id = ?')
         .get(svc.infra_node_id);
-      if (!nodeRow) continue;
+      if (!nodeRow) {
+        /* Bughunt8: a deleted node silently unmonitored the service
+           while the scheduler heartbeat stayed ok. Count it. */
+        summary.errors++;
+        log.warn('code-abuse.node_missing', { serviceId: svc.id, nodeId: svc.infra_node_id });
+        continue;
+      }
       const node = { ...nodeRow, auth_token: decryptInfraNodeToken(nodeRow.id, nodeRow.auth_token) };
       let tierId: string | undefined;
       try {
         tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;
       } catch { /* fall back to standard tier */ }
-      const tier = codeTier(tierId);
-      const sample = await inspect(node, svc.docker_container_id);
+      /* Bughunt8: an unresolvable tier enforces the most restrictive
+         (Free) limits, never Standard fail-open. */
+      const tier = codeTierStrict(tierId) ?? FREE_CODE_TIER;
+      const rawSample = await inspect(node, svc.docker_container_id);
+      /* Bughunt8: sanitize daemon/agent numbers — NaN/negative counters
+         used to flow into metering and evaluate as verdict 'ok'. */
+      const sane = (v: number) => (Number.isFinite(v) && v >= 0 ? v : 0);
+      const sample: CodeUsageSample = {
+        ...rawSample,
+        cpuPercent: sane(rawSample.cpuPercent),
+        netRxBytes: sane(rawSample.netRxBytes),
+        netTxBytes: sane(rawSample.netTxBytes),
+        restartCount: rawSample.restartCount === undefined ? undefined : sane(rawSample.restartCount),
+        statsAvailable: rawSample.statsAvailable !== false
+          && [rawSample.cpuPercent, rawSample.netRxBytes, rawSample.netTxBytes].every((v) => Number.isFinite(v) && v >= 0),
+      };
+      const statsOk = sample.statsAvailable !== false;
       summary.sampled++;
 
-      const anchorDay = egressCycleAnchorDayFor(svc.activated_at ?? svc.created_at);
+      /* Bughunt8: anchor on created_at everywhere. Provisioning sends the
+         agent its anchor before activated_at exists (so the agent anchors
+         on the order day); anchoring the panel on activated_at made the
+         period keys diverge forever and silently killed agent merging. */
+      const anchorDay = egressCycleAnchorDayFor(svc.created_at);
       const period = egressPeriodFor(now, anchorDay);
       const periodKey = period.key;
 
@@ -296,7 +345,24 @@ export async function runCodeAbuseSweep(
       let rxPeriod = samePeriod ? (prev.rx_bytes_period ?? 0) : 0;
       let txDelta = 0;
       let rxDelta = 0;
-      if (prev && prev.last_tx_counter !== null) {
+      if (!statsOk) {
+        /* Bughunt8: placeholder-zero sample — keep the previous counters
+           and period totals untouched (see CodeUsageSample). */
+        txDelta = 0;
+        rxDelta = 0;
+      } else if (!prev) {
+        /* Bughunt8: first sample of a freshly activated service counts
+           the counter so far — flooding between container start and
+           the first sweep used to be free. An old service first seen
+           by a newly deployed sampler keeps the baseline behaviour. */
+        const bornAt = svc.activated_at ?? svc.created_at;
+        if (now - bornAt <= 10 * 60_000) {
+          txDelta = sample.netTxBytes;
+          rxDelta = sample.netRxBytes;
+          txPeriod += txDelta;
+          rxPeriod += rxDelta;
+        }
+      } else if (prev.last_tx_counter !== null) {
         // Counter reset (container recreated) => current counter is the delta.
         txDelta = sample.netTxBytes >= prev.last_tx_counter
           ? sample.netTxBytes - prev.last_tx_counter
@@ -366,7 +432,7 @@ export async function runCodeAbuseSweep(
       const crashVerdict = evaluateCrashLoop(crashes, now);
 
       /* CPU samples for mining detection (only while running). */
-      if (sample.state === 'running') {
+      if (sample.state === 'running' && statsOk) {
         const pctOfCap = tier.cpuPercent > 0
           ? Math.min(400, (sample.cpuPercent / tier.cpuPercent) * 100)
           : 0;
@@ -385,8 +451,14 @@ export async function runCodeAbuseSweep(
       const egress = evaluateEgressUsage({ txBytesThisPeriod: txPeriod, tier });
       const rateBytesPerSec = intervalMs >= 30_000 ? txDelta / (intervalMs / 1000) : 0;
       const rateCapBytesPerSec = (tier.egressMbps * 1_000_000) / 8;
-      const rateBreach = rateBytesPerSec > rateCapBytesPerSec * 1.25;
-      let rateBreaches = rateBreach ? (prev?.rate_breaches ?? 0) + 1 : 0;
+      const rateBreach = statsOk && rateBytesPerSec > rateCapBytesPerSec * 1.25;
+      /* Bughunt8: score instead of consecutive-count. Breach +2, clean
+         interval -1, stop at >=4: two consecutive breaches still stop,
+         but flood/rest/flood alternation no longer resets forever.
+         A long sampling gap expires stale evidence. */
+      const prevBreaches = intervalMs > 5 * 60_000 ? 0 : (prev?.rate_breaches ?? 0);
+      let rateBreaches = !statsOk ? prevBreaches
+        : rateBreach ? prevBreaches + 2 : Math.max(0, prevBreaches - 1);
 
       const policy = decideEgressPolicy({
         verdict: egress.verdict, shapingApplied, throttledMbps,
@@ -451,30 +523,103 @@ export async function runCodeAbuseSweep(
           kind: 'egress-exceeded', counter: 'egressStopped',
           summary: `Đã dùng ${egress.usedGb}/${egress.quotaGb} GB egress kỳ này (gói ${tier.name}) — hệ thống đã dừng container để bảo vệ node; liên hệ hỗ trợ hoặc chờ kỳ sau.`,
         };
-      } else if (rateBreaches >= 2) {
+      } else if (rateBreaches >= 4) {
         // Sustained rate above cap despite shaping (or without it): the
         // reactive stop stays as the bound against a flooder.
         mustStop = {
           kind: 'egress-rate', counter: 'rateStopped',
           summary: `Egress vượt trần tốc độ gói ${tier.name} (${tier.egressMbps} Mbps) liên tục — hệ thống đã dừng container; kiểm tra code có vòng lặp gửi dữ liệu không.`,
         };
-        rateBreaches = 0;
       } else if (crashVerdict.hold) {
         mustStop = {
           kind: 'crash-loop', counter: 'crashHeld',
           summary: `Container crash ${crashVerdict.crashesInWindow} lần trong 10 phút — hệ thống giữ ở trạng thái dừng; kiểm tra log/token rồi khởi động lại thủ công.`,
         };
-        crashes = [];
       }
 
+      /* Bughunt8: persist metering BEFORE enforcing. Previously the
+         upsert ran after stop/report, so a stop failure (or crash)
+         discarded the sample: the flood that triggered the stop was
+         never metered and the customer got that quota back. Evidence
+         (crashes/rate score) is cleared only after the stop+report
+         actually happened — a sample taken while the container was
+         'restarting'/'exited' used to erase it silently. */
+      const persistState = () => {
+        db.query(`INSERT INTO code_usage_state
+          (service_id, period_key, tx_bytes_period, rx_bytes_period, last_tx_counter, last_rx_counter,
+           last_sample_at, last_restart_count, crash_timestamps, rate_breaches, updated_at,
+           period_start, period_end, anchor_day, quota_gb, egress_mbps, throttled_mbps,
+           shaping_applied, shaping_method, shaping_reason, accounting_source)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(service_id) DO UPDATE SET
+            period_key = excluded.period_key,
+            tx_bytes_period = excluded.tx_bytes_period,
+            rx_bytes_period = excluded.rx_bytes_period,
+            last_tx_counter = excluded.last_tx_counter,
+            last_rx_counter = excluded.last_rx_counter,
+            last_sample_at = excluded.last_sample_at,
+            last_restart_count = excluded.last_restart_count,
+            crash_timestamps = excluded.crash_timestamps,
+            rate_breaches = excluded.rate_breaches,
+            updated_at = excluded.updated_at,
+            period_start = excluded.period_start,
+            period_end = excluded.period_end,
+            anchor_day = excluded.anchor_day,
+            quota_gb = excluded.quota_gb,
+            egress_mbps = excluded.egress_mbps,
+            throttled_mbps = excluded.throttled_mbps,
+            shaping_applied = excluded.shaping_applied,
+            shaping_method = excluded.shaping_method,
+            shaping_reason = excluded.shaping_reason,
+            accounting_source = excluded.accounting_source`)
+          .run(
+            svc.id, periodKey, txPeriod, rxPeriod,
+            statsOk ? sample.netTxBytes : (prev?.last_tx_counter ?? null),
+            statsOk ? sample.netRxBytes : (prev?.last_rx_counter ?? null),
+            now, restartCount, JSON.stringify(crashes), rateBreaches, now,
+            period.start, period.end, anchorDay, tier.egressQuotaGbPerMonth,
+            tier.egressMbps, throttledMbps, shapingApplied ? 1 : 0,
+            shapingMethod, shapingReason, accountingSource,
+          );
+      };
+      persistState();
+
       if (mustStop && sample.state === 'running') {
-        await stop(node, svc.docker_container_id);
-        summary[mustStop.counter]++;
+        try {
+          await stop(node, svc.docker_container_id);
+          summary[mustStop.counter]++;
+          flagReport(db, {
+            serviceId: svc.id, accountId: svc.account_id, kind: mustStop.kind,
+            category: 'resource_abuse', severity: 'high',
+            summary: mustStop.summary, actioned: true, now,
+          });
+          if (mustStop.kind === 'crash-loop') crashes = [];
+          if (mustStop.kind === 'egress-rate') rateBreaches = 0;
+          persistState();
+        } catch (error) {
+          /* Stop failed: metering is already persisted, evidence stays
+             for the next sweep, and the failure is counted — not a
+             silent retry loop with no trace. */
+          summary.errors++;
+          log.warn('code-abuse.stop_failed', { serviceId: svc.id, kind: mustStop.kind, err: error });
+          flagReport(db, {
+            serviceId: svc.id, accountId: svc.account_id, kind: `${mustStop.kind}-stop-failed`,
+            category: 'resource_abuse', severity: 'high',
+            summary: `Hệ thống không dừng được container (${mustStop.kind}) — cần admin kiểm tra node. ${mustStop.summary}`,
+            actioned: false, now,
+          });
+        }
+      } else if (mustStop) {
+        /* Not running (crash-looping 'restarting', already exited):
+           still file the report and clear the evidence it covers. */
         flagReport(db, {
           serviceId: svc.id, accountId: svc.account_id, kind: mustStop.kind,
           category: 'resource_abuse', severity: 'high',
           summary: mustStop.summary, actioned: true, now,
         });
+        if (mustStop.kind === 'crash-loop') { crashes = []; summary.crashHeld++; }
+        if (mustStop.kind === 'egress-rate') rateBreaches = 0;
+        persistState();
       } else if (egress.verdict === 'warn') {
         if (flagReport(db, {
           serviceId: svc.id, accountId: svc.account_id, kind: 'egress-warn',
@@ -491,40 +636,6 @@ export async function runCodeAbuseSweep(
         })) summary.miningFlagged++;
       }
 
-      db.query(`INSERT INTO code_usage_state
-        (service_id, period_key, tx_bytes_period, rx_bytes_period, last_tx_counter, last_rx_counter,
-         last_sample_at, last_restart_count, crash_timestamps, rate_breaches, updated_at,
-         period_start, period_end, anchor_day, quota_gb, egress_mbps, throttled_mbps,
-         shaping_applied, shaping_method, shaping_reason, accounting_source)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(service_id) DO UPDATE SET
-          period_key = excluded.period_key,
-          tx_bytes_period = excluded.tx_bytes_period,
-          rx_bytes_period = excluded.rx_bytes_period,
-          last_tx_counter = excluded.last_tx_counter,
-          last_rx_counter = excluded.last_rx_counter,
-          last_sample_at = excluded.last_sample_at,
-          last_restart_count = excluded.last_restart_count,
-          crash_timestamps = excluded.crash_timestamps,
-          rate_breaches = excluded.rate_breaches,
-          updated_at = excluded.updated_at,
-          period_start = excluded.period_start,
-          period_end = excluded.period_end,
-          anchor_day = excluded.anchor_day,
-          quota_gb = excluded.quota_gb,
-          egress_mbps = excluded.egress_mbps,
-          throttled_mbps = excluded.throttled_mbps,
-          shaping_applied = excluded.shaping_applied,
-          shaping_method = excluded.shaping_method,
-          shaping_reason = excluded.shaping_reason,
-          accounting_source = excluded.accounting_source`)
-        .run(
-          svc.id, periodKey, txPeriod, rxPeriod, sample.netTxBytes, sample.netRxBytes,
-          now, restartCount, JSON.stringify(crashes), rateBreaches, now,
-          period.start, period.end, anchorDay, tier.egressQuotaGbPerMonth,
-          tier.egressMbps, throttledMbps, shapingApplied ? 1 : 0,
-          shapingMethod, shapingReason, accountingSource,
-        );
     } catch (error) {
       summary.errors++;
       log.warn('code-abuse.sweep_failed', { serviceId: svc.id, err: error });
@@ -581,8 +692,8 @@ export function getCodeEgressUsage(
   try {
     tierId = (JSON.parse(svc?.provision_config ?? '{}') as { codeTier?: string }).codeTier;
   } catch { /* standard tier fallback */ }
-  const tier = codeTier(tierId);
-  const anchorDay = egressCycleAnchorDayFor(svc?.activated_at ?? svc?.created_at ?? now);
+  const tier = codeTierStrict(tierId) ?? FREE_CODE_TIER;
+  const anchorDay = egressCycleAnchorDayFor(svc?.created_at ?? now);
   const period = egressPeriodFor(now, anchorDay);
   const row = db.query<{
     period_key: string; tx_bytes_period: number; rx_bytes_period: number;
@@ -620,6 +731,45 @@ export function getCodeEgressUsage(
   };
 }
 
+
+
+/** Bughunt8: egress hold for panel power. Exceeding the period quota
+ *  used to only stop the container once; the customer pressed start
+ *  and flooded until the next sweep, repeatably. While the current
+ *  period is at/over quota (and not throttled-with-shaping, which is
+ *  the sanctioned degraded mode), start/restart is refused. The hold
+ *  lifts by itself next period or on upgrade (quota read live). */
+export function codeEgressPowerHold(serviceId: string, now = Date.now()): string | null {
+  try {
+    const db = database();
+    const svc = db.query<{ panel_type: string; provision_config: string | null; created_at: number }, [string]>(`
+      SELECT s.panel_type, cp.provision_config, s.created_at
+      FROM services s
+      JOIN orders o ON o.id = s.order_id
+      LEFT JOIN catalog_products cp ON cp.id = o.product_id
+      WHERE s.id = ?
+    `).get(serviceId);
+    if (!svc || svc.panel_type !== 'code') return null;
+    let tierId: string | undefined;
+    try {
+      tierId = (JSON.parse(svc.provision_config ?? '{}') as { codeTier?: string }).codeTier;
+    } catch { /* strict fallback below */ }
+    const tier = codeTierStrict(tierId) ?? FREE_CODE_TIER;
+    const period = egressPeriodFor(now, egressCycleAnchorDayFor(svc.created_at));
+    ensureCodeAbuseSchema(db);
+    const row = db.query<{
+      period_key: string; tx_bytes_period: number;
+      throttled_mbps: number | null; shaping_applied: number;
+    }, [string]>('SELECT * FROM code_usage_state WHERE service_id = ?').get(serviceId);
+    if (!row || row.period_key !== period.key) return null;
+    if (row.throttled_mbps !== null && row.shaping_applied === 1) return null;
+    const quotaBytes = tier.egressQuotaGbPerMonth * 1024 ** 3;
+    if (row.tx_bytes_period < quotaBytes) return null;
+    return `Đã dùng hết quota egress kỳ này (${tier.egressQuotaGbPerMonth} GB, gói ${tier.name}). Container được khởi động lại khi sang kỳ mới hoặc nâng gói.`;
+  } catch {
+    return null;
+  }
+}
 
 let codeAbuseScheduler: ReturnType<typeof setInterval> | undefined;
 

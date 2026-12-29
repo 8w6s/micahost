@@ -211,12 +211,22 @@ describe('egress, mining, crash-loop policy', () => {
 
   test('sustained CPU flags mining suspect only when pinned >=30min', () => {
     const t0 = Date.now();
-    const pinned = Array.from({ length: 7 }, (_, i) => ({ at: t0 + i * 5 * 60_000, cpuPercentOfCap: 97 }));
+    // Sampler runs every minute: 31 samples over 30 minutes.
+    const pinned = Array.from({ length: 31 }, (_, i) => ({ at: t0 + i * 60_000, cpuPercentOfCap: 97 }));
     expect(evaluateSustainedCpu(pinned).flagged).toBe(true);
     const bursty = pinned.map((s, i) => ({ ...s, cpuPercentOfCap: i % 2 ? 20 : 98 }));
     expect(evaluateSustainedCpu(bursty).flagged).toBe(false);
     const short = pinned.slice(0, 3);
     expect(evaluateSustainedCpu(short).flagged).toBe(false);
+    // Bughunt8: one quiet sample no longer vetoes a pinned window, and
+    // two hot samples 31 minutes apart (sparse) do not flag.
+    const oneQuiet = pinned.map((s, i) => ({ ...s, cpuPercentOfCap: i === 15 ? 10 : 97 }));
+    expect(evaluateSustainedCpu(oneQuiet).flagged).toBe(true);
+    const sparse = [
+      { at: t0, cpuPercentOfCap: 97 },
+      { at: t0 + 31 * 60_000, cpuPercentOfCap: 97 },
+    ];
+    expect(evaluateSustainedCpu(sparse).flagged).toBe(false);
   });
 
   test('crash-loop backoff doubles, caps, and holds after 5 in 10min', () => {
