@@ -347,9 +347,9 @@ ghost = sign-out/tertiary. Readability tokens unchanged.
 Keep the white/sky direction, remove the glare: blue-grey page
 (`--bg #dde8f1`), off-white cards (`--surface #f3f7fa`, never pure
 white), deeper hero wash (`#bfd9ee` -> `--bg`), darker ink/muted/dim
-(`#071c33` / `#21476d` / `#31597f`), stronger borders
+(`#071c33` / `#1a3a5c` / `#24486b`), stronger borders
 (`rgba(11,60,110,.34)`, `--border-strong #5f93ba`), deeper brand
-(`#0369a1`). Header is blue-grey `--header-surface #c2d5e6`
+(`#075985`). Header is blue-grey `--header-surface #c2d5e6`
 (Color3, user: navbar still too bright — darker than `--bg`,
 `--header-border #4f83ad`) so logo/nav read clearly without glare; hero circles/sparkles are blue,
 not white-on-light. Pure white is reserved for text on brand and
