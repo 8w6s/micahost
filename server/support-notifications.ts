@@ -148,10 +148,15 @@ export function isSecurityTicketSubject(subject: string): boolean {
     .replace(/đ/g, 'd').replace(/Đ/g, 'D')
     .toLowerCase()
     .replace(/[-_]+/g, ' ');
-  // Anywhere, not just the published tag position: reporters write
-  // "Báo cáo bảo mật: IDOR…" naturally, and a false positive only
-  // turns one notification subject generic.
-  return /\b(bao mat|security|lo hong|vulnerability|bug bounty|idor|xss|csrf|sql injection|rce)\b/.test(flat);
+  // Beyond the published tag position: reporters write "Báo cáo bảo
+  // mật: IDOR…" / "Critical security: …" naturally. But a plain
+  // question about account security ("Hỏi về bảo mật tài khoản") is a
+  // normal ticket and keeps its subject (hunt69).
+  return /^\s*[[({\u3010]?\s*(bao mat|security|lo hong|vulnerability|bug bounty)\b/.test(flat)
+    || /[[({\u3010]\s*(bao mat|security|lo hong|vulnerability|bug bounty)\s*[\])}\u3011]/.test(flat)
+    || /\b(bao mat|security|lo hong|vulnerability|bug bounty)\s*:/.test(flat)
+    || /\b(bao cao|report|phat hien|found|critical|nghiem trong)\b[^.]{0,40}\b(bao mat|security|lo hong|vulnerability)\b/.test(flat)
+    || /\b(idor|xss|csrf|sql injection|rce|ssrf|auth bypass|privilege escalation)\b/.test(flat);
 }
 
 /** Subject safe to quote in notification email, or null to redact. */

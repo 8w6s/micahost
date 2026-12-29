@@ -382,7 +382,7 @@ CREATE TABLE money_idempotency (
     status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
     result_json TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL, claim_token TEXT,
     PRIMARY KEY (account_id, action, idempotency_key)
   );
 
