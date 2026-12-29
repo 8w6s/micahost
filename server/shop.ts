@@ -473,15 +473,33 @@ export interface PaymentSettings {
   note: string;
 }
 
+/* Round9: BANKS is a static package table; filtering + localeCompare
+   sorting it ran on every checkout-availability / payment-snapshot
+   call. Compute once; hand out a copy so a caller sorting/splicing
+   its list cannot poison the cache. */
+let paymentBanksCache: Array<{ bin: string; code: string; short_name: string; name: string }> | null = null;
 export function listPaymentBanks() {
-  return BANKS.filter((bank) => bank.transferSupported === 1)
+  paymentBanksCache ??= BANKS.filter((bank) => bank.transferSupported === 1)
     .map((bank) => ({ bin: bank.bin, code: bank.code, short_name: bank.shortName, name: bank.name }))
     .sort((a, b) => a.short_name.localeCompare(b.short_name, 'vi'));
+  return paymentBanksCache.slice();
+}
+
+/* Round9: shop_settings also holds large JSON blobs and encrypted
+   credential settings; reading the whole table on every checkout /
+   invoice-snapshot call materialized all of it to use five keys.
+   Select only the keys each reader actually consumes. */
+function shopSettingValues(keys: readonly string[]): Record<string, string> {
+  const rows = database().query<{ key: string; value: string }, string[]>(
+    `SELECT key, value FROM shop_settings WHERE key IN (${keys.map(() => '?').join(', ')})`,
+  ).all(...keys);
+  return Object.fromEntries(rows.map((row) => [row.key, row.value]));
 }
 
 export function getPaymentSettings(): PaymentSettings {
-  const rows = database().query<{ key: string; value: string }, []>('SELECT key, value FROM shop_settings').all();
-  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  const values = shopSettingValues(
+    ['bank_name', 'bank_bin', 'account_number', 'account_name', 'payment_note'],
+  );
   return {
     bank_name: values.bank_name ?? '',
     bank_bin: values.bank_bin ?? '',
@@ -550,8 +568,10 @@ export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, i
 }
 
 export function isCheckoutAvailable() {
-  const rows = database().query<{ key: string; value: string }, []>('SELECT key, value FROM shop_settings').all();
-  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  const values = shopSettingValues([
+    'bank_name', 'bank_bin', 'account_number', 'account_name',
+    'sepay_settings', 'fx_rates', 'crypto_settings', 'paypal_settings',
+  ]);
   const bankReady = Boolean(values.bank_name && values.account_number && values.account_name);
   if (bankReady) return true;
   let sepay: Record<string, unknown> | null = null;
@@ -7260,17 +7280,22 @@ function currentNodeAllocations(
   db: ReturnType<typeof database>,
   excludeServiceId?: string,
 ): Map<string, NodeAllocation> {
-  const rows = db.query<{ infra_node_id: string; cpu: string; ram: string; disk: string }, [string | null, string | null]>(
-    `SELECT infra_node_id, cpu, ram, disk FROM services
+  /* Round9: this scan runs inside the reserve transaction (write
+     lock held) on every provision, and materialized + spec-parsed
+     one row per allocated service. Distinct (node, cpu, ram, disk)
+     combos are a handful — GROUP BY them and multiply. */
+  const rows = db.query<{ infra_node_id: string; cpu: string; ram: string; disk: string; cnt: number }, [string | null, string | null]>(
+    `SELECT infra_node_id, cpu, ram, disk, COUNT(*) AS cnt FROM services
      WHERE infra_node_id IS NOT NULL AND status IN ('active', 'suspended', 'provisioning', 'pending')
-       AND (? IS NULL OR id <> ?)`,
+       AND (? IS NULL OR id <> ?)
+     GROUP BY infra_node_id, cpu, ram, disk`,
   ).all(excludeServiceId ?? null, excludeServiceId ?? null);
   const allocations = new Map<string, NodeAllocation>();
   for (const row of rows) {
     const current = allocations.get(row.infra_node_id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };
-    current.cores += parseSpecCores(row.cpu);
-    current.memoryMb += parseSpecMb(row.ram, 1024);
-    current.diskMb += parseSpecMb(row.disk, 10240);
+    current.cores += parseSpecCores(row.cpu) * row.cnt;
+    current.memoryMb += parseSpecMb(row.ram, 1024) * row.cnt;
+    current.diskMb += parseSpecMb(row.disk, 10240) * row.cnt;
     allocations.set(row.infra_node_id, current);
   }
   return allocations;

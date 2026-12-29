@@ -237,17 +237,25 @@ const placeholders = (ids: string[]) => ids.map(() => '?').join(', ');
 export function freePoolUsage(db = database(), now = Date.now()) {
   const freeIds = productIdsWithConfig(db, 'codeTier', (c) => c.codeTier === 'free');
   if (!freeIds.length) return { ramGb: 0, count: 0 };
-  const rows = db.query<{ ram: string }, (number | string)[]>(`
-    SELECT s.ram FROM services s
+  /* Round9: GROUP BY the spec string — distinct RAM labels are a
+     handful, so quota scans stop materializing one row (and one
+     regex parse) per service on every order-page/checkout read. */
+  const rows = db.query<{ ram: string; cnt: number }, (number | string)[]>(`
+    SELECT s.ram, COUNT(*) AS cnt FROM services s
     JOIN orders o ON o.id = s.order_id
     WHERE s.panel_type = 'code'
       AND s.status IN ('pending', 'provisioning', 'active', 'suspended')
       AND s.expires_at > ?
       AND o.product_id IN (${placeholders(freeIds)})
+    GROUP BY s.ram
   `).all(now, ...freeIds);
   let ramGb = 0;
-  for (const row of rows) ramGb += parseRamGb(row.ram) ?? 0;
-  return { ramGb: round2(ramGb), count: rows.length };
+  let count = 0;
+  for (const row of rows) {
+    ramGb += (parseRamGb(row.ram) ?? 0) * row.cnt;
+    count += row.cnt;
+  }
+  return { ramGb: round2(ramGb), count };
 }
 
 export interface FreePoolState {
@@ -309,8 +317,8 @@ export function soldMonthlyRam(db = database(), now = Date.now()) {
   const hasSessions = tableExists(db, 'rental_sessions');
   const hasSleep = tableExists(db, 'service_sleep_settings');
   const payByPlayIds = productIdsWithConfig(db, 'pay_by_play', (c) => c.billingType === 'pay_by_play');
-  const rows = db.query<{ panel_type: string; ram: string }, (number | string)[]>(`
-    SELECT s.panel_type, s.ram
+  const rows = db.query<{ panel_type: string; ram: string; cnt: number }, (number | string)[]>(`
+    SELECT s.panel_type, s.ram, COUNT(*) AS cnt
     FROM services s
     JOIN orders o ON o.id = s.order_id
     ${hasSleep ? 'LEFT JOIN service_sleep_settings ss ON ss.service_id = s.id' : ''}
@@ -320,13 +328,14 @@ export function soldMonthlyRam(db = database(), now = Date.now()) {
       ${hasSessions ? 'AND NOT EXISTS (SELECT 1 FROM rental_sessions rs WHERE rs.service_id = s.id)' : ''}
       ${hasSleep ? "AND COALESCE(ss.billing_type, 'monthly') != 'pay_by_play'" : ''}
       ${payByPlayIds.length ? `AND o.product_id NOT IN (${placeholders(payByPlayIds)})` : ''}
+    GROUP BY s.panel_type, s.ram
   `).all(now, ...payByPlayIds);
   let gameRamGb = 0;
   let gameCount = 0;
   let codeRamGb = 0;
   for (const row of rows) {
-    const ram = parseRamGb(row.ram) ?? 0;
-    if (row.panel_type === 'game') { gameRamGb += ram; gameCount += 1; }
+    const ram = (parseRamGb(row.ram) ?? 0) * row.cnt;
+    if (row.panel_type === 'game') { gameRamGb += ram; gameCount += row.cnt; }
     else codeRamGb += ram;
   }
   return { gameRamGb: round2(gameRamGb), gameCount, codeRamGb: round2(codeRamGb) };
@@ -362,16 +371,18 @@ export function quotaState(now = Date.now(), opts: { snapshot?: boolean } = {}):
   // Bughunt24: a legacy notified hold for a licensing-held game can
   // never convert to an order — it must not eat monthly quota.
   const reservedRows = db.query<{
-    ram_gb: number; panel_type: string | null; provision_config: string | null;
+    ram: number; cnt: number; panel_type: string | null; provision_config: string | null;
   }, [number]>(
-    `SELECT w.ram_gb, cp.panel_type, cp.provision_config FROM plan_waitlist w
+    `SELECT COALESCE(SUM(w.ram_gb), 0) AS ram, COUNT(*) AS cnt,
+       cp.panel_type, cp.provision_config FROM plan_waitlist w
      LEFT JOIN catalog_products cp ON cp.id = w.product_id
-     WHERE w.status = 'notified' AND w.hold_until > ?`,
+     WHERE w.status = 'notified' AND w.hold_until > ?
+     GROUP BY cp.panel_type, cp.provision_config`,
   ).all(now).filter((row) => row.panel_type !== 'game'
     || gspPolicyForEggId(eggIdFromProvisionConfig(row.provision_config)).sellable);
   const reserved = {
-    ram: reservedRows.reduce((sum, row) => sum + row.ram_gb, 0),
-    cnt: reservedRows.length,
+    ram: reservedRows.reduce((sum, row) => sum + row.ram, 0),
+    cnt: reservedRows.reduce((sum, row) => sum + row.cnt, 0),
   };
   const waiting = db.query<{ cnt: number }, []>(
     "SELECT COUNT(*) AS cnt FROM plan_waitlist WHERE status = 'waiting'",
@@ -1556,25 +1567,40 @@ export function leaveWaitlist(accountId: number, productId: string): boolean {
   ).run(Date.now(), accountId, productId).changes > 0;
 }
 
+/* Round9 N+1: position was two queries per listed entry (rowid
+   lookup + COUNT of everyone ahead), so the 200-row admin queue ran
+   ~400 queries each scanning the product queue. ROW_NUMBER over the
+   same (created_at, rowid) FIFO order computes every position in
+   the listing query itself; the window runs over the full queue
+   before the outer filter/LIMIT, so positions stay global. */
+const WAITLIST_POSITION_SQL = `ROW_NUMBER() OVER (
+  PARTITION BY product_id ORDER BY created_at, rowid) AS position`;
+
 export function myWaitlist(accountId: number): WaitlistEntry[] {
   const db = database();
   ensurePublishSchema(db);
-  return db.query<WaitlistEntry, [number]>(
-    `SELECT * FROM plan_waitlist WHERE account_id = ?
-     AND status IN ('waiting', 'notified') ORDER BY created_at, rowid`,
-  ).all(accountId).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
+  return db.query<WaitlistEntry & { _rowid: number }, [number]>(
+    `SELECT * FROM (
+       SELECT *, rowid AS _rowid, ${WAITLIST_POSITION_SQL}
+       FROM plan_waitlist WHERE status IN ('waiting', 'notified')
+     ) WHERE account_id = ? ORDER BY created_at, _rowid`,
+  ).all(accountId).map(({ _rowid, ...e }) => e);
 }
 
 export function listWaitlistQueue(limit = 200): WaitlistEntry[] {
   const db = database();
   ensurePublishSchema(db);
   const safe = Math.max(1, Math.min(500, Math.trunc(limit) || 200));
-  return db.query<WaitlistEntry, [number]>(
-    `SELECT w.*, a.email FROM plan_waitlist w
-     JOIN accounts a ON a.id = w.account_id
-     WHERE w.status IN ('waiting', 'notified')
-     ORDER BY w.created_at, w.rowid LIMIT ?`,
-  ).all(safe).map((e) => ({ ...e, position: waitlistPosition(db, e) }));
+  return db.query<WaitlistEntry & { _rowid: number }, [number]>(
+    `SELECT * FROM (
+       SELECT w.*, w.rowid AS _rowid, a.email,
+         ROW_NUMBER() OVER (
+           PARTITION BY w.product_id ORDER BY w.created_at, w.rowid) AS position
+       FROM plan_waitlist w
+       JOIN accounts a ON a.id = w.account_id
+       WHERE w.status IN ('waiting', 'notified')
+     ) ORDER BY created_at, _rowid LIMIT ?`,
+  ).all(safe).map(({ _rowid, ...e }) => e);
 }
 
 /**

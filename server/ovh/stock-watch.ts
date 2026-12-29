@@ -258,7 +258,29 @@ function unknownTarget(
  * availability / 24 h catalog prices, persisted across restarts);
  * never throws and never orders.
  */
+/* Round9 cache stampede: after the availability TTL expires, every
+   concurrent launch-page render ran the full check itself — the
+   eco catalog alone is parsed from up to 32MB — because the TTL
+   cache only helps once a check COMPLETES. Join one in-flight
+   default-options check (the admin path); injected env/fetch/now
+   (tests, one-off probes) always run their own. A `force` caller
+   joining an in-flight check still gets a check that started after
+   the cached value it wanted to bypass. */
+let stockWatchInFlight: Promise<StockWatchState> | null = null;
 export async function getStockWatch(options: StockWatchOptions = {}): Promise<StockWatchState> {
+  const joinable = !options.env && !options.fetchImpl && options.now === undefined;
+  if (!joinable) return getStockWatchUncached(options);
+  if (stockWatchInFlight) return stockWatchInFlight;
+  const run = getStockWatchUncached(options);
+  stockWatchInFlight = run;
+  const settle = () => {
+    if (stockWatchInFlight === run) stockWatchInFlight = null;
+  };
+  run.then(settle, settle);
+  return run;
+}
+
+async function getStockWatchUncached(options: StockWatchOptions = {}): Promise<StockWatchState> {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now();

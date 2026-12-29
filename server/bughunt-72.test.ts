@@ -89,7 +89,9 @@ describe('hunt72 charts/metrics truth', () => {
     expect(chart).toContain('smoothAreaPath(points, zeroY)');
     expect(chart).toContain('ac.netAfterRefund');
     const analytics = read('server/shop/analytics.ts');
-    expect(analytics).toContain('T00:00:00+07:00');
+    // Round9: VN-midnight startBound is day-index arithmetic now
+    // (fixed +07 offset), not a Date.parse of T00:00:00+07:00.
+    expect(analytics).toContain('const startBound = (todayIndex - (safeDays - 1)) * DAY_MS - VN_OFFSET_MS;');
     expect(analytics).not.toContain('const startBound = now - safeDays * 86_400_000;');
   });
 

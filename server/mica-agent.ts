@@ -31,6 +31,29 @@ export type { AgentContainerLimits };
  */
 
 const AGENT_JSON_CAP_BYTES = 2 * 1024 * 1024;
+/* Round9 stampede: panel resources/logs poll per tab, and Docker
+   stats (stream=false) takes ~1s on the node — N tabs/users on one
+   service meant N concurrent stats/log reads against the agent for
+   the same bytes. Join identical in-flight telemetry reads only
+   (no TTL: sequential polls still read fresh, and status/power
+   paths are never joined). Capped like the modpack JSON join. */
+const agentTelemetryInFlight = new Map<string, Promise<unknown>>();
+const AGENT_TELEMETRY_IN_FLIGHT_CAP = 512;
+function joinAgentTelemetry<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const joined = agentTelemetryInFlight.get(key) as Promise<T> | undefined;
+  if (joined) return joined;
+  const promise = run();
+  if (agentTelemetryInFlight.size < AGENT_TELEMETRY_IN_FLIGHT_CAP) {
+    agentTelemetryInFlight.set(key, promise);
+    const settle = () => {
+      if (agentTelemetryInFlight.get(key) === promise) {
+        agentTelemetryInFlight.delete(key);
+      }
+    };
+    promise.then(settle, settle);
+  }
+  return promise;
+}
 const AGENT_FILE_CAP_BYTES = 1024 * 1024;
 export const AGENT_UPLOAD_CAP_BYTES = 64 * 1024 * 1024;
 
@@ -514,7 +537,8 @@ export async function getAgentServerStats(
   node: InfraNode,
   containerId: string,
 ): Promise<AgentServerStats> {
-  return agentJson<AgentServerStats>(node, serverPath(containerId, '/stats'), {}, 15_000);
+  return joinAgentTelemetry(`stats:${node.id}:${containerId}`, () =>
+    agentJson<AgentServerStats>(node, serverPath(containerId, '/stats'), {}, 15_000));
 }
 
 export interface AgentEgressShaping {
@@ -604,18 +628,20 @@ export async function getAgentLogs(
   tail = 300,
 ): Promise<string> {
   const safeTail = Math.max(10, Math.min(1000, Math.floor(tail) || 300));
-  const response = await agentFetch(
-    node,
-    serverPath(containerId, `/logs?tail=${safeTail}`),
-    {},
-    15_000,
-  );
-  if (!response.ok) {
-    await readResponseCapped(response, 8192).catch(() => {});
-    throw new DockerEngineError(`Không đọc được logs qua Mica Agent (${response.status}).`, 502);
-  }
-  const { bytes } = await readResponseCapped(response, 256 * 1024);
-  return new TextDecoder().decode(bytes);
+  return joinAgentTelemetry(`logs:${node.id}:${containerId}:${safeTail}`, async () => {
+    const response = await agentFetch(
+      node,
+      serverPath(containerId, `/logs?tail=${safeTail}`),
+      {},
+      15_000,
+    );
+    if (!response.ok) {
+      await readResponseCapped(response, 8192).catch(() => {});
+      throw new DockerEngineError(`Không đọc được logs qua Mica Agent (${response.status}).`, 502);
+    }
+    const { bytes } = await readResponseCapped(response, 256 * 1024);
+    return new TextDecoder().decode(bytes);
+  });
 }
 
 export async function listAgentFiles(

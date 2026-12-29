@@ -53,7 +53,30 @@ const hostState = new Map<string, HostState>();
 /** Per-host 429 cooldown: no new upstream call starts before this. */
 const hostCooldownUntil = new Map<string, number>();
 
+/* Round9 memory bound: entries were never deleted, so the maps grew
+   by one entry per distinct host string ever seen for the life of
+   the process. Hosts are allowlisted today, but the key is derived
+   from a URL hostname — prune idle entries opportunistically once
+   either map is larger than any real host set. A hostState with
+   pending waiters is never pruned (its queue accounting is live);
+   deleting an idle one is safe because throttledUpstream reads and
+   increments pending synchronously, with no await in between. */
+const HOST_MAP_PRUNE_THRESHOLD = 128;
+function pruneIdleHosts(now: number): void {
+  if (hostState.size > HOST_MAP_PRUNE_THRESHOLD) {
+    for (const [host, state] of hostState) {
+      if (state.pending === 0 && state.nextSlotAt <= now) hostState.delete(host);
+    }
+  }
+  if (hostCooldownUntil.size > HOST_MAP_PRUNE_THRESHOLD) {
+    for (const [host, until] of hostCooldownUntil) {
+      if (until <= now) hostCooldownUntil.delete(host);
+    }
+  }
+}
+
 export function noteUpstreamCooldown(host: string, waitMs: number): number {
+  pruneIdleHosts(Date.now());
   const until = Date.now() + Math.max(0, waitMs);
   const prior = hostCooldownUntil.get(host) ?? 0;
   if (until > prior) hostCooldownUntil.set(host, until);
@@ -86,6 +109,11 @@ export function resetUpstreamThrottleForTests(): void {
   hostCooldownUntil.clear();
 }
 
+/** Round9 guard test seam: live map sizes after pruning. */
+export function upstreamThrottleMapSizesForTests(): { hosts: number; cooldowns: number } {
+  return { hosts: hostState.size, cooldowns: hostCooldownUntil.size };
+}
+
 export interface ThrottleOptions {
   spacingMs: number;
   maxQueue?: number;
@@ -109,6 +137,7 @@ const realSleep = (ms: number): Promise<void> =>
 export async function throttledUpstream<T>(
   host: string, opts: ThrottleOptions, run: () => Promise<T>,
 ): Promise<T> {
+  pruneIdleHosts(Date.now());
   const state = hostState.get(host) ?? { nextSlotAt: 0, pending: 0 };
   hostState.set(host, state);
   const maxQueue = opts.maxQueue ?? 32;

@@ -92,7 +92,12 @@ export interface CodeAbuseSummary {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/* Round9: this ran full DDL + PRAGMA + 11 column checks on every
+   call, including every code-panel egress-usage poll. Same per-DB
+   ready guard as ensurePublishSchema/ensureSleepSchema. */
+const codeAbuseSchemaReadyFor = new WeakSet<object>();
 export function ensureCodeAbuseSchema(db = database()) {
+  if (codeAbuseSchemaReadyFor.has(db)) return;
   db.run(`CREATE TABLE IF NOT EXISTS code_usage_state (
     service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
     period_key TEXT NOT NULL,
@@ -128,6 +133,7 @@ export function ensureCodeAbuseSchema(db = database()) {
   add('shaping_method', 'TEXT');
   add('shaping_reason', 'TEXT');
   add('accounting_source', "TEXT NOT NULL DEFAULT 'sampler'");
+  codeAbuseSchemaReadyFor.add(db);
 }
 
 /** Monthly egress period anchored to the service cycle day, in Vietnam

@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 81 tables, 101 indexes.
+-- Objects: 81 tables, 104 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -1129,6 +1129,8 @@ CREATE INDEX IF NOT EXISTS invoices_order_period ON invoices(order_id, period_st
 
 CREATE INDEX IF NOT EXISTS invoices_owner ON invoices(account_id, due_at DESC);
 
+CREATE INDEX IF NOT EXISTS invoices_paid_window ON invoices(status, (COALESCE(paid_at, period_start)));
+
 CREATE INDEX IF NOT EXISTS invoices_status_due ON invoices(status, due_at);
 
 CREATE INDEX IF NOT EXISTS ip_pool_service ON ip_pool(service_id);
@@ -1163,6 +1165,8 @@ CREATE INDEX IF NOT EXISTS payment_reconciliation_holds_status
     ON payment_reconciliation_holds(status, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS payments_invoice_confirmed ON payments(invoice_id, status, reviewed_at DESC);
 
 CREATE INDEX IF NOT EXISTS payments_reference ON payments(reference COLLATE NOCASE);
 
@@ -1266,6 +1270,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS services_hostname_live_unique
 CREATE UNIQUE INDEX IF NOT EXISTS services_nat_port_unique
        ON services(infra_node_id, nat_port_start)
        WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated';
+
+CREATE INDEX IF NOT EXISTS services_node_status ON services(infra_node_id, status);
 
 CREATE INDEX IF NOT EXISTS services_order ON services(order_id);
 

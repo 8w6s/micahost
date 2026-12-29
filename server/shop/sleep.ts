@@ -552,7 +552,26 @@ interface ProductBilling {
 
 /** Pay-by-play flags an admin set on the product (provision_config JSON).
  *  Parsed defensively here; shop.ts sanitizes on save. */
+/* Round9: same handful of product config strings parsed per service
+   row in tick/quota scans. Bounded memo; callers get a copy so a
+   mutation cannot poison the cache. */
+const productBillingCache = new Map<string, ProductBilling>();
 export function parseProductBilling(provisionConfig: string | null | undefined): ProductBilling {
+  if (provisionConfig && provisionConfig.length <= 8192) {
+    const cached = productBillingCache.get(provisionConfig);
+    if (cached) return { ...cached };
+    const parsed = parseProductBillingUncached(provisionConfig);
+    if (productBillingCache.size >= 256) {
+      const oldest = productBillingCache.keys().next().value;
+      if (oldest !== undefined) productBillingCache.delete(oldest);
+    }
+    productBillingCache.set(provisionConfig, parsed);
+    return { ...parsed };
+  }
+  return parseProductBillingUncached(provisionConfig);
+}
+
+function parseProductBillingUncached(provisionConfig: string | null | undefined): ProductBilling {
   const out: ProductBilling = { codeTier: null, billingType: 'monthly', diskFeeMonthlyVnd: null, hourlyPriceVnd: null, meteringMinutes: null };
   if (!provisionConfig) return out;
   try {

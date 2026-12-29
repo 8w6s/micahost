@@ -544,6 +544,7 @@ export function setModpackDepsForTests(next: ModpackDeps | null) {
   deps = next ?? {};
   jsonCache.clear();
   jsonCacheBytes = 0;
+  jsonInFlight.clear();
   resetUpstreamThrottleForTests();
   backfillAttemptAt.clear();
   backfillInFlight.clear();
@@ -558,6 +559,18 @@ const nowMs = () => deps.now?.() ?? Date.now();
 
 const jsonCache = new Map<string, { at: number; value: unknown; bytes: number }>();
 let jsonCacheBytes = 0;
+/* Round9 cache stampede: concurrent identical metadata URLs (many
+   panels opening addon search/versions for the same project, or one
+   install resolving the same version list) each queued a separate
+   throttled upstream call — burning the shared per-host spacing
+   budget and 429-ing unrelated callers behind them. Join the
+   in-flight fetch instead; the TTL cache still serves later calls.
+   `fresh` callers bypass both cache and joining (they asked for a
+   new read), but their result still populates the cache. The map is
+   capped so a burst of distinct URLs cannot pin unbounded promises
+   while they wait on the throttle queue. */
+const jsonInFlight = new Map<string, Promise<unknown>>();
+const JSON_IN_FLIGHT_CAP = 256;
 
 /**
  * Start-spacing + 429 cooldown live in server/upstream-throttle.ts,
@@ -813,6 +826,25 @@ function mapUpstreamError(
 }
 
 async function fetchUpstreamJson(
+  url: string, hosts: ReadonlySet<string>, what: string,
+  opts: { fresh?: boolean } = {},
+): Promise<unknown> {
+  if (!opts.fresh) {
+    const joined = jsonInFlight.get(url);
+    if (joined) return joined;
+  }
+  const run = fetchUpstreamJsonUncached(url, hosts, what, opts);
+  if (!opts.fresh && jsonInFlight.size < JSON_IN_FLIGHT_CAP) {
+    jsonInFlight.set(url, run);
+    const settle = () => {
+      if (jsonInFlight.get(url) === run) jsonInFlight.delete(url);
+    };
+    run.then(settle, settle);
+  }
+  return run;
+}
+
+async function fetchUpstreamJsonUncached(
   url: string, hosts: ReadonlySet<string>, what: string,
   opts: { fresh?: boolean } = {},
 ): Promise<unknown> {

@@ -428,15 +428,28 @@ export async function syncWakeConfigs(
   opts: { fetchImpl?: typeof fetch; now?: number; env?: Record<string, string | undefined> } = {},
 ): Promise<Array<{ nodeId: string } & WakePushResult>> {
   if (wakeMode(opts.env) !== 'node') return [];
-  const results = [];
-  for (const node of listInfraNodesWithToken()) {
-    if (node.driver !== 'mica-agent' || !node.enabled) continue;
-    const result = await pushWakeConfigToNode(node, opts);
-    if (!result.ok) {
-      log.warn('wake_node.push_failed', { nodeId: node.id, error: result.error });
+  const nodes = listInfraNodesWithToken()
+    .filter((node) => node.driver === 'mica-agent' && node.enabled);
+  /* Round9: pushes were sequential, so one slow/dead node (push
+     timeout) head-of-line blocked config sync for every node behind
+     it on the 60s tick. Nodes are independent; bounded pool, result
+     order preserved. */
+  const results: Array<{ nodeId: string } & WakePushResult> = new Array(nodes.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(4, nodes.length) }, async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= nodes.length) return;
+      const node = nodes[index];
+      const result = await pushWakeConfigToNode(node, opts);
+      if (!result.ok) {
+        log.warn('wake_node.push_failed', { nodeId: node.id, error: result.error });
+      }
+      results[index] = { nodeId: node.id, ...result };
     }
-    results.push({ nodeId: node.id, ...result });
-  }
+  });
+  await Promise.all(workers);
   return results;
 }
 

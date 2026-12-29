@@ -2016,10 +2016,14 @@ function claimEndingWarnings(
   db: ReturnType<typeof database>,
   now: number,
 ): Array<{ accountId: number; subject: string; body: string; path: string }> {
+  /* Round9: bounded batch, soonest-ending first — the 60s sweep
+     claims the rest next tick instead of one unbounded synchronous
+     pass (per-session transaction + member lookup) after an outage. */
   const due = db.query<RentalSession, [number, number]>(
     `SELECT * FROM rental_sessions
      WHERE status = 'active' AND ends_at IS NOT NULL AND ends_at > ? AND ends_at <= ?
-       AND warned_15m_at IS NULL`,
+       AND warned_15m_at IS NULL
+     ORDER BY ends_at ASC, id ASC LIMIT 500`,
   ).all(now, now + SESSION_WARN_BEFORE_MS);
   const emails: Array<{ accountId: number; subject: string; body: string; path: string }> = [];
   for (const session of due) {
@@ -2311,11 +2315,15 @@ export function sweepRentalSessions(now = Date.now()): {
   ).run(now, now).changes;
   /* QR khách/gia hạn quá hạn chờ: huỷ hoá đơn để link QR cũ không còn dùng
      được; tiền về muộn vẫn được cộng ví chủ buổi bởi settle path chung. */
+  /* Round9: bounded like the other sweep phases (500/tick, oldest
+     due first); a post-outage backlog drains over ticks instead of
+     blocking the event loop in one synchronous pass. */
   const stalePayments = db.query<{ id: string; invoice_id: string | null }, [number]>(
     `SELECT p.id, p.invoice_id FROM rental_session_payments p
      JOIN invoices i ON i.id = p.invoice_id
      WHERE p.status = 'pending'
-       AND ((i.status = 'unpaid' AND i.due_at < ?) OR i.status = 'cancelled')`,
+       AND ((i.status = 'unpaid' AND i.due_at < ?) OR i.status = 'cancelled')
+     ORDER BY i.due_at ASC, p.id ASC LIMIT 500`,
   ).all(now);
   for (const payment of stalePayments) {
     if (payment.invoice_id) {
@@ -3077,11 +3085,17 @@ export function createExtendQrInvoice(
 export function syncSessionPayments(sessionId?: string, now = Date.now()): number {
   ensureSessionRentalTables();
   const db = database();
+  /* Round9: the unscoped (sweep) form is bounded to one batch —
+     each row is its own transaction, so an unbounded backlog after
+     an outage blocked the event loop for its whole drain. Scoped
+     per-session sync stays complete (one session's payments). */
   const pending = db.query<{ id: string; session_id: string }, [string | null, string | null]>(`
     SELECT p.id, p.session_id FROM rental_session_payments p
     JOIN invoices i ON i.id = p.invoice_id
     WHERE p.status = 'pending' AND i.status = 'paid'
       AND (? IS NULL OR p.session_id = ?)
+    ORDER BY p.created_at ASC, p.id ASC
+    ${sessionId ? '' : 'LIMIT 500'}
   `).all(sessionId ?? null, sessionId ?? null);
   let synced = 0;
   for (const row of pending) {
