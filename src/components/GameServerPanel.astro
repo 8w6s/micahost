@@ -690,7 +690,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} connectHost={portHost} connectPort={Number.isInteger(allocationPort) && allocationPort > 0 ? allocationPort : null} />
       </>}
 
       {tab === 'console' && <section class="game-panel-card game-tab-card">
@@ -1177,7 +1177,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
           </div>
         </section>
 
-        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} />
+        <GameSubdomainCard lang={lang} g={g} preview={preview} operable={operable} canManage={canManageService} view={subdomainView} suggestedName={preview ? '' : slugifySubdomain(title)} connectHost={portHost} connectPort={Number.isInteger(allocationPort) && allocationPort > 0 ? allocationPort : null} />
 
       </div>}
     </div>

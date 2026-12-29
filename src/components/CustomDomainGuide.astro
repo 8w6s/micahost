@@ -1,0 +1,79 @@
+---
+import { buildDomainGuide, type DomainGuideMode } from '../../server/shop/domain-guide';
+
+interface Props {
+  lang: 'vi' | 'en';
+  mode: DomainGuideMode;
+  host?: string | null;
+  port?: number | null;
+  micahostFqdn?: string | null;
+}
+const { lang, mode, host = null, port = null, micahostFqdn = null } = Astro.props;
+const en = lang === 'en';
+const guide = buildDomainGuide({ mode, host, port, micahostFqdn });
+const noteText = (note: string) => note === 'srv'
+  ? (en ? 'Carries the assigned port so players type the bare domain.' : 'Mang cổng được cấp để người chơi chỉ gõ tên miền.')
+  : note === 'alias'
+    ? (en ? 'Alias to your Micahost address; follows node moves.' : 'Trỏ về địa chỉ Micahost của bạn; node đổi vẫn theo.')
+    : note === 'verify'
+      ? (en ? 'Ownership proof; use the exact code shown in the panel.' : 'Chứng minh sở hữu; dùng đúng mã hiện trong panel.')
+      : (en ? 'Node address of this service.' : 'Địa chỉ node của dịch vụ này.');
+---
+<details class="cdg" data-custom-domain-guide>
+  <summary>{en ? 'Use your own domain instead' : 'Dùng tên miền riêng của bạn'}</summary>
+  <p>
+    {en
+      ? 'The Micahost address above stays the default. To use your own domain, add these records at your registrar (replace <tên-miền-của-bạn> with your domain):'
+      : 'Địa chỉ Micahost ở trên vẫn là mặc định. Muốn dùng tên miền riêng, thêm các bản ghi này ở nhà đăng ký của bạn (thay <tên-miền-của-bạn> bằng tên miền của bạn):'}
+  </p>
+  {guide.records.length ? (
+    <div class="cdg-table-wrap">
+      <table class="cdg-table">
+        <thead><tr><th>{en ? 'Type' : 'Loại'}</th><th>{en ? 'Name' : 'Tên'}</th><th>{en ? 'Value' : 'Giá trị'}</th><th>TTL</th><th></th></tr></thead>
+        <tbody>
+          {guide.records.map((r) => (
+            <tr>
+              <td><strong>{r.type}</strong></td>
+              <td><code>{r.name}</code></td>
+              <td><code>{r.value}</code><small>{noteText(r.note)}</small></td>
+              <td>{r.ttl}</td>
+              <td><button type="button" class="cdg-copy" data-cdg-copy={`${r.type} ${r.name} ${r.value}`}>{en ? 'Copy' : 'Chép'}</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <p>{en ? 'Your node address is not assigned yet; the records appear once provisioning finishes.' : 'Địa chỉ node chưa được cấp; bản ghi sẽ hiện khi tạo dịch vụ xong.'}</p>
+  )}
+  <ul class="cdg-warn">
+    {mode !== 'web' && <li>{en ? 'Keep the record DNS-only (no Cloudflare proxy): game traffic is not HTTP and the proxy would break joining.' : 'Để bản ghi DNS only (tắt proxy Cloudflare): lưu lượng game không phải HTTP, bật proxy là không vào được.'}</li>}
+    {guide.sharedHost && mode === 'minecraft' && <li>{en ? 'This is a shared/NAT node: the A/CNAME alone reaches only the node. The SRV record with the assigned port is what routes players to your server; do not use the default 25565 unless that is your assigned port.' : 'Đây là node dùng chung/NAT: A/CNAME một mình chỉ tới node. Bản ghi SRV kèm cổng được cấp mới đưa người chơi vào đúng server của bạn; đừng dùng cổng mặc định 25565 trừ khi đó là cổng được cấp.'}</li>}
+    {guide.sharedHost && mode === 'game' && <li>{en ? 'Shared/NAT node: keep the assigned port in the address. This game has no SRV, so the bare domain alone will not reach your server.' : 'Node dùng chung/NAT: giữ cổng được cấp trong địa chỉ. Game này không có SRV nên tên miền trần không vào được server.'}</li>}
+    {mode === 'web' && <li>{en ? 'A CNAME alone does not verify ownership or issue TLS: add the TXT record, verify in the panel, and HTTPS is configured after that check. The apex/root domain cannot be a CNAME — use a subdomain (app/…) or an A record.' : 'CNAME một mình không xác minh sở hữu và không cấp TLS: thêm bản ghi TXT, xác minh trong panel, HTTPS được cấu hình sau bước đó. Tên miền gốc không đặt CNAME được — dùng subdomain (app/…) hoặc bản ghi A.'}</li>}
+    <li>{en ? 'DNS changes can take a few minutes to a few hours. If the node address changes, update the record or keep the Micahost address as backup.' : 'DNS đổi có thể mất vài phút tới vài giờ. Nếu địa chỉ node thay đổi, cập nhật bản ghi hoặc giữ địa chỉ Micahost làm dự phòng.'}</li>
+  </ul>
+  <p class="cdg-join">{en ? 'Address to share:' : 'Địa chỉ để gửi:'} <code>{guide.joinAddress}</code></p>
+</details>
+<script>
+  document.querySelectorAll('[data-cdg-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.getAttribute('data-cdg-copy') ?? '';
+      try { await navigator.clipboard.writeText(text); btn.textContent = '✓'; }
+      catch { /* clipboard unavailable: value stays selectable in the table */ }
+    });
+  });
+</script>
+<style>
+  .cdg { margin-top: 12px; border: 1px solid var(--border, #d4dbe2); border-radius: 12px; padding: 12px 14px; }
+  .cdg summary { cursor: pointer; font-weight: 600; }
+  .cdg p { margin: 10px 0; line-height: 1.55; }
+  .cdg-table-wrap { overflow-x: auto; }
+  .cdg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .cdg-table th, .cdg-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border, #d4dbe2); vertical-align: top; }
+  .cdg-table code { word-break: break-all; }
+  .cdg-table small { display: block; opacity: .75; margin-top: 2px; }
+  .cdg-copy { white-space: nowrap; cursor: pointer; }
+  .cdg-warn { margin: 10px 0 0; padding-left: 18px; line-height: 1.55; display: grid; gap: 6px; }
+  .cdg-join { margin-bottom: 0; }
+</style>

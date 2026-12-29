@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { GameSubdomainView } from '../../server/shop';
+import CustomDomainGuide from './CustomDomainGuide.astro';
 
 interface Props {
   lang: 'vi' | 'en';
@@ -12,9 +13,12 @@ interface Props {
   view: GameSubdomainView | null;
   /** Slug suggested from the server display name (minor 10 prefill). */
   suggestedName?: string;
+  /** Public node host + assigned port for the custom-domain guide. */
+  connectHost?: string;
+  connectPort?: number | null;
 }
 
-const { lang, g, preview, operable, canManage = true, view, suggestedName = '' } = Astro.props;
+const { lang, g, preview, operable, canManage = true, view, suggestedName = '', connectHost = '', connectPort = null } = Astro.props;
 const sample: GameSubdomainView = {
   enabled: true,
   baseDomain: 'play.micahost.demo',
@@ -157,5 +161,6 @@ const cooldownText = v?.renameAvailableAt
       <p class="gp-sleep-note" data-sub-provider-note hidden={v.providerConfigured}>{g.subProviderOff}</p>
       <p class="gp-sleep-note" data-sub-ineligible hidden={!ineligibleText}>{ineligibleText}</p>
     </div>
+    <CustomDomainGuide lang={lang} mode={v.minecraft ? 'minecraft' : 'game'} host={preview ? '203.0.113.10' : connectHost} port={preview ? 25571 : connectPort} micahostFqdn={addressReady ? v.fqdn : null} />
   </section>
 )}
