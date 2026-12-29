@@ -46,7 +46,7 @@ export const en = {
     heroFactPerHour: '/hour',
     heroFactSession: '3-hour game session from',
     heroPreviewAutoSleep: 'Auto-sleep when empty',
-    heroSplitNote: 'Group game sessions can split the cost by VietQR: each person pays their share.',
+    heroSplitNote: 'Group game sessions can split the cost by VietQR: each person pays their share. (Prices above are examples only and may change at any time)',
     servicesEyebrow: 'SERVICES',
     servicesHeading: 'Services',
     servicesSub: 'Game servers, Discord/Telegram bots, web/API, code, hosting and VPS.',
