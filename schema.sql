@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 75 tables, 89 indexes.
+-- Objects: 76 tables, 90 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -356,6 +356,12 @@ CREATE TABLE IF NOT EXISTS login_otp_challenges (
       expires_at INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL
+    );
+
+CREATE TABLE IF NOT EXISTS login_otp_failures (
+      id INTEGER PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      failed_at INTEGER NOT NULL
     );
 
 CREATE TABLE IF NOT EXISTS modrinth_image_cache (
@@ -1080,6 +1086,8 @@ CREATE INDEX IF NOT EXISTS login_history_owner ON login_history(account_id, crea
 CREATE UNIQUE INDEX IF NOT EXISTS login_history_token ON login_history(token_hash) WHERE token_hash <> '';
 
 CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
+
+CREATE INDEX IF NOT EXISTS login_otp_failures_account_time ON login_otp_failures(account_id, failed_at);
 
 CREATE INDEX IF NOT EXISTS modrinth_image_cache_accessed
       ON modrinth_image_cache(negative, accessed_at, fetched_at);

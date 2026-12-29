@@ -96,6 +96,7 @@ export const panelEn = {
     invalidTypeBack: '← Back to Home',
     notFound: 'Server not found.',
     errInactive: 'Service is not active or has expired.',
+    errOwnerOnly: 'Only the service owner or a full admin can change the SSH key / system password.',
     errInvalidPower: 'Invalid power action.',
     opProxmoxPowerPrefix: 'Sent Proxmox power action:',
     sentPowerPrefix: 'Sent command',

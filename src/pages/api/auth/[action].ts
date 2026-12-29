@@ -9,6 +9,7 @@ import {
   dashboard,
   loginRequiresOtp,
   recordAdminOtpEmergencyBypass,
+  LOGIN_OTP_RATE_LIMITED,
   loginRateKey,
   normalizeEmail,
   normalizeUsername,
@@ -132,7 +133,15 @@ export const POST: APIRoute = async (context) => {
       return redirect('/admin-otp/?error=limit', 303);
     }
     if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
-    const challenge = createLoginOtpChallenge(account.id, '/admin/');
+    let challenge;
+    try {
+      challenge = createLoginOtpChallenge(account.id, '/admin/');
+    } catch (error) {
+      if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
+        return redirect('/admin-otp/?error=limit', 303);
+      }
+      throw error;
+    }
     const sent = await sendShopEmailBilingual(
       account.email,
       'Mã xác thực quản trị (OTP)', 'Admin verification code (OTP)',
@@ -246,7 +255,15 @@ export const POST: APIRoute = async (context) => {
       // no session is issued without it (comp22: register previously
       // bypassed OTP and got a session with no mailbox proof).
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
-      const challenge = createLoginOtpChallenge(account.id, next);
+      let challenge;
+      try {
+        challenge = createLoginOtpChallenge(account.id, next);
+      } catch (error) {
+        if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
+          return fail('limit', input.next);
+        }
+        throw error;
+      }
       const sent = await sendShopEmailBilingual(
         account.email,
         'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',

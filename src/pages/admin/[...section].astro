@@ -987,6 +987,10 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?saved=ovh-backup#ovh-backup', 303);
     }
     if (intent === 'smtp-save') {
+      // SMTP decides where OTP/reset mail goes: bit-6 staff must not
+      // repoint it at a mailbox they control. Full admin only, same
+      // as the payment gateways below.
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const saved = saveSmtpPanelSettings({
         host: String(form.get('smtp_host') ?? ''),
         port: String(form.get('smtp_port') ?? '587'),
@@ -999,6 +1003,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect('/admin/settings/?tab=mail&saved=smtp&smtp_saved=1', 303);
     }
     if (intent === 'smtp-clear') {
+      if (!fullAdmin) throw new Error(rm.noPermission);
       clearSmtpPanelSettings();
       recordAdminAudit(account.id, 'Xóa cấu hình SMTP Panel', 'settings', 'smtp', 'Quay về biến môi trường (nếu có)', account.email);
       return Astro.redirect('/admin/settings/?tab=mail&saved=smtp&smtp_saved=cleared', 303);
@@ -1026,6 +1031,9 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       return Astro.redirect(`/admin/settings/?${params.toString()}`, 303);
     }
     if (intent === 'admin-send-email') {
+      // Arbitrary mail from the shop identity (phishing/OTP lure):
+      // full admin only, not any bit-6 settings staff.
+      if (!fullAdmin) throw new Error(rm.noPermission);
       const recipientEmail = String(form.get('recipient_email') ?? '').trim();
       const emailSubject = String(form.get('email_subject') ?? '').trim();
       const emailBody = String(form.get('email_body') ?? '').trim();

@@ -147,6 +147,10 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
   const sameSiteNull = origin === 'null' && (localDevOrigin || secFetchSite === 'same-origin');
   if (!origin || (origin !== Astro.url.origin && origin !== process.env.MICAHOST_ORIGIN && !isTryCloudflareDev && !sameSiteNull)) return new Response('Forbidden', { status: 403 });
   const panelBlocked = !isFullAdmin(account.id) && (service.status !== 'active' || isExpired);
+  /* Credential-planting actions (SSH key, cloud-init/system password)
+     are owner-or-full-admin only: limited bit-2 staff can view/operate
+     a customer VPS for support, but must not gain login access to it. */
+  const canManageCredentials = account.id === service.account_id || isFullAdmin(account.id);
   const form = await Astro.request.formData();
   const returnTab = String(form.get('return_tab') ?? requestedTab).replace(/[^a-z-]/g, '') || 'overview';
   const redirectWith = (msg: string, tone: 'success' | 'error' = 'success', tabOverride?: string) => {
@@ -189,13 +193,14 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     }
 
     if (intent === 'display-name') {
-      updateServiceDisplayName(service.id, service.account_id, String(form.get('display_name') ?? ''));
+      updateServiceDisplayName(service.id, service.account_id, String(form.get('display_name') ?? ''), account.id);
       return redirectWith(pId.savedDisplayName, 'success', 'settings');
     }
     if (intent === 'ssh-key') {
+      if (!canManageCredentials) throw new Error(pId.errOwnerOnly);
       const rawKey = String(form.get('ssh_public_key') ?? '');
       const previousKey = service.ssh_public_key ?? '';
-      updateServiceSshPublicKey(service.id, service.account_id, rawKey);
+      updateServiceSshPublicKey(service.id, service.account_id, rawKey, account.id);
       if (service.docker_container_id && service.infra_node_id) {
         const node = getInfraNode(service.infra_node_id);
         if (node && node.driver === 'docker') {
@@ -211,12 +216,14 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
           );
         }
       }
+      recordPanelOperation(service.id, account.id, rawKey.trim() ? 'Cập nhật SSH public key qua panel' : 'Xóa SSH public key qua panel');
       return redirectWith(pId.savedSshKey, 'success', 'ssh');
     }
     if (intent === 'panel-reinstall-os') {
       if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errReinstallVpsOnly);
       const selectedOs = String(form.get('selected_os') ?? '');
       const tplRaw = String(form.get('template_vmid') ?? '').trim();
+      if (String(form.get('cipassword') ?? '') && !canManageCredentials) throw new Error(pId.errOwnerOnly);
       const tplVmid = (account.role === 'admin' && hasStaffPermission(account.id, 2)) && tplRaw ? Number(tplRaw) : undefined;
       if (tplVmid && hasProxmox) {
         await adminReinstallServiceOs(service.id, account.id, {
@@ -231,6 +238,7 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
     }
 
     if (intent === 'panel-cloudinit-password') {
+      if (!canManageCredentials) throw new Error(pId.errOwnerOnly);
       if (service.panel_type !== 'vps' && !service.docker_container_id) throw new Error(pId.errCloudInitVpsOnly);
       const ciPassword = String(form.get('cipassword') ?? '');
       if (ciPassword.length < 6 || ciPassword.length > 128 || /[\r\n:\u0000]/.test(ciPassword)) throw new Error(pId.errCloudInitPassLen);
@@ -271,13 +279,11 @@ if (!isGame && !preview && Astro.request.method === 'POST' && account) {
        be cleaned up); only creating one needs the live link. Every
        schedule mutation leaves an actor event (staff included). */
     if (intent === 'schedule-toggle') {
-      toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1');
-      recordPanelOperation(service.id, account.id, `${form.get('enabled') === '1' ? 'Bật' : 'Tắt'} lịch tác vụ VPS`);
+      toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1', account.id);
       return redirectWith(pId.savedScheduleToggle, 'success', 'schedules');
     }
     if (intent === 'schedule-delete') {
-      deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id);
-      recordPanelOperation(service.id, account.id, 'Xóa lịch tác vụ VPS');
+      deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, account.id);
       return redirectWith(pId.savedScheduleDelete, 'success', 'schedules');
     }
     if (!hasProxmox) throw new Error(pId.errRequiresProxmox);

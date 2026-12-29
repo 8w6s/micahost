@@ -2217,7 +2217,10 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
   expect(smtpAfterSaveHtml).not.toContain('app-secret-password-9876');
   expect(smtpAfterSaveHtml).not.toContain('app-••••9876');
 
-  const updateSmtpKeepPassRes = await fetch(origin + '/admin/settings/', {
+  // Changing port/security with only the mask must NOT carry the
+  // stored password to the new endpoint identity: refused, previous
+  // config stays. Re-entering the password saves the same change.
+  const updateSmtpMaskedRes = await fetch(origin + '/admin/settings/', {
     method: 'POST',
     redirect: 'manual',
     headers: { origin: publicOrigin, cookie: adminCookie },
@@ -2231,7 +2234,24 @@ test('Khóa/mở khóa tài khoản, nguồn giá OVHcloud, báo cáo KPI, tự 
       smtp_from: 'Micahost <noreply@example.test>',
     }),
   });
+  expect(updateSmtpMaskedRes.status).toBe(303);
+  expect(updateSmtpMaskedRes.headers.get('location')).toContain('error=smtp-save');
+  const updateSmtpKeepPassRes = await fetch(origin + '/admin/settings/', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { origin: publicOrigin, cookie: adminCookie },
+    body: new URLSearchParams({
+      intent: 'smtp-save',
+      smtp_host: 'smtp.example.test',
+      smtp_port: '465',
+      smtp_secure: '1',
+      smtp_username: 'mailer@example.test',
+      smtp_password: 'app-secret-password-9876',
+      smtp_from: 'Micahost <noreply@example.test>',
+    }),
+  });
   expect(updateSmtpKeepPassRes.status).toBe(303);
+  expect(updateSmtpKeepPassRes.headers.get('location')).toBe('/admin/settings/?tab=mail&saved=smtp&smtp_saved=1');
   const smtpAfterUpdateHtml = await (await get('/admin/settings/?tab=mail', adminCookie)).text();
   expect(smtpAfterUpdateHtml).toContain('value="••••••••"');
   expect(smtpAfterUpdateHtml).not.toContain('app-secret-password-9876');

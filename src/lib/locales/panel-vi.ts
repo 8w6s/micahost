@@ -96,6 +96,7 @@ export const panelVi = {
     invalidTypeBack: '← Về trang chủ',
     notFound: 'Không tìm thấy máy chủ.',
     errInactive: 'Dịch vụ chưa hoạt động hoặc đã hết hạn.',
+    errOwnerOnly: 'Chỉ chủ dịch vụ hoặc quản trị tối cao được đổi SSH key / mật khẩu hệ thống.',
     errInvalidPower: 'Lệnh nguồn không hợp lệ.',
     opProxmoxPowerPrefix: 'Gửi lệnh nguồn Proxmox:',
     sentPowerPrefix: 'Đã gửi lệnh',

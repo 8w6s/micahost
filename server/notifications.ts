@@ -260,9 +260,23 @@ export function saveSmtpPanelSettings(input: {
 }): SmtpPanelSettings {
   const prev = readSmtpPanelConfigRaw();
   const rawPass = String(input.password ?? '');
-  const resolvedPassword = (!rawPass.trim() || rawPass.includes('••••'))
-    ? (prev?.password ?? '')
-    : rawPass;
+  const keepStoredPassword = !rawPass.trim() || rawPass.includes('••••');
+  if (keepStoredPassword && prev?.password) {
+    // Never carry the stored secret to a different endpoint/identity:
+    // changing host/port/security/username with a blank/masked
+    // password would hand the real SMTP credential to whoever
+    // controls the new host on the next send. Require re-entry
+    // (or clear the panel config first to drop auth entirely).
+    const normHost = (h: string) => h.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '');
+    const identityChanged = normHost(String(input.host ?? '')) !== normHost(prev.host)
+      || Math.trunc(Number(input.port ?? 587)) !== prev.port
+      || Boolean(input.secure) !== prev.secure
+      || String(input.username ?? '').trim() !== prev.username;
+    if (identityChanged) {
+      throw new Error('Đổi host/cổng/bảo mật/username SMTP thì phải nhập lại mật khẩu SMTP (mật khẩu đã lưu không được mang sang cấu hình mới).');
+    }
+  }
+  const resolvedPassword = keepStoredPassword ? (prev?.password ?? '') : rawPass;
 
   const validated = validateSmtpFields({
     host: input.host,

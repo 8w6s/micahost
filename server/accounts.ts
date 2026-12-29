@@ -762,6 +762,12 @@ export function database() {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
+    CREATE TABLE IF NOT EXISTS login_otp_failures (
+      id INTEGER PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      failed_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS login_otp_failures_account_time ON login_otp_failures(account_id, failed_at);
     CREATE TABLE IF NOT EXISTS email_logs (
       id INTEGER PRIMARY KEY,
       recipient TEXT NOT NULL,
@@ -1473,6 +1479,9 @@ function tokenHash(token: string) {
 export const LOGIN_HISTORY_RETENTION_DAYS = 180;
 export const EMAIL_LOG_RETENTION_DAYS = 180;
 export const ADMIN_AUDIT_RETENTION_DAYS = 730;
+/** Rolling window for the cumulative per-account OTP failure budget
+ *  (see createLoginOtpChallenge); defined here for the purge targets. */
+export const LOGIN_OTP_FAILURE_WINDOW_MS = 60 * 60_000;
 
 /**
  * Retention purge, chunked (perf3 2026-12-27): each table previously
@@ -1496,6 +1505,7 @@ function purgeTargets(now: number): PurgeTarget[] {
     { sql: 'DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM password_reset_tokens WHERE token_hash IN (SELECT token_hash FROM password_reset_tokens WHERE expires_at <= ? LIMIT ?)', cutoff: now },
     { sql: 'DELETE FROM login_otp_challenges WHERE challenge_id IN (SELECT challenge_id FROM login_otp_challenges WHERE expires_at <= ? LIMIT ?)', cutoff: now },
+    { sql: 'DELETE FROM login_otp_failures WHERE id IN (SELECT id FROM login_otp_failures WHERE failed_at <= ? LIMIT ?)', cutoff: now - LOGIN_OTP_FAILURE_WINDOW_MS },
     { sql: 'DELETE FROM login_history WHERE id IN (SELECT id FROM login_history WHERE created_at < ? LIMIT ?)', cutoff: now - LOGIN_HISTORY_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM email_logs WHERE id IN (SELECT id FROM email_logs WHERE created_at < ? LIMIT ?)', cutoff: now - EMAIL_LOG_RETENTION_DAYS * dayMs },
     { sql: 'DELETE FROM admin_audit_logs WHERE id IN (SELECT id FROM admin_audit_logs WHERE created_at < ? LIMIT ?)', cutoff: now - ADMIN_AUDIT_RETENTION_DAYS * dayMs },
@@ -2386,6 +2396,27 @@ function safeOtpNextPath(nextPath: string): string {
   return clean.startsWith('/') && !clean.startsWith('//') && !clean.includes('\\') ? clean : '';
 }
 
+/* Cumulative OTP budget: the per-challenge cap (5) alone let a
+   password-knowing attacker mint a fresh challenge and keep guessing
+   (5 guesses per login, login rate limit ~12/15min => ~240/hour
+   against a 900k space, forever). Failed verifications are therefore
+   also budgeted per account across challenges: at most
+   LOGIN_OTP_MAX_FAILED_PER_HOUR wrong codes in any rolling hour,
+   after which no new challenge is issued (and a live one is burned)
+   until the oldest failures age out. 20/hour is far above legitimate
+   typos/resends, and a successful verify clears the budget. Blocked
+   creates record no new failures, so the lockout always drains. */
+export const LOGIN_OTP_MAX_FAILED_PER_HOUR = 20;
+export const LOGIN_OTP_RATE_LIMITED = 'otp-rate-limited';
+
+function recentOtpFailureCount(db: ReturnType<typeof database>, accountId: number, now: number): number {
+  db.query('DELETE FROM login_otp_failures WHERE account_id = ? AND failed_at <= ?')
+    .run(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS);
+  return db.query<{ n: number }, [number, number]>(
+    'SELECT COUNT(*) AS n FROM login_otp_failures WHERE account_id = ? AND failed_at > ?',
+  ).get(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS)?.n ?? 0;
+}
+
 export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const db = database();
   const settings = getSecuritySettings();
@@ -2394,10 +2425,16 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const challengeId = randomBytes(24).toString('hex');
   const code = String(randomInt(100_000, 1_000_000));
   const codeHash = otpCodeHash(challengeId, code);
-  db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
-  db.query(
-    'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
-  ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now);
+  const run = db.transaction(() => {
+    if (recentOtpFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+      throw new Error(LOGIN_OTP_RATE_LIMITED);
+    }
+    db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
+    db.query(
+      'INSERT INTO login_otp_challenges (challenge_id, account_id, code_hash, next_path, expires_at, attempts, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)'
+    ).run(challengeId, accountId, codeHash, safeOtpNextPath(nextPath), expiresAt, now);
+  });
+  run.immediate();
   return { challengeId, code, ttlMinutes: settings.otp_ttl_minutes };
 }
 
@@ -2418,10 +2455,18 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
       if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
       return null;
     }
+    if (recentOtpFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+      db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+      return null;
+    }
     const expected = Buffer.from(row.code_hash, 'hex');
     const actual = Buffer.from(otpCodeHash(challengeId, code.trim()), 'hex');
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
       db.query('UPDATE login_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ?').run(challengeId);
+      db.query('INSERT INTO login_otp_failures (account_id, failed_at) VALUES (?, ?)').run(row.account_id, now);
+      if (recentOtpFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+        db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
+      }
       return null;
     }
     const acc = db
@@ -2433,6 +2478,8 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
     if (!acc || (acc.banned_at !== null && acc.banned_at > 0)) return null;
     // Entering the emailed code proves mailbox ownership (comp22).
     db.query('UPDATE accounts SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?').run(now, acc.id);
+    // Legitimate success resets the cumulative failure budget.
+    db.query('DELETE FROM login_otp_failures WHERE account_id = ?').run(acc.id);
     return { accountId: acc.id, role: acc.role, nextPath: safeOtpNextPath(row.next_path) };
   });
   return run.immediate();

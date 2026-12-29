@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
 import { isProductionEnv } from '../../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../../server/public-origin';
-import { adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
+import { LOGIN_OTP_RATE_LIMITED, adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../../../server/notifications';
 import { safeCheckoutDestination } from '../../../../../lib/checkout';
 import { setSession } from '../../../../../lib/session';
@@ -55,7 +55,15 @@ export const GET: APIRoute = async (context) => {
     // as password sign-in, switch on or off; customers follow the switch.
     if (loginRequiresOtp(account.role)) {
       if (!emailDeliveryReady()) return redirect('/login/?error=otp-unavailable', 303);
-      const challenge = createLoginOtpChallenge(account.id, target);
+      let challenge;
+      try {
+        challenge = createLoginOtpChallenge(account.id, target);
+      } catch (error) {
+        if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
+          return redirect('/login/?error=limit', 303);
+        }
+        throw error;
+      }
       const sent = await sendShopEmailBilingual(account.email, 'Mã xác thực đăng nhập (OTP)', 'Login verification code (OTP)',
         `Mã OTP đăng nhập của bạn là: ${challenge.code}. Mã có hiệu lực trong ${challenge.ttlMinutes} phút.`,
         `Your login OTP code is: ${challenge.code}. It is valid for ${challenge.ttlMinutes} minutes.`, '/login/');

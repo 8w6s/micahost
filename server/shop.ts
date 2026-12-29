@@ -4910,7 +4910,7 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
   return changed;
 }
 
-export function updateServiceDisplayName(serviceId: string, accountId: number, displayName: string) {
+export function updateServiceDisplayName(serviceId: string, accountId: number, displayName: string, actorId: number = accountId) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const clean = displayName.trim().replace(/\s+/g, ' ');
   if (clean.length > 60 || /[<>\r\n]/.test(clean)) throw new Error('invalid display name');
@@ -4926,7 +4926,7 @@ export function updateServiceDisplayName(serviceId: string, accountId: number, d
     recordServiceEvent(
       db,
       serviceId,
-      accountId,
+      actorId,
       'status',
       existing.status,
       existing.status,
@@ -4937,7 +4937,7 @@ export function updateServiceDisplayName(serviceId: string, accountId: number, d
   run.immediate();
 }
 
-export function updateServiceSshPublicKey(serviceId: string, accountId: number, sshPublicKeyInput: string) {
+export function updateServiceSshPublicKey(serviceId: string, accountId: number, sshPublicKeyInput: string, actorId: number = accountId) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const normalized = normalizeSshPublicKey(sshPublicKeyInput);
   const db = database();
@@ -4950,7 +4950,7 @@ export function updateServiceSshPublicKey(serviceId: string, accountId: number, 
     recordServiceEvent(
       db,
       serviceId,
-      accountId,
+      actorId,
       'status',
       existing.status,
       existing.status,
@@ -5579,28 +5579,41 @@ export function createServerSchedule(
   run.immediate();
 }
 
-export function toggleServerSchedule(scheduleId: string, serviceId: string, accountId: number, enabled: boolean) {
+export function toggleServerSchedule(scheduleId: string, serviceId: string, accountId: number, enabled: boolean, actorId: number = accountId) {
   if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
-  if (enabled) {
-    const svc = database().query<{ status: string; proxmox_node: string | null; proxmox_vmid: number | null; expires_at: number }, [string, number]>(
+  const db = database();
+  const run = db.transaction(() => {
+    const svc = db.query<{ status: string; proxmox_node: string | null; proxmox_vmid: number | null; expires_at: number }, [string, number]>(
       'SELECT status, proxmox_node, proxmox_vmid, expires_at FROM services WHERE id = ? AND account_id = ?',
     ).get(serviceId, accountId);
-    if (!svc || svc.status !== 'active' || !svc.proxmox_node || !svc.proxmox_vmid || svc.expires_at <= Date.now()) {
+    if (enabled && (!svc || svc.status !== 'active' || !svc.proxmox_node || !svc.proxmox_vmid || svc.expires_at <= Date.now())) {
       throw new Error('Lịch chỉ bật được cho VPS Proxmox đang hoạt động và còn hạn.');
     }
-  }
-  const result = database().query(
-    'UPDATE server_schedules SET enabled = ?, enabled_at = CASE WHEN ? = 1 THEN ? ELSE enabled_at END WHERE id = ? AND service_id = ? AND account_id = ?'
-  ).run(enabled ? 1 : 0, enabled ? 1 : 0, Date.now(), scheduleId, serviceId, accountId);
-  if (!result.changes) throw new Error('schedule not found');
+    const now = Date.now();
+    const result = db.query(
+      'UPDATE server_schedules SET enabled = ?, enabled_at = CASE WHEN ? = 1 THEN ? ELSE enabled_at END WHERE id = ? AND service_id = ? AND account_id = ?'
+    ).run(enabled ? 1 : 0, enabled ? 1 : 0, now, scheduleId, serviceId, accountId);
+    if (!result.changes) throw new Error('schedule not found');
+    // Audit attribution is the real actor (staff included), not the owner.
+    if (svc) recordServiceEvent(db, serviceId, actorId, 'status', svc.status, svc.status, `${enabled ? 'Bật' : 'Tắt'} lịch tác vụ VPS`, now);
+  });
+  run.immediate();
 }
 
-export function deleteServerSchedule(scheduleId: string, serviceId: string, accountId: number) {
+export function deleteServerSchedule(scheduleId: string, serviceId: string, accountId: number, actorId: number = accountId) {
   if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
-  const result = database().query(
-    'DELETE FROM server_schedules WHERE id = ? AND service_id = ? AND account_id = ?'
-  ).run(scheduleId, serviceId, accountId);
-  if (!result.changes) throw new Error('schedule not found');
+  const db = database();
+  const run = db.transaction(() => {
+    const svc = db.query<{ status: string }, [string, number]>(
+      'SELECT status FROM services WHERE id = ? AND account_id = ?',
+    ).get(serviceId, accountId);
+    const result = db.query(
+      'DELETE FROM server_schedules WHERE id = ? AND service_id = ? AND account_id = ?'
+    ).run(scheduleId, serviceId, accountId);
+    if (!result.changes) throw new Error('schedule not found');
+    if (svc) recordServiceEvent(db, serviceId, actorId, 'status', svc.status, svc.status, 'Xóa lịch tác vụ VPS', Date.now());
+  });
+  run.immediate();
 }
 
 export async function runDueServerSchedules(now = Date.now()) {

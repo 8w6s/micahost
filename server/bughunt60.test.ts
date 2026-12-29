@@ -122,8 +122,10 @@ describe('hunt60 VPS schedule retro-fire', () => {
     const gateAt = page.indexOf('if (!hasProxmox) throw');
     expect(toggleAt).toBeGreaterThan(-1);
     expect(toggleAt).toBeLessThan(gateAt);
-    expect(page).toContain("recordPanelOperation(service.id, account.id, `${form.get('enabled') === '1' ? 'Bật' : 'Tắt'} lịch tác vụ VPS`)");
-    expect(page).toContain("recordPanelOperation(service.id, account.id, 'Xóa lịch tác vụ VPS')");
+    // Actor event recorded inside shop toggle/delete with the real
+    // actor passed from the panel (not the service owner).
+    expect(page).toContain("toggleServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, form.get('enabled') === '1', account.id)");
+    expect(page).toContain("deleteServerSchedule(String(form.get('schedule_id') ?? ''), service.id, service.account_id, account.id)");
     const panel = read('src/components/ServerControlPanel.astro');
     expect(panel).toContain('catchUp');
     expect(panel).toContain("service.status === 'active' && !isExpired");
