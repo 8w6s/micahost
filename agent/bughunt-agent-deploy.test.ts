@@ -82,6 +82,29 @@ describe('bughunt19 agent/deploy', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
+  test('restore path missing from archive is refused, clearPaths exempt', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-bh19-'));
+    try {
+      fs.mkdirSync(path.join(root, 'world'));
+      fs.writeFileSync(path.join(root, 'world', 'level.dat'), 'live');
+      fs.mkdirSync(path.join(root, 'world_nether'));
+      fs.writeFileSync(path.join(root, 'world_nether', 'data.dat'), 'imported');
+      const archive = archiveOf([tarEntry('world/level.dat', 'before')]);
+      /* Coverage guard still bites for a plain restore path. */
+      await expect(restoreBackupArchiveWithin(
+        root, archive, ['world', 'world_nether'], {}))
+        .rejects.toThrow(/does not contain path: world_nether/);
+      expect(fs.readFileSync(path.join(root, 'world', 'level.dat'), 'utf8')).toBe('live');
+      expect(fs.existsSync(path.join(root, 'world_nether', 'data.dat'))).toBe(true);
+      /* Rollback shape: absent-before path as clearPaths is removed,
+         covered path is restored. */
+      await restoreBackupArchiveWithin(
+        root, archive, ['world'], { clearPaths: ['world_nether'] });
+      expect(fs.readFileSync(path.join(root, 'world', 'level.dat'), 'utf8')).toBe('before');
+      expect(fs.existsSync(path.join(root, 'world_nether'))).toBe(false);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   test('reverse-order file/dir conflict is refused before clearing', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mica-bh19-'));
     try {

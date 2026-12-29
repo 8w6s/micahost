@@ -4122,10 +4122,23 @@ export async function restoreBackupArchiveFileWithin(
   base: string,
   archivePath: string,
   rawPaths: unknown,
-  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+  opts: FileOpOptions & {
+    maxEntries?: number; maxBytes?: number;
+    /* Rollback-only: paths that did not exist when the safety backup
+       was taken (so the archive cannot contain them) but may have
+       been created by the failed import and must be removed again.
+       They are cleared like `rawPaths` but exempt from the coverage
+       guard below; derived by the panel from the safety backup's
+       recorded path set, never from customer input. */
+    clearPaths?: unknown;
+  } = {},
 ): Promise<RestoreArchiveResult> {
   const allowed = normalizeBackupPaths(rawPaths);
-  for (const segments of allowed) assertNotDenied(opts.denylist, segments);
+  const clearOnly = Array.isArray(opts.clearPaths) && opts.clearPaths.length
+    ? normalizeBackupPaths(opts.clearPaths) : [];
+  for (const segments of [...allowed, ...clearOnly]) {
+    assertNotDenied(opts.denylist, segments);
+  }
   const maxEntries = opts.maxEntries ?? MAX_BACKUP_ENTRIES;
   const maxBytes = opts.maxBytes ?? backupMaxBytes();
   const tarPath = await gunzipToTemp(archivePath, maxBytes + 1024 * 1024);
@@ -4136,7 +4149,7 @@ export async function restoreBackupArchiveFileWithin(
       }
       const segments = canonicalSegments(head.name.replace(/\/$/, ''));
       if (!segments.length) throw new AgentError(400, 'archive entry has empty path');
-      const inside = allowed.some((parent) =>
+      const inside = [...allowed, ...clearOnly].some((parent) =>
         parent.length <= segments.length
         && parent.every((segment, i) => segment === segments[i]));
       if (!inside) throw new AgentError(400, `archive entry outside backup paths: ${head.name.slice(0, 80)}`);
@@ -4199,9 +4212,13 @@ export async function restoreBackupArchiveFileWithin(
           reader.copyData(head.size, null);
         }
         // Bughunt19: an empty (or truncated-to-empty) archive, or one
-        // that does not cover every path it is about to clear, must be
-        // refused BEFORE anything is deleted — it used to wipe the
-        // current data and report success with 0 files.
+        // that does not cover every restore path it is about to clear,
+        // must be refused BEFORE anything is deleted — it used to wipe
+        // the current data and report success with 0 files. clearOnly
+        // paths are exempt: absence from the archive is exactly their
+        // pre-import state (regression đợt 20 — requiring coverage for
+        // them made every micasnap/world rollback fail whenever a
+        // dimension/config was absent before the import).
         if (count === 0) throw new AgentError(400, 'backup archive is empty');
         for (const parent of allowed) {
           const prefix = `${parent.join('/')}/`;
@@ -4216,9 +4233,10 @@ export async function restoreBackupArchiveFileWithin(
       }
     }
 
-    // Archive is valid: clear current backup paths so files deleted since
-    // the backup do not linger, then extract.
-    for (const segments of allowed) {
+    // Archive is valid: clear current backup paths (plus rollback
+    // clearOnly paths) so files deleted since the backup — or created
+    // by the failed import — do not linger, then extract.
+    for (const segments of [...allowed, ...clearOnly]) {
       try {
         deleteWithin(base, segments.join('/'), opts);
       } catch (error) {
@@ -4271,7 +4289,9 @@ export async function restoreBackupArchiveWithin(
   base: string,
   archive: Uint8Array,
   rawPaths: unknown,
-  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+  opts: FileOpOptions & {
+    maxEntries?: number; maxBytes?: number; clearPaths?: unknown;
+  } = {},
 ): Promise<RestoreArchiveResult> {
   const tmpDir = path.join(path.dirname(base), '.backup-tmp');
   fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
@@ -4312,6 +4332,18 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
     throw new AgentError(400, 'x-mica-backup-paths header must be base64url JSON');
   }
   normalizeBackupPaths(paths); // fail fast before reading the body
+  const clearHeader = req.headers.get('x-mica-backup-clear-paths') ?? '';
+  let clearPaths: unknown;
+  if (clearHeader) {
+    try {
+      clearPaths = JSON.parse(Buffer.from(clearHeader, 'base64url').toString('utf8'));
+    } catch {
+      throw new AgentError(400, 'x-mica-backup-clear-paths header must be base64url JSON');
+    }
+    if (Array.isArray(clearPaths) && clearPaths.length) {
+      normalizeBackupPaths(clearPaths);
+    }
+  }
   // L6: panel may tighten the uncompressed cap to the plan disk quota;
   // never above the agent's own ceiling.
   const requestedMax = Number(req.headers.get('x-mica-backup-max-bytes') ?? 0);
@@ -4343,7 +4375,8 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
       out.on('error', rejectEnd);
       out.end(() => resolveEnd());
     });
-    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, { ...fileOpts(server), maxBytes });
+    const result = await restoreBackupArchiveFileWithin(
+      server.dir, tmp, paths, { ...fileOpts(server), maxBytes, clearPaths });
     return json({ ok: true, ...result });
   } finally {
     fs.rmSync(tmp, { force: true });

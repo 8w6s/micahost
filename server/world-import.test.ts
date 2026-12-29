@@ -121,10 +121,11 @@ function writeZip(entries: Array<{ name: string; data: Buffer | string }>) {
 
 function fakeDeps(): import('./world-import').WorldImportDeps {
   return {
-    restore: async (_node, containerId, paths, stream) => {
+    restore: async (_node, containerId, paths, stream, _maxBytes, options) => {
       const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
       const result = await agent.restoreBackupArchiveWithin(
-        serverDirs.get(containerId)!, bytes, paths, {});
+        serverDirs.get(containerId)!, bytes, paths,
+        { clearPaths: options?.clearPaths });
       if (failRestoreAfterWrite && paths.some((p) => p.startsWith('world'))) {
         failRestoreAfterWrite = false;
         throw new Error('node died mid-restore');

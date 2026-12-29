@@ -779,12 +779,20 @@ export async function createAgentBackupArchive(
   };
 }
 
+export interface RestoreArchiveOptions {
+  /* Rollback-only paths absent from the archive (they did not exist
+     when the safety backup was taken) that the agent must still clear
+     to undo a failed import. See agent restoreBackupArchiveFileWithin. */
+  clearPaths?: string[];
+}
+
 export async function restoreAgentBackupArchive(
   node: InfraNode,
   containerId: string,
   paths: string[],
   archive: Uint8Array | ReadableStream<Uint8Array>,
   maxBytes?: number,
+  options?: RestoreArchiveOptions,
 ): Promise<{ files: number; dirs: number; bytes: number }> {
   const result = await agentJson<{ files: number; dirs: number; bytes: number }>(
     node,
@@ -796,6 +804,11 @@ export async function restoreAgentBackupArchive(
         'x-mica-backup-paths': Buffer.from(JSON.stringify(paths), 'utf8').toString('base64url'),
         ...(maxBytes && Number.isSafeInteger(maxBytes) && maxBytes > 0
           ? { 'x-mica-backup-max-bytes': String(maxBytes) } : {}),
+        ...(options?.clearPaths?.length
+          ? {
+            'x-mica-backup-clear-paths': Buffer.from(
+              JSON.stringify(options.clearPaths), 'utf8').toString('base64url'),
+          } : {}),
       },
       body: archive as BodyInit,
       // Bun/undici need duplex for streaming request bodies.
