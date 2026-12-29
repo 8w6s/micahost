@@ -69,7 +69,7 @@ describe('comp30 ownership transfer truth anchored to code', () => {
     // email, revokes sessions, clears the verified flag on change.
     expect(accounts).toContain('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
     expect(accounts).toContain('Không thể đổi email khách hàng thành email của chính nhân viên thao tác.');
-    expect(accounts).toContain('email_verified_at = CASE WHEN email = ? THEN email_verified_at ELSE NULL END');
+    expect(accounts).toContain('email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END');
     expect(accounts).toContain('revokeAuthArtifacts(db, targetAccountId, keep)');
   });
 

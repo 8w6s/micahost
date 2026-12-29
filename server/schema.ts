@@ -25,6 +25,7 @@ import { listServiceDomains } from './shop/domains';
 import { ensureSleepSchema } from './shop/sleep';
 import { ensureSubdomainSchema } from './shop/subdomain';
 import { ensureWakeLinkSchema } from './shop/wake-link';
+import { ensureSupportMailSchema } from './support-notifications';
 import { ensureTelemetrySchema } from './telemetry';
 import { ensureUpdatesSchema } from './updates';
 
@@ -58,6 +59,7 @@ export function ensureAllSchema() {
   ensureVncTokenUses(db);
   ensureUpdatesSchema();
   ensureEmailOutboxSchema();
+  ensureSupportMailSchema();
   ensureTelemetrySchema();
   ensureServiceLockSchema(db);
   ensureAbuseColumns();

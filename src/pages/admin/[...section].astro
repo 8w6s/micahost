@@ -6,7 +6,7 @@ import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings,
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
 import { resolveSupportEmail } from '../../lib/support-email';
-import { emailSafeTicketSubject } from '../../../server/support-notifications';
+import { claimSupportMailBudget, emailSafeTicketSubject } from '../../../server/support-notifications';
 import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomerBilingual, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmailBilingual, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
 import { mirrorSqliteToShibadb, setDbBackendMode } from '../../../server/db-backend';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
@@ -623,26 +623,26 @@ if (detailId && Astro.request.method === 'POST') {
       if (status !== 'open' && status !== 'closed') throw new Error('invalid status');
       // Hunt65: email only when this call claimed the transition —
       // a double-submit must not send duplicate status mail.
-      const statusChanged = setSupportTicketStatus(detailId, status);
-      if (ticket && statusChanged) void sendShopEmailBilingual(
+      const statusChanged = setSupportTicketStatus(detailId, status, account.id);
+      if (ticket && statusChanged && claimSupportMailBudget(1) === 1) void sendShopEmailBilingual(
         ticket.email,
         `Trạng thái ticket #${detailId} đã thay đổi`,
         `Ticket #${detailId} status changed`,
         // Hunt69: a security report's subject stays out of email.
         emailSafeTicketSubject(ticket.subject)
-          ? `Yêu cầu hỗ trợ "${ticket.subject}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`
+          ? `Yêu cầu hỗ trợ "${emailSafeTicketSubject(ticket.subject)}" hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}.`
           : `Báo cáo bảo mật trong ticket #${detailId} hiện ${status === 'closed' ? 'đã đóng' : 'đang mở'}. Xem nội dung trong tài khoản của bạn.`,
         emailSafeTicketSubject(ticket.subject)
-          ? `Support request "${ticket.subject}" is now ${status === 'closed' ? 'closed' : 'open'}.`
+          ? `Support request "${emailSafeTicketSubject(ticket.subject)}" is now ${status === 'closed' ? 'closed' : 'open'}.`
           : `The security report in ticket #${detailId} is now ${status === 'closed' ? 'closed' : 'open'}. See the details in your account.`,
         `/customer/support/${detailId}/`,
       );
     } else {
       replyToSupportTicket(detailId, account, String(form.get('body') ?? ''));
       if (form.get('intent') === 'reply-close') {
-        setSupportTicketStatus(detailId, 'closed');
+        setSupportTicketStatus(detailId, 'closed', account.id);
       }
-      if (account.role === 'admin' && ticket) {
+      if (account.role === 'admin' && ticket && claimSupportMailBudget(1) === 1) {
         const closing = form.get('intent') === 'reply-close';
         void sendShopEmailBilingual(
           ticket.email,
@@ -653,15 +653,15 @@ if (detailId && Astro.request.method === 'POST') {
               ? `Đội ngũ Micahost đã phản hồi báo cáo bảo mật trong ticket #${detailId} và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
               : `Đội ngũ Micahost đã phản hồi báo cáo bảo mật trong ticket #${detailId}. Xem nội dung mới trong tài khoản của bạn.`)
             : closing
-              ? `Đội ngũ Micahost đã phản hồi "${ticket.subject}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
-              : `Đội ngũ Micahost đã phản hồi "${ticket.subject}". Xem nội dung mới trong tài khoản của bạn.`,
+              ? `Đội ngũ Micahost đã phản hồi "${emailSafeTicketSubject(ticket.subject)}" và đóng ticket. Xem nội dung mới trong tài khoản của bạn.`
+              : `Đội ngũ Micahost đã phản hồi "${emailSafeTicketSubject(ticket.subject)}". Xem nội dung mới trong tài khoản của bạn.`,
           !emailSafeTicketSubject(ticket.subject)
             ? (closing
               ? `The Micahost team replied to the security report in ticket #${detailId} and closed the ticket. See the update in your account.`
               : `The Micahost team replied to the security report in ticket #${detailId}. See the update in your account.`)
             : closing
-              ? `The Micahost team replied to "${ticket.subject}" and closed the ticket. See the update in your account.`
-              : `The Micahost team replied to "${ticket.subject}". See the update in your account.`,
+              ? `The Micahost team replied to "${emailSafeTicketSubject(ticket.subject)}" and closed the ticket. See the update in your account.`
+              : `The Micahost team replied to "${emailSafeTicketSubject(ticket.subject)}". See the update in your account.`,
           `/customer/support/${detailId}/`,
         );
       }

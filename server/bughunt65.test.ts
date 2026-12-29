@@ -28,10 +28,10 @@ accounts.closeDatabase();
 process.env.MICAHOST_DB = join(dir, 'hunt65.sqlite');
 const db = accounts.database();
 
-function insertAccount(email: string, role: string, banned = false) {
+function insertAccount(email: string, role: string, banned = false, verified = true) {
   const id = Number(db.query(
-    'INSERT INTO accounts (email, password_hash, role, balance) VALUES (?, ?, ?, 0)',
-  ).run(email, 'test', role).lastInsertRowid);
+    'INSERT INTO accounts (email, password_hash, role, balance, email_verified_at) VALUES (?, ?, ?, 0, ?)',
+  ).run(email, 'test', role, verified ? Date.now() : null).lastInsertRowid);
   if (banned) db.query('UPDATE accounts SET banned_at = ? WHERE id = ?').run(Date.now(), id);
   return id;
 }
@@ -44,7 +44,8 @@ function assignStaffRole(accountId: number, mask: number) {
 }
 
 test('support mail goes only to unbanned admins holding the tickets bit', async () => {
-  insertAccount('full@hunt65.test', 'admin');
+  const fullAdmin = insertAccount('full@hunt65.test', 'admin');
+  insertAccount('unverified@hunt65.test', 'admin', false, false);
   insertAccount('banned@hunt65.test', 'admin', true);
   const noTickets = insertAccount('catalog@hunt65.test', 'admin');
   assignStaffRole(noTickets, 1 << 0); // products only
@@ -75,11 +76,12 @@ test('ticket status transition is claimed once — no duplicate status mail', ()
      VALUES (?, 'Cần giúp', 'general', 'Nội dung ticket đủ dài để hợp lệ.', 'open', ?)`,
   ).run(customerId, Date.now()).lastInsertRowid);
 
-  expect(accounts.setSupportTicketStatus(ticketId, 'closed')).toBe(true);
+  const actor = insertAccount('status-actor@hunt65.test', 'admin');
+  expect(accounts.setSupportTicketStatus(ticketId, 'closed', actor)).toBe(true);
   // Double-submit / second staff member: same transition, no claim.
-  expect(accounts.setSupportTicketStatus(ticketId, 'closed')).toBe(false);
-  expect(accounts.setSupportTicketStatus(ticketId, 'open')).toBe(true);
-  expect(accounts.setSupportTicketStatus(999_999, 'closed')).toBe(false);
+  expect(accounts.setSupportTicketStatus(ticketId, 'closed', actor)).toBe(false);
+  expect(accounts.setSupportTicketStatus(ticketId, 'open', actor)).toBe(true);
+  expect(accounts.setSupportTicketStatus(999_999, 'closed', actor)).toBe(false);
 });
 
 test('waitlist mock/pending claim retries after 1h; success earns the full hold, failure keeps it', async () => {

@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 76 tables, 90 indexes.
+-- Objects: 77 tables, 91 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -954,6 +954,11 @@ CREATE TABLE IF NOT EXISTS staff_roles (
       updated_at INTEGER NOT NULL
     );
 
+CREATE TABLE IF NOT EXISTS support_mail_claims (
+    id INTEGER PRIMARY KEY,
+    created_at INTEGER NOT NULL
+  );
+
 CREATE TABLE IF NOT EXISTS support_replies (
       id INTEGER PRIMARY KEY,
       ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
@@ -1217,6 +1222,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS snap_pending_imports_live
 
 CREATE INDEX IF NOT EXISTS snap_pending_imports_queue
     ON snap_pending_imports (status, created_at);
+
+CREATE INDEX IF NOT EXISTS support_mail_claims_created ON support_mail_claims(created_at);
 
 CREATE INDEX IF NOT EXISTS support_replies_account_created ON support_replies(account_id, created_at);
 

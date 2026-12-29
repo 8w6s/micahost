@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { database } from './accounts';
+import { cleanDisplayName, database, isReservedDisplayName } from './accounts';
 import { ensureGuestRefundHoldSchema, recordGuestRefundHold } from './guest-refund-holds';
 import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { deleteContainerCore } from './mica-agent';
@@ -2792,8 +2792,15 @@ export function createGuestQrPayment(
   if (verified) assertSessionSellable(database(), verified.session.product_id);
   if (!isCheckoutAvailable()) throw new Error('checkout unavailable');
   if (!verified) throw new Error('guest link invalid');
-  const displayName = (input.displayName ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
-  if (displayName.length < 2 || /[<>]/.test(displayName)) throw new Error('invalid guest name');
+  // Sec round3: guest names render on the public split-bill page
+  // next to the host and land on the invoice product name, but were
+  // only <>-checked — "Micahost Support" / bidi-spoofed names posed
+  // as staff/host to other payers. Same clean + reserved gate as
+  // account display names.
+  const displayName = cleanDisplayName(input.displayName ?? '').slice(0, 40);
+  if (displayName.length < 2 || isReservedDisplayName(displayName)) {
+    throw new Error('invalid guest name');
+  }
   const guestKey = (input.guestKey ?? '').trim();
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(guestKey)) throw new Error('invalid guest key');
   const guestKeyHash = createHash('sha256').update(guestKey).digest('hex');

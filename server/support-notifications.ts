@@ -1,4 +1,4 @@
-import { database, hasStaffPermission } from './accounts';
+import { cleanTicketSubject, database, hasStaffPermission } from './accounts';
 import { sendShopEmail } from './notifications';
 
 /** STAFF_PERMISSION_DEFS bit 4 = tickets. */
@@ -12,16 +12,93 @@ const TICKETS_PERMISSION_BIT = 4;
  * model and leaked customer PII to mailboxes Micahost cannot revoke.
  * Only unbanned full admins and staff holding the tickets bit are
  * support recipients now (same gate as the admin support section).
+ *
+ * Sec round3: recipients must also have a VERIFIED mailbox
+ * (email_verified_at set by the first OTP proof). A freshly
+ * promoted / email-changed / OTP-reset staff account points at a
+ * mailbox nobody has proved they own — possibly a typo'd stranger —
+ * and cannot even enter /admin yet, but ticket PII mail went there.
+ * Full admins sort first so a tight global budget (below) still
+ * reaches them; duplicate mailboxes (legacy rows) mail once.
  */
 export function supportEmailRecipients(): string[] {
   const rows = database().query<{ id: number; email: string }, []>(
     `SELECT id, email FROM accounts
      WHERE role = 'admin' AND COALESCE(banned_at, 0) <= 0
-     ORDER BY id`,
+       AND email_verified_at IS NOT NULL AND email_verified_at > 0
+     ORDER BY CASE WHEN staff_role_id IS NULL THEN 0 ELSE 1 END, id`,
   ).all();
+  const seen = new Set<string>();
   return rows
     .filter((row) => hasStaffPermission(row.id, TICKETS_PERMISSION_BIT))
-    .map((row) => row.email);
+    .map((row) => row.email)
+    .filter((email) => {
+      const key = email.trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+/**
+ * Sec round3: global support-mail budget. Per-account ticket/reply
+ * caps (5 + 20/hour) do not bound a Sybil fleet: N fresh accounts
+ * each mail every staff recipient plus a customer ack, burning the
+ * shared SMTP quota (Resend free tier: 100/day for ALL mail — OTP,
+ * password reset and billing included) in minutes. Ticket-triggered
+ * notification mail (staff notice, customer ack, admin reply/status
+ * notice) claims recipient-mails from one DB-counted rolling budget
+ * — atomic across processes, survives restarts. Tickets/replies
+ * themselves are never blocked; only the notification copy is
+ * skipped once the budget is spent, and the admin ticket list/badge
+ * remains the source of truth. 60/day leaves >=40 of the free-tier
+ * quota for OTP/reset/billing mail.
+ */
+export const SUPPORT_MAIL_LIMIT_PER_HOUR = 30;
+export const SUPPORT_MAIL_LIMIT_PER_DAY = 60;
+
+export function ensureSupportMailSchema() {
+  const db = database();
+  db.run(`CREATE TABLE IF NOT EXISTS support_mail_claims (
+    id INTEGER PRIMARY KEY,
+    created_at INTEGER NOT NULL
+  )`);
+  db.run('CREATE INDEX IF NOT EXISTS support_mail_claims_created ON support_mail_claims(created_at)');
+  return db;
+}
+
+/** Claim up to `requested` recipient-mails; returns how many granted. */
+export function claimSupportMailBudget(requested: number, now = Date.now()): number {
+  const want = Math.max(0, Math.min(100, Math.trunc(requested) || 0));
+  if (!want) return 0;
+  // Fail closed, never throw: callers claim AFTER the ticket/reply/
+  // status change committed, so a locked DB must skip the mail, not
+  // report the already-saved action as failed (duplicate on retry).
+  try {
+  const db = ensureSupportMailSchema();
+  const run = db.transaction(() => {
+    db.query('DELETE FROM support_mail_claims WHERE created_at <= ?')
+      .run(now - 24 * 60 * 60 * 1000);
+    const hour = db.query<{ n: number }, [number]>(
+      'SELECT COUNT(*) AS n FROM support_mail_claims WHERE created_at > ?',
+    ).get(now - 60 * 60 * 1000)?.n ?? 0;
+    const day = db.query<{ n: number }, []>(
+      'SELECT COUNT(*) AS n FROM support_mail_claims').get()?.n ?? 0;
+    const granted = Math.max(0, Math.min(
+      want,
+      SUPPORT_MAIL_LIMIT_PER_HOUR - hour,
+      SUPPORT_MAIL_LIMIT_PER_DAY - day,
+    ));
+    const insert = db.query('INSERT INTO support_mail_claims (created_at) VALUES (?)');
+    for (let i = 0; i < granted; i += 1) insert.run(now);
+    return granted;
+  });
+  return run.immediate();
+  } catch (error) {
+    console.warn('shop: support email budget claim failed',
+      error instanceof Error ? error.name : 'unknown error');
+    return 0;
+  }
 }
 
 /**
@@ -159,15 +236,25 @@ export function isSecurityTicketSubject(subject: string): boolean {
     || /\b(idor|xss|csrf|sql injection|rce|ssrf|auth bypass|privilege escalation)\b/.test(flat);
 }
 
-/** Subject safe to quote in notification email, or null to redact. */
+/** Subject safe to quote in notification email, or null to redact.
+ *  Sec round3: re-clean before quoting so legacy rows stored before
+ *  cleanTicketSubject cannot forge email lines via CRLF or spoof
+ *  via bidi controls. */
 export function emailSafeTicketSubject(subject: string): string | null {
-  return isSecurityTicketSubject(subject) ? null : subject;
+  const clean = cleanTicketSubject(subject);
+  return isSecurityTicketSubject(clean) ? null : clean;
 }
 
 export async function emailSupportTeam(subject: string, body: string, path?: string) {
   try {
     const recipients = supportEmailRecipients();
-    const results = await Promise.all(recipients.map((email) => sendShopEmail(email, subject, body, path)));
+    const granted = claimSupportMailBudget(recipients.length);
+    if (granted < recipients.length) {
+      console.warn('shop: support email budget exhausted, notification skipped for',
+        recipients.length - granted, 'recipient(s)');
+    }
+    const results = await Promise.all(
+      recipients.slice(0, granted).map((email) => sendShopEmail(email, subject, body, path)));
     return results.some(Boolean);
   } catch (error) {
     console.warn('shop: support email lookup failed', error instanceof Error ? error.name : 'unknown error');

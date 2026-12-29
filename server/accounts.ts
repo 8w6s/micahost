@@ -1034,9 +1034,23 @@ export interface SupportTicketRow extends SupportTicket {
 export const TICKET_CREATE_LIMIT_PER_HOUR = 5;
 export const TICKET_REPLY_LIMIT_PER_HOUR = 20;
 
+/** Sec round3: a ticket subject is quoted into notification email
+ *  bodies (staff + customer) and rendered as a heading. Raw CRLF let
+ *  a customer forge extra email lines ("Bcc: …", a fake
+ *  "Xem chi tiết: https://evil" link line under the real one) and
+ *  bidi/zero-width controls spoofed the rendered subject. Collapse
+ *  every control/format character to a single space at write time;
+ *  emailSafeTicketSubject re-cleans legacy rows before quoting. */
+export function cleanTicketSubject(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function createSupportTicket(accountId: number, subject: string, department: string, body: string, serviceId = '') {
   const departments = ['Dịch vụ', 'Thanh toán', 'Kỹ thuật', 'Khác'];
-  subject = subject.trim();
+  subject = cleanTicketSubject(subject);
   body = body.trim();
   if (subject.length < 4 || subject.length > 120 || body.length < 10 || body.length > 5000 || !departments.includes(department) || (serviceId && !/^[0-9a-f-]{36}$/i.test(serviceId))) {
     throw new Error('invalid ticket');
@@ -1184,11 +1198,39 @@ export function replyToSupportTicket(ticketId: number, account: Account, body: s
  * for one real transition. Callers email only on true; an unchanged
  * status is a no-op success, not an error.
  */
-export function setSupportTicketStatus(ticketId: number, status: 'open' | 'closed') {
+export function setSupportTicketStatus(ticketId: number, status: 'open' | 'closed', actorAccountId: number) {
   if (!Number.isSafeInteger(ticketId) || ticketId < 1) return false;
-  return Boolean(database().query(
-    'UPDATE support_tickets SET status = ? WHERE id = ? AND status <> ? RETURNING id',
-  ).get(status, ticketId, status));
+  if (!Number.isSafeInteger(actorAccountId) || actorAccountId < 1
+    || !hasStaffPermission(actorAccountId, 4)) {
+    throw new Error('Không có quyền xử lý ticket hỗ trợ.');
+  }
+  const db = database();
+  const run = db.transaction(() => {
+    // Sec round3: status flips (incl. reply-close) were unaudited —
+    // a staff member could silently close a complaint/security
+    // ticket. Audit inside the same transaction as the claimed
+    // transition; a no-op double-submit writes no row. The subject
+    // stays out of the audit detail (hunt69: audit readers need not
+    // hold the tickets bit).
+    if (!hasStaffPermission(actorAccountId, 4)) {
+      throw new Error('Không có quyền xử lý ticket hỗ trợ.');
+    }
+    const before = db.query<{ status: string }, [number]>(
+      'SELECT status FROM support_tickets WHERE id = ?').get(ticketId);
+    if (!before || before.status === status) return false;
+    const changed = Boolean(db.query(
+      'UPDATE support_tickets SET status = ? WHERE id = ? AND status <> ? RETURNING id',
+    ).get(status, ticketId, status));
+    if (!changed) return false;
+    const actor = db.query<{ email: string }, [number]>(
+      'SELECT email FROM accounts WHERE id = ?').get(actorAccountId);
+    insertAdminAudit(db, actorAccountId, actor?.email ?? 'admin',
+      status === 'closed' ? 'Đóng ticket hỗ trợ' : 'Mở lại ticket hỗ trợ',
+      String(ticketId), `ticket #${ticketId}: ${before.status} -> ${status}`,
+      Date.now(), 'support_ticket');
+    return true;
+  });
+  return run.immediate();
 }
 
 export function normalizeEmail(value: string) {
@@ -1274,20 +1316,63 @@ const homoglyphFold: Record<string, string> = {
   '\u039f': 'o', '\u03a1': 'p', '\u03a4': 't', '\u03a7': 'x', '\u03bf': 'o',
 };
 export function isReservedDisplayName(value: string): boolean {
-  const folded = cleanDisplayName(
+  // Sec round3: the old check anchored reserved words at the START
+  // of the concatenated name, so compound/Vietnamese forms posed
+  // freely: "Team Support", "Nguyễn Admin", "Nhân Viên Hỗ Trợ",
+  // "Ban Quản Trị", "Đội Ngũ Hỗ Trợ", "Hệ Thống", "Chính Thức",
+  // "Kiểm Duyệt Viên", "Mica Team", "xSupport". Fold once, then
+  // match (a) reserved token sequences anywhere (spaced forms keep
+  // legit names like "Hồ Trọng" / "Quản Trịnh" clear), (b) reserved
+  // substrings inside a single glued token (usernames/compounds),
+  // and (c) brand compounds in the concatenation.
+  const foldedText = cleanDisplayName(
     value.replace(/[\u0405\u0406\u0408\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04bb\u0131\u0391\u0392\u0395\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a7\u03bf]/g,
       (ch) => homoglyphFold[ch.toLowerCase()] ?? ch))
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/gi, 'd')
     .toLowerCase()
     .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e')
-    .replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't')
-    .replace(/[^a-z]/g, '');
-  if (!folded) return false;
-  if (folded.includes('micahost')) return true;
-  return /^(admin|administrator|support|staff|system|official|moderator|quantrivien|hotro|chamsockhachhang)/.test(folded);
+    .replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't');
+  const tokens = foldedText.split(/[^a-z]+/).filter(Boolean);
+  if (!tokens.length) return false;
+  const folded = tokens.join('');
+  if (folded.includes('micahost') || folded.includes('hostmica')
+    || /mica(team|support|staff|admin|official|hotro|quantri|doingu)/.test(folded)) {
+    return true;
+  }
+  const reservedTokens = new Set([
+    'admin', 'administrator', 'support', 'staff', 'system', 'official',
+    'moderator', 'mod', 'owner', 'webmaster', 'helpdesk', 'qtv', 'cskh',
+    'hotro', 'quantri', 'quantrivien', 'hotrovien', 'kiemduyetvien',
+    'nhanvien', 'hethong', 'chinhthuc', 'doingu', 'tongdai',
+    'chamsockhachhang',
+  ]);
+  const reservedPhrases = [
+    ['ho', 'tro'], ['quan', 'tri'], ['quan', 'ly'], ['kiem', 'duyet'],
+    ['he', 'thong'], ['chinh', 'thuc'], ['nhan', 'vien'], ['doi', 'ngu'],
+    ['tong', 'dai'], ['dieu', 'hanh'], ['tro', 'ly'],
+    ['cham', 'soc', 'khach', 'hang'], ['cham', 'soc'],
+    ['ky', 'thuat', 'vien'], ['mica', 'team'], ['team', 'mica'],
+  ];
+  for (const phrase of reservedPhrases) {
+    for (let i = 0; i + phrase.length <= tokens.length; i += 1) {
+      if (phrase.every((word, j) => tokens[i + j] === word)) return true;
+    }
+  }
+  // Glued compounds inside one token ("xsupport", "supportteam",
+  // "nhanvienhotro"). Exact legit Vietnamese concatenations that
+  // merely contain a reserved substring stay allowed when spaced
+  // forms already cleared them above ("hotrong" = Hồ Trọng).
+  const gluedExceptions = new Set(['hotrong', 'quantrinh']);
+  const glued = [
+    'admin', 'administrator', 'support', 'staff', 'system', 'official',
+    'moderator', 'webmaster', 'helpdesk', 'hotro', 'quantri',
+    'kiemduyet', 'nhanvien', 'hethong', 'chinhthuc', 'doingu',
+    'tongdai', 'chamsockhachhang',
+  ];
+  return tokens.some((token) => reservedTokens.has(token)
+    || (!gluedExceptions.has(token) && glued.some((word) => token.includes(word))));
 }
-
 function assertDisplayNameAllowed(name: string, role: Role | undefined) {
   if (role !== 'admin' && isReservedDisplayName(name)) {
     throw new Error('Tên hiển thị này dễ gây nhầm với đội ngũ Micahost, hãy chọn tên khác.');
@@ -1999,7 +2084,7 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
   const run = db.transaction(() => {
     if (!isFullAdmin(actorAccountId)) throw new Error('Quyền quản trị đã thay đổi.');
 
-    const target = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(targetAccountId);
+    const target = db.query<{ role: Role; email: string }, [number]>('SELECT role, email FROM accounts WHERE id = ?').get(targetAccountId);
     if (!target) return false;
     // Same-role is a no-op: admin->admin must not clear staff_role_id
     // and silently promote limited staff to full admin.
@@ -2010,7 +2095,19 @@ export function updateAccountRole(targetAccountId: number, role: Role, actorAcco
     }
 
     const changed = db.query('UPDATE accounts SET role = ?, staff_role_id = NULL WHERE id = ?').run(role, targetAccountId).changes > 0;
-    if (changed) revokeAuthArtifacts(db, targetAccountId);
+    if (changed) {
+      revokeAuthArtifacts(db, targetAccountId);
+      // Sec round3: customer-role flips (promotion to full admin /
+      // demotion) were the one staff action with no audit row.
+      // Same transaction, so the change can never commit unaudited.
+      const actor = db.query<{ email: string }, [number]>(
+        'SELECT email FROM accounts WHERE id = ?').get(actorAccountId);
+      insertAdminAudit(db, actorAccountId, actor?.email ?? 'admin',
+        role === 'admin' ? 'Nâng tài khoản lên quản trị' : 'Hạ tài khoản xuống khách hàng',
+        String(targetAccountId),
+        `target=${target.email}; role: ${target.role} -> ${role}; sessions_revoked=1`,
+        Date.now());
+    }
     return changed;
   });
   return run.immediate();
@@ -2028,9 +2125,9 @@ export function revokeAccountSessions(targetAccountId: number, actorAccountId: n
   const db = database();
   const run = db.transaction(() => {
     assertCanManageAccount(actorAccountId, targetAccountId);
-    const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
+    const actor = db.query<{ role: Role; email: string }, [number]>('SELECT role, email FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
-    const target = db.query<{ id: number }, [number]>('SELECT id FROM accounts WHERE id = ?').get(targetAccountId);
+    const target = db.query<{ id: number; email: string }, [number]>('SELECT id, email FROM accounts WHERE id = ?').get(targetAccountId);
     if (!target) throw new Error('Tài khoản không còn tồn tại.');
     // Hunt55: admin session-revoke is a compromise response — pending
     // reset links / OTP challenges must die with the sessions, or the
@@ -2038,6 +2135,13 @@ export function revokeAccountSessions(targetAccountId: number, actorAccountId: n
     const count = db.query<{ n: number }, [number]>(
       'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ?').get(targetAccountId)?.n ?? 0;
     revokeAuthArtifacts(db, targetAccountId);
+    // Sec round3: session revoke was unaudited (ban/unban/edit were
+    // not) — a compromised staff session could kick a customer (or
+    // cover a takeover) with no trail. Audit in the same tx, even
+    // when zero live sessions existed (reset/OTP/wake still died).
+    insertAdminAudit(db, actorAccountId, actor.email,
+      'Thu hồi phiên đăng nhập khách hàng', String(targetAccountId),
+      `target=${target.email}; sessions_revoked=${count}`, Date.now());
     return count;
   });
   return run.immediate();
@@ -2663,11 +2767,12 @@ function insertAdminAudit(
   targetId: string,
   detail: string,
   now: number,
+  targetType = 'account',
 ) {
   db.query(`INSERT INTO admin_audit_logs
     (actor_id, actor_email, action, target_type, target_id, detail, created_at)
-    VALUES (?, ?, ?, 'account', ?, ?, ?)`)
-    .run(actorId, actorEmail, action, targetId, detail.slice(0, 400), now);
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(actorId, actorEmail, action, targetType, targetId, detail.slice(0, 400), now);
 }
 
 /** Audit one emergency-kill-switch bypass (sign-in or gate). */

@@ -383,12 +383,25 @@ export async function verifySmtpConnection(actorId?: number): Promise<SmtpConnec
   }
 }
 
+/** Sec round3: mail subject header hygiene — strip CRLF/control and
+ *  bidi/zero-width format characters from any caller-supplied
+ *  subject (ticket subjects, admin direct-mail subject) so it can
+ *  never forge extra headers or spoof the rendered subject line. */
+export function cleanMailSubject(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
 export type EmailLogSink = (recipient: string, subject: string, status: 'sent' | 'failed', errorMessage?: string) => void;
 
 export async function sendShopEmailDetailed(
   to: string, subject: string, body: string, path?: string, logSink: EmailLogSink = recordEmailLog,
 ): Promise<{ ok: boolean; error?: string }> {
   const cleanTo = to.trim();
+  subject = cleanMailSubject(subject);
   if (!isValidEmailAddressSpec(cleanTo)) {
     const err = 'Địa chỉ email người nhận không hợp lệ.';
     logSink(cleanTo || '(empty)', subject, 'failed', err);
