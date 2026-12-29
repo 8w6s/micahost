@@ -31,7 +31,24 @@ try {
   console.error(`Invalid base URL: ${baseArg}`);
   process.exit(2);
 }
+// Đợt 17: never echo credentials from the base URL into smoke logs,
+// and fail usage (exit 2) instead of a wall of misleading FAILs.
+if (base.username || base.password) {
+  console.error('Base URL must not contain credentials (user:pass@host); smoke runs unauthenticated.');
+  process.exit(2);
+}
+if (base.protocol !== 'https:' && base.protocol !== 'http:') {
+  console.error(`Base URL must be http(s), got ${base.protocol}`);
+  process.exit(2);
+}
+if (base.protocol === 'http:') {
+  console.warn('smoke warning: base URL is http:// — production smoke should use https:// (redirects may mask proxy/TLS problems).');
+}
 const timeoutMs = Number(process.env.SMOKE_TIMEOUT_MS ?? 10_000);
+if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
+  console.error(`SMOKE_TIMEOUT_MS must be a positive integer (got "${process.env.SMOKE_TIMEOUT_MS}").`);
+  process.exit(2);
+}
 
 interface CheckResult { name: string; ok: boolean; detail: string }
 
