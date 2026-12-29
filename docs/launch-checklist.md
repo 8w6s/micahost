@@ -489,6 +489,9 @@ thật, node OVH thật, tiền thật khoản nhỏ (3 mục thủ công ở m�
 Các bề mặt sau mặc định TẮT ở production, chỉ bật có chủ đích:
 
 - **VPS**: `MICAHOST_ENABLE_VPS` không đặt = ẩn/tắt.
+- **Sandbox VPS**: không bán ở giai đoạn hiện tại vì cách ly/kiểm soát lạm
+  dụng chưa đủ an toàn; điều kiện xem xét lại ở
+  `docs/sandbox-vps-decision.md`. Console game/code không phải root shell.
 - **Infra/Proxmox**: `MICAHOST_ENABLE_INFRA` không đặt = ẩn/tắt.
 - **Web hosting**: sản phẩm seed ở trạng thái nháp; chỉ bán khi admin
   xuất bản sản phẩm hosting.
