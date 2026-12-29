@@ -87,12 +87,13 @@ test('staff bit 7 cannot assign/revoke/edit broader roles (privilege escalation)
 test('oauth link to unverified password account invalidates the password', async () => {
   const victim = await accounts.createAccount('victim@test.local', 'attacker-pass-1', 'customer');
   expect(victim).not.toBeNull();
-  const linked = findOrCreateOAuthAccount('victim@test.local', 'Victim');
+  const linked = await findOrCreateOAuthAccount('victim@test.local', 'Victim');
   expect(linked.passwordInvalidated).toBe(true);
   expect(await accounts.authenticate('victim@test.local', 'attacker-pass-1')).toBeNull();
   // second oauth login: now verified, no invalidation
-  expect(findOrCreateOAuthAccount('victim@test.local', 'Victim').passwordInvalidated).toBe(false);
+  expect((await findOrCreateOAuthAccount('victim@test.local', 'Victim')).passwordInvalidated).toBe(false);
 });
+
 
 test('new passwords need 8+ chars but a legacy short password still logs in', async () => {
   expect(accounts.validNewPassword('1234567')).toBe(false);
@@ -134,4 +135,15 @@ test('ticket creation and customer replies are rate limited per account', async 
   }
   expect(() => accounts.replyToSupportTicket(ticket.id, calmAccount, 'Phản hồi thừa đủ dài.'))
     .toThrow('reply rate limit');
+});
+
+test('concurrent first oauth logins for one email create a single account', async () => {
+  const [a, b] = await Promise.all([
+    findOrCreateOAuthAccount('race@test.local', 'Race'),
+    findOrCreateOAuthAccount('race@test.local', 'Race'),
+  ]);
+  expect(a.id).toBe(b.id);
+  const rows = db.query<{ n: number }, [string]>(
+    'SELECT COUNT(*) AS n FROM accounts WHERE lower(email) = ?').get('race@test.local')!;
+  expect(rows.n).toBe(1);
 });

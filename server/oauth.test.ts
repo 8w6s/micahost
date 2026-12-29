@@ -39,3 +39,26 @@ test('discord authorize URL uses identify email scope', () => {
   expect(url.searchParams.get('scope')).toBe('identify email');
   expect(url.toString()).not.toContain('dsecret');
 });
+
+import { allowOAuthAttempt, oauthStateCookieValue, oauthStateMatches } from './oauth';
+
+test('oauth state is bound to its provider and compared exactly', () => {
+  const cookie = oauthStateCookieValue('google', 'abc123state');
+  expect(oauthStateMatches('google', 'abc123state', cookie)).toBe(true);
+  // Mix-up: a state minted for Google must not validate on Discord.
+  expect(oauthStateMatches('discord', 'abc123state', cookie)).toBe(false);
+  expect(oauthStateMatches('google', 'abc123statf', cookie)).toBe(false);
+  expect(oauthStateMatches('google', 'short', cookie)).toBe(false);
+  expect(oauthStateMatches('google', '', cookie)).toBe(false);
+  expect(oauthStateMatches('google', 'abc123state', '')).toBe(false);
+  expect(oauthStateMatches('google', 'abc123state', 'abc123state')).toBe(false);
+});
+
+test('oauth attempts are rate limited per IP and flow', () => {
+  const ip = '203.0.113.77';
+  for (let i = 0; i < 30; i++) expect(allowOAuthAttempt('callback', ip)).toBe(true);
+  expect(allowOAuthAttempt('callback', ip)).toBe(false);
+  // Initiate bucket and other IPs are unaffected.
+  expect(allowOAuthAttempt('initiate', ip)).toBe(true);
+  expect(allowOAuthAttempt('callback', '203.0.113.78')).toBe(true);
+});
