@@ -3043,6 +3043,13 @@ interface AnchoredDir {
 
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
 const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
+/* Customer-planted FIFOs/devices: a plain O_RDONLY open of a FIFO blocks
+   until a writer appears, hanging the agent on a file-manager read,
+   chmod, backup or restore. Every open of a customer-controlled path
+   therefore adds O_NONBLOCK and then fstats the fd, refusing anything
+   that is not the expected regular file / directory before any I/O.
+   O_NONBLOCK is a no-op for regular files and directories. */
+const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
 let procFdCache: boolean | undefined;
 function hasProcFd(): boolean {
   if (procFdCache === undefined) {
@@ -3058,7 +3065,7 @@ function hasProcFd(): boolean {
 
 function openDirAnchored(dirPath: string): AnchoredDir {
   if (!hasProcFd()) return { path: dirPath, close: () => {} };
-  const fd = fs.openSync(dirPath, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  const fd = fs.openSync(dirPath, fs.constants.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
   return {
     path: `/proc/self/fd/${fd}`,
     close: () => { try { fs.closeSync(fd); } catch { /* already closed */ } },
@@ -3226,7 +3233,7 @@ export function readFileWithin(base: string, rel: string, opts: FileOpOptions = 
     let fd: number;
     try {
       fd = fs.openSync(`${parent.path}/${segments[segments.length - 1]}`,
-        fs.constants.O_RDONLY | O_NOFOLLOW);
+        fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') throw new AgentError(404, 'file not found');
@@ -3455,29 +3462,33 @@ export function chmodWithin(
   const parent = anchorSegments(base, segments.slice(0, -1), { containWithin: opts.containWithin });
   try {
     const target = `${parent.path}/${segments[segments.length - 1]}`;
-    let lst: fs.Stats;
-    try {
-      lst = fs.lstatSync(target);
-    } catch {
-      throw new AgentError(404, 'file not found');
-    }
-    if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to chmod through a symlink');
     /* Bughunt8: strip setuid/setgid/sticky — chmod 4755 on a
        root-owned workspace file planted a setuid-root binary. */
     const masked = Number.parseInt(mode, 8) & 0o777;
     // Bughunt19: lstat+chmodSync(path) is a symlink-swap race — the
     // container could point the final component at /etc/mica-agent.env
-    // between check and chmod. Open O_NOFOLLOW and fchmod the fd.
+    // between check and chmod. Open O_NOFOLLOW and fchmod the fd, so
+    // the inode checked is the inode chmodded. O_NONBLOCK keeps a
+    // planted FIFO from hanging the open; fstat then refuses
+    // FIFOs/devices/sockets outright.
     let fd: number;
     try {
-      fd = fs.openSync(target, fs.constants.O_RDONLY | O_NOFOLLOW);
+      fd = fs.openSync(target, fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') throw new AgentError(404, 'file not found');
+      if (code === 'ELOOP') {
         throw new AgentError(400, 'refusing to chmod through a symlink');
       }
       throw error;
     }
-    try { fs.fchmodSync(fd, masked); } finally { fs.closeSync(fd); }
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() && !stat.isDirectory()) {
+        throw new AgentError(400, 'path is not a regular file or directory');
+      }
+      fs.fchmodSync(fd, masked);
+    } finally { fs.closeSync(fd); }
     return { path: segments.join('/'), mode: masked.toString(8).padStart(3, '0') };
   } finally {
     parent.close();
@@ -3913,13 +3924,20 @@ export function createBackupArchiveWithin(
       if (entry.type !== 'file') continue;
       // Re-anchor the parent and open O_NOFOLLOW: a directory swapped for
       // a symlink since the walk cannot redirect the read outside.
+      // O_NONBLOCK + fstat: a regular file swapped for a FIFO since the
+      // walk must fail the backup, not hang it waiting for a writer.
       const parent = anchorSegments(base, entry.segments.slice(0, -1), { containWithin: opts.containWithin });
       let fd: number;
       try {
         fd = fs.openSync(`${parent.path}/${entry.segments[entry.segments.length - 1]}`,
-          fs.constants.O_RDONLY | O_NOFOLLOW);
+          fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
       } finally {
         parent.close();
+      }
+      if (!fs.fstatSync(fd).isFile()) {
+        fs.closeSync(fd);
+        throw new AgentError(400,
+          `backup entry is no longer a regular file: ${entry.segments.join('/').slice(0, 80)}`);
       }
       try {
         let remaining = entry.size;
@@ -4173,6 +4191,12 @@ export async function restoreBackupArchiveFileWithin(
         // L6: detect file/dir path conflicts in pass 1 so pass 2 cannot
         // fail halfway (partial state) on a tampered archive.
         const seenTypes = new Map<string, 'file' | 'dir'>();
+        // Every proper ancestor of an entry seen so far. A later file
+        // entry whose path is in this set already has entries under it
+        // (reverse order: world/a/b then world/a as file), which the
+        // ancestor-is-file check below cannot see. Tracking the set
+        // keeps the check O(depth) instead of scanning all seen paths.
+        const ancestors = new Set<string>();
         while ((head = reader.next()) !== null) {
           const segments = validateEntry(head);
           if (segments.length > MAX_BACKUP_DEPTH) {
@@ -4192,14 +4216,13 @@ export async function restoreBackupArchiveFileWithin(
           // Bughunt19: reverse order (world/a/b then world/a as file)
           // passed pass 1 and failed mid-extract AFTER the old data was
           // cleared. A file entry must not already have descendants.
-          if (type === 'file') {
-            for (const seen of seenTypes.keys()) {
-              if (seen.startsWith(`${key}/`)) {
-                throw new AgentError(400, `archive file path has entries under it: ${key.slice(0, 80)}`);
-              }
-            }
+          if (type === 'file' && ancestors.has(key)) {
+            throw new AgentError(400, `archive file path has entries under it: ${key.slice(0, 80)}`);
           }
           seenTypes.set(key, type);
+          for (let i = 1; i < segments.length; i++) {
+            ancestors.add(segments.slice(0, i).join('/'));
+          }
           count += 1;
           if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
           // Dir entries never carry data; a declared size is a lie
@@ -4262,9 +4285,29 @@ export async function restoreBackupArchiveFileWithin(
         });
         try {
           const target = `${parent.path}/${segments[segments.length - 1]}`;
-          const outFd = fs.openSync(target,
-            fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | O_NOFOLLOW, 0o600);
+          // O_NONBLOCK + fstat: a FIFO (re)planted at the destination
+          // after the clear pass must not hang the extract waiting for
+          // a reader (O_WRONLY on a FIFO blocks; with O_NONBLOCK it
+          // fails ENXIO, and a FIFO with a reader is refused by fstat
+          // before any byte is written).
+          let outFd: number;
           try {
+            outFd = fs.openSync(target,
+              fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC
+                | O_NOFOLLOW | O_NONBLOCK, 0o600);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'ENXIO' || code === 'ELOOP' || code === 'EISDIR') {
+              throw new AgentError(400,
+                `archive destination is not a regular file: ${segments.join('/').slice(0, 80)}`);
+            }
+            throw error;
+          }
+          try {
+            if (!fs.fstatSync(outFd).isFile()) {
+              throw new AgentError(400,
+                `archive destination is not a regular file: ${segments.join('/').slice(0, 80)}`);
+            }
             reader.copyData(head!.size, (chunk) => { fs.writeSync(outFd, chunk); });
             fs.fchmodSync(outFd, (head.mode & 0o777) | 0o600);
           } finally {

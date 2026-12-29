@@ -472,10 +472,9 @@ test('M6: docker listing truncation propagates', async () => {
     }
     if (String(url).includes('/exec/') && String(url).endsWith('/start')) {
       const id = String(url).split('/exec/')[1].split('/')[0];
-      const script = (execCmds.get(id) ?? []).join(' ');
-      const output = script.includes('__SYMLINK__')
-        ? '__OK__\n'
-        : lsLine.repeat(4000); // > 256KB
+      // Guard + ls now run in ONE exec script (TOCTOU fold), so the
+      // single exec returns the listing directly.
+      const output = lsLine.repeat(4000); // > 256KB
       return new Response(output, { status: 200 });
     }
     return new Response('{}', { status: 200 });

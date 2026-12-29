@@ -1066,36 +1066,178 @@ export interface DockerFileOpOptions {
   replace?: boolean;
 }
 
-/** Fixed rename scripts (argv paths, never interpolated). Replace
- *  mode: `mv` on POSIX rename(2) atomically swaps a regular file over
- *  a regular file; refuse dir/symlink on either side first. */
-export const DOCKER_RENAME_SCRIPT =
-  'if [ -e "$2" ] || [ -L "$2" ]; then echo __EXISTS__; exit 0; fi; mv -- "$1" "$2" && echo __OK__';
+/* Symlink-guard TOCTOU: the guard used to run as its own exec, then the
+ * operation as a second exec — customer code running in the container
+ * could swap a path component for a symlink in the (network round-trip
+ * sized) gap and redirect chmod/delete/rename/mkdir outside the confine
+ * root. Every confined operation below therefore folds the component
+ * walk into the SAME shell script as the operation itself, shrinking
+ * the race to the microseconds between the walk and the syscall inside
+ * one exec. That is not fully atomic (POSIX shell has no openat), but
+ * the remaining window needs the swap to land inside a single script
+ * run instead of between two daemon round trips. Paths and the root
+ * always arrive as argv, never interpolated into the script text.
+ *
+ * mica_guard $1=path $2=root: prints __SYMLINK__/__ESCAPE__ and returns
+ * 1 if any component of $1 below $2 (including $1 itself) is a symlink
+ * or $1 escapes $2; empty root = unconfined, always passes. Root itself
+ * is never checked (it is the mount point). `set -f` stops glob
+ * expansion of names containing * or ?. */
+const SYMLINK_GUARD_FN = [
+  'set -f',
+  'mica_guard() {',
+  '  _p="$1"; _root="$2"',
+  '  [ -z "$_root" ] && return 0',
+  '  if [ "$_root" = "/" ]; then _rest="$_p"; _cur="";',
+  '  else',
+  '    case "$_p" in "$_root"|"$_root"/*) ;; *) echo __ESCAPE__; return 1;; esac',
+  '    [ "$_p" = "$_root" ] && return 0',
+  '    _rest="${_p#"$_root"}"; _cur="$_root"',
+  '  fi',
+  '  _oldIFS="$IFS"; IFS=/',
+  '  for _part in $_rest; do',
+  '    IFS="$_oldIFS"',
+  '    if [ -n "$_part" ]; then',
+  '      _cur="$_cur/$_part"',
+  '      if [ -L "$_cur" ]; then echo __SYMLINK__; return 1; fi',
+  '    fi',
+  '    IFS=/',
+  '  done',
+  '  IFS="$_oldIFS"',
+  '  return 0',
+  '}',
+  /* Guard only the parent components: the final component may itself
+     be a symlink when the operation acts on the link (delete, rename). */
+  'mica_guard_parent() {',
+  '  _gp="${1%/*}"; [ -z "$_gp" ] && _gp="/"',
+  '  mica_guard "$_gp" "$2"',
+  '}',
+].join('\n');
+
+/** Standalone guard (archive read re-guard): $1=path $2=root. */
+export const SYMLINK_GUARD_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$2" || exit 42',
+  'echo __OK__',
+].join('\n');
+
+/** Fixed rename scripts (argv paths, never interpolated). $3 is the
+ *  confine root ('' = unconfined); both parents are guarded in the same
+ *  exec as the mv. Replace mode: `mv` on POSIX rename(2) atomically
+ *  swaps a regular file over a regular file; refuse dir/symlink on
+ *  either side first. */
+export const DOCKER_RENAME_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard_parent "$1" "$3" || exit 42',
+  'mica_guard_parent "$2" "$3" || exit 42',
+  'if [ -e "$2" ] || [ -L "$2" ]; then echo __EXISTS__; exit 0; fi',
+  'mv -- "$1" "$2" && echo __OK__',
+].join('\n');
 export const DOCKER_RENAME_REPLACE_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard_parent "$1" "$3" || exit 42',
+  'mica_guard_parent "$2" "$3" || exit 42',
   'if [ -L "$1" ] || [ ! -f "$1" ]; then echo __NOT_FILE__; exit 0; fi',
   'if [ -L "$2" ]; then echo __NOT_FILE__; exit 0; fi',
   'if [ -e "$2" ] && [ ! -f "$2" ]; then echo __NOT_FILE__; exit 0; fi',
   'mv -- "$1" "$2" && echo __OK__',
-].join('; ');
-
-/** Fixed argv script: walks each component of $1 below $2 (the confine
- *  root) and prints __SYMLINK__ if any is a symlink. `set -f` stops glob
- *  expansion of file names containing * or ?. */
-export const SYMLINK_GUARD_SCRIPT = [
-  'set -f',
-  'p="$1"; root="$2"',
-  'case "$p" in "$root"|"$root"/*) ;; *) echo __ESCAPE__; exit 0;; esac',
-  'rest="${p#$root}"; cur="$root"',
-  'oldIFS="$IFS"; IFS=/',
-  'for part in $rest; do',
-  '  IFS="$oldIFS"',
-  '  [ -z "$part" ] && continue',
-  '  cur="$cur/$part"',
-  '  if [ -L "$cur" ]; then echo __SYMLINK__; exit 0; fi',
-  '  IFS=/',
-  'done',
-  'IFS="$oldIFS"; echo __OK__',
 ].join('\n');
+
+/** $1=path $2=mode $3=root. Guard includes the final component: chmod
+ *  follows a final symlink, so the link itself must be refused. */
+export const DOCKER_CHMOD_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$3" || exit 42',
+  'if [ -e "$1" ]; then chmod "$2" -- "$1" && echo __OK__; else echo __NOT_FOUND__; fi',
+].join('\n');
+
+/** $1=path $2=root. Guard covers parents only: rm -rf on a final
+ *  symlink unlinks the link, never its target. */
+export const DOCKER_DELETE_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard_parent "$1" "$2" || exit 42',
+  'rm -rf -- "$1" && echo __OK__',
+].join('\n');
+
+/** $1=path $2=root. Guard includes the final component: mkdir -p on a
+ *  final symlink to a not-yet-existing outside directory would create
+ *  that outside directory. */
+export const DOCKER_MKDIR_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$2" || exit 42',
+  'mkdir -p -- "$1" && echo __OK__',
+].join('\n');
+
+/** $1=dir $2=root. */
+export const DOCKER_LIST_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$2" || exit 42',
+  'if [ -d "$1" ]; then ls -la --time-style=full-iso "$1" 2>/dev/null || ls -la "$1";'
+    + ' else echo __NOT_DIR__; exit 43; fi',
+].join('\n');
+
+/** Archive-read fallback: $1=path $2=root. Guard + regular-file check +
+ *  head in one exec, so a FIFO/symlink swap cannot hang or redirect it. */
+export const DOCKER_READ_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$2" || exit 42',
+  'if [ -f "$1" ] && [ ! -L "$1" ]; then head -c 1048577 -- "$1";'
+    + ' else echo __NOT_FILE__; exit 43; fi',
+].join('\n');
+
+/** Archive-write parent prep: $1=destination $2=parent $3=root. Guards
+ *  the destination and every parent component, then creates the parent
+ *  in the same exec (mkdir -p through a swapped symlink would create
+ *  directories outside the root). */
+export const DOCKER_WRITE_PARENT_SCRIPT = [
+  SYMLINK_GUARD_FN,
+  'mica_guard "$1" "$3" || exit 42',
+  'mkdir -p -- "$2" && echo __OK__',
+].join('\n');
+
+/** Base64-fallback staging file: $1=tmp path. Noclobber create refuses
+ *  to follow a pre-planted symlink at the staging name. */
+export const DOCKER_WRITE_CREATE_SCRIPT = [
+  'if [ -e "$1" ] || [ -L "$1" ]; then echo __EXISTS__; exit 44; fi',
+  'set -C',
+  ': > "$1" && echo __OK__',
+].join('\n');
+
+/** Base64-fallback append: $1=chunk $2=tmp path. Re-checks the staging
+ *  file is still a regular non-symlink in the same exec as the append. */
+export const DOCKER_WRITE_APPEND_SCRIPT = [
+  'if [ -L "$2" ] || [ ! -f "$2" ]; then echo __SYMLINK__; exit 42; fi',
+  'printf %s "$1" | base64 -d >> "$2" && echo __OK__',
+].join('\n');
+
+function confineRootOf(opts: DockerFileOpOptions | undefined): string {
+  return opts?.confineRoot ? cleanContainerPath(opts.confineRoot) : '';
+}
+
+/** Lexical confinement, checked before any exec: the in-script guard
+ *  re-checks it, but failing here avoids a daemon round trip and keeps
+ *  the error a 403 even when the container is unreachable. */
+function assertLexicallyConfined(cleanPath: string, root: string): void {
+  if (!root) return;
+  if (cleanPath !== root && root !== '/' && !cleanPath.startsWith(`${root}/`)) {
+    throw new DockerEngineError('Đường dẫn nằm ngoài thư mục máy chủ.', 403);
+  }
+}
+
+/** True when a guarded script reported a symlink/escape. Exit code 42
+ *  is authoritative (file content/names could contain the marker text);
+ *  the marker is the fallback when the exec exit code is unavailable. */
+function guardFailed(output: string, exitCode: number | null): boolean {
+  return exitCode === 42
+    || (exitCode === null
+      && (output.includes('__SYMLINK__') || output.includes('__ESCAPE__')));
+}
+
+function throwIfGuardFailed(output: string, exitCode: number | null): void {
+  if (guardFailed(output, exitCode)) {
+    throw new DockerEngineError('Không thể thao tác qua liên kết tượng trưng (symlink) ra ngoài thư mục máy chủ.', 403);
+  }
+}
 
 async function assertConfinedNoSymlink(
   node: InfraNode,
@@ -1104,19 +1246,15 @@ async function assertConfinedNoSymlink(
   opts: DockerFileOpOptions | undefined,
   includeSelf = true,
 ): Promise<void> {
-  const root = opts?.confineRoot ? cleanContainerPath(opts.confineRoot) : '';
+  const root = confineRootOf(opts);
   if (!root) return;
-  if (cleanPath !== root && !cleanPath.startsWith(`${root}/`)) {
-    throw new DockerEngineError('Đường dẫn nằm ngoài thư mục máy chủ.', 403);
-  }
+  assertLexicallyConfined(cleanPath, root);
   const target = includeSelf ? cleanPath : (cleanPath.slice(0, cleanPath.lastIndexOf('/')) || root);
   if (target === root) return;
-  const { output } = await execDockerArgv(node, containerId, [
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c', SYMLINK_GUARD_SCRIPT, 'sh', target, root,
   ]);
-  if (output.includes('__SYMLINK__') || output.includes('__ESCAPE__')) {
-    throw new DockerEngineError('Không thể thao tác qua liên kết tượng trưng (symlink) ra ngoài thư mục máy chủ.', 403);
-  }
+  throwIfGuardFailed(output, exitCode);
   if (!output.includes('__OK__')) {
     throw new DockerEngineError('Không kiểm tra được đường dẫn trong container.', 502);
   }
@@ -1137,13 +1275,13 @@ export async function listDockerFiles(
   opts?: DockerFileOpOptions,
 ): Promise<{ path: string; entries: DockerFileEntry[]; truncated: boolean }> {
   const cleanDir = cleanContainerPath(dirPath, '/root');
-  await assertConfinedNoSymlink(node, containerId, cleanDir, opts);
-  const { output, truncated } = await execDockerArgv(node, containerId, [
-    '/bin/sh', '-c',
-    'if [ -d "$1" ]; then ls -la --time-style=full-iso "$1" 2>/dev/null || ls -la "$1"; else echo "__NOT_DIR__"; fi',
-    'sh', cleanDir,
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(cleanDir, root);
+  const { output, truncated, exitCode } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', DOCKER_LIST_SCRIPT, 'sh', cleanDir, root,
   ]);
-  if (output.includes('__NOT_DIR__')) {
+  throwIfGuardFailed(output, exitCode);
+  if (exitCode === 43 || (exitCode === null && output.includes('__NOT_DIR__'))) {
     throw new DockerEngineError('Thư mục không tồn tại.', 404);
   }
   const entries: DockerFileEntry[] = [];
@@ -1255,6 +1393,15 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   if (clean === '/' || clean === '/root' || clean === '/app') {
     throw new DockerEngineError('Đường dẫn là thư mục, không phải tệp.', 400);
   }
+  /* Re-guard immediately before the archive GET, with nothing between
+     the guard exec and the daemon opening the path. Residual TOCTOU:
+     the archive API resolves the path daemon-side, so a component
+     swapped for a symlink after the guard but before the daemon opens
+     it (one HTTP round trip) could still redirect the read; there is
+     no daemon API to open relative to a pinned directory. The exec
+     fallback below folds guard+head into one script and does not have
+     that gap. Accepting the residual for the archive path keeps exact
+     bytes without a staging copy inside the customer's root. */
   await assertConfinedNoSymlink(node, containerId, clean, opts);
   /* Archive API first: exact bytes up to the 1MB editor cap, no shell. */
   const response = await dockerFetch(
@@ -1278,13 +1425,16 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
     }
     /* Fall through to exec read for daemons without the archive API. */
   }
-  const { output } = await execDockerArgv(node, containerId, [
-    '/bin/sh', '-c',
-    'if [ -f "$1" ]; then head -c 1048577 "$1"; else echo "__NOT_FILE__"; fi',
-    'sh', clean,
+  const root = confineRootOf(opts);
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', DOCKER_READ_SCRIPT, 'sh', clean, root,
   ], { maxOutputBytes: DOCKER_FILE_CAP_BYTES + 65_536 });
-  if (output.trim() === '__NOT_FILE__') {
+  throwIfGuardFailed(output, exitCode);
+  if (exitCode === 43 || (exitCode === null && output.trim() === '__NOT_FILE__')) {
     throw new DockerEngineError('Tệp không tồn tại.', 404);
+  }
+  if (exitCode !== null && exitCode !== 0) {
+    throw new DockerEngineError('Không đọc được tệp trong container.', 502);
   }
   if (new TextEncoder().encode(output).length > DOCKER_FILE_CAP_BYTES) {
     throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
@@ -1303,50 +1453,123 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
   if (bytes.length > maxBytes) {
     throw new DockerEngineError(`Tệp vượt quá giới hạn ${Math.round(maxBytes / (1024 * 1024))}MB.`, 413);
   }
-  /* Parent components and an existing destination must not be symlinks;
-     a not-yet-existing destination passes (test -L is false). */
-  await assertConfinedNoSymlink(node, containerId, clean, opts);
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(clean, root);
   const parent = clean.slice(0, clean.lastIndexOf('/')) || '/';
   const fileName = clean.slice(clean.lastIndexOf('/') + 1);
-  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', parent], { requireSuccess: true });
+  /* Parent components and an existing destination must not be symlinks
+     (a not-yet-existing destination passes: test -L is false), and the
+     parent is created in the same exec as that guard. */
+  {
+    const { output, exitCode } = await execDockerArgv(node, containerId, [
+      '/bin/sh', '-c', DOCKER_WRITE_PARENT_SCRIPT, 'sh', clean, parent, root,
+    ]);
+    throwIfGuardFailed(output, exitCode);
+    if (!output.includes('__OK__')) {
+      throw new DockerEngineError(
+        `Không tạo được thư mục đích trong container: ${output.trim().slice(0, 200)}`, 502);
+    }
+  }
+  /* Confined writes stage through the confine ROOT, never the
+     destination parent: the archive API resolves its target path
+     daemon-side, so extracting straight into the parent would follow
+     a parent component swapped for a symlink after the guard and write
+     outside the root. The root is the mount point (no customer path
+     components below it in the staging name, which is an unguessable
+     uuid), and the final move is the guarded rename-replace script in
+     one exec: parents re-walked, destination symlink/dir refused, mv
+     swaps the staging inode over the destination. Residual: a swap
+     landing inside that final script between walk and mv, and a
+     pre-planted symlink at the uuid staging name (unguessable; the
+     rename script's regular-file check then refuses it).
+     Unconfined writes (generic VPS, customer owns the container) keep
+     extracting straight into the parent. */
+  const stagingName = `.mica-tmp-${globalThis.crypto.randomUUID()}`;
+  const stagingPath = root
+    ? `${root === '/' ? '' : root}/${stagingName}`
+    : `${parent === '/' ? '' : parent}/${stagingName}`;
+  const cleanupStaging = () => execDockerArgv(
+    node, containerId, ['rm', '-f', '--', stagingPath]).catch(() => {});
+  const moveStagingIntoPlace = async (): Promise<void> => {
+    if (!root) {
+      await execDockerArgv(
+        node, containerId, ['mv', '--', stagingPath, clean],
+        { requireSuccess: true });
+      return;
+    }
+    const { output, exitCode } = await execDockerArgv(node, containerId, [
+      '/bin/sh', '-c', DOCKER_RENAME_REPLACE_SCRIPT, 'sh', stagingPath, clean, root,
+    ]);
+    throwIfGuardFailed(output, exitCode);
+    if (output.includes('__NOT_FILE__')) {
+      throw new DockerEngineError('Chỉ ghi đè được tệp thường bằng tệp thường.', 409);
+    }
+    if (!output.includes('__OK__')) {
+      throw new DockerEngineError('Không ghi được tệp trong container.', 502);
+    }
+  };
   /* Archive API: content travels as tar bytes, not embedded in a shell
      command, so files up to 1MB save fine (H1). */
+  const archiveTarget = root || parent;
+  const archiveName = root ? stagingName : fileName;
   const response = await dockerFetch(
     node,
-    `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(parent)}`,
+    `/containers/${encodeURIComponent(containerId)}/archive?path=${encodeURIComponent(archiveTarget)}`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/x-tar' },
-      body: buildTarArchive(fileName, bytes) as BodyInit,
+      body: buildTarArchive(archiveName, bytes) as BodyInit,
     },
     bytes.length > DOCKER_FILE_CAP_BYTES ? 180_000 : 30_000,
   );
   if (response.ok) {
     await drainResponse(response).catch(() => {});
+    if (!root) return { path: clean };
+    try {
+      await moveStagingIntoPlace();
+    } catch (error) {
+      await cleanupStaging();
+      throw error;
+    }
     return { path: clean };
   }
   const status = response.status;
   await readResponseCapped(response, 8192).catch(() => {});
   if (status !== 404 && status !== 405 && status !== 501) {
+    if (root) await cleanupStaging();
     throw new DockerEngineError(`Không ghi được tệp qua Docker archive API (${status}).`, 502);
   }
-  /* Fallback for daemons without archive support: fixed script, base64
-     chunks passed as argv (never interpolated into the script text). */
-  const tmpPath = `${clean}.mica-tmp-${globalThis.crypto.randomUUID()}`;
+  /* Fallback for daemons without archive support: fixed scripts, base64
+     chunks passed as argv (never interpolated into the script text),
+     staged at the same staging path and moved into place the same way.
+     The archive attempt may have left a partial staging file; remove it
+     (unlink only, never follows a final symlink) before creating ours. */
   try {
-    await execDockerArgv(node, containerId, ['/bin/sh', '-c', ': > "$1"', 'sh', tmpPath], { requireSuccess: true });
+    await cleanupStaging();
+    {
+      const { output, exitCode } = await execDockerArgv(node, containerId, [
+        '/bin/sh', '-c', DOCKER_WRITE_CREATE_SCRIPT, 'sh', stagingPath,
+      ]);
+      if (!output.includes('__OK__')) {
+        throw new DockerEngineError(
+          `Không tạo được tệp tạm trong container (mã ${exitCode ?? 'không rõ'}).`, 502);
+      }
+    }
     const b64 = Buffer.from(bytes).toString('base64');
     const chunkSize = 16_384;
     for (let offset = 0; offset < b64.length; offset += chunkSize) {
-      await execDockerArgv(node, containerId, [
-        '/bin/sh', '-c',
-        'printf %s "$1" | base64 -d >> "$2"',
-        'sh', b64.slice(offset, offset + chunkSize), tmpPath,
-      ], { timeoutMs: 30_000, requireSuccess: true });
+      const { output, exitCode } = await execDockerArgv(node, containerId, [
+        '/bin/sh', '-c', DOCKER_WRITE_APPEND_SCRIPT,
+        'sh', b64.slice(offset, offset + chunkSize), stagingPath,
+      ], { timeoutMs: 30_000 });
+      throwIfGuardFailed(output, exitCode);
+      if (!output.includes('__OK__')) {
+        throw new DockerEngineError('Không ghi được tệp trong container.', 502);
+      }
     }
-    await execDockerArgv(node, containerId, ['mv', '--', tmpPath, clean], { requireSuccess: true });
+    await moveStagingIntoPlace();
   } catch (error) {
-    await execDockerArgv(node, containerId, ['rm', '-f', '--', tmpPath]).catch(() => {});
+    await cleanupStaging();
     throw error;
   }
   return { path: clean };
@@ -1355,8 +1578,17 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
 export async function mkdirDockerPath(node: InfraNode, containerId: string, dirPath: string, opts?: DockerFileOpOptions): Promise<{ path: string }> {
   const clean = cleanContainerPath(dirPath);
   if (clean === '/') throw new DockerEngineError('Đường dẫn thư mục không hợp lệ.', 400);
-  await assertConfinedNoSymlink(node, containerId, clean, opts, false);
-  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', clean], { requireSuccess: true });
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(clean, root);
+  /* Guard (including the final component) + mkdir in one exec. */
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', DOCKER_MKDIR_SCRIPT, 'sh', clean, root,
+  ]);
+  throwIfGuardFailed(output, exitCode);
+  if (!output.includes('__OK__')) {
+    throw new DockerEngineError(
+      `Không tạo được thư mục trong container: ${output.trim().slice(0, 200)}`, 502);
+  }
   return { path: clean };
 }
 
@@ -1364,17 +1596,21 @@ export async function renameDockerPath(node: InfraNode, containerId: string, fro
   const from = cleanContainerPath(fromPath);
   const to = cleanContainerPath(toPath);
   if (from === '/' || to === '/') throw new DockerEngineError('Đường dẫn không hợp lệ.', 400);
-  /* Moving a symlink itself is fine; moving through a symlinked parent is not. */
-  await assertConfinedNoSymlink(node, containerId, from, opts, false);
-  await assertConfinedNoSymlink(node, containerId, to, opts, false);
+  /* Moving a symlink itself is fine; moving through a symlinked parent
+     is not. Both parents are guarded inside the rename script itself,
+     in the same exec as the mv. */
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(from, root);
+  assertLexicallyConfined(to, root);
   // L3: plain `mv` silently clobbers an existing destination (the agent
   // rename 409s); refuse instead — unless the caller explicitly asked
   // for atomic replace (H1 installer overwrite, regular files only).
-  const { output } = await execDockerArgv(node, containerId, [
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c',
     opts?.replace ? DOCKER_RENAME_REPLACE_SCRIPT : DOCKER_RENAME_SCRIPT,
-    'sh', from, to,
+    'sh', from, to, root,
   ]);
+  throwIfGuardFailed(output, exitCode);
   if (output.includes('__EXISTS__')) {
     throw new DockerEngineError('Tệp đích đã tồn tại.', 409);
   }
@@ -1392,9 +1628,18 @@ export async function deleteDockerPath(node: InfraNode, containerId: string, tar
   if (clean === '/' || clean === '/root' || clean === '/app' || clean.split('/').filter(Boolean).length < 1) {
     throw new DockerEngineError('Không thể xóa thư mục gốc hệ thống.', 400);
   }
-  /* rm -rf on a symlink unlinks the link; a symlinked parent would redirect it. */
-  await assertConfinedNoSymlink(node, containerId, clean, opts, false);
-  await execDockerArgv(node, containerId, ['rm', '-rf', '--', clean], { requireSuccess: true });
+  /* rm -rf on a symlink unlinks the link; a symlinked parent would
+     redirect it. Parent guard + rm run in one exec. */
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(clean, root);
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', DOCKER_DELETE_SCRIPT, 'sh', clean, root,
+  ]);
+  throwIfGuardFailed(output, exitCode);
+  if (!output.includes('__OK__')) {
+    throw new DockerEngineError(
+      `Không xóa được trong container: ${output.trim().slice(0, 200)}`, 502);
+  }
   return { deleted: true };
 }
 
@@ -1410,12 +1655,14 @@ export async function chmodDockerPath(
   if (clean === '/' || !/^[0-7]{3}$/.test(mode)) {
     throw new DockerEngineError('Quyền tệp (chmod) cần dạng bát phân như 644 hoặc 755.', 400);
   }
-  await assertConfinedNoSymlink(node, containerId, clean, opts);
-  const { output } = await execDockerArgv(node, containerId, [
-    '/bin/sh', '-c',
-    'if [ -e "$1" ]; then chmod "$2" -- "$1" && echo __OK__; else echo __NOT_FOUND__; fi',
-    'sh', clean, mode,
+  const root = confineRootOf(opts);
+  assertLexicallyConfined(clean, root);
+  /* Guard (including the final component, which chmod would follow)
+     + chmod in one exec. */
+  const { output, exitCode } = await execDockerArgv(node, containerId, [
+    '/bin/sh', '-c', DOCKER_CHMOD_SCRIPT, 'sh', clean, mode, root,
   ]);
+  throwIfGuardFailed(output, exitCode);
   if (output.includes('__NOT_FOUND__')) throw new DockerEngineError('Tệp không tồn tại.', 404);
   if (!output.includes('__OK__')) throw new DockerEngineError('Không đổi được quyền tệp trong container.', 502);
   return { path: clean, mode };
