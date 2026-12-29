@@ -170,7 +170,7 @@ describe('hard limits per tier', () => {
       const egg = codeEggById('discord-bot-node')!;
       const tier = codeTier('mini');
       const result = await provisionDockerContainer(
-        { id: 'n1', name: 'mock', driver: 'docker', endpoint: 'http://docker.mock', auth_token: null } as never,
+        { id: 'n1', name: 'mock', driver: 'docker', endpoint: 'http://172.18.0.1:2375', auth_token: null } as never,
         {
           name: 'mica-test', image: 'node:22-slim', memoryMb: tier.ramMb, diskMb: tier.diskMb,
           nanoCpus: tier.cpuPercent * 10_000_000, env: ['DISCORD_TOKEN=x'],

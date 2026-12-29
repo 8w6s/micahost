@@ -293,7 +293,7 @@ describe('code/tool container limits', () => {
 
   test('root user, added capabilities and absurd pids are refused', () => {
     const base = { egg: bunBotEgg, name: 'bot-x', resources: { cpu: 25, ramMb: 256, diskMb: 1024 } };
-    expect(() => normalizeCreateInput({ ...base, limits: { ...limits, user: '0:0' } })).toThrow(/non-root/);
+    expect(() => normalizeCreateInput({ ...base, limits: { ...limits, user: '0:0' } })).toThrow(/10001:10001/);
     expect(() => normalizeCreateInput({ ...base, limits: { ...limits, capAdd: ['SYS_ADMIN'] } })).toThrow(/capAdd/);
     expect(() => normalizeCreateInput({ ...base, limits: { ...limits, pidsLimit: 99999 } })).toThrow(/pidsLimit/);
   });

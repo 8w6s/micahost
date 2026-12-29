@@ -33,7 +33,7 @@ const joined = (calls: string[][]) => calls.map((c) => c.join(' '));
 describe('M3: crash-restart identity detection', () => {
   const applied: EgressShapingStatus = {
     applied: true, method: 'tc-htb', rateMbps: 1, reason: '',
-    veth: 'vethold', ifb: 'mifbx', pid: 111, ip: '172.18.0.2', updatedAt: 1,
+    veth: 'vethold', ifb: 'mifbx', pid: 111, ip: '172.18.0.2', guard: true, updatedAt: 1,
   };
   test('same identity + rate: no re-apply', () => {
     expect(shapingNeedsReapply(applied, { pid: 111, ip: '172.18.0.2' }, 1)).toBe(false);
@@ -59,7 +59,7 @@ describe('M8: nft stale IP + method transitions', () => {
     const listing = [
       '\t\tip saddr 172.18.0.2 jump c_x comment "mica-egress:' + hash + '" # handle 17',
     ].join('\n');
-    expect(parseNftJumpRules(listing, 'bot-1')).toEqual([{ handle: 17, address: '172.18.0.2' }]);
+    expect(parseNftJumpRules(listing, 'bot-1')).toEqual([{ handle: 17, address: '172.18.0.2', direction: 'saddr', target: 'c_x' }]);
     const { calls, exec } = mockExec((argv) => {
       if (argv.join(' ').startsWith('nft -a list')) return { code: 0, stdout: listing };
       if (argv[0] === 'nsenter') return { code: 0, stdout: '2: eth0@if7: <UP>' };
@@ -82,9 +82,17 @@ describe('M8: nft stale IP + method transitions', () => {
 
   test('current-IP jump rule is kept, not duplicated', async () => {
     const hash = egressNameHash('bot-1');
-    const listing = `ip saddr 172.18.0.9 jump c_x comment "mica-egress:${hash}" # handle 21`;
+    // Round5: wanted jumps are forward saddr->c, input saddr->c and
+    // forward daddr->r (RX); a complete current set is kept as-is.
+    const forwardListing = [
+      `ip saddr 172.18.0.9 jump c_${hash} comment "mica-egress:${hash}" # handle 21`,
+      `ip daddr 172.18.0.9 jump r_${hash} comment "mica-egress:${hash}" # handle 22`,
+    ].join('\n');
+    const inputListing = `ip saddr 172.18.0.9 jump c_${hash} comment "mica-egress:${hash}" # handle 23`;
     const { calls, exec } = mockExec((argv) => {
-      if (argv.join(' ').startsWith('nft -a list')) return { code: 0, stdout: listing };
+      if (argv.join(' ').startsWith('nft -a list')) {
+        return { code: 0, stdout: argv.includes('input') ? inputListing : forwardListing };
+      }
       return { code: 0 };
     });
     const status = await applyEgressShaping({
@@ -93,7 +101,7 @@ describe('M8: nft stale IP + method transitions', () => {
     });
     expect(status.applied).toBe(true);
     const lines = joined(calls);
-    expect(lines.some((l) => l.includes('delete rule') && l.includes('21'))).toBe(false);
+    expect(lines.some((l) => l.includes('delete rule'))).toBe(false);
     expect(lines.some((l) => l.includes('add rule') && l.includes('jump'))).toBe(false);
   });
 

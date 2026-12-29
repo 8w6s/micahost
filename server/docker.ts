@@ -259,6 +259,47 @@ export interface DockerHardening {
   restartPolicy: { Name: string; MaximumRetryCount?: number };
   ulimits: Array<{ Name: string; Soft: number; Hard: number }>;
   labels: Record<string, string>;
+  /** Round5 tier ceilings (code-hosting buildCodeContainerLimits). */
+  maxCpuPercent?: number;
+  maxRamMb?: number;
+  maxDiskMb?: number;
+  shmSizeMb?: number;
+  publishPort?: number | null;
+}
+
+/** Round5: docker-direct is an enforcement point for the code line,
+ *  so it validates the hardening fragment against the requested
+ *  resources before any daemon call — before this, catalog cpu/ram
+ *  text (or a buggy caller) could provision a Free-tier bot with
+ *  64 cores / 64 GB / 1 TB disk and extra published ports, with only
+ *  pids/egress labels coming from the tier. */
+export function assertDockerHardeningCaps(input: {
+  memoryMb: number; nanoCpus: number; diskMb?: number;
+  ports?: Array<{ containerPort: number; protocol: 'tcp' | 'udp' }>;
+  port?: number; hardening?: DockerHardening;
+}): void {
+  const h = input.hardening;
+  if (!h) return;
+  const fail = (msg: string) => {
+    throw new DockerEngineError(`Giới hạn code/tool (tier) bị vượt: ${msg}`, 400);
+  };
+  if (h.user !== '10001:10001') fail('user phải là 10001:10001');
+  if (!h.readonlyRootfs) fail('rootfs phải chỉ đọc');
+  if (h.capAdd.length) fail('không được thêm capability');
+  if (!Number.isInteger(h.pidsLimit) || h.pidsLimit < 16 || h.pidsLimit > 512) fail('pidsLimit ngoài khoảng tier');
+  if (h.maxRamMb !== undefined && input.memoryMb > h.maxRamMb) fail(`RAM ${input.memoryMb}MB > trần gói ${h.maxRamMb}MB`);
+  if (h.maxCpuPercent !== undefined && input.nanoCpus > (h.maxCpuPercent / 100) * 1e9) {
+    fail(`CPU vượt trần gói ${h.maxCpuPercent}%`);
+  }
+  if (h.maxDiskMb !== undefined && (input.diskMb ?? 0) > h.maxDiskMb) {
+    fail(`disk ${input.diskMb}MB > trần gói ${h.maxDiskMb}MB`);
+  }
+  const portCount = input.ports?.length ?? (input.port ? 1 : 0);
+  if (portCount > 1) fail('gói code/tool chỉ mở tối đa một cổng');
+  if (h.publishPort === null && portCount > 0) fail('egg outbound-only không mở cổng vào');
+  for (const u of h.ulimits) {
+    if (u.Name === 'nofile' && (u.Hard > 4096 || u.Soft > u.Hard)) fail('nofile vượt trần tier');
+  }
 }
 
 export async function provisionDockerContainer(
@@ -286,6 +327,7 @@ export async function provisionDockerContainer(
 ): Promise<{ containerId: string; ipAddress: string; hostPort?: number; ports: Array<{ containerPort: number; protocol: 'tcp' | 'udp'; hostPort: number }>; diskQuotaEnforced: boolean }> {
   const image = input.image.trim();
   if (!image) throw new DockerEngineError('Thiếu tên Docker image.', 400);
+  assertDockerHardeningCaps(input);
 
   /* Kéo image trước khi tạo container để tránh lỗi 404 No such image trên daemon mới.
      M5: large game images on a fresh node need minutes (match the agent's
@@ -410,7 +452,7 @@ export async function provisionDockerContainer(
           /* Fork-bomb guard, log rotation, capability drop (H2). Minimal
              CapAdd keeps common entrypoints working (chown + drop to the
              app user, bind low ports for web images). */
-          PidsLimit: input.hardening && Number.isFinite(input.hardening.pidsLimit) && input.hardening.pidsLimit > 0 ? Math.min(8192, Math.floor(input.hardening.pidsLimit)) : 512,
+          PidsLimit: input.hardening && Number.isFinite(input.hardening.pidsLimit) && input.hardening.pidsLimit > 0 ? Math.min(512, Math.floor(input.hardening.pidsLimit)) : 512,
           CapDrop: ['ALL'],
           CapAdd: input.hardening
             ? input.hardening.capAdd.filter((cap) => ['CHOWN','SETUID','SETGID','DAC_OVERRIDE','FOWNER','NET_BIND_SERVICE','KILL','AUDIT_WRITE'].includes(cap))
@@ -418,7 +460,15 @@ export async function provisionDockerContainer(
           SecurityOpt: ['no-new-privileges:true'],
           Privileged: false,
           ...(input.hardening
-            ? { ReadonlyRootfs: input.hardening.readonlyRootfs, Tmpfs: input.hardening.tmpfs }
+            ? {
+                ReadonlyRootfs: input.hardening.readonlyRootfs,
+                Tmpfs: input.hardening.tmpfs,
+                // Round5: bound /dev/shm by the tier tmpfs budget,
+                // reap zombies (pids), deprioritize disk IO vs game.
+                ShmSize: Math.min(64, input.hardening.shmSizeMb ?? 64) * 1024 * 1024,
+                Init: true,
+                BlkioWeight: 100,
+              }
             : {}),
           LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
           Ulimits: input.hardening?.ulimits ?? [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],

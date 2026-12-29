@@ -204,12 +204,41 @@ export interface NormalizedCreate {
 
 const LIMIT_LABEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 
+/** Round5: code/tool ceilings = the largest sold tier (Pro in
+ *  server/code-hosting.ts ALL_CODE_TIERS — keep in sync). The agent is
+ *  the last line of defense if the panel is buggy/compromised: before
+ *  this, limits could carry 1000 Mbps / 100 TB quota / 4096 pids and
+ *  ride along with game-scale resources (64 cores, 1 TB RAM, 16
+ *  published ports) under a Free/Mini price. */
+export const CODE_LIMIT_CEILINGS = {
+  cpuPercent: 200, ramMb: 4096, diskMb: 20_480, ports: 1,
+  tmpfsMb: 512, pidsLimit: 512, nofileSoft: 4096,
+  egressMbps: 50, egressQuotaGbPerMonth: 600, restartMaxRetry: 10,
+} as const;
+/** The one uid/gid code containers run as (workspace chown target). Any
+ *  other uid could collide with a host/other-tenant account. */
+export const CODE_CONTAINER_USER = '10001:10001';
+
+/** Round5: shared ceiling check for create + resource-update, so an
+ *  upgrade call cannot raise a code container past the top tier. */
+export function assertCodeResourceCeilings(cpu: number, ramMb: number, diskMb?: number): void {
+  if (cpu > CODE_LIMIT_CEILINGS.cpuPercent) {
+    throw new AgentError(400, `resources.cpu must be <= ${CODE_LIMIT_CEILINGS.cpuPercent} for code/tool containers`);
+  }
+  if (ramMb > CODE_LIMIT_CEILINGS.ramMb) {
+    throw new AgentError(400, `resources.ramMb must be <= ${CODE_LIMIT_CEILINGS.ramMb} for code/tool containers`);
+  }
+  if (diskMb !== undefined && (diskMb < 512 || diskMb > CODE_LIMIT_CEILINGS.diskMb)) {
+    throw new AgentError(400, `resources.diskMb must be 512..${CODE_LIMIT_CEILINGS.diskMb} for code/tool containers (0 = no disk quota)`);
+  }
+}
+
 export function normalizeLimits(raw: unknown): ContainerLimits | null {
   if (raw === undefined || raw === null) return null;
   const input = record(raw);
   const user = str(input.user).trim();
-  if (!/^\d{1,6}:\d{1,6}$/.test(user) || user.startsWith('0:') || user.endsWith(':0')) {
-    throw new AgentError(400, 'limits.user must be a non-root uid:gid');
+  if (user !== CODE_CONTAINER_USER) {
+    throw new AgentError(400, `limits.user must be ${CODE_CONTAINER_USER} for code/tool containers`);
   }
   const clampInt = (value: unknown, min: number, max: number, field: string) => {
     const n = Number(value);
@@ -223,8 +252,8 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   if (input.readonlyRootfs === false) {
     throw new AgentError(400, 'limits.readonlyRootfs must be true for code/tool containers');
   }
-  const egressMbps = clampInt(input.egressMbps ?? 5, 1, 1000, 'egressMbps');
-  const egressQuotaGbPerMonth = clampInt(input.egressQuotaGbPerMonth ?? 50, 1, 100000, 'egressQuotaGbPerMonth');
+  const egressMbps = clampInt(input.egressMbps ?? 5, 1, CODE_LIMIT_CEILINGS.egressMbps, 'egressMbps');
+  const egressQuotaGbPerMonth = clampInt(input.egressQuotaGbPerMonth ?? 50, 1, CODE_LIMIT_CEILINGS.egressQuotaGbPerMonth, 'egressQuotaGbPerMonth');
   const egressCycleAnchorDay = clampInt(input.egressCycleAnchorDay ?? 1, 1, 28, 'egressCycleAnchorDay');
   const labels: Record<string, string> = {};
   for (const [key, value] of Object.entries(record(input.labels)).slice(0, 16)) {
@@ -240,11 +269,11 @@ export function normalizeLimits(raw: unknown): ContainerLimits | null {
   return {
     user,
     readonlyRootfs: input.readonlyRootfs !== false,
-    tmpfsMb: clampInt(input.tmpfsMb ?? 64, 8, 1024, 'tmpfsMb'),
-    pidsLimit: clampInt(input.pidsLimit, 16, 4096, 'pidsLimit'),
+    tmpfsMb: clampInt(input.tmpfsMb ?? 64, 8, CODE_LIMIT_CEILINGS.tmpfsMb, 'tmpfsMb'),
+    pidsLimit: clampInt(input.pidsLimit, 16, CODE_LIMIT_CEILINGS.pidsLimit, 'pidsLimit'),
     capAdd: [],
-    restartMaxRetry: clampInt(input.restartMaxRetry ?? 5, 0, 20, 'restartMaxRetry'),
-    nofileSoft: clampInt(input.nofileSoft ?? 1024, 64, 16384, 'nofileSoft'),
+    restartMaxRetry: clampInt(input.restartMaxRetry ?? 5, 0, CODE_LIMIT_CEILINGS.restartMaxRetry, 'restartMaxRetry'),
+    nofileSoft: clampInt(input.nofileSoft ?? 1024, 64, CODE_LIMIT_CEILINGS.nofileSoft, 'nofileSoft'),
     egressMbps,
     egressQuotaGbPerMonth,
     egressCycleAnchorDay,
@@ -287,12 +316,19 @@ const BLOCKED_AGENT_ENV_KEYS = new Set([
   'RUBYLIB', 'PERL5OPT', 'PERL5LIB', 'BASH_ENV', 'ENV', 'SHELLOPTS',
   'ZDOTDIR', 'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF', 'SHELL',
   'IFS', 'STARTUP', 'HOME',
+  // Round5: TLS key-log exfil to the workspace, interpreter homes and
+  // package-manager registry/script redirection.
+  'SSLKEYLOGFILE', 'PYTHONHOME', 'PYTHONEXECUTABLE', 'VIRTUAL_ENV',
+  'CONDA_PREFIX', 'GEM_HOME', 'BUNDLE_GEMFILE', 'CARGO_HOME',
+  'RUSTUP_HOME', 'GOPATH', 'DENO_DIR', 'COREPACK_HOME', 'PNPM_HOME',
 ]);
 export function isBlockedAgentEnvKey(key: string): boolean {
   const upper = key.trim().toUpperCase();
   return BLOCKED_AGENT_ENV_KEYS.has(upper)
     || upper.startsWith('LD_') || upper.startsWith('DYLD_')
-    || upper.startsWith('BUN_CONFIG_');
+    || upper.startsWith('BUN_CONFIG_') || upper.startsWith('NPM_CONFIG_')
+    || upper.startsWith('PIP_') || upper.startsWith('UV_')
+    || upper.startsWith('COREPACK_');
 }
 
 /** F7: host ports a customer container must never squat: privileged,
@@ -430,6 +466,16 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
   if (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024) throw new AgentError(400, 'resources.diskMb out of range');
 
   const ports = normalizePorts(input.ports);
+  // Round5: a code/tool create (limits present) must fit the largest
+  // sold tier in resources and published ports too — limits alone do
+  // not bound CPU/RAM/disk, which arrive as separate fields.
+  const earlyLimits = normalizeLimits(input.limits);
+  if (earlyLimits) {
+    assertCodeResourceCeilings(cpu, ramMb, diskMb);
+    if (ports.length > CODE_LIMIT_CEILINGS.ports) {
+      throw new AgentError(400, 'code/tool containers publish at most one port');
+    }
+  }
   // Bughunt46: the first spec is the primary port by contract
   // (eggPortSpecs sorts primary first). First-TCP picked Rust+/Dynmap
   // extras over UDP primaries and set the wrong SERVER_PORT.
@@ -546,7 +592,7 @@ export function normalizeCreateInput(raw: unknown): NormalizedCreate {
     install,
     configFiles,
     start: input.start !== false,
-    limits: normalizeLimits(input.limits),
+    limits: earlyLimits,
   };
 }
 
@@ -612,7 +658,14 @@ export function buildContainerSpec(
       ...(n.limits
         ? {
             ReadonlyRootfs: n.limits.readonlyRootfs,
-            Tmpfs: { '/tmp': `rw,noexec,nosuid,size=${n.limits.tmpfsMb}m` },
+            Tmpfs: { '/tmp': `rw,noexec,nosuid,nodev,size=${n.limits.tmpfsMb}m` },
+            // Round5: /dev/shm default (64MB tmpfs) sat outside the
+            // tier tmpfs budget; bound it by the same budget (cap
+            // 64MB). Init reaps zombies a bot's children leave behind
+            // (they count against PidsLimit) and forwards signals.
+            ShmSize: Math.min(64, n.limits.tmpfsMb) * 1024 * 1024,
+            Init: true,
+            BlkioWeight: 100,
           }
         : {}),
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
@@ -620,8 +673,15 @@ export function buildContainerSpec(
          per real-uid host-wide and all code containers share uid
          10001, so one customer could block fork() for the rest.
          Cgroup PidsLimit above is the per-container cap. */
+      // Round5: hard == soft, so the tier nofile cap is the cap (a
+      // process could raise soft to the old 2x hard at will); core=0
+      // so a crash cannot dump process memory (bot token) into the
+      // workspace or fill the disk quota with core files.
       Ulimits: n.limits
-        ? [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }]
+        ? [
+            { Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft },
+            { Name: 'core', Soft: 0, Hard: 0 },
+          ]
         : [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
       Binds: [`${opts.serverDir}:${CONTAINER_HOME}:rw,nosuid,nodev`],
       ...(opts.diskQuota && n.resources.diskMb > 0
@@ -1434,7 +1494,7 @@ export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
  *  denylist (APIKEY, DATABASE_URL, WEBHOOK_URL, SESSION, JWT, DSN...). */
 export function installerEnv(env: Record<string, string>): Record<string, string> {
   const secretKey = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY|AUTH|LICENSE|DATABASE_URL|WEBHOOK|SESSION|COOKIE|JWT|DSN)/;
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !secretKey.test(k)));
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !secretKey.test(k) && !isBlockedAgentEnvKey(k)));
 }
 
 /** Docker create body for the throwaway egg installer container. The
@@ -1472,8 +1532,14 @@ export function buildInstallerSpec(
       ...(n.limits
         ? {
             ReadonlyRootfs: true,
-            Tmpfs: { '/tmp': `rw,noexec,nosuid,size=${n.limits.tmpfsMb}m` },
-            Ulimits: [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }],
+            Tmpfs: { '/tmp': `rw,noexec,nosuid,nodev,size=${n.limits.tmpfsMb}m` },
+            ShmSize: Math.min(64, n.limits.tmpfsMb) * 1024 * 1024,
+            Init: true,
+            BlkioWeight: 100,
+            Ulimits: [
+              { Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft },
+              { Name: 'core', Soft: 0, Hard: 0 },
+            ],
           }
         : {}),
       Binds: [`${opts.dir}:/mnt/server:rw,nosuid,nodev`],
@@ -1494,8 +1560,26 @@ async function runInstallScript(n: NormalizedCreate, dir: string, network: strin
     },
   );
   if (!created?.Id) throw new AgentError(502, 'Docker daemon did not return an installer container id');
+  const installStartedAt = Date.now();
   try {
     await dockerJson(`/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
+    // Round5: the installer runs customer-influenced code (pip build
+    // backends, package fetches) — shape + guard it at the tier rate
+    // like the main container instead of leaving the install window
+    // unshaped. Best-effort; metering below is the hard bound.
+    if (n.limits) {
+      try {
+        const inspect = await dockerJson<Record<string, any>>(
+          `/containers/${encodeURIComponent(created.Id)}/json`).catch(() => null);
+        if (inspect) {
+          const { pid, ip, ip6 } = containerPidIp(inspect);
+          await applyEgressShaping({
+            name: n.name, mbps: n.limits.egressMbps, pid, ip, ip6,
+            capability: await egressCapability(),
+          }).catch(() => null);
+        }
+      } catch { /* shaping best-effort; meter still charges */ }
+    }
     const waited = await dockerJson<{ StatusCode?: number }>(
       `/containers/${encodeURIComponent(created.Id)}/wait`,
       { method: 'POST' },
@@ -1512,6 +1596,29 @@ async function runInstallScript(n: NormalizedCreate, dir: string, network: strin
       throw new AgentError(502, `egg install script failed (exit ${waited?.StatusCode ?? 'unknown'})${tail ? `: ${tail}` : ''}`);
     }
   } finally {
+    // Round5: meter the installer's lifetime counters into the
+    // monthly egress quota before deleting it (see chargeEgressBytes).
+    // Stats unavailable -> charge elapsed x tier rate (capped 5 min),
+    // never free.
+    if (n.limits) {
+      try {
+        const now = Date.now();
+        const raw = await dockerJson<Record<string, any>>(
+          `/containers/${encodeURIComponent(created.Id)}/stats?stream=false`, undefined, 10_000,
+        ).catch(() => null);
+        const stats = raw ? computeStats(raw) : null;
+        const fallback = egressResetMinimumBytes(n.limits.egressMbps, installStartedAt, now);
+        const state = readEgressState(n.name) ?? freshEgressState({
+          name: n.name, mbps: n.limits.egressMbps,
+          quotaGb: n.limits.egressQuotaGbPerMonth,
+          cycleAnchorDay: n.limits.egressCycleAnchorDay, now,
+        });
+        writeEgressState(chargeEgressBytes(state, {
+          txBytes: stats ? Number(stats.networkTxBytes ?? 0) : fallback,
+          rxBytes: stats ? Number(stats.networkRxBytes ?? 0) : fallback,
+        }, now));
+      } catch { /* metering best-effort; never mask the install result */ }
+    }
     await dockerJson(`/containers/${encodeURIComponent(created.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000)
       .catch(() => {});
   }
@@ -2256,12 +2363,19 @@ export const ifbNameFor = (name: string) => `mifb${egressNameHash(name)}`;
 export const nftChainFor = (name: string) => `c_${egressNameHash(name)}`;
 
 /** tc HTB command sequence for one container. Burst/cburst = 100ms of
- *  rate (min 32kbit) so short bot bursts are not strangled. */
+ *  rate (min 32kbit) so short bot bursts are not strangled.
+ *  Round5: both directions are shaped — container TX via the IFB
+ *  redirect, container RX (ingress flood / download abuse) via an HTB
+ *  root qdisc on the host veth, whose egress is the container's RX. */
 export function buildTcApplyCommands(input: { veth: string; ifb: string; mbps: number }): string[][] {
   const veth = assertIface(input.veth);
   const ifb = assertIface(input.ifb);
   const mbps = validateEgressMbps(input.mbps);
   const burstKbit = Math.max(32, Math.round(mbps * 100));
+  const htbClass = (dev: string, parent: string, classid: string) => [
+    'tc', 'class', 'replace', 'dev', dev, 'parent', parent, 'classid', classid, 'htb',
+    'rate', `${mbps}mbit`, 'ceil', `${mbps}mbit`, 'burst', `${burstKbit}kbit`, 'cburst', `${burstKbit}kbit`,
+  ];
   return [
     ['ip', 'link', 'add', 'dev', ifb, 'type', 'ifb'],
     ['ip', 'link', 'set', 'dev', ifb, 'up'],
@@ -2269,53 +2383,147 @@ export function buildTcApplyCommands(input: { veth: string; ifb: string; mbps: n
     ['tc', 'filter', 'replace', 'dev', veth, 'parent', 'ffff:', 'protocol', 'all',
       'u32', 'match', 'u32', '0', '0', 'action', 'mirred', 'egress', 'redirect', 'dev', ifb],
     ['tc', 'qdisc', 'replace', 'dev', ifb, 'root', 'handle', '1:', 'htb', 'default', '10'],
-    ['tc', 'class', 'replace', 'dev', ifb, 'parent', '1:', 'classid', '1:10', 'htb',
-      'rate', `${mbps}mbit`, 'ceil', `${mbps}mbit`, 'burst', `${burstKbit}kbit`, 'cburst', `${burstKbit}kbit`],
+    htbClass(ifb, '1:', '1:10'),
     ['tc', 'qdisc', 'replace', 'dev', ifb, 'parent', '1:10', 'handle', '10:', 'fq_codel'],
+    // RX direction: host -> container.
+    ['tc', 'qdisc', 'replace', 'dev', veth, 'root', 'handle', '2:', 'htb', 'default', '20'],
+    htbClass(veth, '2:', '2:20'),
+    ['tc', 'qdisc', 'replace', 'dev', veth, 'parent', '2:20', 'handle', '20:', 'fq_codel'],
   ];
 }
 
 export function buildTcRemoveCommands(input: { veth?: string | null; ifb: string }): string[][] {
   const ifb = assertIface(input.ifb);
   const commands: string[][] = [];
-  if (input.veth) commands.push(['tc', 'qdisc', 'del', 'dev', assertIface(input.veth), 'ingress']);
+  if (input.veth) {
+    commands.push(['tc', 'qdisc', 'del', 'dev', assertIface(input.veth), 'ingress']);
+    commands.push(['tc', 'qdisc', 'del', 'dev', assertIface(input.veth), 'root']);
+  }
   commands.push(['ip', 'link', 'del', 'dev', ifb]);
   return commands;
 }
 
-/** nft policer fallback. Per-container chain holds the limit rule; one
- *  jump rule (tagged with a comment for handle lookup on removal) in the
- *  shared forward chain matches the container IP. */
-export function buildNftApplyCommands(input: { name: string; ip: string; ip6?: string | null; mbps: number }): string[][] {
-  const chain = nftChainFor(input.name);
-  const ip = assertIpv4(input.ip);
-  const mbps = validateEgressMbps(input.mbps);
-  const bytesPerSec = Math.round((mbps * 1_000_000) / 8);
-  const burstBytes = Math.max(16_384, Math.round(bytesPerSec / 10));
+/** Round5 destination guard: a code/bot container has no legitimate
+ *  reason to reach the node's LAN, other tenants' private space, the
+ *  cloud metadata endpoint (169.254.169.254), link-local/CGNAT/
+ *  documentation/multicast ranges, or to send direct SMTP on port 25
+ *  (spam; authenticated submission on 465/587 stays available).
+ *  Before this, shaping only capped rate — a 2 Mbps Free bot could
+ *  port-scan the LAN, hit metadata, and burn the node IP's mail
+ *  reputation within quota. DNS to a public resolver stays allowed
+ *  (Docker's embedded 127.0.0.11 resolver never leaves the netns). */
+export const EGRESS_GUARD_V4 = [
+  '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
+  '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24',
+  '192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15',
+  '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
+] as const;
+export const EGRESS_GUARD_V6 = [
+  '::/128', '::1/128', '::ffff:0:0/96', '64:ff9b::/96', '100::/64',
+  '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+] as const;
+
+export const nftGuardChainFor = (name: string) => `g_${egressNameHash(name)}`;
+export const nftRxChainFor = (name: string) => `r_${egressNameHash(name)}`;
+
+/** Guard drop rules for one per-container chain (shared by the nft
+ *  policer chain and the tc-path guard-only chain). */
+function nftGuardRules(chain: string): string[][] {
   return [
-    ['nft', 'add', 'table', 'inet', 'mica_egress'],
-    ['nft', 'add', 'chain', 'inet', 'mica_egress', 'forward',
-      '{', 'type', 'filter', 'hook', 'forward', 'priority', '-10', ';', 'policy', 'accept', ';', '}'],
+    ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
+      'ip', 'daddr', '{',
+      ...EGRESS_GUARD_V4.map((prefix, i) => (i < EGRESS_GUARD_V4.length - 1 ? `${prefix},` : prefix)),
+      '}', 'drop'],
+    ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
+      'ip6', 'daddr', '{',
+      ...EGRESS_GUARD_V6.map((prefix, i) => (i < EGRESS_GUARD_V6.length - 1 ? `${prefix},` : prefix)),
+      '}', 'drop'],
+    ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
+      'tcp', 'dport', '25', 'drop'],
+  ];
+}
+
+const nftBaseChains = (): string[][] => [
+  ['nft', 'add', 'table', 'inet', 'mica_egress'],
+  ['nft', 'add', 'chain', 'inet', 'mica_egress', 'forward',
+    '{', 'type', 'filter', 'hook', 'forward', 'priority', '-10', ';', 'policy', 'accept', ';', '}'],
+  // Container -> host/gateway traffic takes the input hook, never
+  // forward; without this chain the guard/policer missed the host
+  // itself (agent/panel ports on the gateway address).
+  ['nft', 'add', 'chain', 'inet', 'mica_egress', 'input',
+    '{', 'type', 'filter', 'hook', 'input', 'priority', '-10', ';', 'policy', 'accept', ';', '}'],
+];
+
+/** Guard-only nft install for the tc path (tc shapes rate, nft drops
+ *  forbidden destinations). Jumps tagged mica-guard:<hash>. */
+export function buildNftGuardCommands(input: { name: string; ip: string; ip6?: string | null }): string[][] {
+  const chain = nftGuardChainFor(input.name);
+  const ip = assertIpv4(input.ip);
+  const tag = `"mica-guard:${egressNameHash(input.name)}"`;
+  const jump = (base: string, family: string, addr: string) => [
+    'nft', 'add', 'rule', 'inet', 'mica_egress', base,
+    family, 'saddr', addr, 'jump', chain, 'comment', tag,
+  ];
+  return [
+    ...nftBaseChains(),
     ['nft', 'add', 'chain', 'inet', 'mica_egress', chain],
     ['nft', 'flush', 'chain', 'inet', 'mica_egress', chain],
-    ['nft', 'add', 'rule', 'inet', 'mica_egress', chain,
-      'limit', 'rate', 'over', `${bytesPerSec}`, 'bytes/second',
-      'burst', `${burstBytes}`, 'bytes', 'drop'],
-    // Jump rules are (re)added by applyEgressShaping only when the
-    // comment+address lookup shows them missing/stale, so re-apply
-    // never stacks duplicates and an IP change replaces the old rule.
-    ['nft', 'add', 'rule', 'inet', 'mica_egress', 'forward',
-      'ip', 'saddr', ip, 'jump', chain, 'comment', `"mica-egress:${egressNameHash(input.name)}"`],
+    ...nftGuardRules(chain),
+    jump('forward', 'ip', ip),
+    jump('input', 'ip', ip),
     ...(input.ip6 && /^[0-9a-fA-F:]+$/.test(input.ip6)
-      ? [['nft', 'add', 'rule', 'inet', 'mica_egress', 'forward',
-        'ip6', 'saddr', input.ip6, 'jump', chain,
-        'comment', `"mica-egress:${egressNameHash(input.name)}"`]]
+      ? [jump('forward', 'ip6', input.ip6), jump('input', 'ip6', input.ip6)]
       : []),
   ];
 }
 
-export function buildNftRemoveCommands(input: { name: string; jumpHandle?: number | null }): string[][] {
+/** nft policer fallback. Per-container TX chain holds the destination
+ *  guard + limit rule, RX chain its own limit (ingress flood), and
+ *  tagged jump rules in the shared forward/input chains match the
+ *  container IP by source (TX) and destination (RX). */
+export function buildNftApplyCommands(input: { name: string; ip: string; ip6?: string | null; mbps: number }): string[][] {
   const chain = nftChainFor(input.name);
+  const rxChain = nftRxChainFor(input.name);
+  const ip = assertIpv4(input.ip);
+  const mbps = validateEgressMbps(input.mbps);
+  const bytesPerSec = Math.round((mbps * 1_000_000) / 8);
+  const burstBytes = Math.max(16_384, Math.round(bytesPerSec / 10));
+  const limitRule = (target: string) => [
+    'nft', 'add', 'rule', 'inet', 'mica_egress', target,
+    'limit', 'rate', 'over', `${bytesPerSec}`, 'bytes/second',
+    'burst', `${burstBytes}`, 'bytes', 'drop',
+  ];
+  const tag = `"mica-egress:${egressNameHash(input.name)}"`;
+  const jump = (base: string, family: string, dir: string, addr: string, target: string) => [
+    'nft', 'add', 'rule', 'inet', 'mica_egress', base,
+    family, dir, addr, 'jump', target, 'comment', tag,
+  ];
+  const ip6 = input.ip6 && /^[0-9a-fA-F:]+$/.test(input.ip6) ? input.ip6 : null;
+  return [
+    ...nftBaseChains(),
+    ['nft', 'add', 'chain', 'inet', 'mica_egress', chain],
+    ['nft', 'flush', 'chain', 'inet', 'mica_egress', chain],
+    // Guard before limit: forbidden destinations drop regardless of rate.
+    ...nftGuardRules(chain),
+    limitRule(chain),
+    ['nft', 'add', 'chain', 'inet', 'mica_egress', rxChain],
+    ['nft', 'flush', 'chain', 'inet', 'mica_egress', rxChain],
+    limitRule(rxChain),
+    // Jump rules are (re)added by applyEgressShaping only when the
+    // comment+address lookup shows them missing/stale, so re-apply
+    // never stacks duplicates and an IP change replaces the old rule.
+    jump('forward', 'ip', 'saddr', ip, chain),
+    jump('input', 'ip', 'saddr', ip, chain),
+    jump('forward', 'ip', 'daddr', ip, rxChain),
+    ...(ip6 ? [
+      jump('forward', 'ip6', 'saddr', ip6, chain),
+      jump('input', 'ip6', 'saddr', ip6, chain),
+      jump('forward', 'ip6', 'daddr', ip6, rxChain),
+    ] : []),
+  ];
+}
+
+export function buildNftRemoveCommands(input: { name: string; jumpHandle?: number | null }): string[][] {
   const commands: string[][] = [];
   if (input.jumpHandle !== null && input.jumpHandle !== undefined) {
     if (!Number.isInteger(input.jumpHandle) || input.jumpHandle < 0) {
@@ -2323,27 +2531,35 @@ export function buildNftRemoveCommands(input: { name: string; jumpHandle?: numbe
     }
     commands.push(['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(input.jumpHandle)]);
   }
-  commands.push(['nft', 'flush', 'chain', 'inet', 'mica_egress', chain]);
-  commands.push(['nft', 'delete', 'chain', 'inet', 'mica_egress', chain]);
+  for (const chain of [nftChainFor(input.name), nftRxChainFor(input.name), nftGuardChainFor(input.name)]) {
+    commands.push(['nft', 'flush', 'chain', 'inet', 'mica_egress', chain]);
+    commands.push(['nft', 'delete', 'chain', 'inet', 'mica_egress', chain]);
+  }
   return commands;
 }
 
-/** All our jump rules in `nft -a list chain inet mica_egress forward`,
- *  with the source address each matches (M8: a rule left over from a
+/** All our jump rules in an `nft -a list chain` listing, with the
+ *  address/direction/target each matches (M8: a rule left over from a
  *  previous container IP matches nothing and must be replaced). */
 export function parseNftJumpRules(
-  listing: string, name: string, legacy = false,
-): Array<{ handle: number; address: string | null }> {
+  listing: string, name: string, legacy = false, tagPrefix = 'mica-egress',
+): Array<{ handle: number; address: string | null; direction: string | null; target: string | null }> {
   // Closing quote matters: the legacy 8-char tag is a prefix of the
   // current 11-char tag and must not match current rules.
-  const tag = `mica-egress:${legacy ? egressNameHashLegacy(name) : egressNameHash(name)}"`;
-  const rules: Array<{ handle: number; address: string | null }> = [];
+  const tag = `${tagPrefix}:${legacy ? egressNameHashLegacy(name) : egressNameHash(name)}"`;
+  const rules: Array<{ handle: number; address: string | null; direction: string | null; target: string | null }> = [];
   for (const line of listing.split('\n')) {
     if (!line.includes(tag)) continue;
     const handle = /# handle (\d+)/.exec(line);
     if (!handle) continue;
-    const address = /\bip6? saddr ([0-9a-fA-F.:]+)/.exec(line)?.[1] ?? null;
-    rules.push({ handle: Number(handle[1]), address });
+    const match = /\bip6? (saddr|daddr) ([0-9a-fA-F.:]+)/.exec(line);
+    const target = /\bjump (\S+)/.exec(line)?.[1] ?? null;
+    rules.push({
+      handle: Number(handle[1]),
+      address: match?.[2] ?? null,
+      direction: match?.[1] ?? null,
+      target,
+    });
   }
   return rules;
 }
@@ -2385,6 +2601,9 @@ export interface EgressShapingStatus {
    *  files written before bughunt5 (treated as unknown -> re-apply). */
   pid?: number | null;
   ip?: string | null;
+  /** Round5: destination guard (private/metadata/SMTP-25 drop) live.
+   *  Absent on pre-round5 state files (= unknown, sweep re-applies). */
+  guard?: boolean;
   updatedAt: number;
 }
 
@@ -2396,6 +2615,7 @@ export function shapingNeedsReapply(
 ): boolean {
   if (!shaping.applied) return true;
   if (shaping.rateMbps !== desiredMbps) return true;
+  if (shaping.guard !== true) return true;
   if (!shaping.pid || shaping.pid !== identity.pid) return true;
   if (shaping.ip && identity.ip && shaping.ip !== identity.ip) return true;
   if (shaping.method === 'nft-limit' && shaping.ip !== identity.ip) return true;
@@ -2536,6 +2756,35 @@ export function accumulateEgress(
   };
 }
 
+/** Round5: charge a separate container's lifetime counters (the egg
+ *  installer) into the monthly meter. Installer traffic used to be
+ *  neither shaped nor counted: delete .mica-installed from inside the
+ *  bot, trigger a recreate, and the install window (pip/bun lifecycle
+ *  code, up to 300s) flooded/spammed for free, repeatably. Period
+ *  rollover/throttle semantics mirror accumulateEgress. */
+export function chargeEgressBytes(
+  prev: EgressState,
+  bytes: { txBytes: number; rxBytes: number },
+  now: number,
+): EgressState {
+  const period = egressPeriodFor(now, prev.cycleAnchorDay);
+  const periodRolled = period.key !== prev.periodKey;
+  const sane = (v: number) => (Number.isFinite(v) && v > 0
+    ? Math.min(Math.floor(v), MAX_COUNTER_DELTA) : 0);
+  const saturate = (value: number) => Math.min(value, Number.MAX_SAFE_INTEGER);
+  return {
+    ...prev,
+    periodKey: period.key,
+    periodStart: period.start,
+    periodEnd: period.end,
+    txBytesPeriod: saturate((periodRolled ? 0 : prev.txBytesPeriod) + sane(bytes.txBytes)),
+    rxBytesPeriod: saturate((periodRolled ? 0 : prev.rxBytesPeriod) + sane(bytes.rxBytes)),
+    throttledMbps: periodRolled ? null : prev.throttledMbps,
+    counterResets: periodRolled ? 0 : (prev.counterResets ?? 0),
+    updatedAt: now,
+  };
+}
+
 export function freshEgressState(input: {
   name: string; mbps: number; quotaGb: number; cycleAnchorDay: number; now: number;
 }): EgressState {
@@ -2667,21 +2916,33 @@ const tolerateExists = (_argv: string[], stderr: string) =>
 const tolerateMissing = (_argv: string[], stderr: string) =>
   /no such|not found|does not exist|cannot find|enoent|operation not permitted|permission denied/i.test(stderr);
 
-/** Remove the nft policer (jump rules incl. legacy-tagged + chains).
- *  Attempted regardless of the capability flag (M8): rules left behind
- *  by a previous method/flag state must not keep policing forever.
- *  All failures tolerated — binary/chain may simply not exist. */
-async function removeNftShaping(exec: EgressExec, name: string): Promise<void> {
-  const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
-    .catch(() => ({ code: 1, stdout: '', stderr: '' }));
-  const handles = listing.code === 0
-    ? [...parseNftJumpRules(listing.stdout, name), ...parseNftJumpRules(listing.stdout, name, true)]
-    : [];
-  for (const rule of handles) {
-    await runCommands(exec,
-      [['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(rule.handle)]],
-      tolerateMissing);
+/** Delete tagged jump rules from both base chains (forward + input). */
+async function deleteNftJumps(
+  exec: EgressExec, name: string, tagPrefix: string,
+): Promise<void> {
+  for (const base of ['forward', 'input']) {
+    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', base])
+      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+    if (listing.code !== 0) continue;
+    const rules = [
+      ...parseNftJumpRules(listing.stdout, name, false, tagPrefix),
+      ...(tagPrefix === 'mica-egress' ? parseNftJumpRules(listing.stdout, name, true, tagPrefix) : []),
+    ];
+    for (const rule of rules) {
+      await runCommands(exec,
+        [['nft', 'delete', 'rule', 'inet', 'mica_egress', base, 'handle', String(rule.handle)]],
+        tolerateMissing);
+    }
   }
+}
+
+/** Remove the nft policer+guard (jump rules incl. legacy-tagged +
+ *  chains). Attempted regardless of the capability flag (M8): rules
+ *  left behind by a previous method/flag state must not keep policing
+ *  forever. All failures tolerated — binary/chain may not exist. */
+async function removeNftShaping(exec: EgressExec, name: string): Promise<void> {
+  await deleteNftJumps(exec, name, 'mica-egress');
+  await deleteNftJumps(exec, name, 'mica-guard');
   await runCommands(exec, buildNftRemoveCommands({ name, jumpHandle: null }), tolerateMissing);
   const legacyChain = `c_${egressNameHashLegacy(name)}`;
   await runCommands(exec, [
@@ -2690,14 +2951,96 @@ async function removeNftShaping(exec: EgressExec, name: string): Promise<void> {
   ], tolerateMissing);
 }
 
+/** Remove only the policer (tc path keeps/installs the guard chain). */
+async function removeNftPolicer(exec: EgressExec, name: string): Promise<void> {
+  await deleteNftJumps(exec, name, 'mica-egress');
+  for (const chain of [nftChainFor(name), nftRxChainFor(name), `c_${egressNameHashLegacy(name)}`]) {
+    await runCommands(exec, [
+      ['nft', 'flush', 'chain', 'inet', 'mica_egress', chain],
+      ['nft', 'delete', 'chain', 'inet', 'mica_egress', chain],
+    ], tolerateMissing);
+  }
+}
+
+/** Remove only the guard chain (nft policer path carries the guard
+ *  rules inside its TX chain instead). */
+async function removeNftGuard(exec: EgressExec, name: string): Promise<void> {
+  await deleteNftJumps(exec, name, 'mica-guard');
+  const chain = nftGuardChainFor(name);
+  await runCommands(exec, [
+    ['nft', 'flush', 'chain', 'inet', 'mica_egress', chain],
+    ['nft', 'delete', 'chain', 'inet', 'mica_egress', chain],
+  ], tolerateMissing);
+}
+
+/** Reconcile tagged jump rules in forward+input against the wanted
+ *  set: delete stale-IP/duplicate/legacy rules, add missing ones.
+ *  Returns false when a wanted jump could not be added. */
+async function reconcileNftJumps(
+  exec: EgressExec,
+  name: string,
+  tagPrefix: string,
+  jumps: string[][],
+): Promise<boolean> {
+  for (const base of ['forward', 'input']) {
+    const wanted = jumps.filter((j) => j[5] === base);
+    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', base])
+      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
+    const existing = listing.code === 0
+      ? parseNftJumpRules(listing.stdout, name, false, tagPrefix) : [];
+    const legacy = listing.code === 0 && tagPrefix === 'mica-egress'
+      ? parseNftJumpRules(listing.stdout, name, true, tagPrefix) : [];
+    const keyOf = (dir: string | null, addr: string | null, target: string | null) =>
+      `${dir}:${addr}:${target}`;
+    const wantedKeys = new Set(wanted.map((j) => {
+      const dirIdx = j.findIndex((t) => t === 'saddr' || t === 'daddr');
+      return keyOf(j[dirIdx], j[dirIdx + 1], j[j.indexOf('jump') + 1]);
+    }));
+    const kept = new Set<string>();
+    for (const rule of [...existing, ...legacy]) {
+      const key = keyOf(rule.direction, rule.address, rule.target);
+      const isLegacy = legacy.includes(rule);
+      if (!isLegacy && wantedKeys.has(key) && !kept.has(key)) {
+        kept.add(key);
+        continue;
+      }
+      await runCommands(exec,
+        [['nft', 'delete', 'rule', 'inet', 'mica_egress', base, 'handle', String(rule.handle)]],
+        tolerateMissing);
+    }
+    for (const jump of wanted) {
+      const dirIdx = jump.findIndex((t) => t === 'saddr' || t === 'daddr');
+      const key = keyOf(jump[dirIdx], jump[dirIdx + 1], jump[jump.indexOf('jump') + 1]);
+      if (kept.has(key)) continue;
+      const added = await runCommands(exec, [jump], tolerateExists);
+      if (!added.ok) return false;
+    }
+  }
+  return true;
+}
+
+/** Install the guard-only nft chain (tc path). Best-effort boolean. */
+async function applyNftGuard(
+  exec: EgressExec, name: string, ip: string, ip6?: string | null,
+): Promise<boolean> {
+  const commands = buildNftGuardCommands({ name, ip, ip6 });
+  const jumps = commands.filter((c) => c.includes('jump'));
+  const setup = commands.filter((c) => !c.includes('jump'));
+  const setupResult = await runCommands(exec, setup, tolerateExists);
+  if (!setupResult.ok) return false;
+  return reconcileNftJumps(exec, name, 'mica-guard', jumps);
+}
+
 /** Remove tc IFB redirect + IFB device (incl. legacy-named IFB),
  *  regardless of capability flag (M8). */
 async function removeTcShaping(
   exec: EgressExec, name: string, veth: string | null, deleteIfb = true,
 ): Promise<void> {
   if (veth) {
-    await runCommands(exec,
-      [['tc', 'qdisc', 'del', 'dev', veth, 'ingress']], tolerateMissing);
+    await runCommands(exec, [
+      ['tc', 'qdisc', 'del', 'dev', veth, 'ingress'],
+      ['tc', 'qdisc', 'del', 'dev', veth, 'root'],
+    ], tolerateMissing);
   }
   if (!deleteIfb) return;
   await runCommands(exec,
@@ -2763,11 +3106,16 @@ export async function applyEgressShaping(input: {
         if (result.ok) {
           // M8: tc is live now — remove any nft policer left from a
           // previous method so its (possibly throttled) rate cannot
-          // keep applying underneath the restored tc rate.
-          await removeNftShaping(exec, input.name);
+          // keep applying underneath the restored tc rate. Round5:
+          // tc cannot drop by destination, so install the nft guard
+          // chain alongside (recorded honestly when nft/IP missing).
+          await removeNftPolicer(exec, input.name);
+          const guard = input.capability.nft && input.ip && IPV4_RE.test(input.ip)
+            ? await applyNftGuard(exec, input.name, input.ip, input.ip6).catch(() => false)
+            : false;
           return {
             applied: true, method: 'tc-htb', rateMbps: mbps, reason: '',
-            veth, ifb: base.ifb, pid: input.pid, ip: input.ip, updatedAt: now,
+            veth, ifb: base.ifb, pid: input.pid, ip: input.ip, guard, updatedAt: now,
           };
         }
         // tc failed (e.g. IFB module missing): fall through to nft if
@@ -2787,30 +3135,11 @@ export async function applyEgressShaping(input: {
     const setup = commands.filter((c) => !c.includes('jump'));
     const setupResult = await runCommands(exec, setup, tolerateExists);
     if (!setupResult.ok) return { ...base, reason: `nft-failed:${(setupResult.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
-    const listing = await exec(['nft', '-a', 'list', 'chain', 'inet', 'mica_egress', 'forward'])
-      .catch(() => ({ code: 1, stdout: '', stderr: '' }));
-    const existing = listing.code === 0 ? parseNftJumpRules(listing.stdout, input.name) : [];
-    const legacy = listing.code === 0 ? parseNftJumpRules(listing.stdout, input.name, true) : [];
-    // M8: delete stale-IP / duplicate / legacy jump rules; keep at most
-    // one rule per current address.
-    const wanted = new Set([input.ip, ...(input.ip6 ? [input.ip6] : [])]);
-    const kept = new Set<string>();
-    for (const rule of [...existing, ...legacy]) {
-      const isLegacy = legacy.includes(rule);
-      if (!isLegacy && rule.address && wanted.has(rule.address) && !kept.has(rule.address)) {
-        kept.add(rule.address);
-        continue;
-      }
-      await runCommands(exec,
-        [['nft', 'delete', 'rule', 'inet', 'mica_egress', 'forward', 'handle', String(rule.handle)]],
-        tolerateMissing);
-    }
-    for (const jump of jumps) {
-      const address = jump[jump.indexOf('saddr') + 1];
-      if (kept.has(address)) continue;
-      const added = await runCommands(exec, [jump], tolerateExists);
-      if (!added.ok) return { ...base, reason: `nft-failed:${(added.stderr ?? '').trim().slice(0, 120) || 'unknown'}` };
-    }
+    const reconciled = await reconcileNftJumps(exec, input.name, 'mica-egress', jumps);
+    if (!reconciled) return { ...base, reason: 'nft-failed:jump rule' };
+    // Guard rules live inside the TX chain on this path; the tc-path
+    // guard chain (possibly stale-IP) must not linger.
+    await removeNftGuard(exec, input.name);
     // M8: nft is live now — remove any tc IFB redirect left from a
     // previous method (or a partially-failed tc attempt above). The
     // IFB device is only deleted once the redirect qdisc is known to
@@ -2820,7 +3149,7 @@ export async function applyEgressShaping(input: {
     await removeTcShaping(exec, input.name, cleanupVeth, cleanupVeth !== null);
     return {
       applied: true, method: 'nft-limit', rateMbps: mbps, reason: '',
-      veth: base.veth, ifb: base.ifb, pid: input.pid, ip: input.ip, updatedAt: now,
+      veth: base.veth, ifb: base.ifb, pid: input.pid, ip: input.ip, guard: true, updatedAt: now,
     };
   }
 
@@ -3151,6 +3480,7 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
     if (diskMb !== undefined && (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024)) {
       throw new AgentError(400, 'diskMb out of range');
     }
+    if (server.meta?.egress) assertCodeResourceCeilings(cpu, ramMb, diskMb);
     if (!canEnforceCgroup(nodeCaps()) || config.youkiCgroup === 'off') {
       throw new AgentError(400,
         `youki backend cannot enforce CPU/RAM limits on this node: ${nodeCaps().degraded.join('; ') || 'cgroup mode off'}`);
@@ -3191,6 +3521,7 @@ async function updateResources(server: ManagedServer, raw: unknown): Promise<Res
   if (diskMb !== undefined && (!Number.isFinite(diskMb) || diskMb < 0 || diskMb > 10 * 1024 * 1024)) {
     throw new AgentError(400, 'diskMb out of range');
   }
+  if (server.meta?.egress) assertCodeResourceCeilings(cpu, ramMb, diskMb);
   if (!server.meta) {
     throw new AgentError(503, 'server metadata is missing or corrupt; recreate the server');
   }
