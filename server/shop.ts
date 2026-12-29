@@ -3280,14 +3280,58 @@ export function settleInvoiceAutomatically(input: {
     }
 
     const providerLabel = input.provider === 'sepay' ? 'SePay' : input.provider === 'paypal' ? 'PayPal' : 'Crypto';
-    const transition = applyInvoicePaidTransition(db, {
-      invoiceId: invoice.id,
-      orderId: invoice.order_id,
-      actorId: null,
-      now,
-      sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
-      paymentChannel: input.provider === 'sepay' ? 'vietqr' : 'other',
-    });
+    // External review: a throw inside the transition (terminated
+    // service, missing target plan, invalid period) used to roll back
+    // the gateway transaction + ledger rows too, making received money
+    // invisible. Savepoint the transition only; on failure keep the
+    // gateway record and credit the invoice amount to the wallet
+    // (overpay was already credited above), stamped exactly once.
+    db.run('SAVEPOINT settle_transition');
+    let transition: ReturnType<typeof applyInvoicePaidTransition>;
+    try {
+      transition = applyInvoicePaidTransition(db, {
+        invoiceId: invoice.id,
+        orderId: invoice.order_id,
+        actorId: null,
+        now,
+        sourceLabel: `Tự động xác nhận qua ${providerLabel}; dịch vụ chờ cấp phát`,
+        paymentChannel: input.provider === 'sepay' ? 'vietqr' : 'other',
+      });
+      db.run('RELEASE settle_transition');
+    } catch (error) {
+      db.run('ROLLBACK TO settle_transition');
+      db.run('RELEASE settle_transition');
+      const detail = error instanceof Error ? error.message : 'unknown';
+      db.query("UPDATE invoices SET status = 'paid', paid_at = ?, refunded_at = ?, refund_note = ? WHERE id = ?")
+        .run(now, now, `Đã cộng ví: thanh toán không áp dụng được (${detail})`.slice(0, 200), invoice.id);
+      if (guestPayment) {
+        recordGuestRefundHold(db, {
+          sessionId: guestPayment.session_id, paymentId: guestPayment.id, invoiceId: invoice.id,
+          hostAccountId: invoice.account_id, displayName: guestPayment.display_name,
+          amount: invoice.amount, reason: 'transition_failed', now,
+        });
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND provider = ? AND external_id = ?")
+          .run(invoice.id, input.provider, externalId);
+      } else {
+        creditWalletAmount(
+          db, invoice.account_id, invoice.amount,
+          `Cộng ví hóa đơn ${invoice.number} (thanh toán đã nhận nhưng không áp dụng được vào dịch vụ)`,
+          invoice.id, now,
+        );
+        db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND provider = ? AND external_id = ?")
+          .run(invoice.id, input.provider, externalId);
+      }
+      log.error('settle.transition_failed_credited', { invoiceId: invoice.id, err: error });
+      return {
+        settled: false,
+        reason: guestPayment ? 'guest_refund_hold' : 'transition_failed_credited',
+        accountId: invoice.account_id,
+        invoiceNumber: invoice.number,
+        creditedAmount: invoice.amount + overpaidAmount,
+        overpaidAmount,
+        isSessionShare: Boolean(guestPayment),
+      };
+    }
     return { settled: true, accountId: invoice.account_id, invoiceNumber: invoice.number, serviceId: transition.serviceId, isRenewal: transition.isRenewal, isUpgrade: transition.isUpgrade, isTopup: transition.isTopup, isSessionShare: transition.isSessionShare, creditedAmount: transition.creditedAmount, quotaBlocked: 'quotaBlocked' in transition ? transition.quotaBlocked : undefined, overpaidAmount };
   });
   const outcome = run.immediate();
@@ -3308,7 +3352,7 @@ export function settleInvoiceAutomatically(input: {
       `/customer/invoices/${input.invoiceId}/`,
     );
   }
-  if (outcome.reason === 'credited_to_wallet' && outcome.accountId && outcome.invoiceNumber) {
+  if ((outcome.reason === 'credited_to_wallet' || outcome.reason === 'transition_failed_credited') && outcome.accountId && outcome.invoiceNumber) {
     void emailCustomerBilingual(
       outcome.accountId,
       `Đã cộng ${new Intl.NumberFormat('vi-VN').format(outcome.creditedAmount ?? input.amountVnd)} ₫ vào ví`,
@@ -5668,7 +5712,8 @@ export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: In
          nat_port_end = ?
      WHERE id = ?`
   ).run(node.id, node.default_node || node.name, internalIp, sshPort, host || null, natPortStart, natPortEnd, serviceId);
-  return { node, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
+  // Never hand the decrypted node token back to callers/routes.
+  return { node: { ...node, auth_token: '' }, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
 }
 
 export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, adminId = 0) {
@@ -5730,6 +5775,7 @@ export function attachDockerProvisionedContainer(
     image: string;
     hostname: string;
     ipAddress?: string;
+    natPublicHost?: string;
     workspaceRoot?: string;
     driver?: 'docker' | 'mica-agent';
   },
@@ -5740,6 +5786,12 @@ export function attachDockerProvisionedContainer(
   const cleanHost = fields.hostname.trim().toLowerCase();
   const cleanIp = (fields.ipAddress ?? '').trim().split('/')[0];
   if (cleanIp && isIP(cleanIp) === 0) throw new Error('invalid IP');
+  // External review: nat_public_host may be a hostname; it belongs in
+  // services.nat_public_host, never in ip_address (which demands an IP).
+  const cleanNatHost = (fields.natPublicHost ?? '').trim().toLowerCase();
+  if (cleanNatHost && (cleanNatHost.length > 253 || !/^[a-z0-9.:-]+$/.test(cleanNatHost))) {
+    throw new Error('invalid NAT public host');
+  }
   const cleanRoot = cleanWorkspaceRoot(fields.workspaceRoot);
 
   const db = database();
@@ -5764,9 +5816,10 @@ export function attachDockerProvisionedContainer(
     }
 
     db.query(`UPDATE services SET status = 'active', status_note = NULL, hostname = ?, ip_address = ?,
+      nat_public_host = COALESCE(?, nat_public_host),
       infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
       activated_at = COALESCE(activated_at, ?) WHERE id = ?`)
-      .run(cleanHost || null, cleanIp || null, fields.driver ?? 'docker', fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
+      .run(cleanHost || null, cleanIp || null, cleanNatHost || null, fields.driver ?? 'docker', fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
     if (cleanIp) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
       syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc });
@@ -5983,6 +6036,7 @@ export async function autoProvisionService(
     return { triggered: true, status: 'failed', message: msg };
   }
 
+  let orphanContainer: { node: InfraNode; containerId: string } | null = null;
   const cores = parseSpecCores(row.cpu);
   const memoryMb = parseSpecMb(row.ram, 1024);
   const diskMb = parseSpecMb(row.disk, 10240);
@@ -6248,6 +6302,7 @@ export async function autoProvisionService(
         stopCommand: fullEgg?.stopCommand,
       });
     }
+    orphanContainer = { node: targetNode, containerId: created.containerId };
     if ('limitsEnforced' in created && created.limitsEnforced === false) {
       /* Bughunt50: youki degraded node — CPU/RAM quota promised on the
          plan page is not actually enforced. Admin must see it on the
@@ -6285,10 +6340,12 @@ export async function autoProvisionService(
       containerId: created.containerId,
       image: dockerImage,
       hostname: serviceHostname('srv', row.id),
-      ipAddress: publicHost || undefined,
+      ipAddress: publicHost && isIP(publicHost) !== 0 ? publicHost : undefined,
+      natPublicHost: publicHost || undefined,
       workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
       driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
     });
+    orphanContainer = null; // attached: no longer an orphan
     if (created.hostPort) {
       // M13: persist published host port so the wake proxy never guesses.
       try {
@@ -6317,6 +6374,12 @@ export async function autoProvisionService(
     return { triggered: true, status: 'active', message: `Đã tạo container ${created.containerId.slice(0, 12)}` };
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Lỗi không xác định khi cấp phát tự động.';
+    // External review: a container created before a later step failed
+    // (e.g. attach) must not leak on the node; each retry would add one.
+    if (orphanContainer) {
+      try { await deleteContainerCore(orphanContainer.node, orphanContainer.containerId); }
+      catch { /* best-effort; failure note below still surfaces */ }
+    }
     markServiceProvisionFailed(row.id, actorId, msg);
     return { triggered: true, status: 'failed', message: msg };
   }
@@ -6834,12 +6897,13 @@ function adminRefundInvoice(
       upgrade_from_ptero_allocations: number | null;
       upgrade_from_ptero_backups: number | null;
       upgrade_target_monthly_price: number | null;
+      paid_at: number | null;
       order_term_months: number;
       coupon_code: string | null;
     }, [string]>(`
       SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name, o.coupon_code,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
-        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, o.term_months AS order_term_months
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, i.paid_at, o.term_months AS order_term_months
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -6924,6 +6988,7 @@ function adminRefundInvoice(
     let serviceSuspended = false;
     let suspendedServiceId: string | null = null;
     let downgradedServiceId: string | null = null;
+    let diffCredit = 0;
     const svc = db.query<{ id: string; status: string; expires_at: number }, [string]>(
       'SELECT id, status, expires_at FROM services WHERE order_id = ?'
     ).get(invoice.order_id);
@@ -6968,12 +7033,16 @@ function adminRefundInvoice(
           // snapshot on the invoice when present)
           const targetMonthly = invoice.upgrade_target_monthly_price ?? upgradedMonthly;
           if (targetMonthly > invoice.upgrade_from_monthly_price) {
-            const later = db.query<{ amount: number; period_start: number; period_end: number }, [string, string, number]>(`
+            // External review: only renewals paid AFTER this upgrade
+            // were priced at the upgraded plan. The original term was
+            // paid at the old price; including it credited a price
+            // difference the customer never paid.
+            const later = db.query<{ amount: number; period_start: number; period_end: number }, [string, string, number, number]>(`
               SELECT amount, period_start, period_end FROM invoices
               WHERE order_id = ? AND id <> ? AND status = 'paid' AND refunded_at IS NULL
-                AND COALESCE(invoice_type, 'service') = 'service' AND period_end > ?`,
-            ).all(invoice.order_id, invoice.id, now);
-            let diffCredit = 0;
+                AND COALESCE(invoice_type, 'service') = 'service' AND period_end > ?
+                AND COALESCE(paid_at, 0) > ?`,
+            ).all(invoice.order_id, invoice.id, now, invoice.paid_at ?? 0);
             for (const row of later) {
               if (row.period_end <= row.period_start) continue;
               const futureMs = row.period_end - Math.max(now, row.period_start);
@@ -7031,7 +7100,7 @@ function adminRefundInvoice(
 
     const adminEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(adminId)?.email ?? 'admin';
     const customerEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(invoice.account_id)?.email ?? `#${invoice.account_id}`;
-    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} ${destination === 'bank' ? 'qua ngân hàng cho' : 'về Ví'} ${customerEmail} (${note}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
+    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} ${destination === 'bank' ? 'qua ngân hàng cho' : 'về Ví'} ${customerEmail} (${note}${diffCredit > 0 ? `; cộng ví chênh giá gia hạn sau nâng cấp ${new Intl.NumberFormat('vi-VN').format(diffCredit)} ₫` : ''}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
     db.query(`
       INSERT INTO admin_audit_logs (actor_id, actor_email, action, target_type, target_id, detail, created_at)
       VALUES (?, ?, 'invoice.refund', 'invoice', ?, ?, ?)
@@ -7047,6 +7116,7 @@ function adminRefundInvoice(
       serviceSuspended,
       suspendedServiceId,
       downgradedServiceId,
+      diffCredit,
     };
   });
 
@@ -9420,6 +9490,25 @@ const CUSTOM_WEB_RUNTIME_IMAGES: Record<string, string> = {
  * env defaults, then a runtime image for web. Returns null when nothing
  * can provision this kind yet.
  */
+/** External review: a custom monthly plan must not inherit the
+ *  template plan's billing model (pay_by_play would never invoice or
+ *  suspend), session pricing, code-tier fields, env secrets, node pin
+ *  or OVH pricing. Image/egg/startup/port/template stay. */
+function sanitizeCustomProvisionConfig(cfg: ProductProvisionConfig): ProductProvisionConfig {
+  const {
+    ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt,
+    billingType, diskFeeMonthlyVnd, hourlyPriceVnd, meteringMinutes,
+    session3hPriceVnd, sessionExtendHourlyVnd, codeEggId, codeTier,
+    env, environmentJson, infraNodeId, infraNode, ...rest
+  } = cfg;
+  void ovhPlanCode; void ovhSourcePrice; void ovhCurrency; void ovhMarkupOverride;
+  void ovhAutoSync; void ovhLastSyncAt; void billingType; void diskFeeMonthlyVnd;
+  void hourlyPriceVnd; void meteringMinutes; void session3hPriceVnd;
+  void sessionExtendHourlyVnd; void codeEggId; void codeTier; void env;
+  void environmentJson; void infraNodeId; void infraNode;
+  return rest;
+}
+
 function resolveCustomProvisionConfig(
   kind: CustomPlanKind,
   panelType: 'web' | 'game' | 'vps',
@@ -9436,7 +9525,7 @@ function resolveCustomProvisionConfig(
       if (parsed && (panelType === 'vps'
         ? Boolean(parsed.templateVmid || parsed.dockerImage || parsed.image)
         : Boolean(parsed.dockerImage || parsed.image))) {
-        return parsed;
+        return sanitizeCustomProvisionConfig(parsed);
       }
     } catch { /* fall through to template inheritance */ }
   }
@@ -9452,15 +9541,13 @@ function resolveCustomProvisionConfig(
     if (!cfg) continue;
     if (panelType === 'vps') {
       if (cfg.templateVmid || cfg.dockerImage || cfg.image) {
-        const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
-        return rest;
+        return sanitizeCustomProvisionConfig(cfg);
       }
     } else if (cfg.dockerImage || cfg.image) {
       // Bughunt24: never inherit a licensing-held game's egg/image into
       // a custom game plan (cheapest enabled template may be legacy).
       if (panelType === 'game' && !gspPolicyForEggId(cfg.eggId).sellable) continue;
-      const { ovhPlanCode, ovhSourcePrice, ovhCurrency, ovhMarkupOverride, ovhAutoSync, ovhLastSyncAt, ...rest } = cfg;
-      return rest;
+      return sanitizeCustomProvisionConfig(cfg);
     }
   }
 
