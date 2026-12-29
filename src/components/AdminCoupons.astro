@@ -82,6 +82,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
   hosting: m.scopeHosting,
   vps: m.scopeVps,
   game: m.scopeGame,
+  code: m.scopeCode,
 };
 ---
 <div class="gateway-admin-stack">
@@ -130,6 +131,7 @@ const scopeLabel: Record<ShopCoupon['applies_to'], string> = {
             <option value="vps">{m.onlyVps}</option>
             <option value="hosting">{m.onlyHosting}</option>
             <option value="game">{m.onlyGame}</option>
+            <option value="code">{m.onlyCode}</option>
           </select>
         </label>
       </div>

@@ -9,7 +9,7 @@ export interface ShopCoupon {
   discount_value: number;
   max_discount: number;
   min_amount: number;
-  applies_to: 'all' | 'hosting' | 'vps' | 'game';
+  applies_to: 'all' | 'hosting' | 'vps' | 'game' | 'code';
   max_uses: number;
   used_count: number;
   expires_at: number | null;
@@ -81,7 +81,7 @@ export function saveAdminCoupon(input: {
   discountValue: number;
   maxDiscount?: number;
   minAmount?: number;
-  appliesTo?: 'all' | 'hosting' | 'vps' | 'game';
+  appliesTo?: 'all' | 'hosting' | 'vps' | 'game' | 'code';
   maxUses?: number;
   expiresAt?: number | null;
   enabled?: boolean;
@@ -99,8 +99,18 @@ export function saveAdminCoupon(input: {
   if (![maxDiscount, minAmount, maxUses].every(Number.isSafeInteger)) {
     throw new Error('Giới hạn mã giảm giá phải là số nguyên hợp lệ.');
   }
-  const appliesTo = input.appliesTo === 'hosting' || input.appliesTo === 'vps' || input.appliesTo === 'game' ? input.appliesTo : 'all';
+  const validTargets = ['all', 'hosting', 'vps', 'game', 'code'] as const;
+  if (input.appliesTo !== undefined && !validTargets.includes(input.appliesTo)) {
+    throw new Error(`Phạm vi áp dụng phải là một trong: ${validTargets.join(', ')}.`);
+  }
+  const appliesTo = input.appliesTo ?? 'all';
   const expiresAt = typeof input.expiresAt === 'number' && Number.isFinite(input.expiresAt) ? Math.trunc(input.expiresAt) : null;
+  if (expiresAt !== null) {
+    const now = Date.now();
+    if (expiresAt < now - 365*24*60*60*1000 || expiresAt > now + 10*365*24*60*60*1000) {
+      throw new Error('Ngày hết hạn phải là timestamp milliseconds trong khoảng hợp lệ.');
+    }
+  }
   const enabled = input.enabled === false ? 0 : 1;
   const description = (input.description ?? '').trim().slice(0, 160);
   database().query(`
@@ -138,8 +148,12 @@ export function evaluateCoupon(
 ): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string; firstMonthPromo: boolean } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };
+  if (!Number.isFinite(subtotal) || subtotal < 0) return { valid: false, error: 'Số tiền đơn hàng không hợp lệ.' };
   const row = database().query<ShopCoupon, [string]>('SELECT * FROM coupons WHERE code = ?').get(code);
   if (!row || row.enabled !== 1) return { valid: false, error: 'Mã giảm giá không tồn tại hoặc đang tắt.' };
+  if (!Number.isFinite(row.discount_value) || row.discount_value < 1 || (row.discount_type === 'percent' && row.discount_value > 100) || (row.discount_type === 'fixed' && row.discount_value > 100_000_000)) {
+    return { valid: false, error: 'Mã giảm giá bị lỗi cấu hình.' };
+  }
   if (row.expires_at !== null && row.expires_at <= Date.now()) return { valid: false, error: 'Mã giảm giá đã hết hạn.' };
   if (row.max_uses > 0 && row.used_count >= row.max_uses) return { valid: false, error: 'Mã giảm giá đã hết lượt sử dụng.' };
   if (subtotal < row.min_amount) {
@@ -152,15 +166,17 @@ export function evaluateCoupon(
   /* Promo nghiên cứu giá (mục 5): một lần/tài khoản, chỉ giảm tháng đầu.
      Coupon thường không có guard này nên promo phải kiểm tra riêng:
      đã dùng mã này, hoặc đã có đơn dịch vụ trả tiền trước đó -> từ chối. */
-  const isPromo = code === PROMO_COUPON_FIRST_MONTH || code === PROMO_COUPON_CODE_MINI;
+  const promoFirst = normalizeCouponCode(PROMO_COUPON_FIRST_MONTH);
+  const promoMini = normalizeCouponCode(PROMO_COUPON_CODE_MINI);
+  const isPromo = code === promoFirst || code === promoMini;
   if (isPromo) {
-    if (code === PROMO_COUPON_FIRST_MONTH && panelType !== 'game') {
+    if (code === promoFirst && panelType !== 'game') {
       return { valid: false, error: 'Mã này chỉ áp dụng cho gói game tháng đầu.' };
     }
-    if (code === PROMO_COUPON_CODE_MINI && panelType !== 'code') {
+    if (code === promoMini && panelType !== 'code') {
       return { valid: false, error: 'Mã này chỉ áp dụng cho gói Code Mini tháng đầu.' };
     }
-    if (code === PROMO_COUPON_CODE_MINI && options.productId) {
+    if (code === promoMini && options.productId) {
       // L3 (bughunt13): eligibility keys on the product's codeTier, not
       // the id suffix (renaming the Mini product must not kill the promo).
       const prod = database().query<{ code_tier: string | null }, [string]>(
