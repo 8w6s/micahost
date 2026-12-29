@@ -25,6 +25,7 @@ import type { PublishCandidate, QuotaState, WaitlistEntry } from '../../server/p
 import AdminAuditLogs from './AdminAuditLogs.astro';
 import AdminInfrastructure from './AdminInfrastructure.astro';
 import AdminMailSettings from './AdminMailSettings.astro';
+import AdminDbBackend from './AdminDbBackend.astro';
 import AdminSecuritySettings from './AdminSecuritySettings.astro';
 import AdminOvhPricing from './AdminOvhPricing.astro';
 import AdminOvhSource from './AdminOvhSource.astro';
@@ -603,7 +604,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       </div>}
       {admin && section === 'cai-dat' && (() => {
         const reqTab = Astro.url.searchParams.get('tab');
-        const settingsTab = reqTab === 'mail' || reqTab === 'security' || reqTab === 'payment'
+        const settingsTab = reqTab === 'mail' || reqTab === 'security' || reqTab === 'payment' || reqTab === 'database'
           ? reqTab
           : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
             ? 'mail'
@@ -616,6 +617,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
               <a class:list={{ active: settingsTab === 'payment' }} href="/admin/settings/?tab=payment">{wsLang === 'en' ? 'Payment Gateways' : 'Cổng thanh toán'}</a>
               <a class:list={{ active: settingsTab === 'mail' }} href="/admin/settings/?tab=mail">{wsLang === 'en' ? 'SMTP & Email' : 'SMTP & Quản lý Mail'}</a>
               <a class:list={{ active: settingsTab === 'security' }} href="/admin/settings/?tab=security">{wsLang === 'en' ? 'Security & Login OTP' : 'Bảo mật & OTP'}</a>
+              <a class:list={{ active: settingsTab === 'database' }} href="/admin/settings/?tab=database">{wsLang === 'en' ? 'Database' : 'Cơ sở dữ liệu'}</a>
             </nav>
             {settingsTab === 'payment' && (
               <AdminCommerce section={section} {...commerce} saved={actionSaved} error={actionError} ipPool={ipPool} infraNodes={infraNodes} adminAccounts={adminAccounts} serviceErrorDetail={serviceErrorDetail} opsSummary={opsSummary} ovhEnabled={ovhEnabled} />
@@ -633,6 +635,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
                 emailErr={emailErr}
               />
             )}
+            {settingsTab === 'database' && <AdminDbBackend />}
             {settingsTab === 'security' && (
               <AdminSecuritySettings
                 smtpReady={(smtpSettings?.source ?? 'none') !== 'none'}
