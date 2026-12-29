@@ -1,7 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { isIP } from 'node:net';
 import { cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
-import { envFlagOn } from './env-validation';
+import { resolveClientIp } from './client-ip';
 import { RateLimiter } from './rate-limit';
 
 export type OAuthProvider = 'google' | 'discord';
@@ -14,10 +13,10 @@ const oauthAttempts = new RateLimiter();
 const OAUTH_WINDOW_MS = 15 * 60 * 1000;
 
 export function oauthClientIp(clientAddress: string, request: Request): string {
-  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-    ? request.headers.get('cf-connecting-ip')
-    : null;
-  return cfIp && isIP(cfIp) ? cfIp : clientAddress;
+  /* Shared resolution (cf / x-real-ip from the trusted local proxy):
+     cf-only collapsed every Caddy visitor into one global bucket, so
+     30 OAuth attempts by anyone locked out everyone for 15 minutes. */
+  return resolveClientIp(clientAddress, request.headers);
 }
 
 export function allowOAuthAttempt(flow: 'initiate' | 'callback', ip: string): boolean {

@@ -2,8 +2,7 @@ import type { APIRoute } from 'astro';
 import { hasStaffPermission } from '../../../../server/accounts';
 import { BodyTooLargeError, readTextBody } from '../../../../server/http-body';
 import { listDeviceTelemetry, recordDeviceTelemetry } from '../../../../server/telemetry';
-import { isIP } from 'node:net';
-import { envFlagOn } from '../../../../server/env-validation';
+import { resolveClientIp } from '../../../../server/client-ip';
 
 export const prerender = false;
 
@@ -18,12 +17,10 @@ export const POST: APIRoute = async ({ request, locals, clientAddress }) => {
       return new Response(null, { status: 400 });
     }
     const payload = body as Record<string, unknown>;
-    const forwarded = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-      ? (request.headers.get('cf-connecting-ip') ?? '')
-      : '';
-    // Bughunt14: never record a spoofed/garbage cf-connecting-ip.
-    const forwardedIp = forwarded.split(',')[0].trim();
-    const ip = isIP(forwardedIp) ? forwardedIp : (clientAddress || '').trim();
+    // Shared resolution (isIP-validated cf / trusted-proxy x-real-ip /
+    // socket): cf-only recorded the Caddy loopback peer for everyone.
+    const resolvedIp = resolveClientIp(clientAddress, request.headers);
+    const ip = resolvedIp === 'unknown' ? '' : resolvedIp;
     recordDeviceTelemetry({
       accountId: locals.account?.id ?? null,
       viewportW: Number(payload.viewportW ?? 0),

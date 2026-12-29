@@ -25,6 +25,7 @@ const clientWith = (handler: Handler, extra = {}) => new RegistryClient({
     handler(String(input), init)) as typeof fetch,
   sleep: noSleep,
   now: () => NOW,
+  lookupFn: async () => [{ address: '93.184.216.34' }],
   ...extra,
 });
 

@@ -42,6 +42,29 @@ function hostingDomain(value: string) {
   return domain;
 }
 
+const DIRECTADMIN_BODY_CAP_BYTES = 256 * 1024;
+
+/** Read at most the cap; a hostile/buggy panel must not OOM the panel
+ *  process with an unbounded reply body. Truncated = failure. */
+async function readBodyCapped(response: Response): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > DIRECTADMIN_BODY_CAP_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new DirectAdminError('DirectAdmin trả về dữ liệu vượt giới hạn kích thước.');
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 function replyError(body: string) {
   try {
     const value = JSON.parse(body) as Record<string, unknown>;
@@ -102,6 +125,9 @@ export async function createDirectAdminAccount(input: {
         Accept: 'application/json, text/plain',
       },
       body: fields,
+      // Never follow a redirect with the Basic login-key credential:
+      // a 30x to another host would hand it the Authorization header.
+      redirect: 'error',
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
@@ -111,7 +137,7 @@ export async function createDirectAdminAccount(input: {
       : 'Không kết nối được DirectAdmin. Kiểm tra URL và quyền API.');
   }
 
-  const body = await response.text();
+  const body = await readBodyCapped(response);
   if (!response.ok || replyError(body)) {
     throw new DirectAdminError('DirectAdmin không tạo được tài khoản. Kiểm tra domain, package và trạng thái tài khoản ở panel.');
   }

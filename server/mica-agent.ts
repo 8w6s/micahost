@@ -12,6 +12,7 @@ import type { InfraNode } from './shop';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
 import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
+import { isMetadataOrLinkLocalHost } from './ip-ranges';
 export type { AgentContainerLimits };
 
 /**
@@ -67,8 +68,7 @@ export function validateAgentEndpoint(endpointRaw: string): string {
     throw new DockerEngineError('Endpoint Mica Agent không hợp lệ.', 500);
   }
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const metadata = host === '169.254.169.254' || host === 'fd00:ec2::254'
-    || host === 'metadata.google.internal' || host === 'metadata';
+  const metadata = isMetadataOrLinkLocalHost(host);
   if ((url.protocol !== 'https:' && url.protocol !== 'http:')
     || url.username || url.password || url.search || url.hash
     || (url.pathname !== '/' && url.pathname !== '') || metadata) {
@@ -76,12 +76,13 @@ export function validateAgentEndpoint(endpointRaw: string): string {
   }
   if (url.protocol === 'http:') {
     const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    // Link-local (169.254/16, fe80::/10) is metadata territory, never
+    // a plain-http private node — rejected above for both schemes.
     const privateV4 = v4 !== null && (Number(v4[1]) === 10 || Number(v4[1]) === 127
       || (Number(v4[1]) === 172 && Number(v4[2]) >= 16 && Number(v4[2]) <= 31)
-      || (Number(v4[1]) === 192 && Number(v4[2]) === 168)
-      || (Number(v4[1]) === 169 && Number(v4[2]) === 254));
+      || (Number(v4[1]) === 192 && Number(v4[2]) === 168));
     const privateName = host === 'localhost' || host === '::1'
-      || /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+      || /^f[cd]/.test(host)
       || /\.(local|internal|lan|home\.arpa)$/.test(host);
     if (!privateV4 && !privateName) {
       throw new DockerEngineError('Endpoint Mica Agent phải dùng https:// (http chỉ cho địa chỉ nội bộ).', 500);

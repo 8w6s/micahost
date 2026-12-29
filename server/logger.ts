@@ -34,7 +34,9 @@ export function parseLogFormat(raw: string | undefined): 'json' | 'text' {
   return (raw ?? '').trim().toLowerCase() === 'text' ? 'text' : 'json';
 }
 
-const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key|signature|serial|otp/i;
+/* webhook/dsn values are credentials in URL form (Discord/Slack
+   webhook token in the path, Sentry DSN key in userinfo). */
+const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key|signature|serial|otp|webhook|dsn/i;
 /* Short ambiguous names (code/auth/key) only as whole key segments, so
    e.g. `statusCode` stays visible but `code`, `card_code`, `auth`,
    `api_key` (also caught above) are redacted (bughunt5 L3: card PINs
@@ -52,14 +54,14 @@ export function scrubSecrets(text: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, REDACTED)
     // JSON-shaped provider errors: {"password":"...","client_secret": "..."}
     .replace(
-      /("(?:[^"]*(?:token|password|passwd|secret|authorization|cookie|api[_-]?key|credential|session|signature|private[_-]?key|otp|pin)[^"]*)"\s*:\s*)"[^"]*"/gi,
+      /("(?:[^"]*(?:token|password|passwd|secret|authorization|cookie|api[_-]?key|credential|session|signature|private[_-]?key|otp|pin|webhook|dsn)[^"]*)"\s*:\s*)"[^"]*"/gi,
       `$1"${REDACTED}"`,
     )
     .replace(/\b(Bearer|Apikey|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
     // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
     .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
     .replace(
-      /\b(authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b(authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp|webhook[_-]?url|webhook|dsn)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     // Ambiguous short names need an explicit `key=value`/`key: value`
@@ -69,6 +71,12 @@ export function scrubSecrets(text: string): string {
       `$1$2${REDACTED}`,
     )
     .replace(/\b(passwordHash|privateKey|clientSecret|accessToken|refreshToken)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g, `$1$2${REDACTED}`)
+    // Webhook URLs carry the credential in the path, under any key:
+    // Discord /api/webhooks/<id>/<token>, Slack /services/T../B../<token>,
+    // Telegram /bot<id>:<token>/.
+    .replace(/(discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s"'/?#]+/gi, `$1${REDACTED}`)
+    .replace(/(hooks\.slack\.com\/services\/[^\s"'/?#]+\/[^\s"'/?#]+\/)[^\s"'/?#]+/gi, `$1${REDACTED}`)
+    .replace(/(api\.telegram\.org\/bot)\d+:[^\s"'/?#]+/gi, `$1${REDACTED}`)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, `$1${REDACTED}@`);
 }
 

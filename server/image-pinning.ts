@@ -17,6 +17,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { isNonPublicIpAddress } from './ip-ranges';
 
 export const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
@@ -124,6 +127,8 @@ export interface ResolveResult {
 
 export interface RegistryClientOptions {
   fetchFn?: typeof fetch;
+  /** DNS resolver for the public-host SSRF guard (tests inject). */
+  lookupFn?: (host: string) => Promise<Array<{ address: string }>>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
   /** Số lần thử lại khi 429/503 (mặc định 3). */
@@ -135,6 +140,35 @@ const isPrivateHost = (host: string) =>
   host === 'localhost' || host.startsWith('localhost:')
   || /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(host)
   || host.startsWith('[') || host.endsWith('.local') || host.endsWith('.internal');
+
+/* SSRF guard (fetchArtifactCapped pattern): the registry host comes
+   from an egg ref and the token realm from a server-controlled
+   WWW-Authenticate header, so both must resolve to public addresses
+   only — a DNS name pointing at 169.254.169.254 / RFC1918, or a realm
+   on an internal host, must never be fetched. Redirects are errors
+   (a 30x could bounce to an internal host) and bodies are capped. */
+const TOKEN_BODY_CAP_BYTES = 64 * 1024;
+const HUB_BODY_CAP_BYTES = 256 * 1024;
+const MANIFEST_BODY_CAP_BYTES = 8 * 1024 * 1024;
+
+async function readBodyCapped(response: Response, cap: number): Promise<Uint8Array | null> {
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
 
 /** Parse `Bearer realm="…",service="…",scope="…"` từ WWW-Authenticate. */
 export function parseAuthChallenge(header: string | null): {
@@ -170,22 +204,52 @@ export class RegistryClient {
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
   private readonly tokens = new Map<string, string>();
+  private readonly lookupFn: (host: string) => Promise<Array<{ address: string }>>;
+  private readonly publicHosts = new Set<string>();
 
   constructor(options: RegistryClientOptions = {}) {
     this.fetchFn = options.fetchFn ?? fetch;
+    this.lookupFn = options.lookupFn
+      ?? ((host) => lookup(host, { all: true }));
     this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.now = options.now ?? (() => new Date());
     this.maxRetries = options.maxRetries ?? 3;
     this.timeoutMs = options.timeoutMs ?? 15_000;
   }
 
+  /** True only when `host` is a public DNS name / public IP literal. */
+  private async isPublicHost(hostRaw: string): Promise<boolean> {
+    const host = hostRaw.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if (!host || host === 'localhost' || host.endsWith('.localhost')
+      || host.endsWith('.local') || host.endsWith('.internal')
+      || host.endsWith('.lan') || host.endsWith('.home')) return false;
+    if (this.publicHosts.has(host)) return true;
+    if (isIP(host)) {
+      if (isNonPublicIpAddress(host)) return false;
+    } else {
+      const addresses = await this.lookupFn(host).catch(() => []);
+      if (!addresses.length
+        || addresses.some((a) => !isIP(a.address) || isNonPublicIpAddress(a.address))) {
+        return false;
+      }
+    }
+    this.publicHosts.add(host);
+    return true;
+  }
+
   private async request(url: string, init: RequestInit): Promise<Response> {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password
+      || !(await this.isPublicHost(parsed.hostname))) {
+      throw new Error(`refusing non-public registry/auth host ${parsed.hostname}`);
+    }
     // Bun fetch không tự đọc proxy env: node sau proxy công ty/egress
     // cần truyền tường minh (chuẩn HTTPS_PROXY/HTTP_PROXY).
     const proxy = process.env.HTTPS_PROXY ?? process.env.https_proxy
       ?? process.env.HTTP_PROXY ?? process.env.http_proxy;
     return this.fetchFn(url, {
       ...init,
+      redirect: 'error',
       ...(proxy ? { proxy } : {}),
       signal: AbortSignal.timeout(this.timeoutMs),
       headers: { 'user-agent': 'micahost-image-pin/1.0', ...(init.headers ?? {}) },
@@ -207,7 +271,7 @@ export class RegistryClient {
     } catch {
       return null;
     }
-    if (realmUrl.protocol !== 'https:') return null;
+    if (realmUrl.protocol !== 'https:' || realmUrl.username || realmUrl.password) return null;
     // Scope giữ nguyên `repository:name:pull` không percent-encode
     // (như Docker client): một số WAF/proxy trả 403 cho scope encode.
     const query = [
@@ -217,8 +281,11 @@ export class RegistryClient {
     const separator = realmUrl.search ? '&' : '?';
     const res = await this.request(`${realmUrl.toString()}${separator}${query}`, { method: 'GET' });
     if (!res.ok) return null;
-    const body = await res.json().catch(() => null) as
-      { token?: unknown; access_token?: unknown } | null;
+    const raw = await readBodyCapped(res, TOKEN_BODY_CAP_BYTES);
+    if (!raw) return null;
+    const body = (() => {
+      try { return JSON.parse(new TextDecoder().decode(raw)); } catch { return null; }
+    })() as { token?: unknown; access_token?: unknown } | null;
     const token = typeof body?.token === 'string' ? body.token
       : typeof body?.access_token === 'string' ? body.access_token : null;
     if (token) this.tokens.set(cacheKey, token);
@@ -295,7 +362,7 @@ export class RegistryClient {
     }
   }
 
-  private guard(ref: ImageReference | null, original: string): ResolveResult | null {
+  private async guard(ref: ImageReference | null, original: string): Promise<ResolveResult | null> {
     if (!ref) {
       return {
         ok: false, ref: null, digest: null, pinnedRef: null, mediaType: null,
@@ -303,7 +370,8 @@ export class RegistryClient {
         detail: `không parse được image reference "${original}"`,
       };
     }
-    if (isPrivateHost(ref.registryHost)) {
+    if (isPrivateHost(ref.registryHost)
+      || !(await this.isPublicHost(ref.registryHost.replace(/:\d+$/, '')))) {
       return {
         ok: false, ref, digest: null, pinnedRef: null, mediaType: null,
         manifestList: false, resolvedAt: null,
@@ -331,7 +399,11 @@ export class RegistryClient {
         { method: 'GET', headers: { accept: 'application/json' } },
       );
       if (!res.ok) return null;
-      const body = await res.json().catch(() => null) as {
+      const raw = await readBodyCapped(res, HUB_BODY_CAP_BYTES);
+      if (!raw) return null;
+      const body = (() => {
+        try { return JSON.parse(new TextDecoder().decode(raw)); } catch { return null; }
+      })() as {
         digest?: unknown; media_type?: unknown; content_type?: unknown;
       } | null;
       const digest = typeof body?.digest === 'string' ? body.digest.toLowerCase() : null;
@@ -347,7 +419,7 @@ export class RegistryClient {
   /** Resolve tag hiện tại → digest (manifest list nếu multi-arch). */
   async resolveDigest(image: string): Promise<ResolveResult> {
     const ref = parseImageReference(image);
-    const blocked = this.guard(ref, image);
+    const blocked = await this.guard(ref, image);
     if (blocked || !ref) return blocked!;
     if (!ref.tag) {
       return {
@@ -392,7 +464,7 @@ export class RegistryClient {
     let digest = res.headers.get('docker-content-digest')?.toLowerCase() ?? null;
     if (!digest || !DIGEST_RE.test(digest)) {
       // GET fallback không có header: digest = sha256 của manifest bytes.
-      const bytes = new Uint8Array(await res.arrayBuffer());
+      const bytes = await readBodyCapped(res, MANIFEST_BODY_CAP_BYTES) ?? new Uint8Array();
       digest = bytes.length
         ? `sha256:${createHash('sha256').update(bytes).digest('hex')}`
         : null;
@@ -423,7 +495,7 @@ export class RegistryClient {
     exists: boolean | null; failure: ResolveFailure | null; detail: string;
   }> {
     const ref = parseImageReference(image);
-    const blocked = this.guard(ref, image);
+    const blocked = await this.guard(ref, image);
     if (blocked || !ref) return { exists: null, failure: blocked!.failure, detail: blocked!.detail };
     if (!ref.digest) {
       return { exists: null, failure: 'invalid-reference', detail: 'ref chưa pin digest' };

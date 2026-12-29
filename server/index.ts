@@ -179,6 +179,17 @@ const app = new Elysia({
     // unique x-request-id values cannot grow it without limit.
     if (requestStartedAt.size < 10_000) requestStartedAt.set(requestId, performance.now());
     set.headers['x-request-id'] = requestId;
+    // Baseline headers on every API response too (this process
+    // bypasses the Astro middleware; Caddy may not be in front).
+    set.headers['content-security-policy'] = "default-src 'none'; sandbox";
+    set.headers['x-content-type-options'] = 'nosniff';
+    set.headers['x-frame-options'] = 'DENY';
+    set.headers['referrer-policy'] = 'strict-origin-when-cross-origin';
+    set.headers['permissions-policy'] = 'accelerometer=(), camera=(), geolocation=(), '
+      + 'gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()';
+    if (process.env.MICAHOST_ORIGIN?.startsWith('https://')) {
+      set.headers['strict-transport-security'] = 'max-age=86400';
+    }
   })
   .onError(({ error, set }) => {
     // I21: Elysia's default 500 body is error.message verbatim —

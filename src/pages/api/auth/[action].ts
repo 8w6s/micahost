@@ -24,7 +24,6 @@ import { RateLimiter } from '../../../../server/rate-limit';
 import { safeAdminDestination, safeCheckoutDestination } from '../../../lib/checkout';
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
-import { envFlagOn } from '../../../../server/env-validation';
 import { resolveClientIp } from '../../../lib/client-ip';
 
 export const prerender = false;
@@ -116,7 +115,8 @@ export const POST: APIRoute = async (context) => {
       return redirect(errTarget, 303);
     }
     const tsToken = input?.turnstileToken ?? '';
-    const turnstileIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? (request.headers.get('cf-connecting-ip') ?? undefined) : undefined;
+    const resolvedTurnstileIp = clientIp(context, request);
+    const turnstileIp = resolvedTurnstileIp === 'unknown' ? undefined : resolvedTurnstileIp;
     if (!(await verifyTurnstileToken(tsToken, turnstileIp))) {
       const errTarget = action === 'register' ? '/register/?error=captcha' : action === 'forgot-password' ? '/forgot-password/?error=captcha' : '/login/?error=captcha';
       return redirect(errTarget, 303);

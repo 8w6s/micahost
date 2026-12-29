@@ -116,6 +116,39 @@ function isNonPublicIpv6Bytes(bytes: number[]): boolean {
     || prefix([0xff], 8); // multicast
 }
 
+/** Cloud-metadata / link-local / unspecified host, in any spelling a
+ *  URL parser can produce: 169.254.0.0/16 (not just .169.254),
+ *  fe80::/10, fd00:ec2::254, IPv4-mapped forms (::ffff:a9fe:a9fe),
+ *  0.0.0.0/8 + ::, and the metadata DNS names (trailing dot too).
+ *  Infra endpoints must never point here even though private LAN
+ *  addresses are legitimate node endpoints. */
+export function isMetadataOrLinkLocalHost(hostRaw: string): boolean {
+  const host = hostRaw.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (host === 'metadata' || host === 'metadata.google.internal') return true;
+  const family = isIP(host);
+  if (family === 4) {
+    const bytes = ipv4Bytes(host);
+    return !bytes || bytes[0] === 0 || (bytes[0] === 169 && bytes[1] === 254);
+  }
+  if (family === 6) {
+    const bytes = parseIpv6Bytes(host);
+    if (!bytes) return true;
+    if (bytes.every((b) => b === 0)) return true; // :: unspecified
+    if (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80) return true; // fe80::/10
+    // fd00:ec2::254 (EC2 IPv6 metadata), any expanded spelling.
+    if (bytes[0] === 0xfd && bytes[1] === 0x00 && bytes[2] === 0x0e && bytes[3] === 0xc2
+      && bytes.slice(4, 14).every((b) => b === 0) && bytes[14] === 0x02 && bytes[15] === 0x54) {
+      return true;
+    }
+    // IPv4-mapped ::ffff:a.b.c.d — judge the embedded IPv4.
+    if (bytes.slice(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+      const v4 = bytes.slice(12);
+      return v4[0] === 0 || (v4[0] === 169 && v4[1] === 254);
+    }
+  }
+  return false;
+}
+
 /** True for any non-public IP literal. Non-IP input returns false. */
 export function isNonPublicIpAddress(ip: string): boolean {
   const clean = ip.trim().toLowerCase().replace(/^\[|\]$/g, '');
