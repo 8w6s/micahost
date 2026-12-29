@@ -1558,6 +1558,18 @@ export const GET: APIRoute = async (context) => {
   if (result.response) return result.response;
   const { service, account } = result;
   const action = context.params.action;
+  /* Sec round4: download/export GETs have side effects (forced file
+     download, snap pack generation + export quota, admin audit row)
+     and SameSite=Lax still sends the cookie on cross-site top-level
+     navigation — refuse those like the admin CSV export does.
+     Same-origin panel clicks and direct typing ('none') pass. */
+  const DOWNLOAD_ACTIONS = new Set(['game-backup-download', 'snap-export']);
+  if (DOWNLOAD_ACTIONS.has(String(action ?? ''))) {
+    const secFetchSite = context.request.headers.get('sec-fetch-site');
+    if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+      return errJson(m, 'invalidOrigin', 403);
+    }
+  }
   if (panelRateLimited(account.id, service.id, String(action ?? ''), 'GET')) {
     return errJson(m, 'rateLimited', 429);
   }

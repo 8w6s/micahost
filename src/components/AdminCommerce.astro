@@ -10,7 +10,7 @@ import type { OvhCatalogPlan, OvhCloudSettings } from '../../server/ovhcloud';
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../server/payment-readiness';
 import { fmt, getMessages, resolveLang } from '../lib/i18n';
 import { serviceNeedsInfrastructure as adminServiceNeedsInfrastructure } from '../lib/service-state';
-import { formatHostPort, publicDisplayHost } from '../lib/public-address';
+import { adminPanelUrl, formatHostPort, publicDisplayHost } from '../lib/public-address';
 import { PRODUCT_REGIONS, describeProductCode, parseProductCode } from '../lib/id';
 
 interface Props {
@@ -1606,7 +1606,7 @@ const rowCapNote = (shown: number, total: number) => total > shown
               <span><strong>{m.expiryMetaLabel}</strong> {date(service.expires_at)} ({remainingDays >= 0 ? `${m.daysRemainingPrefix} ${remainingDays} ${m.daysUnit}` : `${m.daysOverduePrefix} ${Math.abs(remainingDays)} ${m.daysUnit}`})</span>
               {service.proxmox_node && service.proxmox_vmid && <span>Proxmox {service.proxmox_node} · VM {service.proxmox_vmid}</span>}
               {service.status !== 'terminated' && <a class="ws-secondary" href={`/panel/${service.id}/`}>{m.openControlPanelBtn}</a>}
-              {service.management_url && /^https:\/\//i.test(service.management_url) && <a class="ws-secondary" href={service.management_url} target="_blank" rel="noreferrer">{m.openExternalPanelBtn}</a>}
+              {adminPanelUrl(service.management_url) && <a class="ws-secondary" href={adminPanelUrl(service.management_url)} target="_blank" rel="noreferrer">{m.openExternalPanelBtn}</a>}
             </div>
 
             {invoices.filter((item) => item.order_id === service.order_id && item.status === 'unpaid').map((item) => <span class="admin-subline">{m.invoiceWord}{' '}<a href={`/admin/invoices/?q=${encodeURIComponent(item.number)}`}>{item.number}</a> · {invoicePaymentLabel(item)} · {currency(item.amount)}</span>)}

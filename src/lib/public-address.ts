@@ -99,17 +99,67 @@ export function formatCustomerHostPort(
   return clean ? formatHostPort(clean, port) : null;
 }
 
-/** Customer-visible panel/app URL: https + hostname only. Legacy
- *  http://<node-IP>:<port> management URLs are origin leaks. */
-export function customerPanelUrl(raw: string | null | undefined): string {
+/** Shared https panel-URL gate (sec round4): userinfo is a display
+ *  spoof (`https://micahost.space@evil.example/` reads as Micahost,
+ *  navigates to evil; tab/newline spellings parse the same way), and
+ *  localhost/internal names must never be linked as a panel. Returns
+ *  the normalized href (punycode/lowercase host), never raw input. */
+function safeHttpsPanelUrl(
+  raw: string | null | undefined,
+  allowIpLiteral: boolean,
+): string {
   const url = (raw ?? '').trim();
-  if (!/^https:\/\//i.test(url)) return '';
+  if (!url || url.length > 2048 || !/^https:\/\//i.test(url)) return '';
   try {
     const parsed = new URL(url);
-    if (isIpLiteralHost(parsed.hostname)) return '';
-    if (/\.(local|internal|lan|home|localhost)$/i.test(parsed.hostname)) return '';
-    return url;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (!host || host === 'localhost'
+      || /\.(local|internal|lan|home|localhost)$/.test(host)) return '';
+    if (!allowIpLiteral && isIpLiteralHost(host)) return '';
+    return parsed.href;
   } catch { return ''; }
+}
+
+/** Customer-visible panel/app URL: https + public FQDN only. Legacy
+ *  http://<node-IP>:<port> management URLs are origin leaks, and a
+ *  single-label host is an intranet name, not a customer panel. */
+export function customerPanelUrl(raw: string | null | undefined): string {
+  const url = safeHttpsPanelUrl(raw, false);
+  if (!url) return '';
+  return new URL(url).hostname.includes('.') ? url : '';
+}
+
+/** Admin-visible panel URL: same spoof guards, but staff legitimately
+ *  open provider panels on IP literals / intranet hostnames. */
+export function adminPanelUrl(raw: string | null | undefined): string {
+  return safeHttpsPanelUrl(raw, true);
+}
+
+const SSH_USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
+const SSH_HOST_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+/** Copyable ssh/sftp command (sec round4 pastejacking): user/host are
+ *  interpolated into a string the customer pastes into a terminal, so
+ *  anything outside a plain username + hostname/IP (e.g. a ciuser of
+ *  `-oProxyCommand=…` read back from Proxmox, or a host carrying
+ *  `;id`) yields no command at all instead of a booby-trapped one. */
+export function safeSshCommand(
+  tool: 'ssh' | 'sftp',
+  user: string | null | undefined,
+  host: string | null | undefined,
+  port: number | null | undefined,
+): string {
+  const cleanUser = (user ?? '').trim();
+  const cleanHost = (host ?? '').trim().replace(/^\[|\]$/g, '');
+  const cleanPort = port ?? 22;
+  if (!SSH_USER_RE.test(cleanUser)) return '';
+  if (!Number.isInteger(cleanPort) || cleanPort < 1 || cleanPort > 65_535) return '';
+  const isV6 = cleanHost.includes(':') && /^[0-9a-f:]+$/i.test(cleanHost);
+  if (!isV6 && !SSH_HOST_RE.test(cleanHost)) return '';
+  const target = `${cleanUser}@${isV6 ? `[${cleanHost}]` : cleanHost}`;
+  if (cleanPort === 22) return `${tool} ${target}`;
+  return `${tool} ${tool === 'sftp' ? '-P' : '-p'} ${cleanPort} ${target}`;
 }
 
 /** Redact origin endpoints from customer-visible error text. */

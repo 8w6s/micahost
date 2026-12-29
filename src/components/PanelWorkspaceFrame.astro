@@ -140,7 +140,7 @@ const maskedEmail = (() => {
                 class="ws-panel-id-copy"
                 aria-label={pLang === 'en' ? 'Copy server ID' : 'Sao chép ID server'}
                 title={pLang === 'en' ? 'Copy server ID' : 'Sao chép ID server'}
-                onclick={`navigator.clipboard?.writeText('${serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}').then(()=>{this.classList.add('is-copied');setTimeout(()=>this.classList.remove('is-copied'),1200);})`}
+                data-copy-server-id={serverMeta.id || Astro.url.pathname.split('/').filter(Boolean).pop() || ''}
               >
                 <Icon name="mica-copy" size={14} />
               </button>
@@ -413,6 +413,20 @@ const maskedEmail = (() => {
   /* bfcache restore must not resurrect an open drawer + scroll lock. */
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) toggleMobile(false);
+  });
+
+  /* Sec round4: copy via data attribute + listener, never an inline
+     onclick JS-string interpolation (HTML entity decoding runs before
+     handler compilation, so attribute escaping cannot make it safe). */
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-server-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const value = btn.dataset.copyServerId ?? '';
+      if (!value) return;
+      void navigator.clipboard?.writeText(value).then(() => {
+        btn.classList.add('is-copied');
+        window.setTimeout(() => btn.classList.remove('is-copied'), 1200);
+      }).catch(() => {});
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-panel-ip-toggle]').forEach((btn) => {

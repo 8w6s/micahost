@@ -164,7 +164,13 @@ if (!knownBody && import.meta.env.DEV) {
   console.warn(`[Icon] unknown icon name "${name}" — falling back to mica-box`);
 }
 const customBody = knownBody ?? customIcons['mica-box'];
-const svgMarkup = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false">${customBody}</svg>`;
+/* Sec round4: size lands inside set:html markup — coerce to a plain
+   length so a future caller passing user data cannot break out of
+   the width/height attributes. */
+const safeSize = typeof size === 'number' && Number.isFinite(size) && size > 0
+  ? String(size)
+  : /^\d+(?:\.\d+)?(?:em|rem|px|%)?$/.test(String(size)) ? String(size) : '1em';
+const svgMarkup = `<svg viewBox="0 0 24 24" width="${safeSize}" height="${safeSize}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" shape-rendering="geometricPrecision" aria-hidden="true" focusable="false">${customBody}</svg>`;
 ---
 
 <span class={`icon ${className ?? ''}`} data-icon={resolvedName} data-icon-unknown={knownBody ? undefined : resolvedName} aria-hidden="true" set:html={svgMarkup}></span>

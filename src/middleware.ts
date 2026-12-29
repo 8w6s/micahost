@@ -238,6 +238,21 @@ const handleRequest = defineMiddleware(async (context, next) => {
     if (account && !path.startsWith('/plan-cards/')) {
       response.headers.set('Cache-Control', 'private, no-store');
     }
+    /* Sec round4: anonymous public HTML varies by lang/ui cookies and
+       catalog state but shipped with no Cache-Control at all — a
+       shared cache (CDN cache rule, corporate proxy) could store one
+       visitor's variant and serve it to everyone, logged-in users
+       included. Explicit private/no-cache keeps revalidation and
+       bfcache, forbids shared storage; route-set policies (plan-cards
+       ETag fragment) win. Token paths still upgrade to no-store. */
+    if (!account && !response.headers.has('Cache-Control')) {
+      try {
+        response.headers.set('Cache-Control', 'private, no-cache');
+        if (!(response.headers.get('Vary') ?? '').toLowerCase().includes('cookie')) {
+          response.headers.append('Vary', 'Cookie');
+        }
+      } catch { /* immutable headers */ }
+    }
     return applyTokenHeaders(context.url.pathname, response);
   }
 

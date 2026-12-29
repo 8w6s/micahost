@@ -30,7 +30,7 @@ import { getMessages, resolveLang } from '../lib/i18n';
 import { formatBytes } from '../lib/ui';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { isVpsProvisioned } from '../lib/service-state';
-import { customerPanelUrl } from '../lib/public-address';
+import { customerPanelUrl, safeSshCommand } from '../lib/public-address';
 import { smoothSegmentedPath, timeScaledX } from '../lib/chart';
 
 type PanelTab =
@@ -297,16 +297,15 @@ const sshAccessIssue = isExpired
     : service.status === 'terminated'
       ? pv.sshTerminated
       : !sshUser ? pv.sshUsernameMissing : pv.sshUnprovisioned;
-const sshCommand = address && sshUser && canUseSsh
-  ? `ssh ${sshPortNum !== 22 ? '-p ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
+/* Sec round4: copyable commands go through safeSshCommand — sshUser
+   may come from Proxmox ciuser and address from NAT/env config, and
+   the result is pasted into a terminal. */
+const sshCommand = canUseSsh ? safeSshCommand('ssh', sshUser, address, sshPortNum) : '';
+const winSshCommand = sshCommand
+  ? sshCommand.replace(/^ssh /, 'ssh -i "$env:USERPROFILE\\.ssh\\id_ed25519" ')
   : '';
-const winSshCommand = address && sshUser && canUseSsh
-  ? `ssh -i "$env:USERPROFILE\\.ssh\\id_ed25519" ${sshPortNum !== 22 ? '-p ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
-  : '';
-const sftpCommand = address && sshUser && canUseSsh
-  ? `sftp ${sshPortNum !== 22 ? '-P ' + sshPortNum + ' ' : ''}${sshUser}@${sshHost}`
-  : '';
-const sftpUri = address && sshUser && canUseSsh ? `sftp://${sshUser}@${sshHost}:${sshPortNum}` : '';
+const sftpCommand = canUseSsh ? safeSshCommand('sftp', sshUser, address, sshPortNum) : '';
+const sftpUri = sftpCommand ? `sftp://${sshUser}@${sshHost}:${sshPortNum}` : '';
 const vmNetworkParts = (vmConfig?.net0 ?? '').split(',');
 const vmAdapter = vmNetworkParts[0]?.split('=')[0]?.toUpperCase();
 const vmFirewallEnabled = vmNetworkParts.includes('firewall=1');

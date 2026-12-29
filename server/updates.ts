@@ -468,9 +468,14 @@ function sanitizeColor(raw: unknown): string {
 
 function sanitizeFontUrl(raw: unknown): string {
   const val = String(raw ?? '').trim();
-  if (!val) return '';
-  if (!val.startsWith('/fonts/') && !val.startsWith('/assets/')) return '';
-  if (val.includes('..') || /[?#&'"()\r\n]/.test(val)) return '';
+  if (!val || val.length > 200) return '';
+  /* Sec round4: the URL is interpolated into a <style set:html> block
+     (Workspace.astro), so a denylist missed `</style><script>…`
+     breakouts (no quote/paren needed). Strict path charset only:
+     no angle brackets, backslash, whitespace/control, semicolon or
+     percent-escapes can reach the CSS string. */
+  if (!/^\/(?:fonts|assets)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(val)) return '';
+  if (val.includes('..') || val.includes('//')) return '';
   const ext = extname(val).toLowerCase();
   if (!['.woff2', '.woff', '.ttf', '.otf'].includes(ext)) return '';
   return val;
