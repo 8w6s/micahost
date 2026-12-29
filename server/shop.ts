@@ -4578,13 +4578,16 @@ function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress =
   if (sshUsername && !/^[a-z_][a-z0-9_-]{0,31}$/.test(sshUsername)) throw new Error('invalid SSH username');
   if (sshPortText && (!Number.isInteger(sshPort) || sshPort! < 1 || sshPort! > 65535)) throw new Error('invalid SSH port');
   if (!proxmoxNode && proxmoxVmidText) throw new Error('incomplete Proxmox mapping');
+  if (proxmoxNode && !proxmoxVmidText) throw new Error('incomplete Proxmox mapping');
   if (proxmoxNode && !/^[a-z0-9_.-]{1,64}$/i.test(proxmoxNode)) throw new Error('invalid Proxmox node');
   if (proxmoxVmidText && (!Number.isInteger(proxmoxVmid) || proxmoxVmid! < 100 || proxmoxVmid! > 999999999)) throw new Error('invalid Proxmox VMID');
   if (dockerContainerId && !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(dockerContainerId)) throw new Error('invalid Docker container ID');
   if (dockerImage.length > 180 || /[\u0000-\u001f]/.test(dockerImage)) throw new Error('invalid Docker image');
   if (infraNodeId && !/^[0-9a-f-]{36}$/i.test(infraNodeId)) throw new Error('invalid infra node');
 
-  const infraDriver = rawDriver === 'docker' || (rawDriver !== 'proxmox' && rawDriver !== 'manual' && dockerContainerId)
+  const infraDriver = rawDriver === 'mica-agent'
+    ? 'mica-agent'
+    : rawDriver === 'docker' || (rawDriver !== 'proxmox' && rawDriver !== 'manual' && dockerContainerId)
     ? 'docker'
     : rawDriver === 'proxmox' || (rawDriver !== 'manual' && proxmoxNode && proxmoxVmid)
       ? 'proxmox'
@@ -4608,6 +4611,44 @@ function serviceConnection(fields: ServiceConnectionInput, allowMissingAddress =
   };
 }
 
+
+/** Bughunt provision: one physical VM/container/IP must never be the
+ *  identity of two live services (both could power/reinstall/delete
+ *  the same machine and read each other's data). Checked inside the
+ *  caller's immediate transaction at every mapping write. */
+function assertServiceMappingFree(
+  db: ReturnType<typeof database>,
+  serviceId: string,
+  mapping: { proxmoxNode?: string | null; proxmoxVmid?: number | null; infraNodeId?: string | null; dockerContainerId?: string | null; ipAddress?: string | null },
+) {
+  if (mapping.proxmoxNode && mapping.proxmoxVmid) {
+    const clash = db.query<{ id: string }, [string, number, string]>(
+      "SELECT id FROM services WHERE proxmox_node = ? AND proxmox_vmid = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+    ).get(mapping.proxmoxNode, mapping.proxmoxVmid, serviceId);
+    if (clash) throw new Error(`VM Proxmox ${mapping.proxmoxNode} · VMID ${mapping.proxmoxVmid} đang gắn với dịch vụ khác.`);
+    const job = db.query<{ id: string }, [string, number, string]>(
+      "SELECT id FROM proxmox_provision_jobs WHERE node = ? AND vmid = ? AND service_id <> ? AND status IN ('starting', 'running') LIMIT 1",
+    ).get(mapping.proxmoxNode, mapping.proxmoxVmid, serviceId);
+    if (job) throw new Error(`VMID ${mapping.proxmoxVmid} trên node ${mapping.proxmoxNode} đang được cấp phát cho dịch vụ khác.`);
+  }
+  if (mapping.dockerContainerId) {
+    const clash = mapping.infraNodeId
+      ? db.query<{ id: string }, [string, string, string]>(
+          "SELECT id FROM services WHERE infra_node_id = ? AND docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+        ).get(mapping.infraNodeId, mapping.dockerContainerId, serviceId)
+      : db.query<{ id: string }, [string, string]>(
+          "SELECT id FROM services WHERE docker_container_id = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+        ).get(mapping.dockerContainerId, serviceId);
+    if (clash) throw new Error('Container đang gắn với dịch vụ khác.');
+  }
+  if (mapping.ipAddress) {
+    const clash = db.query<{ id: string }, [string, string]>(
+      "SELECT id FROM services WHERE ip_address = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+    ).get(mapping.ipAddress, serviceId);
+    if (clash) throw new Error(`Địa chỉ IP ${mapping.ipAddress} đang được gán cho máy chủ khác.`);
+  }
+}
+
 export function activateService(serviceId: string, fields: ServiceConnectionInput, adminId: number | null, hostingUsername = '') {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const directAdminUsername = hostingUsername.trim().toLowerCase();
@@ -4618,7 +4659,7 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
     const service = db.query<{ status: string; kind: string; panel_type: string; order_id: string; product_name: string; product_id: string; activated_at: number | null; location: string }, [string]>(
       'SELECT s.status, s.kind, s.panel_type, s.order_id, s.product_name, o.product_id, s.activated_at, s.location FROM services s JOIN orders o ON o.id = s.order_id WHERE s.id = ?'
     ).get(serviceId);
-    if (!service || !['pending', 'provisioning', 'failed', 'active'].includes(service.status)) throw new Error('service unavailable');
+    if (!service || !['pending', 'provisioning', 'failed'].includes(service.status)) throw new Error('service unavailable');
     if (isLegacyDemoProduct(service.product_id, service.product_name)) throw new Error('legacy demo service is read-only');
     /* Game server trên Docker core có thể chưa có địa chỉ public khi kích hoạt thủ công. */
     const connection = serviceConnection(fields, service.panel_type === 'game');
@@ -4627,6 +4668,7 @@ export function activateService(serviceId: string, fields: ServiceConnectionInpu
       throw new Error('Cần nhập địa chỉ IP/Hostname hoặc gắn Proxmox Node và VMID trước khi kích hoạt.');
     }
     if (directAdminUsername && service.panel_type !== 'web') throw new Error('DirectAdmin is only available for hosting');
+    assertServiceMappingFree(db, serviceId, connection);
 
     const now = Date.now();
     if (service.activated_at === null) {
@@ -4668,9 +4710,10 @@ export function updateServiceConnection(serviceId: string, fields: ServiceConnec
   const run = db.transaction(() => {
     const service = db.query<{ kind: string; status: string; location: string }, [string]>('SELECT kind, status, location FROM services WHERE id = ?').get(serviceId);
     if (!service || service.kind !== 'vps' || !['active', 'suspended'].includes(service.status)) throw new Error('service unavailable');
-    if (service.status === 'active' && (!connection.proxmoxNode || !connection.proxmoxVmid)) {
+    if (service.status === 'active' && (!connection.proxmoxNode || !connection.proxmoxVmid) && !(connection.dockerContainerId && connection.infraNodeId)) {
       throw new Error('VPS đang hoạt động phải được liên kết với một VM Proxmox.');
     }
+    assertServiceMappingFree(db, serviceId, connection);
     db.query('UPDATE services SET hostname = ?, ip_address = ?, management_url = ?, ssh_username = ?, ssh_port = ?, proxmox_node = ?, proxmox_vmid = ?, infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ? WHERE id = ?')
       .run(connection.hostname || null, connection.ipAddress || null, connection.managementUrl || null, connection.sshUsername, connection.sshPort, connection.proxmoxNode, connection.proxmoxVmid, connection.infraDriver, connection.infraNodeId, connection.dockerContainerId, connection.dockerImage, connection.workspaceRoot, serviceId);
     syncServiceIpAssignment(db, serviceId, connection.ipAddress || null, { location: service.location, node: connection.proxmoxNode });
@@ -4683,8 +4726,8 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
-    const before = db.query<{ status: string; product_name: string; panel_type: string; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
-      'SELECT status, product_name, panel_type, proxmox_node, proxmox_vmid FROM services WHERE id = ?'
+    const before = db.query<{ status: string; product_name: string; panel_type: string; proxmox_node: string | null; proxmox_vmid: number | null; expires_at: number }, [string]>(
+      'SELECT status, product_name, panel_type, proxmox_node, proxmox_vmid, expires_at FROM services WHERE id = ?'
     ).get(serviceId);
     if (!before) throw new Error('service unavailable');
     customerNote = customerNote.trim();
@@ -4694,6 +4737,9 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     // of silently keeping the old reason a renewal would restore.
     const noteOnlyHold = before.status === status && status === 'suspended' && customerNote.length > 0;
     if (before.status === status && !noteOnlyHold) return false;
+    if (status === 'active' && before.expires_at <= Date.now()) {
+      throw new Error('Dịch vụ đã hết hạn; hãy gia hạn hoặc điều chỉnh hạn trước khi mở lại.');
+    }
     if (status === 'active' && before.panel_type === 'vps' && (!before.proxmox_node || !before.proxmox_vmid)) {
       throw new Error('Cần gắn VPS với Proxmox Node và VMID trước khi kích hoạt.');
     }
@@ -4707,7 +4753,7 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
       UPDATE services SET status = ?, status_note = ? WHERE id = ? AND (
         (? = 'active' AND status = 'suspended') OR
         (? = 'suspended' AND status IN ('active', 'suspended')) OR
-        (? = 'terminated' AND status IN ('active', 'suspended')) OR
+        (? = 'terminated' AND status IN ('active', 'suspended', 'pending', 'provisioning', 'failed')) OR
         (? = 'failed' AND status IN ('pending', 'provisioning')) OR
         (? = 'provisioning' AND status IN ('pending', 'failed'))
       ) RETURNING order_id
@@ -4720,6 +4766,8 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
     recordServiceEvent(db, serviceId, adminId, 'status', before.status, status, eventNote, Date.now());
     if (status === 'terminated') {
       const now = Date.now();
+      db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = 'Dịch vụ đã bị chấm dứt', updated_at = ? WHERE service_id = ? AND status IN ('starting', 'running')")
+        .run(now, serviceId);
       syncServiceIpAssignment(db, serviceId, null);
       db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?, reviewed_by = ?
         WHERE status = 'pending' AND invoice_id IN (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid')`)
@@ -4869,6 +4917,8 @@ interface ProxmoxRebuildContext {
   prevVmid: number;
   prevHostname: string | null;
   prevIp: string | null;
+  prevExpiresAt?: number;
+  prevStatusNote?: string | null;
   oldStopped?: boolean;
   createdNewVm?: boolean;
 }
@@ -4915,7 +4965,13 @@ async function waitForProxmoxTask(node: string, taskId: string, timeoutMs = 120_
 
 /** Stop (if running) and destroy a VM we own, waiting for each task. */
 async function destroyProxmoxVm(node: string, vmid: number): Promise<void> {
-  const status = await getProxmoxVmStatus(node, vmid).catch(() => null);
+  const status = await getProxmoxVmStatus(node, vmid).catch((error) => {
+    // Only a genuine 404 means "already gone"; auth/network failures
+    // must not be reported as a successful destroy (old VM may still
+    // be running with the service IP).
+    if (/không tìm thấy tài nguyên/i.test(error instanceof Error ? error.message : '')) return null;
+    throw error;
+  });
   if (!status) return; // already gone
   if (status.status === 'running') {
     const stop = await runProxmoxPowerAction(node, vmid, 'stop');
@@ -4943,10 +4999,10 @@ export async function queueProxmoxProvision(
   const reserve = db.transaction(() => {
     const service = db.query<{
       status: ShopService['status']; kind: string; order_id: string; account_id: number;
-      hostname: string | null; ip_address: string | null;
+      hostname: string | null; ip_address: string | null; expires_at: number; status_note: string | null;
       proxmox_node: string | null; proxmox_vmid: number | null; order_status: string;
     }, [string]>(`
-      SELECT s.status, s.kind, s.order_id, s.account_id, s.hostname, s.ip_address,
+      SELECT s.status, s.kind, s.order_id, s.account_id, s.hostname, s.ip_address, s.expires_at, s.status_note,
              s.proxmox_node, s.proxmox_vmid, o.status AS order_status
       FROM services s JOIN orders o ON o.id = s.order_id WHERE s.id = ?
     `).get(serviceId);
@@ -4957,6 +5013,15 @@ export async function queueProxmoxProvision(
       "SELECT id FROM proxmox_provision_jobs WHERE service_id = ? AND status IN ('starting', 'running') LIMIT 1"
     ).get(serviceId);
     if (current) throw new Error('Dịch vụ này đã có task Proxmox đang xử lý.');
+    if (allowRebuild && service.proxmox_node === safeInput.node
+      && service.proxmox_vmid === Number(safeInput.newVmid)) {
+      throw new Error('VMID mới trùng với VM hiện tại; không thể rebuild lên chính máy đang chạy.');
+    }
+    // Reserve the target identity atomically: no other live service or
+    // in-flight job may claim the same node+VMID (nextid races).
+    assertServiceMappingFree(db, serviceId, {
+      proxmoxNode: safeInput.node, proxmoxVmid: Number(safeInput.newVmid),
+    });
 
     /* Rebuild of a service that already has a VM: keep the old VM as the
        service identity until the new one is up (see ProxmoxRebuildContext). */
@@ -4970,6 +5035,8 @@ export async function queueProxmoxProvision(
           prevVmid: service.proxmox_vmid,
           prevHostname: service.hostname,
           prevIp: service.ip_address,
+          prevExpiresAt: service.expires_at,
+          prevStatusNote: service.status_note,
         }
       : null;
 
@@ -5049,11 +5116,15 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
     if (!service || service.status !== 'provisioning') return;
     const rebuild = parseRebuildContext(job.input_json);
     if (rebuild && ['active', 'suspended', 'pending', 'failed'].includes(rebuild.prevStatus)) {
+      const expiredDuringRebuild = rebuild.prevStatus === 'active'
+        && typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now();
+      const restoredStatus = expiredDuringRebuild ? 'suspended' : rebuild.prevStatus;
       /* Failed rebuild of a working service: restore the previous state
          and VM identity instead of marking the service failed. */
-      db.query(`UPDATE services SET status = ?, hostname = ?, ip_address = ?,
+      db.query(`UPDATE services SET status = ?, status_note = ?, hostname = ?, ip_address = ?,
           proxmox_node = ?, proxmox_vmid = ? WHERE id = ?`)
-        .run(rebuild.prevStatus, rebuild.prevHostname, rebuild.prevIp,
+        .run(restoredStatus, expiredDuringRebuild ? 'Dịch vụ đã hết hạn' : (rebuild.prevStatusNote ?? null),
+          rebuild.prevHostname, rebuild.prevIp,
           rebuild.prevNode, rebuild.prevVmid, job.service_id);
       db.query('UPDATE orders SET status = ? WHERE id = ?')
         .run(rebuild.prevOrderStatus, service.order_id);
@@ -5063,7 +5134,7 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
         job.actor_account_id,
         'status',
         'provisioning',
-        rebuild.prevStatus,
+        restoredStatus,
         `Rebuild Proxmox thất bại · ${note} · đã khôi phục VM cũ ${rebuild.prevNode} · VMID ${rebuild.prevVmid}`,
         Date.now(),
       );
@@ -5095,11 +5166,21 @@ async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: strin
     'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
   ).get(job.id);
   const rebuild = parseRebuildContext(fresh?.input_json ?? job.input_json);
+  if (!rebuild) {
+    // Plain provision: a clone that completed but configure/start/
+    // attach failed leaves a running orphan VM holding the IP.
+    let created = false;
+    try {
+      created = Boolean((JSON.parse(fresh?.input_json ?? job.input_json) as { __rebuild?: { createdNewVm?: boolean } }).__rebuild?.createdNewVm);
+    } catch { /* ignore */ }
+    if (created) await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
+  }
   if (rebuild) {
     if (rebuild.createdNewVm) {
       await destroyProxmoxVm(job.node, job.vmid).catch(() => {});
     }
-    if (rebuild.oldStopped) {
+    if (rebuild.oldStopped && rebuild.prevStatus === 'active'
+      && !(typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now())) {
       await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
     }
   }
@@ -5144,8 +5225,19 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     ).value as unknown as ProvisionProxmoxVmInput);
     const rebuild = parseRebuildContext(job.input_json);
     if (job.phase === 'clone') {
-      if (rebuild) patchRebuildContext(job.id, { createdNewVm: true });
+      patchRebuildContext(job.id, { createdNewVm: true });
       await configureProxmoxVmFromTemplate(input);
+      if (rebuild && !input.startAfterCreate) {
+        // Rebuild kept stopped: still quarantine the old VM, otherwise
+        // it keeps running with the service IP while DB points at the
+        // new stopped VM.
+        const oldStatus = await getProxmoxVmStatus(rebuild.prevNode, rebuild.prevVmid).catch(() => null);
+        if (oldStatus?.status === 'running') {
+          const stop = await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'stop');
+          patchRebuildContext(job.id, { oldStopped: true });
+          await waitForProxmoxTask(rebuild.prevNode, stop.taskId);
+        }
+      }
       if (input.startAfterCreate) {
         if (rebuild) {
           /* Quarantine the old VM only now: stop it before the new VM
@@ -5178,8 +5270,15 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
       sshUsername: input.sshUsername,
       started: input.startAfterCreate,
     }, job.id);
-    if (rebuild && input.startAfterCreate) {
-      /* New VM is up and attached: only now destroy the old VM so it
+    if (rebuild && input.startAfterCreate
+      && (rebuild.prevStatus === 'suspended'
+        || (typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now()))) {
+      // Rebuild must not unlock a suspended/expired service: the new
+      // VM was started to verify it, now stop it again.
+      await runProxmoxPowerAction(job.node, job.vmid, 'stop').catch(() => {});
+    }
+    if (rebuild) {
+      /* New VM is attached (running or kept stopped): only now destroy the old VM so it
          cannot keep running with the same IP/hostname. */
       try {
         await destroyProxmoxVm(rebuild.prevNode, rebuild.prevVmid);
@@ -5248,19 +5347,35 @@ export function attachProxmoxProvisionedVm(
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
-    const service = db.query<{ status: string; kind: string; order_id: string; product_name: string; activated_at: number | null }, [string]>(
-      'SELECT status, kind, order_id, product_name, activated_at FROM services WHERE id = ?'
+    const service = db.query<{ status: string; kind: string; order_id: string; product_name: string; activated_at: number | null; expires_at: number; status_note: string | null }, [string]>(
+      'SELECT status, kind, order_id, product_name, activated_at, expires_at, status_note FROM services WHERE id = ?'
     ).get(serviceId);
     if (!service || service.kind !== 'vps' || !['pending', 'provisioning', 'failed'].includes(service.status)) {
       throw new Error('service unavailable');
     }
+    assertServiceMappingFree(db, serviceId, {
+      proxmoxNode: fields.proxmoxNode, proxmoxVmid: fields.proxmoxVmid,
+      ipAddress: (fields.ipAddress ?? '').trim().split('/')[0] || null,
+    });
     const cleanHost = fields.hostname.trim().toLowerCase();
     const cleanIp = (fields.ipAddress ?? '').trim().split('/')[0];
     if (cleanIp && isIP(cleanIp) === 0) throw new Error('invalid IP');
     const cleanUser = (fields.sshUsername ?? '').trim().toLowerCase() || null;
     const now = Date.now();
     const started = fields.started !== false;
-    const nextStatus = cleanIp && started ? 'active' : 'provisioning';
+    // Rebuild of a suspended/expired service must restore that state,
+    // not unlock it; attach from failed past expiry likewise.
+    let rebuildPrev: ProxmoxRebuildContext | null = null;
+    if (provisionJobId) {
+      const jobRow = db.query<{ input_json: string }, [string]>(
+        'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',).get(provisionJobId);
+      if (jobRow) rebuildPrev = parseRebuildContext(jobRow.input_json);
+    }
+    const heldBySuspension = rebuildPrev?.prevStatus === 'suspended';
+    const expired = service.activated_at !== null && service.expires_at <= now;
+    const nextStatus = heldBySuspension || expired
+      ? 'suspended'
+      : cleanIp && started ? 'active' : 'provisioning';
 
     if (nextStatus === 'active' && service.activated_at === null) {
       const order = db.query<{ term_months: number }, [string]>('SELECT term_months FROM orders WHERE id = ?').get(service.order_id);
@@ -5274,16 +5389,16 @@ export function attachProxmoxProvisionedVm(
       db.query('UPDATE services SET expires_at = ? WHERE id = ?').run(periodEnd, serviceId);
     }
 
-    db.query(`UPDATE services SET status = ?, status_note = CASE WHEN ? = 'active' THEN NULL ELSE status_note END, hostname = ?, ip_address = ?, ssh_username = COALESCE(?, ssh_username),
+    db.query(`UPDATE services SET status = ?, status_note = CASE WHEN ? = 'active' THEN NULL WHEN ? = 'suspended' THEN ? ELSE status_note END, hostname = ?, ip_address = ?, ssh_username = COALESCE(?, ssh_username),
       ssh_port = COALESCE(ssh_port, 22), proxmox_node = ?, proxmox_vmid = ?,
       activated_at = CASE WHEN ? = 'active' THEN COALESCE(activated_at, ?) ELSE activated_at END
       WHERE id = ?`)
-      .run(nextStatus, nextStatus, nextStatus === 'active' ? cleanHost || null : null, cleanIp || null, cleanUser, fields.proxmoxNode, fields.proxmoxVmid, nextStatus, now, serviceId);
+      .run(nextStatus, nextStatus, nextStatus, rebuildPrev?.prevStatusNote || service.status_note || 'Dịch vụ đang tạm ngưng', nextStatus !== 'provisioning' ? cleanHost || null : null, cleanIp || null, cleanUser, fields.proxmoxNode, fields.proxmoxVmid, nextStatus, now, serviceId);
     if (cleanIp) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
       syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc, node: fields.proxmoxNode });
     }
-    db.query('UPDATE orders SET status = ? WHERE id = ?').run(nextStatus, service.order_id);
+    db.query('UPDATE orders SET status = ? WHERE id = ?').run(nextStatus === 'suspended' ? 'active' : nextStatus, service.order_id);
     recordServiceEvent(
       db,
       serviceId,
@@ -5336,10 +5451,13 @@ export function createServerSchedule(
 
   const db = database();
   const run = db.transaction(() => {
-    const existing = db.query<{ status: string; kind: string }, [string, number]>(
-      'SELECT status, kind FROM services WHERE id = ? AND account_id = ?'
+    const existing = db.query<{ status: string; kind: string; proxmox_node: string | null; proxmox_vmid: number | null; expires_at: number }, [string, number]>(
+      'SELECT status, kind, proxmox_node, proxmox_vmid, expires_at FROM services WHERE id = ? AND account_id = ?'
     ).get(serviceId, accountId);
-    if (!existing || existing.kind !== 'vps' || existing.status === 'terminated') throw new Error('service unavailable');
+    if (!existing || existing.kind !== 'vps' || existing.status !== 'active'
+      || !existing.proxmox_node || !existing.proxmox_vmid || existing.expires_at <= Date.now()) {
+      throw new Error('Lịch chỉ tạo được cho VPS Proxmox đang hoạt động và còn hạn.');
+    }
     const count = db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM server_schedules WHERE service_id = ?').get(serviceId)?.n ?? 0;
     if (count >= 12) throw new Error('schedule limit reached');
     const now = Date.now();
@@ -5354,6 +5472,14 @@ export function createServerSchedule(
 
 export function toggleServerSchedule(scheduleId: string, serviceId: string, accountId: number, enabled: boolean) {
   if (!/^[0-9a-f-]{36}$/i.test(scheduleId) || !isValidServiceId(serviceId)) throw new Error('invalid schedule');
+  if (enabled) {
+    const svc = database().query<{ status: string; proxmox_node: string | null; proxmox_vmid: number | null; expires_at: number }, [string, number]>(
+      'SELECT status, proxmox_node, proxmox_vmid, expires_at FROM services WHERE id = ? AND account_id = ?',
+    ).get(serviceId, accountId);
+    if (!svc || svc.status !== 'active' || !svc.proxmox_node || !svc.proxmox_vmid || svc.expires_at <= Date.now()) {
+      throw new Error('Lịch chỉ bật được cho VPS Proxmox đang hoạt động và còn hạn.');
+    }
+  }
   const result = database().query(
     'UPDATE server_schedules SET enabled = ?, enabled_at = CASE WHEN ? = 1 THEN ? ELSE enabled_at END WHERE id = ? AND service_id = ? AND account_id = ?'
   ).run(enabled ? 1 : 0, enabled ? 1 : 0, Date.now(), scheduleId, serviceId, accountId);
@@ -5428,6 +5554,17 @@ export async function runDueServerSchedules(now = Date.now()) {
     `).run(now, attempts + 1, item.id, scheduledAt, item.attempt_count, item.last_attempt_at, now - 5 * 60_000);
     if (!claim.changes) continue;
 
+    // Re-check the service right before firing: it may have been
+    // suspended/terminated/rebuilt while earlier schedules ran.
+    const freshSvc = db.query<{ status: string; expires_at: number; proxmox_node: string | null; proxmox_vmid: number | null }, [string]>(
+      'SELECT status, expires_at, proxmox_node, proxmox_vmid FROM services WHERE id = ?',
+    ).get(item.service_id);
+    if (!freshSvc || freshSvc.status !== 'active' || freshSvc.expires_at <= Date.now()
+      || freshSvc.proxmox_node !== item.proxmox_node || freshSvc.proxmox_vmid !== item.proxmox_vmid) {
+      db.query('UPDATE server_schedules SET last_status = ? WHERE id = ?')
+        .run('Bỏ qua: dịch vụ không còn hoạt động hoặc đã đổi VM', item.id);
+      continue;
+    }
     let sent = false;
     let statusText = 'Đã gửi task; chưa xác nhận kết quả';
     try {
@@ -5684,7 +5821,20 @@ export function saveInfraNode(input: {
   if (!Number.isInteger(natPortEnd) || natPortEnd <= natPortStart || natPortEnd > 65535) throw new Error('invalid NAT port end');
   if (!Number.isInteger(natPortsPerVps) || natPortsPerVps < 2 || natPortsPerVps > 1000) throw new Error('invalid NAT ports per VPS');
   const natInternalCidr = (input.natInternalCidr !== undefined ? input.natInternalCidr : (existing?.nat_internal_cidr ?? '10.10.0.0/24')).trim() || '10.10.0.0/24';
-  if (!/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(natInternalCidr)) throw new Error('invalid NAT internal CIDR');
+  {
+    const cidrMatch = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(natInternalCidr);
+    const octets = cidrMatch ? cidrMatch.slice(1, 5).map(Number) : [];
+    const prefix = cidrMatch ? Number(cidrMatch[5]) : -1;
+    if (!cidrMatch || octets.some((n) => n > 255) || prefix < 8 || prefix > 30) {
+      throw new Error('invalid NAT internal CIDR');
+    }
+    // Base must be the network address so slot IPs stay inside.
+    const base = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+    const hostBits = 32 - prefix;
+    if (hostBits >= 32 || (base & ((1 << hostBits) - 1)) !== 0) {
+      throw new Error('NAT internal CIDR must be a network address');
+    }
+  }
 
   db.query(`
     INSERT INTO infra_nodes
@@ -5788,7 +5938,7 @@ export function getInfraNodeNatStats(node: InfraNode) {
     : 0;
   const usedRows = database()
     .query<{ id: string; ssh_port: number | null; nat_port_start: number | null }, [string]>(
-      "SELECT id, ssh_port, nat_port_start FROM services WHERE infra_node_id = ? AND status <> 'terminated'"
+      "SELECT id, ssh_port, nat_port_start FROM services WHERE infra_node_id = ? AND status <> 'terminated' AND nat_port_start IS NOT NULL"
     )
     .all(node.id);
   const usedSlots = usedRows.length;
@@ -5822,32 +5972,40 @@ export function selectBestNatNode(location?: string): InfraNode | null {
 }
 
 function natSlotInternalIp(cidr: string, slotIndex: number): string {
-  const [baseIp] = cidr.split('/');
-  const parts = baseIp.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return `10.10.0.${Math.min(254, 2 + slotIndex)}`;
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec((cidr || '').trim());
+  if (!match) throw new Error('invalid NAT internal CIDR');
+  const octets = match.slice(1, 5).map(Number);
+  const prefix = Number(match[5]);
+  if (octets.some((n) => n > 255) || prefix < 8 || prefix > 30) {
+    throw new Error('invalid NAT internal CIDR');
   }
-  const hostOffset = 2 + slotIndex;
-  const third = parts[2] + Math.floor(hostOffset / 250);
-  const fourth = 2 + (hostOffset % 250);
-  return `${parts[0]}.${parts[1]}.${Math.min(254, third)}.${fourth}`;
+  const base = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  const hostCount = 2 ** (32 - prefix);
+  const offset = 2 + slotIndex;
+  if (offset >= hostCount - 1) throw new Error('NAT internal CIDR exhausted for slot');
+  const ip = (base + offset) >>> 0;
+  return `${(ip >>> 24) & 255}.${(ip >>> 16) & 255}.${(ip >>> 8) & 255}.${ip & 255}`;
 }
 
 export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: InfraNode, serviceId: string) {
   const step = Math.max(2, node.nat_ports_per_vps || 20);
   const totalSlots = Math.floor((node.nat_port_end - node.nat_port_start + 1) / step);
   if (totalSlots <= 0) throw new Error('Node NAT port pool exhausted');
-  const taken = db
-    .query<{ ssh_port: number | null }, [string, string]>(
-      "SELECT ssh_port FROM services WHERE infra_node_id = ? AND id <> ? AND status <> 'terminated' AND ssh_port IS NOT NULL"
+  const takenRows = db
+    .query<{ ssh_port: number | null; nat_port_start: number | null; nat_port_end: number | null }, [string, string]>(
+      "SELECT ssh_port, nat_port_start, nat_port_end FROM services WHERE infra_node_id = ? AND id <> ? AND status <> 'terminated' AND (ssh_port IS NOT NULL OR nat_port_start IS NOT NULL)"
     )
-    .all(node.id, serviceId)
-    .map((r) => r.ssh_port as number);
-  const takenSet = new Set(taken);
+    .all(node.id, serviceId);
+  const intervals = takenRows.map((r) => {
+    const lo = Math.min(r.ssh_port ?? Infinity, r.nat_port_start ?? Infinity);
+    const hi = Math.max(r.ssh_port ?? -Infinity, r.nat_port_end ?? r.nat_port_start ?? -Infinity);
+    return { lo, hi };
+  }).filter((iv) => Number.isFinite(iv.lo) && Number.isFinite(iv.hi));
   let chosenSlot = -1;
   for (let i = 0; i < totalSlots; i += 1) {
-    const sshPort = node.nat_port_start + i * step;
-    if (!takenSet.has(sshPort)) {
+    const lo = node.nat_port_start + i * step;
+    const hi = lo + step - 1;
+    if (!intervals.some((iv) => lo <= iv.hi && iv.lo <= hi)) {
       chosenSlot = i;
       break;
     }
@@ -5861,14 +6019,17 @@ export function allocateNatBlockOnNode(db: ReturnType<typeof database>, node: In
   db.query(
     `UPDATE services
      SET infra_node_id = ?,
-         proxmox_node = COALESCE(NULLIF(proxmox_node, ''), ?),
-         ip_address = COALESCE(NULLIF(ip_address, ''), ?),
+         ip_address = CASE WHEN ip_address IS NULL OR ip_address = ''
+           OR ip_address LIKE '10.%' OR ip_address LIKE '192.168.%'
+           OR ip_address LIKE '172.16.%' OR ip_address LIKE '172.17.%' OR ip_address LIKE '172.18.%'
+           OR ip_address LIKE '172.19.%' OR ip_address LIKE '172.2_.%' OR ip_address LIKE '172.30.%' OR ip_address LIKE '172.31.%'
+           THEN ? ELSE ip_address END,
          ssh_port = ?,
          nat_public_host = ?,
          nat_port_start = ?,
          nat_port_end = ?
      WHERE id = ?`
-  ).run(node.id, node.default_node || node.name, internalIp, sshPort, host || null, natPortStart, natPortEnd, serviceId);
+  ).run(node.id, internalIp, sshPort, host || null, natPortStart, natPortEnd, serviceId);
   // Never hand the decrypted node token back to callers/routes.
   return { node: { ...node, auth_token: '' }, sshPort, natPortStart, natPortEnd, internalIp, publicHost: host };
 }
@@ -5877,12 +6038,22 @@ export function adminAssignServiceNatNode(serviceId: string, nodeId?: string, ad
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
   const run = db.transaction(() => {
-    const srv = db.query<{ id: string; location: string; status: string }, [string]>(
-      'SELECT id, location, status FROM services WHERE id = ?'
+    const srv = db.query<{ id: string; location: string; status: string; kind: string; panel_type: string; docker_container_id: string | null }, [string]>(
+      'SELECT id, location, status, kind, panel_type, docker_container_id FROM services WHERE id = ?'
     ).get(serviceId);
-    if (!srv || srv.status === 'terminated') throw new Error('service unavailable');
+    if (!srv || srv.kind !== 'vps' || srv.panel_type !== 'vps'
+      || !['active', 'suspended', 'pending', 'provisioning'].includes(srv.status)) {
+      throw new Error('Chỉ gán NAT cho VPS đang hoạt động/tạm ngưng/chờ cấp phát.');
+    }
+    if (srv.docker_container_id) {
+      throw new Error('VPS container không gán NAT qua node khác (sẽ ghi đè infra_node_id của container).');
+    }
     const node = nodeId ? getInfraNode(nodeId) : selectBestNatNode(srv.location);
     if (!node || node.enabled !== 1 || node.nat_enabled !== 1) throw new Error('No active NAT node available');
+    if (node.location && srv.location
+      && node.location.trim().toLowerCase() !== srv.location.trim().toLowerCase()) {
+      throw new Error('Node NAT không cùng vị trí với dịch vụ.');
+    }
     const res = allocateNatBlockOnNode(db, node, serviceId);
     if (adminId > 0) {
       recordServiceEvent(
@@ -5909,15 +6080,16 @@ export function deleteInfraNode(id: string) {
   // on the node with no record left to delete them by — a silent
   // privacy/capacity leak. Refuse until every attached container is
   // gone; terminated game/code rows clear via the deletion sweep.
-  const attached = db.query<{ n: number }, [string]>(`
-    SELECT COUNT(*) AS n FROM services
-    WHERE infra_node_id = ? AND docker_container_id IS NOT NULL
-      AND container_deleted_at IS NULL`).get(id)?.n ?? 0;
-  if (attached > 0) {
-    throw new Error(`Node còn ${attached} container dịch vụ chưa xóa; chấm dứt dịch vụ và chờ lượt dọn xóa container trước khi xóa node.`);
-  }
   const run = db.transaction(() => {
-    db.query('UPDATE services SET infra_node_id = NULL WHERE infra_node_id = ?').run(id);
+    const attached = db.query<{ n: number }, [string]>(`
+      SELECT COUNT(*) AS n FROM services
+      WHERE infra_node_id = ? AND docker_container_id IS NOT NULL
+        AND container_deleted_at IS NULL`).get(id)?.n ?? 0;
+    if (attached > 0) {
+      throw new Error(`Node còn ${attached} container dịch vụ chưa xóa; chấm dứt dịch vụ và chờ lượt dọn xóa container trước khi xóa node.`);
+    }
+    db.query(`UPDATE services SET infra_node_id = NULL, nat_public_host = NULL,
+      nat_port_start = NULL, nat_port_end = NULL WHERE infra_node_id = ?`).run(id);
     db.query('DELETE FROM infra_nodes WHERE id = ?').run(id);
   });
   run.immediate();
@@ -5959,6 +6131,15 @@ export function attachDockerProvisionedContainer(
     if (!service || (service.kind !== 'vps' && service.panel_type !== 'web' && service.panel_type !== 'game' && service.panel_type !== 'code') || !['pending', 'provisioning', 'failed'].includes(service.status)) {
       throw new Error('service unavailable');
     }
+    if (fields.infraNodeId) {
+      const node = getInfraNode(fields.infraNodeId);
+      if (!node) throw new Error('infra node không tồn tại');
+      if (fields.driver && node.driver !== fields.driver) throw new Error('driver không khớp infra node');
+    }
+    assertServiceMappingFree(db, serviceId, {
+      infraNodeId: fields.infraNodeId ?? null, dockerContainerId: cleanContainer,
+      ipAddress: cleanIp && cleanIp !== cleanNatHost ? cleanIp : null,
+    });
     const now = Date.now();
     if (service.activated_at === null) {
       const order = db.query<{ term_months: number }, [string]>('SELECT term_months FROM orders WHERE id = ?').get(service.order_id);
@@ -5977,7 +6158,7 @@ export function attachDockerProvisionedContainer(
       infra_driver = ?, infra_node_id = ?, docker_container_id = ?, docker_image = ?, workspace_root = ?,
       activated_at = COALESCE(activated_at, ?) WHERE id = ?`)
       .run(cleanHost || null, cleanIp || null, cleanNatHost || null, fields.driver ?? 'docker', fields.infraNodeId ?? null, cleanContainer, fields.image.trim(), cleanRoot, now, serviceId);
-    if (cleanIp) {
+    if (cleanIp && cleanIp !== cleanNatHost) {
       const loc = db.query<{ location: string }, [string]>('SELECT location FROM services WHERE id = ?').get(serviceId)?.location ?? '';
       syncServiceIpAssignment(db, serviceId, cleanIp, { location: loc });
     }
@@ -6512,7 +6693,10 @@ export async function autoProvisionService(
       containerId: created.containerId,
       image: dockerImage,
       hostname: serviceHostname('srv', row.id),
-      ipAddress: publicHost && isIP(publicHost) !== 0 ? publicHost : undefined,
+      // Shared NAT host is not this service's own IP: storing/syncing
+      // it made the first service claim the host IP in the pool and
+      // every later service on the node fail attach.
+      ipAddress: undefined,
       natPublicHost: publicHost || undefined,
       workspaceRoot: targetNode.driver === 'mica-agent' ? '/home/container' : '/app',
       driver: targetNode.driver === 'mica-agent' ? 'mica-agent' : 'docker',
@@ -7436,6 +7620,16 @@ export async function quickProvisionVpsFromPool(
     ? requestedVmid
     : null;
   if (cleanNode && !/^[a-z0-9_.-]{1,64}$/i.test(cleanNode)) throw new Error('Proxmox Node không hợp lệ.');
+  // Quick provision attaches an EXISTING VM: an IP alone is not a
+  // server. Without node+VMID the service would go active (term
+  // running, ready email sent) with no machine behind it.
+  if (!cleanNode || !cleanVmid) {
+    throw new Error('Cấp phát nhanh cần Proxmox Node và VMID của VM có sẵn; chỉ IP thì chưa kích hoạt được.');
+  }
+  const runningJob = db.query<{ id: string }, [string]>(
+    "SELECT id FROM proxmox_provision_jobs WHERE service_id = ? AND status IN ('starting', 'running') LIMIT 1",
+  ).get(serviceId);
+  if (runningJob) throw new Error('Dịch vụ đang có task cấp phát Proxmox chạy; không cấp phát nhanh chen vào được.');
 
   const allocated = allocateIpFromPool(db, {
     serviceId,
@@ -7468,7 +7662,10 @@ export async function quickProvisionVpsFromPool(
       row.hosting_username ?? '',
     );
   } catch (error) {
-    syncServiceIpAssignment(db, serviceId, null);
+    // Release only the IP allocated above, not every pool row the
+    // service held before this attempt.
+    db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE id = ? AND service_id = ?")
+      .run(Date.now(), allocated.id, serviceId);
     throw error;
   }
 
@@ -7738,10 +7935,11 @@ export function adminAdjustServiceExpiry(
       order_id: string;
       product_name: string;
       status: string;
+      status_note: string | null;
       expires_at: number;
       product_id: string;
     }, [string]>(`
-      SELECT s.id, s.account_id, s.order_id, s.product_name, s.status, s.expires_at, o.product_id
+      SELECT s.id, s.account_id, s.order_id, s.product_name, s.status, s.status_note, s.expires_at, o.product_id
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ?
     `).get(serviceId);
@@ -7752,14 +7950,21 @@ export function adminAdjustServiceExpiry(
     const nextExpiresAt = svc.expires_at + deltaDays * 86_400_000;
     if (nextExpiresAt < now - 3650 * 86_400_000) throw new Error('Ngày hết hạn sau điều chỉnh không hợp lệ.');
 
-    const shouldUnsuspend = Boolean(unsuspendIfActive && svc.status === 'suspended' && nextExpiresAt > now);
+    // Auto-unsuspend only expiry suspensions; an abuse/admin hold
+    // needs its own explicit unlock, not a side effect of +days.
+    const expiryHold = !svc.status_note || /hết hạn/i.test(svc.status_note);
+    const shouldUnsuspend = Boolean(unsuspendIfActive && svc.status === 'suspended' && nextExpiresAt > now && expiryHold);
     const nextStatus = shouldUnsuspend ? 'active' : svc.status;
 
     db.query('UPDATE services SET expires_at = ?, status = ?, status_note = CASE WHEN ? = 1 THEN NULL ELSE status_note END WHERE id = ?')
       .run(nextExpiresAt, nextStatus, shouldUnsuspend ? 1 : 0, serviceId);
+    // Only shift an unpaid renewal invoice's period; rewriting the
+    // latest paid/upgrade invoice corrupts billing history.
     db.query(`
       UPDATE invoices SET period_end = ?
-      WHERE id = (SELECT id FROM invoices WHERE order_id = ? ORDER BY period_start DESC LIMIT 1)
+      WHERE id = (SELECT id FROM invoices WHERE order_id = ? AND status = 'unpaid'
+        AND COALESCE(invoice_type, 'service') IN ('service', 'renewal')
+        ORDER BY period_start DESC LIMIT 1)
     `).run(nextExpiresAt, svc.order_id);
 
     const sign = deltaDays > 0 ? `+${deltaDays}` : String(deltaDays);
@@ -7777,6 +7982,8 @@ export function adminAdjustServiceExpiry(
   });
 
   const outcome = run.immediate();
+  if (outcome.nextStatus === 'active' && deltaDays > 0) enqueueCorePowerSync(serviceId, 'restore');
+  if (outcome.nextExpiresAt <= now) enqueueCorePowerSync(serviceId, 'suspend');
   recordAdminAudit(
     adminId,
     'Điều chỉnh hạn dùng dịch vụ',
@@ -7934,104 +8141,102 @@ export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAdd
 
   const db = database();
   const now = Date.now();
-  const run = db.transaction(() => {
+  // Phase 1 (transaction): validate + reserve the new IP. The service
+  // row and the old IP stay untouched until cloud-init succeeds, so a
+  // failed sync never strands the VM on a released old IP.
+  const plan = db.transaction(() => {
     const svc = db.query<{
-      id: string;
-      account_id: number;
-      product_name: string;
-      location: string;
-      status: string;
-      ip_address: string | null;
-      proxmox_node: string | null;
-      proxmox_vmid: number | null;
-      product_id: string;
+      id: string; account_id: number; product_name: string; location: string;
+      status: string; kind: string; panel_type: string;
+      ip_address: string | null; proxmox_node: string | null;
+      proxmox_vmid: number | null; product_id: string;
     }, [string]>(`
-      SELECT s.id, s.account_id, s.product_name, s.location, s.status, s.ip_address, s.proxmox_node, s.proxmox_vmid, o.product_id
+      SELECT s.id, s.account_id, s.product_name, s.location, s.status, s.kind, s.panel_type,
+             s.ip_address, s.proxmox_node, s.proxmox_vmid, o.product_id
       FROM services s JOIN orders o ON o.id = s.order_id
       WHERE s.id = ?
     `).get(serviceId);
-    if (!svc || isLegacyDemoProduct(svc.product_id, svc.product_name) || !['active', 'suspended'].includes(svc.status)) {
-      throw new Error('Chỉ đổi được IP cho máy chủ đang hoạt động hoặc tạm ngưng.');
+    if (!svc || isLegacyDemoProduct(svc.product_id, svc.product_name)
+      || svc.kind !== 'vps' || svc.panel_type !== 'vps'
+      || !['active', 'suspended'].includes(svc.status)) {
+      throw new Error('Chỉ đổi được IP cho VPS đang hoạt động hoặc tạm ngưng.');
     }
-
+    const checkEntryScope = (entry: { node: string; location: string }) => {
+      // An IP from another node/location does not route here, and
+      // reassign must never rewrite proxmox_node (that re-identifies
+      // the service as a different customer's VM on the new node).
+      if (entry.node && svc.proxmox_node && entry.node !== svc.proxmox_node) {
+        throw new Error(`IP thuộc node ${entry.node}, khác node của máy chủ (${svc.proxmox_node}).`);
+      }
+      if (entry.location && svc.location
+        && entry.location.trim().toLowerCase() !== svc.location.trim().toLowerCase()) {
+        throw new Error('IP không cùng vị trí với dịch vụ.');
+      }
+    };
     let nextIp = '';
-    let nextNode = svc.proxmox_node ?? '';
     let cidrPrefix: number | undefined;
     let gateway: string | undefined;
+    let poolId: string | null = null;
 
     if (raw === '__auto__') {
-      const picked = pickAvailableIpFromPool(db, {
-        node: svc.proxmox_node,
-        location: svc.location,
-      });
+      const picked = pickAvailableIpFromPool(db, { node: svc.proxmox_node, location: svc.location });
       if (!picked) throw new Error('Kho IP không còn địa chỉ trống phù hợp.');
-      nextIp = picked.ip_address;
-      nextNode = picked.node || nextNode;
-      cidrPrefix = picked.cidr_prefix;
-      gateway = picked.gateway || undefined;
+      checkEntryScope(picked);
+      nextIp = picked.ip_address; poolId = picked.id;
+      cidrPrefix = picked.cidr_prefix; gateway = picked.gateway || undefined;
     } else if (/^[0-9a-f-]{36}$/i.test(raw)) {
       const entry = db.query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(raw);
       if (!entry) throw new Error('Không tìm thấy IP trong Kho IP.');
       if (entry.status !== 'available') throw new Error('IP đã chọn không ở trạng thái trống.');
-      nextIp = entry.ip_address;
-      nextNode = entry.node || nextNode;
-      cidrPrefix = entry.cidr_prefix;
-      gateway = entry.gateway || undefined;
+      checkEntryScope(entry);
+      nextIp = entry.ip_address; poolId = entry.id;
+      cidrPrefix = entry.cidr_prefix; gateway = entry.gateway || undefined;
     } else if (isIP(raw) !== 0) {
-      const entry = db.query<{ status: string; service_id: string | null; cidr_prefix: number; gateway: string }, [string]>(
-        'SELECT status, service_id, cidr_prefix, gateway FROM ip_pool WHERE ip_address = ?'
-      ).get(raw);
+      const entry = db.query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE ip_address = ?').get(raw);
       if (entry) {
         if (entry.status === 'assigned' && entry.service_id !== serviceId) {
           throw new Error('Địa chỉ IP này đang được gán cho máy chủ khác.');
         }
-        if (entry.status === 'reserved') {
+        if (entry.status === 'reserved' && entry.service_id !== serviceId) {
           throw new Error('Địa chỉ IP này đang được giữ chỗ (reserved).');
         }
-        cidrPrefix = entry.cidr_prefix;
-        gateway = entry.gateway || undefined;
+        checkEntryScope(entry);
+        poolId = entry.id;
+        cidrPrefix = entry.cidr_prefix; gateway = entry.gateway || undefined;
       }
       nextIp = raw;
     } else {
       throw new Error('Vui lòng chọn IP từ Kho IP hoặc nhập đúng địa chỉ IPv4/IPv6.');
     }
-
     if (svc.ip_address === nextIp) throw new Error('Máy chủ đang sử dụng địa chỉ IP này.');
-
-    db.query('UPDATE services SET ip_address = ?, proxmox_node = COALESCE(NULLIF(?, \'\'), proxmox_node) WHERE id = ?')
-      .run(nextIp, nextNode, serviceId);
-    syncServiceIpAssignment(db, serviceId, nextIp, { location: svc.location, node: nextNode });
-    recordServiceEvent(
-      db,
-      serviceId,
-      adminId,
-      'status',
-      svc.status,
-      svc.status,
-      `Đổi địa chỉ IP từ ${svc.ip_address || 'trống'} sang ${nextIp}`,
-      now,
-    );
+    assertServiceMappingFree(db, serviceId, { ipAddress: nextIp });
+    if (poolId) {
+      const reserved = db.query(
+        "UPDATE ip_pool SET status = 'reserved', service_id = ?, updated_at = ? WHERE id = ? AND status = 'available'",
+      ).run(serviceId, now, poolId);
+      if (!reserved.changes) throw new Error('IP đã chọn vừa được cấp cho dịch vụ khác.');
+    }
     return {
-      accountId: svc.account_id,
-      productName: svc.product_name,
-      oldIp: svc.ip_address || 'trống',
-      newIp: nextIp,
-      proxmoxNode: nextNode || svc.proxmox_node,
-      proxmoxVmid: svc.proxmox_vmid,
-      cidrPrefix,
-      gateway,
+      accountId: svc.account_id, productName: svc.product_name, status: svc.status,
+      location: svc.location, oldIp: svc.ip_address, newIp: nextIp,
+      proxmoxNode: svc.proxmox_node, proxmoxVmid: svc.proxmox_vmid,
+      cidrPrefix, gateway, poolId,
     };
   });
+  const outcome = plan.immediate();
+  const releaseReservation = () => {
+    if (outcome.poolId) {
+      db.query("UPDATE ip_pool SET status = 'available', service_id = NULL, updated_at = ? WHERE id = ? AND status = 'reserved' AND service_id = ?")
+        .run(Date.now(), outcome.poolId, serviceId);
+    }
+  };
 
-  const outcome = run.immediate();
-  recordAdminAudit(
-    adminId,
-    'Đổi IP dịch vụ',
-    'service',
-    serviceId,
-    `${outcome.productName}: ${outcome.oldIp} -> ${outcome.newIp}`,
-  );
-  if (outcome.proxmoxNode && outcome.proxmoxVmid && proxmoxConfigured(outcome.proxmoxNode)) {
+  // Phase 2: push cloud-init to the VM's real node+VMID first.
+  if (outcome.proxmoxNode && outcome.proxmoxVmid) {
+    if (!proxmoxConfigured(outcome.proxmoxNode)) {
+      releaseReservation();
+      throw new Error(`Chưa cấu hình kết nối Proxmox cho node ${outcome.proxmoxNode}; chưa đổi IP.`);
+    }
     const prefix = outcome.cidrPrefix ?? (isIP(outcome.newIp) === 6 ? 64 : 24);
     try {
       await updateProxmoxVmCloudInit(outcome.proxmoxNode, outcome.proxmoxVmid, {
@@ -8039,27 +8244,50 @@ export async function adminReassignServiceIp(serviceId: string, newIpPoolIdOrAdd
         gateway: outcome.gateway,
       });
     } catch (error) {
-      /* DB already points at the new IP; record the divergence and tell
-         the admin instead of emailing the customer a false success. */
-      try {
-        recordServiceEvent(
-          db, serviceId, adminId, 'status', null, null,
-          `Đổi IP sang ${outcome.newIp} chưa đồng bộ được cloud-init: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400),
-          Date.now(),
-        );
-      } catch { /* event log best-effort */ }
-      throw new Error(`Đã lưu IP mới nhưng chưa đồng bộ được cloud-init xuống VM: ${error instanceof Error ? error.message : String(error)}`);
+      releaseReservation();
+      throw new Error(`Chưa đồng bộ được cloud-init xuống VM nên IP cũ được giữ nguyên: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+
+  // Phase 3 (transaction): commit with CAS on the identity we planned
+  // against; a concurrent reassign/terminate wins instead of being
+  // overwritten by this slower call.
+  const commit = db.transaction(() => {
+    const updated = db.query(
+      `UPDATE services SET ip_address = ? WHERE id = ? AND status = ?
+        AND ip_address IS ? AND proxmox_node IS ? AND proxmox_vmid IS ?`,
+    ).run(outcome.newIp, serviceId, outcome.status, outcome.oldIp, outcome.proxmoxNode, outcome.proxmoxVmid);
+    if (!updated.changes) throw new Error('Dịch vụ vừa thay đổi trong lúc đổi IP; hãy kiểm tra lại trước khi thử tiếp.');
+    syncServiceIpAssignment(db, serviceId, outcome.newIp, { location: outcome.location, node: outcome.proxmoxNode });
+    recordServiceEvent(
+      db, serviceId, adminId, 'status', outcome.status, outcome.status,
+      `Đổi địa chỉ IP từ ${outcome.oldIp || 'trống'} sang ${outcome.newIp}`, Date.now(),
+    );
+  });
+  try {
+    commit.immediate();
+  } catch (error) {
+    releaseReservation();
+    throw error;
+  }
+  recordAdminAudit(
+    adminId, 'Đổi IP dịch vụ', 'service', serviceId,
+    `${outcome.productName}: ${outcome.oldIp || 'trống'} -> ${outcome.newIp}`,
+  );
   void emailCustomerBilingual(
     outcome.accountId,
     `Cập nhật địa chỉ IP cho ${outcome.productName}`,
     `IP address updated for ${outcome.productName}`,
-    `Địa chỉ IP của máy chủ ${outcome.productName} đã được đổi từ ${outcome.oldIp} sang ${outcome.newIp}.`,
-    `The IP address of server ${outcome.productName} changed from ${outcome.oldIp} to ${outcome.newIp}.`,
+    `Địa chỉ IP của máy chủ ${outcome.productName} đã được đổi từ ${outcome.oldIp || 'trống'} sang ${outcome.newIp}.`,
+    `The IP address of server ${outcome.productName} changed from ${outcome.oldIp || 'none'} to ${outcome.newIp}.`,
     `/customer/services/${serviceId}/`,
   );
-  return outcome;
+  return {
+    accountId: outcome.accountId, productName: outcome.productName,
+    oldIp: outcome.oldIp || 'trống', newIp: outcome.newIp,
+    proxmoxNode: outcome.proxmoxNode, proxmoxVmid: outcome.proxmoxVmid,
+    cidrPrefix: outcome.cidrPrefix, gateway: outcome.gateway,
+  };
 }
 
 type ExpiredServiceRow = { id: string; account_id: number; product_name: string; panel_type: string };
@@ -8141,8 +8369,8 @@ function failStaleProvisioningChunk(now: number, cutoff: number, limit: number):
   const run = db.transaction(() => {
     for (const svc of staleProvisioning) {
       const changed = db.query(
-        "UPDATE services SET status = 'failed', status_note = 'Hết hạn trong lúc chờ cấp phát' WHERE id = ? AND status IN ('pending', 'provisioning')",
-      ).run(svc.id);
+        "UPDATE services SET status = 'failed', status_note = 'Hết hạn trong lúc chờ cấp phát' WHERE id = ? AND status IN ('pending', 'provisioning') AND expires_at <= ?",
+      ).run(svc.id, cutoff);
       if (changed.changes) {
         recordServiceEvent(db, svc.id, null, 'status', svc.status, 'failed', `${svc.product_name}: hết hạn trong lúc chờ cấp phát, dừng cấp phát`, now);
         failed.push(svc.id);
@@ -8177,8 +8405,8 @@ function terminateStaleFailedChunk(now: number, limit: number): { selected: numb
   const run = db.transaction(() => {
     for (const svc of staleFailed) {
       const changed = db.query(
-        "UPDATE services SET status = 'terminated', status_note = 'Chấm dứt sau 30 ngày cấp phát thất bại' WHERE id = ? AND status = 'failed'",
-      ).run(svc.id);
+        "UPDATE services SET status = 'terminated', status_note = 'Chấm dứt sau 30 ngày cấp phát thất bại' WHERE id = ? AND status = 'failed' AND expires_at <= ?",
+      ).run(svc.id, retentionCutoff);
       if (changed.changes) {
         changedCount++;
         syncServiceIpAssignment(db, svc.id, null);
@@ -8203,10 +8431,8 @@ function dispatchSuspendedCoreStops(cutoff: number, limit: number, offset: numbe
     SELECT s.id
     FROM services s
     JOIN orders o ON o.id = s.order_id
-    WHERE s.status = 'suspended'
-      AND (s.expires_at <= ?
-        OR EXISTS (SELECT 1 FROM catalog_products cp2 WHERE cp2.id = o.product_id
-          AND json_extract(cp2.provision_config, '$.billingType') = 'pay_by_play'))
+    WHERE s.status IN ('suspended', 'terminated', 'failed')
+      AND (? >= 0)
       AND (s.panel_type = 'game'
         OR (s.docker_container_id IS NOT NULL AND s.infra_node_id IS NOT NULL)
         OR (s.proxmox_node IS NOT NULL AND s.proxmox_vmid IS NOT NULL))
@@ -8678,10 +8904,22 @@ export async function adminSyncServiceAgentIp(serviceId: string, adminId: number
   if (!agentIp || isIP(agentIp) === 0) {
     throw new Error('QEMU Guest Agent chưa phản hồi địa chỉ IP hoặc VM đang tắt.');
   }
+  // Guest-reported private/bridge addresses must not replace the
+  // public service IP (and free it back to the pool).
+  const isPrivateV4 = /^10\./.test(agentIp) || /^192\.168\./.test(agentIp)
+    || /^172\.(1[6-9]|2\d|3[01])\./.test(agentIp) || /^127\./.test(agentIp)
+    || /^169\.254\./.test(agentIp);
+  if (isPrivateV4 || agentIp === '::1' || /^fe80:/i.test(agentIp) || /^f[cd]/i.test(agentIp)) {
+    throw new Error(`Guest Agent báo IP nội bộ ${agentIp}; không ghi đè IP public của dịch vụ.`);
+  }
 
   const now = Date.now();
   const run = db.transaction(() => {
-    db.query('UPDATE services SET ip_address = ? WHERE id = ?').run(agentIp, serviceId);
+    const updated = db.query(
+      "UPDATE services SET ip_address = ? WHERE id = ? AND status <> 'terminated' AND proxmox_node IS ? AND proxmox_vmid IS ?",
+    ).run(agentIp, serviceId, svc.proxmox_node, svc.proxmox_vmid);
+    if (!updated.changes) throw new Error('Dịch vụ vừa thay đổi trong lúc đồng bộ IP.');
+    assertServiceMappingFree(db, serviceId, { ipAddress: agentIp });
     syncServiceIpAssignment(db, serviceId, agentIp, { location: svc.location, node: svc.proxmox_node });
     recordServiceEvent(
       db,
@@ -9209,7 +9447,12 @@ export function getAutomationSettings(): AutomationSettings {
   const row = database().query<{ value: string }, [string]>('SELECT value FROM shop_settings WHERE key = ?').get(AUTOMATION_SETTINGS_KEY);
   let parsed: Partial<AutomationSettings> = {};
   if (row?.value) {
-    try { parsed = JSON.parse(row.value) as Partial<AutomationSettings>; } catch {}
+    try {
+      const raw = JSON.parse(row.value) as unknown;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        parsed = raw as Partial<AutomationSettings>;
+      }
+    } catch {}
   }
   const lead = Number(parsed.renewalLeadDays);
   const stale = Number(parsed.staleInvoiceCancelDays);

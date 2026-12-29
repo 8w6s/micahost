@@ -195,9 +195,15 @@ export function updateIpPoolEntry(
   const nextLoc = input.location !== undefined ? input.location.trim().slice(0, 60) : existing.location;
   const nextBridge = input.bridge !== undefined ? (input.bridge.trim().slice(0, 32) || 'vmbr0') : existing.bridge;
   const nextNotes = input.notes !== undefined ? input.notes.trim().slice(0, 160) : existing.notes;
-  const requestedStatus = input.status ?? (existing.status === 'assigned' ? 'available' : existing.status);
+  // Omitting status must preserve it: editing notes of an assigned
+  // IP used to silently free it back to the pool.
+  const requestedStatus = input.status ?? existing.status;
 
   const run = db.transaction(() => {
+    const fresh = db.query<IpPoolRow, [string]>('SELECT * FROM ip_pool WHERE id = ?').get(id);
+    if (!fresh || fresh.status !== existing.status || fresh.service_id !== existing.service_id) {
+      throw new Error('IP vừa thay đổi trạng thái; hãy tải lại trước khi sửa.');
+    }
     if (existing.status === 'assigned' && existing.service_id) {
       /* An IP still attached to a live service must not be freed in the
          pool while the service keeps using it — that makes it
@@ -213,7 +219,8 @@ export function updateIpPoolEntry(
     if (existing.status === 'assigned' && requestedStatus !== 'available') {
       throw new Error('Hãy thu hồi IP về Trống trước khi chuyển sang Giữ chỗ.');
     }
-    const nextServiceId = requestedStatus === 'available' ? null : existing.service_id;
+    const nextServiceId = requestedStatus === 'available' ? null
+      : requestedStatus === 'assigned' ? existing.service_id : null;
     db.query(`
       UPDATE ip_pool
       SET status = ?, service_id = ?, gateway = ?, cidr_prefix = ?, node = ?, location = ?, bridge = ?, notes = ?, updated_at = ?
@@ -226,16 +233,19 @@ export function updateIpPoolEntry(
 export function deleteIpPoolEntry(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('IP không hợp lệ.');
   const db = database();
-  const row = db.query<{ status: string; service_id: string | null; svc_status: string | null }, [string]>(`
-    SELECT ip.status, ip.service_id, s.status AS svc_status
-    FROM ip_pool ip LEFT JOIN services s ON s.id = ip.service_id
-    WHERE ip.id = ?
-  `).get(id);
-  if (!row) throw new Error('Không tìm thấy địa chỉ IP.');
-  if (row.status === 'assigned' && row.service_id && row.svc_status && row.svc_status !== 'terminated') {
-    throw new Error('Không thể xóa IP đang gắn với máy chủ hoạt động. Hãy đổi hoặc thu hồi IP trước.');
-  }
-  db.query('DELETE FROM ip_pool WHERE id = ?').run(id);
+  const run = db.transaction(() => {
+    const row = db.query<{ status: string; service_id: string | null; svc_status: string | null }, [string]>(`
+      SELECT ip.status, ip.service_id, s.status AS svc_status
+      FROM ip_pool ip LEFT JOIN services s ON s.id = ip.service_id
+      WHERE ip.id = ?
+    `).get(id);
+    if (!row) throw new Error('Không tìm thấy địa chỉ IP.');
+    if (row.status === 'assigned' && row.service_id && row.svc_status && row.svc_status !== 'terminated') {
+      throw new Error('Không thể xóa IP đang gắn với máy chủ hoạt động. Hãy đổi hoặc thu hồi IP trước.');
+    }
+    db.query('DELETE FROM ip_pool WHERE id = ?').run(id);
+  });
+  run.immediate();
 }
 
 export function syncServiceIpAssignment(
@@ -260,7 +270,14 @@ export function syncServiceIpAssignment(
   const existing = db.query<{ id: string; status: string; service_id: string | null }, [string]>(
     'SELECT id, status, service_id FROM ip_pool WHERE ip_address = ?',
   ).get(cleanIp);
+  const dupService = db.query<{ id: string }, [string, string]>(
+    "SELECT id FROM services WHERE ip_address = ? AND id <> ? AND status <> 'terminated' LIMIT 1",
+  ).get(cleanIp, serviceId);
+  if (dupService) throw new Error(`Địa chỉ IP ${cleanIp} đang được gán cho máy chủ khác.`);
   if (existing) {
+    if (existing.status === 'reserved' && existing.service_id !== serviceId) {
+      throw new Error(`Địa chỉ IP ${cleanIp} đang được giữ chỗ (reserved).`);
+    }
     if (existing.service_id && existing.service_id !== serviceId) {
       const owner = db.query<{ status: string }, [string]>(
         'SELECT status FROM services WHERE id = ?',
@@ -292,6 +309,14 @@ export function pickAvailableIpFromPool(
   if (prefId && /^[0-9a-f-]{36}$/i.test(prefId)) {
     const picked = db.query<IpPoolRow, [string]>("SELECT * FROM ip_pool WHERE id = ? AND status = 'available'").get(prefId) ?? null;
     if (!picked) throw new Error('IP đã chọn không còn trống hoặc không tồn tại trong Kho IP.');
+    const wantNode = (opts.node ?? '').trim();
+    const wantLoc = (opts.location ?? '').trim();
+    if (picked.node && wantNode && picked.node !== wantNode) {
+      throw new Error(`IP đã chọn thuộc node ${picked.node}, khác node của máy chủ (${wantNode}).`);
+    }
+    if (picked.location && wantLoc && picked.location.trim().toLowerCase() !== wantLoc.toLowerCase()) {
+      throw new Error('IP đã chọn không cùng vị trí với dịch vụ.');
+    }
     return picked;
   }
   if (prefIp && isIP(prefIp) !== 0) {
@@ -323,10 +348,17 @@ export function allocateIpFromPool(
   opts: { serviceId: string; node?: string | null; location?: string | null; preferredIpId?: string | null; preferredIpAddress?: string | null },
 ): IpPoolRow | null {
   const now = Date.now();
-  const picked = pickAvailableIpFromPool(db, opts);
-  if (!picked) return null;
-  const updated = db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ? AND status = 'available'")
-    .run(opts.serviceId, now, picked.id);
-  if (updated.changes !== 1) return null;
-  return { ...picked, status: 'assigned', service_id: opts.serviceId, updated_at: now };
+  // Losing the CAS race for one IP must try the next free IP instead
+  // of reporting an empty pool while addresses remain.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const picked = pickAvailableIpFromPool(db, opts);
+    if (!picked) return null;
+    const updated = db.query("UPDATE ip_pool SET status = 'assigned', service_id = ?, updated_at = ? WHERE id = ? AND status = 'available'")
+      .run(opts.serviceId, now, picked.id);
+    if (updated.changes === 1) {
+      return { ...picked, status: 'assigned', service_id: opts.serviceId, updated_at: now };
+    }
+    if (opts.preferredIpId || opts.preferredIpAddress) return null;
+  }
+  return null;
 }
