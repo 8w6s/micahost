@@ -314,8 +314,8 @@ How they combine on a micahost UI round:
    UI <300ms, never slow-start easing, interruption/exit symmetry,
    reduced-motion + `(hover: hover) and (pointer: fine)` gating ship
    with the animation. Library motion (anime.js) only at the
-   rare/explanation tier (landing hero demo sequence), lazy-loaded,
-   reverting to static visible content on pause/reduced-motion.
+   rare/explanation tier (landing hero receipt stamp sequence), lazy-loaded,
+   static visible content without it / under reduced-motion.
 5. **Copy** (`unslop` + frontend-design writing): plain VI+EN, active
    voice, CTA says what happens, errors give the fix, no cringe.
 6. **Divergence** (`adhd`): only for open-ended, high-stakes,
@@ -336,8 +336,9 @@ white surfaces, airy sky-blue wash, no decorative circles or
 sparkles in the hero (user removed 2026-12-29). Dark navy ink
 (`--ink #0b2545`) on white, one brand blue (`--brand/--accent
 #0284c7`, solid, white text), quiet chrome, one memorable element
-per screen (hero panel demo). Console/log material stays deep
-navy `#0b2545` — that is the product material, not chrome. Category hues are information, not decoration:
+per screen (hero session receipt since 2026-12-29: paper
+object, torn edge, green paid stamp; console demo removed at
+user request). Console/log material stays deep navy in the panel. Category hues are information, not decoration:
 game = sky, code = violet, session/split = coral, hosting = mint,
 status = success/warning/danger pairs. Plain `.button` always has
 a real surface + ink (never UA grey); primary = solid brand;

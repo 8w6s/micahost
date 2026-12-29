@@ -39,7 +39,7 @@ describe('hunt70 accessibility claims anchored to code', () => {
 
   test('320px reflow guards stay in place', () => {
     const css = read('src/styles/global.css');
-    expect(css).toContain('.hero-demo-stage { display: grid; grid-template-columns: minmax(0, 1fr);');
+    expect(css).toContain('.hero-receipt-people { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);');
     expect(css).toContain('@media (max-width: 380px)');
     expect(css).toContain('.header-lang-mobile { padding: 0 8px; }');
     const status = read('src/pages/status/index.astro');
@@ -51,10 +51,10 @@ describe('hunt70 accessibility claims anchored to code', () => {
 
   test('focus ring meets the >=3:1 non-text claim and search/env inputs show it', () => {
     const css = read('src/styles/global.css');
-    const match = css.match(/--focus-ring: 0 0 0 3px rgb\(56 189 248 \/ (\d+)%\)/);
+    const match = css.match(/--focus-ring: 0 0 0 3px rgb\(2 132 199 \/ (\d+)%\)/);
     expect(match).not.toBeNull();
-    // 45% alpha measured ~2.6:1 on --bg/--surface; 70% clears 3:1.
-    expect(Number(match![1])).toBeGreaterThanOrEqual(65);
+    // Brand blue at low alpha washes out on the light canvas; 90% clears 3:1.
+    expect(Number(match![1])).toBeGreaterThanOrEqual(85);
     expect(read('src/components/EggRecipes.astro')).toContain(
       '.er-search-box:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }',
     );

@@ -49,9 +49,6 @@ const heroSessionVnd = heroLive ? liveEntry.minSession3hVnd! : lineupEntry.minSe
 const heroPriceLine = (template: string) => template
   .replace('{hourly}', fmtVnd(heroHourlyVnd))
   .replace('{session}', fmtVnd(heroSessionVnd));
-// splitShares floors the friend share (host absorbs rounding).
-const heroPerPerson = m.landing.heroPreviewPerPerson
-  .replace('{price}', fmtVnd(Math.floor(heroSessionVnd / 4)));
 const summarizeGroup = (group: typeof plans, fallback: string) => {
   if (!group.length) return lang === 'en' ? 'Currently paused' : 'Chưa mở bán';
   // Bughunt25: pay-by-play plans carry no monthly fee (monthly_price
@@ -156,86 +153,36 @@ const questions = [
         <div class="hero-art">
           {/* Product preview is the hero visual (SSR, first paint).
               Data is illustrative, labelled as such. */}
-          <figure class="hero-demo" data-hero-demo aria-label={m.landing.heroPreviewAria}>
-            <div class="hero-demo-head">
-              <span class="hero-demo-title"><Icon name="mica-console" size={15} /> mica-agent · Singapore</span>
-              <span class="hero-demo-badge">{m.landing.heroPreviewDemo}</span>
-              <span class="hero-demo-online"><i></i>Online</span>
+          {/* Hero visual (user 2026-12-29): the session receipt —
+              split-bill as a paper object, not a console/panel demo.
+              Illustrative data, labelled as such; prices derive from
+              the same entry pricing as the hero price line. */}
+          <figure class="hero-receipt" data-hero-receipt aria-label={m.landing.heroPreviewAria}>
+            <div class="hero-receipt-head">
+              <span class="hero-receipt-brand">micahost</span>
+              <span class="hero-receipt-kind">{m.landing.heroReceiptTitle}</span>
+              <span class="hero-receipt-badge">{m.landing.heroPreviewDemo}</span>
             </div>
-            <div class="hero-demo-server">
-              <span class="hero-demo-server-icon"><Icon name="mica-gamepad" size={20} /></span>
-              <span class="hero-demo-server-meta"><strong>Survival SMP</strong><small>Paper 1.21 · play.micahost</small></span>
-              <span class="hero-demo-tps"><strong>20.0</strong><small>TPS</small></span>
+            <div class="hero-receipt-server">
+              <span><strong>Survival SMP</strong><small>Paper · Singapore · 8 GB RAM</small></span>
+              <span class="hero-receipt-running">{m.landing.heroReceiptRunning}</span>
             </div>
-            <div class="hero-demo-stats">
-              <div><span><Icon name="mica-users" size={14} /> {m.landing.heroPreviewPlayers}</span><strong>12/40</strong></div>
-              <div><span><Icon name="mica-ram" size={14} /> RAM</span><strong>3.1 / 8 GB</strong><i class="hero-demo-bar"><b style="width:39%"></b></i></div>
-              <div><span><Icon name="mica-cpu" size={14} /> CPU</span><strong>24%</strong><i class="hero-demo-bar is-cpu"><b style="width:24%"></b></i></div>
+            <dl class="hero-receipt-rows">
+              <div><dt>{m.landing.heroPreviewSession}</dt><dd>{fmtVnd(heroSessionVnd)}</dd></div>
+              <div><dt>{m.landing.heroPreviewAutoSleep}</dt><dd>0₫</dd></div>
+            </dl>
+            <ul class="hero-receipt-people">
+              <li><i aria-hidden="true">M</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
+              <li><i aria-hidden="true">A</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
+              <li><i aria-hidden="true">K</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPaid}</strong></li>
+              <li class="is-pending"><i aria-hidden="true">?</i><span>{fmtVnd(Math.floor(heroSessionVnd / 4))}</span><strong>{m.landing.heroPending}</strong></li>
+            </ul>
+            <div class="hero-receipt-total">
+              <span>{m.landing.heroReceiptTotal}</span>
+              <strong>{fmtVnd(heroSessionVnd)}</strong>
+              <span class="hero-receipt-stamp" data-hero-stamp>{m.landing.heroPreviewSplitPaid}</span>
             </div>
-            {/* Sequential preview: console -> resources -> split bill.
-                One panel tall from first paint; no-JS stacks all
-                three (noscript style below), reduced motion switches
-                manually without auto-cycling. */}
-            <div class="hero-demo-stage">
-              <div class="hero-demo-panel is-active" data-hero-panel>
-                <div class="hero-demo-console">
-                  <div class="hero-demo-log">
-                    <p><span class="log-time">[20:14:02]</span> <span class="log-thread">[Server thread/INFO]:</span> Done (3.184s)! For help, type &quot;help&quot;</p>
-                    <p class="is-join"><span class="log-time">[20:15:04]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>minh_anh</b> joined the game</p>
-                    <p><span class="log-time">[20:15:19]</span> <span class="log-thread">[Async Chat Thread #0/INFO]:</span> <span class="log-chat">&lt;minh_anh&gt;</span> ai còn sắt không</p>
-                    <p class="is-join"><span class="log-time">[20:16:02]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>khoa_dev</b> joined the game</p>
-                    <p><span class="log-time">[20:17:44]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>minh_anh</b> has made the advancement <span class="log-adv">[Diamonds!]</span></p>
-                    <p><span class="log-time">[20:18:10]</span> <span class="log-thread">[Async Chat Thread #0/INFO]:</span> <span class="log-chat">&lt;khoa_dev&gt;</span> để tui mang qua base</p>
-                    <p class="is-ok"><span class="log-time">[20:18:31]</span> <span>[mica]:</span> {m.landing.heroPreviewBackup}</p>
-                  </div>
-                  <div class="hero-demo-cmd" aria-hidden="true"><span class="hero-demo-cmd-prompt">&gt;</span><code data-hero-cmd>{m.landing.heroPreviewCommand}</code><i class="hero-demo-caret"></i><span class="hero-demo-cmd-key">Enter</span></div>
-                </div>
-              </div>
-              <div class="hero-demo-panel" data-hero-panel>
-                <div class="hero-demo-chart-head">
-                  <span><i class="is-ram"></i>RAM <strong>3.1 GB</strong></span>
-                  <span><i class="is-cpu"></i>CPU <strong>24%</strong></span>
-                  <span class="hero-demo-chart-tps">20.0 TPS</span>
-                </div>
-                <svg class="hero-demo-chart" viewBox="0 0 480 132" role="img" aria-label={m.landing.heroChartAria} preserveAspectRatio="none">
-                  <path class="hero-demo-grid" d="M0 33H480M0 66H480M0 99H480" />
-                  <path class="hero-demo-area" d="M0 96 C60 88 90 52 150 58 C210 64 240 30 300 38 C360 46 390 66 480 44 L480 132 L0 132 Z" />
-                  <path class="hero-demo-line is-ram" d="M0 96 C60 88 90 52 150 58 C210 64 240 30 300 38 C360 46 390 66 480 44" />
-                  <path class="hero-demo-line is-cpu" d="M0 112 C70 104 110 118 170 100 C230 82 270 104 330 92 C390 80 430 96 480 84" />
-                </svg>
-                <div class="hero-demo-chart-axis" aria-hidden="true"><span>{lang === 'en' ? '-5 min' : '-5 phút'}</span><span>-3</span><span>{lang === 'en' ? 'now' : 'nay'}</span></div>
-              </div>
-              <div class="hero-demo-panel" data-hero-panel>
-                <div class="hero-demo-split">
-                  <span class="hero-demo-split-icon"><Icon name="mica-qr" size={16} /></span>
-                  <span class="hero-demo-split-meta">
-                    <strong>{m.landing.heroPreviewSession}</strong>
-                    <i class="hero-demo-bar is-split"><b style="width:75%"></b></i>
-                  </span>
-                  <span class="hero-demo-avatars" aria-hidden="true"><i>M</i><i>A</i><i>K</i><i class="is-pending">?</i></span>
-                  <span class="hero-demo-split-amount"><strong>{m.landing.heroPreviewSplitPaid}</strong><small>{heroPerPerson}</small></span>
-                </div>
-                <ul class="hero-demo-split-people">
-                  <li><i aria-hidden="true">M</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
-                  <li><i aria-hidden="true">A</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
-                  <li><i aria-hidden="true">K</i><span>{heroPerPerson}</span><strong>{m.landing.heroPaid}</strong></li>
-                  <li class="is-pending"><i aria-hidden="true">?</i><span>{heroPerPerson}</span><strong>{m.landing.heroPending}</strong></li>
-                </ul>
-                <p class="hero-demo-split-note">{m.landing.heroSplitNote}</p>
-              </div>
-            </div>
-            <div class="hero-demo-foot">
-              <div class="hero-demo-steps" role="group" aria-label={m.landing.heroStepsAria}>
-                <button type="button" data-hero-step aria-pressed="true"><span>{m.landing.heroStepConsole}</span><i aria-hidden="true"></i></button>
-                <button type="button" data-hero-step aria-pressed="false"><span>{m.landing.heroStepChart}</span><i aria-hidden="true"></i></button>
-                <button type="button" data-hero-step aria-pressed="false"><span>{m.landing.heroStepSplit}</span><i aria-hidden="true"></i></button>
-              </div>
-              <div class="hero-demo-chips">
-                <span><Icon name="mica-bolt" size={14} /> {m.landing.heroPreviewPayByPlay}</span>
-                <span><Icon name="mica-moon" size={14} /> {m.landing.heroPreviewAutoSleep}</span>
-              </div>
-            </div>
-            <noscript><style>.hero-demo-stage{display:block}.hero-demo-panel{opacity:1;visibility:visible;transform:none}.hero-demo-panel+.hero-demo-panel{margin-top:12px}.hero-demo-steps{display:none}</style></noscript>
+            <p class="hero-receipt-note">{m.landing.heroSplitNote}</p>
           </figure>
         </div>
       </div>
@@ -350,139 +297,37 @@ const questions = [
     </div>
   </footer>
   <script>
-    // Hero panel demo: cycle console -> resources -> split bill.
-    // Bughunt41: one pause state machine — hover, keyboard focus,
-    // offscreen and hidden tab each hold the cycle, and clearing one
-    // must not resume it while another still holds (pointerleave
-    // used to restart cycling under keyboard focus, focusout under
-    // hover, and the progress bar kept running while paused).
-    // Reduced motion: no auto-cycle, manual steps still switch.
-    const heroDemo = document.querySelector<HTMLElement>('[data-hero-demo]');
-    if (heroDemo) {
-      const motionOk = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const panels = [...heroDemo.querySelectorAll<HTMLElement>('[data-hero-panel]')];
-      const steps = [...heroDemo.querySelectorAll<HTMLButtonElement>('[data-hero-step]')];
-      let current = 0;
-      // Design1 + anime.js 4.5.0 (animate skill gate: marketing
-      // explanation, rare/first-time tier — the one place a sequenced
-      // demo earns a library; hover/simple motion stays CSS).
-      // Lazy dynamic import: reduced-motion and no-JS visitors never
-      // download anime, and SSR content is visible before/without it
-      // (transform/opacity only, fixed-height stage = no CLS).
-      // Pausing the cycle (hover/focus/offscreen/hidden) reverts the
-      // running sequence to the static, fully visible state.
-      let animePromise: Promise<{
-        animate: typeof import('animejs/animation').animate;
-        stagger: typeof import('animejs/utils').stagger;
-        createDrawable: typeof import('animejs/svg').createDrawable;
-      }> | undefined;
-      let running: { revert: () => void }[] = [];
-      const stopSequence = () => {
-        running.forEach((a) => a.revert());
-        running = [];
-      };
-      const playSequence = (index: number) => {
-        if (!motionOk) return;
-        stopSequence();
-        animePromise ??= Promise.all([
+    // Hero receipt: rows settle, then the paid stamp lands.
+    // Anime.js 4.5.0 (animate skill gate: marketing explanation,
+    // rare/first-time tier — the one sequenced moment on the page;
+    // hover/simple motion stays CSS). Lazy dynamic import:
+    // reduced-motion and no-JS visitors never download anime, and
+    // SSR content is fully visible before/without it.
+    const heroReceipt = document.querySelector<HTMLElement>('[data-hero-receipt]');
+    if (heroReceipt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const motionOk = true;
+      let played = false;
+      const playSequence = () => {
+        if (!motionOk || played) return;
+        played = true;
+        void Promise.all([
           import('animejs/animation'),
           import('animejs/utils'),
-          import('animejs/svg'),
-        ]).then(([a, u, s]) => ({
-          animate: a.animate, stagger: u.stagger, createDrawable: s.createDrawable,
-        }));
-        void animePromise.then(({ animate, stagger, createDrawable }) => {
-          if (index !== current || document.hidden) return;
-          const panel = panels[index];
-          if (index === 0) {
-            // Console lines arrive like a real boot log.
-            running.push(animate([...panel.querySelectorAll('.hero-demo-log p')], {
-              opacity: [0, 1], translateY: [4, 0],
-              duration: 240, delay: stagger(90), ease: 'outQuart',
-            }));
-            // Command types itself into the input bar, then the
-            // caret keeps blinking (CSS). stopSequence restores the
-            // full SSR text so a paused demo never shows half a word.
-            const cmd = panel.querySelector<HTMLElement>('[data-hero-cmd]');
-            if (cmd) {
-              const full = cmd.dataset.full ?? cmd.textContent ?? '';
-              cmd.dataset.full = full;
-              const state = { chars: 0 };
-              cmd.textContent = '';
-              const typing = animate(state, {
-                chars: [0, full.length], duration: 1100, delay: 750,
-                ease: 'linear',
-                onUpdate: () => { cmd.textContent = full.slice(0, Math.round(state.chars)); },
-              });
-              running.push({ revert: () => { typing.revert(); cmd.textContent = full; } });
-            }
-          } else if (index === 1) {
-            // Sine chart draws itself; area fades in under it.
-            running.push(animate(createDrawable([...panel.querySelectorAll('.hero-demo-line')]), {
-              draw: ['0 0', '0 1'], duration: 700, delay: stagger(90), ease: 'outQuart',
-            }));
-            const area = panel.querySelector('.hero-demo-area');
-            if (area) running.push(animate(area, {
-              opacity: [0, 1], duration: 500, delay: 180, ease: 'outQuart',
-            }));
-          } else {
-            // Split-bill: people settle one by one, bar fills.
-            running.push(animate([...panel.querySelectorAll('.hero-demo-split-people li')], {
-              opacity: [0, 1], translateY: [4, 0],
-              duration: 240, delay: stagger(60), ease: 'outQuart',
-            }));
-            const bar = panel.querySelector('.hero-demo-bar.is-split b');
-            if (bar) running.push(animate(bar, {
-              scaleX: [0, 1], duration: 520, ease: 'outQuart',
-            }));
-            running.push(animate([...panel.querySelectorAll('.hero-demo-avatars i')], {
-              opacity: [0, 1], scale: [0.8, 1],
-              duration: 240, delay: stagger(50), ease: 'outBack(1.4)',
-            }));
-          }
-        }).catch(() => { /* chunk failed: demo stays static + visible */ });
+        ]).then(([{ animate }, { stagger }]) => {
+          animate([...heroReceipt.querySelectorAll('.hero-receipt-people li')], {
+            opacity: [0, 1], translateY: [5, 0],
+            duration: 260, delay: stagger(90), ease: 'outQuart',
+          });
+          const stamp = heroReceipt.querySelector('[data-hero-stamp]');
+          if (stamp) animate(stamp, {
+            opacity: [0, 1], scale: [1.6, 1], rotate: [-14, -8],
+            duration: 320, delay: 520, ease: 'outQuart',
+          });
+        }).catch(() => { /* chunk failed: receipt stays static + visible */ });
       };
-      let timer: ReturnType<typeof setInterval> | undefined;
-      let manual = false;
-      let hovered = false;
-      let focused = false;
-      let intersecting = false;
-      const show = (index: number) => {
-        current = index;
-        panels.forEach((panel, i) => panel.classList.toggle('is-active', i === index));
-        steps.forEach((step, i) => {
-          step.setAttribute('aria-pressed', String(i === index));
-          step.classList.remove('is-running', 'is-paused');
-          if (i === index && !manual && motionOk) void step.offsetWidth;
-          if (i === index && !manual && motionOk) step.classList.add('is-running');
-        });
-        playSequence(index);
-      };
-      const sync = () => {
-        const shouldRun = motionOk && !manual && intersecting && !hovered && !focused && !document.hidden;
-        if (shouldRun && !timer) {
-          show(current);
-          timer = setInterval(() => show((current + 1) % panels.length), 3600);
-        } else if (!shouldRun && timer) {
-          clearInterval(timer);
-          timer = undefined;
-          steps[current]?.classList.add('is-paused');
-          stopSequence();
-        }
-      };
-      steps.forEach((step, i) => step.addEventListener('click', () => {
-        manual = true; show(i); sync();
-      }));
-      heroDemo.addEventListener('pointerenter', () => { hovered = true; sync(); });
-      heroDemo.addEventListener('pointerleave', () => { hovered = false; sync(); });
-      heroDemo.addEventListener('focusin', () => { focused = true; sync(); });
-      heroDemo.addEventListener('focusout', (event) => {
-        if (!heroDemo.contains(event.relatedTarget as Node | null)) { focused = false; sync(); }
-      });
-      document.addEventListener('visibilitychange', sync);
-      new IntersectionObserver(([entry]) => {
-        intersecting = entry.isIntersecting; sync();
-      }, { threshold: 0.35 }).observe(heroDemo);
+      new IntersectionObserver(([entry], observer) => {
+        if (entry.isIntersecting) { playSequence(); observer.disconnect(); }
+      }, { threshold: 0.35 }).observe(heroReceipt);
     }
     const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
     const planList = document.querySelector<HTMLElement>('[data-plan-list]');

@@ -80,21 +80,16 @@ test('env From is validated: ready/verify cannot promise a dead sender', () => {
   expect(good.errors.some((e) => e.includes('MICAHOST_EMAIL_FROM'))).toBe(false);
 });
 
-test('hero demo: no stacked-then-collapse, pauses cannot resume each other', () => {
+test('hero receipt: no console demo, static SSR, stamp sequence gated', () => {
   const page = read('src/pages/index.astro');
   const css = read('src/styles/global.css');
-  // Sequential layout is the CSS default; stacked only without JS.
-  expect(css).toContain('.hero-demo-stage { display: grid;');
-  expect(page).toContain('<noscript>');
-  // Manual step clicks work even under reduced motion (no auto-cycle).
-  expect(page).not.toContain("if (heroDemo && !matchMedia('(prefers-reduced-motion: reduce)').matches)");
-  expect(page).toContain('const motionOk = !matchMedia');
-  // One pause state machine: hover, focus, offscreen, hidden tab.
-  for (const token of ['hovered', 'focused', 'intersecting', 'visibilitychange', 'relatedTarget']) {
-    expect(page).toContain(token);
-  }
-  expect(page).not.toContain("heroDemo.addEventListener('pointerleave', start)");
-  expect(page).not.toContain("heroDemo.addEventListener('focusout', start)");
+  // Console/panel demo removed entirely (user 2026-12-29).
+  expect(page).not.toContain('hero-demo');
+  expect(css).not.toContain('.hero-demo');
+  expect(page).toContain('class="hero-receipt"');
+  expect(css).toContain('.hero-receipt-stamp');
+  // Receipt is fully visible without JS; anime only enhances.
+  expect(page).toContain("!matchMedia('(prefers-reduced-motion: reduce)').matches");
 });
 
 test('games hero status chip counts quota/session as selling', () => {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Design1 guards (animate + web-design-guidelines skills):
 // motion stays gated, reduced-motion safe, and anime.js stays scoped
-// to the landing hero demo explanation sequence.
+// to the landing hero receipt explanation sequence.
 const root = join(import.meta.dir, '../..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
 
@@ -69,7 +69,7 @@ describe('design1 motion guards', () => {
     expect(global).toContain('--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)');
   });
 
-  test('anime.js is landing-hero only, lazy, reduced-motion gated', () => {
+  test('anime.js is landing-hero receipt only, lazy, reduced-motion gated', () => {
     const users = [...walk('src', ['.astro', '.ts'])]
       .filter((f) => !f.endsWith('.test.ts'))
       .filter((f) => read(f).includes("from 'animejs") || read(f).includes("import('animejs"));
@@ -78,11 +78,11 @@ describe('design1 motion guards', () => {
     // dynamic import only — never a static import that every visitor pays for
     expect(page).not.toMatch(/^import .*animejs/m);
     expect(page).toContain("import('animejs/animation')");
-    // sequence refuses to run under reduced motion; pause reverts it
-    expect(page).toContain('if (!motionOk) return;');
-    expect(page).toContain('stopSequence();');
+    // sequence refuses to run under reduced motion
+    expect(page).toContain("!matchMedia('(prefers-reduced-motion: reduce)').matches");
+    expect(page).toContain('if (!motionOk || played) return;');
     // no layout-property animation in the sequence (no CLS)
-    const seq = page.slice(page.indexOf('playSequence'), page.indexOf('let timer'));
+    const seq = page.slice(page.indexOf('playSequence'), page.indexOf('const filters'));
     expect(seq).not.toMatch(/\b(width|height|margin|padding|top|left):/);
   });
 
