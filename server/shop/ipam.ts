@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database } from '../accounts';
 import { listLocations } from '../shop';
+import { foldSearchText } from '../search-fold';
 
 export interface IpPoolRow {
   id: string;
@@ -34,16 +35,27 @@ export function listIpPool(filters?: { status?: string; location?: string; query
   `).all();
   const statusFilter = (filters?.status ?? '').trim();
   const locFilter = (filters?.location ?? '').trim();
-  const query = (filters?.query ?? '').trim().toLocaleLowerCase('vi');
-  return rows.filter((row) => {
+  const query = foldSearchText((filters?.query ?? '').trim());
+  const filtered = rows.filter((row) => {
     if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
     if (locFilter && locFilter !== 'all' && row.location !== locFilter) return false;
     if (query) {
-      const hay = `${row.ip_address} ${row.gateway} ${row.node} ${row.location} ${row.service_email ?? ''} ${row.service_hostname ?? ''} ${row.notes}`.toLocaleLowerCase('vi');
+      const hay = foldSearchText(`${row.ip_address} ${row.gateway} ${row.node} ${row.location} ${row.service_email ?? ''} ${row.service_hostname ?? ''} ${row.notes}`);
       if (!hay.includes(query)) return false;
     }
     return true;
   });
+  // Round7: SQL text order puts 10.0.0.100 before 10.0.0.2; sort
+  // numerically within the status/location groups SQL established.
+  const ipNum = (ip: string) => ip.split('.').reduce(
+    (acc, part) => acc * 256 + (Number.parseInt(part, 10) || 0), 0);
+  const statusRank = (row: IpPoolRow) =>
+    row.status === 'available' ? 0 : row.status === 'assigned' ? 1 : 2;
+  return filtered.sort((a, b) =>
+    statusRank(a) - statusRank(b)
+    || a.location.localeCompare(b.location)
+    || ipNum(a.ip_address) - ipNum(b.ip_address)
+    || a.ip_address.localeCompare(b.ip_address));
 }
 
 export function getIpPoolEntry(id: string): IpPoolRow | null {

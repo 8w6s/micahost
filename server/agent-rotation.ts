@@ -329,9 +329,14 @@ export async function completeTokenRotation(
       }
     }
   }
+  // Round7 CAS: probes above awaited the node; another admin may
+  // have force-completed and confirmed a NEW rotation meanwhile.
+  // Delete only the exact grace row that was probed, never the new
+  // rotation's grace slot.
   const changed = database().query(
-    "DELETE FROM node_token_rotations WHERE node_id = ? AND state = 'grace'",
-  ).run(nodeId).changes;
+    `DELETE FROM node_token_rotations
+     WHERE node_id = ? AND state = 'grace' AND previous_token = ? AND updated_at = ?`,
+  ).run(nodeId, row.previous_token, row.updated_at).changes;
   if (changed !== 1) {
     throw new Error('Lần xoay token vừa thay đổi bởi quản trị khác; tải lại và thử lại.');
   }

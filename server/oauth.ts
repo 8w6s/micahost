@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validMailboxEmail, type Role } from './accounts';
+import { authBindingFor, cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validMailboxEmail, type Role } from './accounts';
 import { resolveClientIp } from './client-ip';
 import { RateLimiter } from './rate-limit';
 
@@ -211,22 +211,24 @@ export async function exchangeOAuthCode(
 }
 
 type OAuthAccountRow = {
-  id: number; role: Role; banned_at: number | null;
-  email_verified_at: number | null; password_set: number;
+  id: number; email: string; role: Role; banned_at: number | null;
+  email_verified_at: number | null; password_set: number; password_hash: string;
 };
 
-export async function findOrCreateOAuthAccount(email: string, fullName: string): Promise<{ id: number; role: Role; home: string; email: string; passwordInvalidated: boolean }> {
+export async function findOrCreateOAuthAccount(email: string, fullName: string): Promise<{ id: number; role: Role; home: string; email: string; passwordInvalidated: boolean; authBinding: string }> {
   const db = database();
   const normalized = normalizeEmail(email);
   if (!validMailboxEmail(normalized)) throw new Error('invalid email');
   // Caller (exchangeOAuthCode) only returns provider-verified emails.
   const selectExisting = () => db.query<OAuthAccountRow, [string]>(
-    'SELECT id, role, banned_at, email_verified_at, password_set FROM accounts WHERE lower(email) = ? ORDER BY id LIMIT 1',
+    'SELECT id, email, role, banned_at, email_verified_at, password_set, password_hash FROM accounts WHERE lower(email) = ? ORDER BY id LIMIT 1',
   ).get(normalized);
+  const selectById = (id: number) => db.query<OAuthAccountRow, [number]>(
+    'SELECT id, email, role, banned_at, email_verified_at, password_set, password_hash FROM accounts WHERE id = ?',
+  ).get(id);
 
   const linkExisting = async (existing: OAuthAccountRow) => {
     if (existing.banned_at !== null && existing.banned_at > 0) throw new Error('suspended');
-    let passwordInvalidated = false;
     // Đợt 17: admin/staff rows are operator-created (admin:create /
     // break-glass OTP reset set email_verified_at NULL to force OTP
     // enrollment, not because the mailbox is unproven). Invalidating
@@ -234,7 +236,10 @@ export async function findOrCreateOAuthAccount(email: string, fullName: string):
     // operator out of the credential they just set; the mandatory
     // admin OTP still gates access. Pre-hijack guard is for
     // self-registered customers only.
-    if (!existing.email_verified_at && existing.password_set && existing.role !== 'admin') {
+    const needsInvalidation = (row: OAuthAccountRow) =>
+      !row.email_verified_at && row.password_set && row.role !== 'admin';
+    let passwordInvalidated = false;
+    if (needsInvalidation(existing)) {
       // Pre-hijacking guard: the account was registered with a password but
       // the mailbox was never proven, so the password may belong to someone
       // who pre-registered the victim's email. The OAuth login proves mailbox
@@ -246,19 +251,66 @@ export async function findOrCreateOAuthAccount(email: string, fullName: string):
       // leave the pre-registrant's sessions alive forever, because the
       // next login saw email_verified_at set and skipped the guard.
       const hash = await hashPassword(randomBytes(24).toString('hex'));
-      const run = db.transaction(() => {
+      const run = db.transaction((): OAuthAccountRow => {
+        // Round7 CAS: re-read inside the write transaction. While the
+        // hash ran, the owner may have reset the password (proving
+        // the mailbox), an admin may have changed the email/role, or
+        // a ban may have landed — the stale snapshot must not
+        // overwrite the newer credential or link into a moved account.
+        const current = selectById(existing.id);
+        if (!current || normalizeEmail(current.email) !== normalized) {
+          throw new Error('oauth account changed');
+        }
+        if (current.banned_at !== null && current.banned_at > 0) {
+          throw new Error('suspended');
+        }
+        if (!needsInvalidation(current)) {
+          // Mailbox already proven meanwhile: that credential wins.
+          if (!current.email_verified_at) {
+            db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?')
+              .run(Date.now(), current.id);
+            return { ...current, email_verified_at: Date.now() };
+          }
+          return current;
+        }
         db.query('UPDATE accounts SET password_hash = ?, password_set = 0, email_verified_at = ? WHERE id = ?')
-          .run(hash, Date.now(), existing.id);
+          .run(hash, Date.now(), current.id);
         // Hunt55: sessions alone are not enough — a pending reset link or
         // OTP challenge from the pre-registered password era must die too.
-        revokeAllAuthArtifacts(existing.id);
+        revokeAllAuthArtifacts(current.id);
+        passwordInvalidated = true;
+        return { ...current, password_hash: hash, password_set: 0, email_verified_at: Date.now() };
       });
-      run.immediate();
-      passwordInvalidated = true;
-    } else if (!existing.email_verified_at) {
-      db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?').run(Date.now(), existing.id);
+      const linked = run.immediate();
+      return {
+        id: linked.id, role: linked.role, home: dashboard(linked.role),
+        email: normalized, passwordInvalidated, authBinding: authBindingFor(linked),
+      };
     }
-    return { id: existing.id, role: existing.role, home: dashboard(existing.role), email: normalized, passwordInvalidated };
+    // No invalidation: still recheck identity/ban in a transaction —
+    // the row was read before this async boundary, and an admin email
+    // change in between must not link this mailbox proof into the
+    // account's new owner.
+    const run = db.transaction((): OAuthAccountRow => {
+      const current = selectById(existing.id);
+      if (!current || normalizeEmail(current.email) !== normalized) {
+        throw new Error('oauth account changed');
+      }
+      if (current.banned_at !== null && current.banned_at > 0) {
+        throw new Error('suspended');
+      }
+      if (!current.email_verified_at) {
+        db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?')
+          .run(Date.now(), current.id);
+        return { ...current, email_verified_at: Date.now() };
+      }
+      return current;
+    });
+    const linked = run.immediate();
+    return {
+      id: linked.id, role: linked.role, home: dashboard(linked.role),
+      email: normalized, passwordInvalidated, authBinding: authBindingFor(linked),
+    };
   };
 
   const existing = selectExisting();
@@ -280,7 +332,11 @@ export async function findOrCreateOAuthAccount(email: string, fullName: string):
     RETURNING id
   `).get(normalized, hash, cleanName, now, now);
   if (inserted) {
-    return { id: inserted.id, role: 'customer', home: dashboard('customer'), email: normalized, passwordInvalidated: false };
+    return {
+      id: inserted.id, role: 'customer', home: dashboard('customer'), email: normalized,
+      passwordInvalidated: false,
+      authBinding: authBindingFor({ email: normalized, role: 'customer', password_hash: hash }),
+    };
   }
   const winner = selectExisting();
   if (!winner) throw new Error('oauth account creation conflict');

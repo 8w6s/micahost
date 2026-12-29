@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
+import { clampLimit, type AdminListFilter } from '../pagination';
+import { ensureSearchFoldFunction, foldedLikeContains } from '../search-fold';
 import {
   addBillingMonths,
   applyInvoicePaidTransition,
@@ -296,15 +298,32 @@ export function createOrder(
 }
 
 export function listCustomerOrders(accountId: number, limit = 500) {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(2000, Math.trunc(limit))) : 500;
+  const safeLimit = clampLimit(limit, 500, 2000);
   return database().query<ShopOrder, [string, number, number]>(
-    `SELECT orders.*, (orders.product_id = ? OR orders.product_name LIKE 'DEMO %') AS is_demo, services.status AS service_status FROM orders LEFT JOIN services ON services.order_id = orders.id WHERE orders.account_id = ? ORDER BY orders.created_at DESC LIMIT ?`,
+    `SELECT orders.*, (orders.product_id = ? OR orders.product_name LIKE 'DEMO %') AS is_demo, services.status AS service_status FROM orders LEFT JOIN services ON services.order_id = orders.id WHERE orders.account_id = ? ORDER BY orders.created_at DESC, orders.rowid DESC LIMIT ?`,
   ).all(demoProductId, accountId, safeLimit);
 }
 
-export function listAdminOrders(limit = 1000) {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopOrder, [string, number]>(
-    `SELECT o.*, (o.product_id = ? OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ORDER BY o.created_at DESC LIMIT ?`,
-  ).all(demoProductId, safeLimit);
+export function listAdminOrders(limit = 1000, filter: AdminListFilter = {}) {
+  const db = database();
+  const safeLimit = clampLimit(limit, 1000, 5000);
+  // Round7: search/status in SQL BEFORE the limit — newest-first
+  // order hid older orders from admin search and CSV export.
+  const where: string[] = [];
+  const params: Array<string | number> = [demoProductId];
+  const status = (filter.status ?? 'all').trim();
+  if (status && status !== 'all') {
+    where.push('o.status = ?');
+    params.push(status);
+  }
+  if (filter.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filter.query);
+    where.push(`(mica_fold(o.id) LIKE ? ESCAPE '\\' OR mica_fold(a.email) LIKE ? ESCAPE '\\'
+      OR mica_fold(o.product_name) LIKE ? ESCAPE '\\' OR mica_fold(o.location) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  return db.query<ShopOrder, Array<string | number>>(
+    `SELECT o.*, (o.product_id = ? OR o.product_name LIKE 'DEMO %') AS is_demo, a.email FROM orders o JOIN accounts a ON a.id = o.account_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY o.created_at DESC, o.rowid DESC LIMIT ?`,
+  ).all(...params, safeLimit);
 }

@@ -139,7 +139,7 @@ export const POST: APIRoute = async (context) => {
     if (!emailDeliveryReady()) return redirect('/admin-otp/?error=otp-unavailable', 303);
     let challenge: ReturnType<typeof createLoginOtpChallenge>;
     try {
-      challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch);
+      challenge = createLoginOtpChallenge(account.id, '/admin/', account.credential_epoch, account.authBinding);
     } catch (error) {
       if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
         return redirect('/admin-otp/?error=limit', 303);
@@ -182,7 +182,7 @@ export const POST: APIRoute = async (context) => {
       return redirect(`${errorBase}?otp_challenge=${encodeURIComponent(challenge)}&error=otp${nextQuery}`, 303);
     }
     try {
-      setSession(context, verified.accountId, { otpVerified: true, expectedEpoch: verified.credentialEpoch });
+      setSession(context, verified.accountId, { otpVerified: true, expectedEpoch: verified.credentialEpoch, authBinding: verified.authBinding });
     } catch (error) {
       if (error instanceof CredentialEpochMismatchError
         || (error instanceof Error && error.message === 'account unavailable')) {
@@ -273,7 +273,7 @@ export const POST: APIRoute = async (context) => {
       if (!emailDeliveryReady()) return fail('otp-unavailable', input.next);
       let challenge: ReturnType<typeof createLoginOtpChallenge>;
       try {
-        challenge = createLoginOtpChallenge(account.id, next, account.credential_epoch);
+        challenge = createLoginOtpChallenge(account.id, next, account.credential_epoch, account.authBinding);
       } catch (error) {
         if (error instanceof Error && error.message === LOGIN_OTP_RATE_LIMITED) {
           return fail('limit', input.next);
@@ -299,7 +299,7 @@ export const POST: APIRoute = async (context) => {
       recordAdminOtpEmergencyBypass(account.id, account.email, 'password-login');
     }
     try {
-      setSession(context, account.id, { expectedEpoch: account.credential_epoch });
+      setSession(context, account.id, { expectedEpoch: account.credential_epoch, authBinding: account.authBinding });
     } catch (error) {
       if (error instanceof CredentialEpochMismatchError
           || (error instanceof Error && error.message === 'account unavailable')) return fail('invalid', input.next);

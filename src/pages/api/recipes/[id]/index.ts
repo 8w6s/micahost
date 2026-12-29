@@ -8,6 +8,7 @@ import {
   updateRecipe,
   type RecipeVisibility,
 } from '../../../../../server/egg-recipes';
+import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import { recipeErrorResponse, recipeRateLimited, serializeRecipeView } from '../_shared';
 
 export const prerender = false;
@@ -61,6 +62,11 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
   const recipeId = String(params.id ?? '');
   try {
     if (body.payload) {
+      // Round7: edits carry the version the editor opened at plus an
+      // idempotency key — a stale tab is refused, a retry replays.
+      const expectedVersion = Number.isSafeInteger(body.expected_version)
+        && Number(body.expected_version) >= 1 ? Number(body.expected_version) : undefined;
+      if (expectedVersion === undefined) return apiError('recipe changed', 409);
       const view = updateRecipe({
         recipeId,
         ownerAccountId: account.id,
@@ -68,6 +74,8 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
         changelog: typeof body.changelog === 'string' ? body.changelog : '',
         visibility: body.visibility === 'private' ? 'private'
           : body.visibility === 'public' ? 'public' : undefined,
+        expectedVersion,
+        idempotencyKey: requireIdempotencyKey(body, request),
       });
       return Response.json({ recipe: serializeRecipeView(view) });
     }
@@ -79,6 +87,8 @@ export const PATCH: APIRoute = async ({ locals, params, request }) => {
       recipeId,
       actor: { id: account.id, role: account.role, isFullAdmin: isFullAdmin(account.id) },
       visibility,
+      expectedVisibility: ['public', 'private', 'hidden'].includes(String(body.expected_visibility))
+        ? body.expected_visibility as RecipeVisibility : undefined,
     });
     return Response.json({ recipe: serializeRecipeView(view) });
   } catch (error) {

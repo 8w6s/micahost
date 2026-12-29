@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import { database } from './accounts';
+import { clampLimit } from './pagination';
 
 /**
  * M2: guest (no-account) money that cannot be credited to a session must
@@ -108,10 +109,10 @@ export function guestRefundHoldSummary(): { count: number; amount: number } {
 export function listGuestRefundHolds(status: 'pending_refund' | 'resolved' | 'all' = 'pending_refund', limit = 100): GuestRefundHold[] {
   const db = database();
   ensureGuestRefundHoldSchema(db);
-  const capped = Math.max(1, Math.min(500, limit));
+  const capped = clampLimit(limit, 100, 500);
   if (status === 'all') {
     return db.query<GuestRefundHold, [number]>(
-      'SELECT * FROM rental_guest_refund_holds ORDER BY created_at DESC LIMIT ?',
+      'SELECT * FROM rental_guest_refund_holds ORDER BY created_at DESC, rowid DESC LIMIT ?',
     ).all(capped);
   }
   return db.query<GuestRefundHold, [string, number]>(

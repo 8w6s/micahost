@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { database, isFullAdmin } from './accounts';
+import { clampLimit } from './pagination';
 import { decryptInfraNodeToken, decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import { isLoopbackHost, isMetadataOrLinkLocalHost } from './ip-ranges';
 
@@ -987,7 +988,7 @@ export async function restoreProxmoxBackup(
 
 export async function listProxmoxTasks(node: string, vmid?: number | string, limit = 25): Promise<ProxmoxTask[]> {
   const safeNode = validateNode(node);
-  const query = new URLSearchParams({ limit: String(Math.max(1, Math.min(100, limit))) });
+  const query = new URLSearchParams({ limit: String(clampLimit(limit, 25, 100)) });
   if (vmid !== undefined && String(vmid).trim() !== '') query.set('vmid', validateVmid(vmid));
   const data = await request('GET', `nodes/${safeNode}/tasks?${query}`, undefined, node);
   if (!Array.isArray(data)) return [];

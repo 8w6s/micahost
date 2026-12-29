@@ -374,8 +374,14 @@ export function savePricingConfig(input: unknown, actorId?: number): PricingConf
  * RAM của gói -> GB (số thực). Nhận chuỗi spec ("4 GB", "512 MB", "1GB")
  * hoặc số GB. Không đọc được -> null (caller quyết định fallback).
  */
+/** Round7: spec strings are admin/planted input; an unbounded digit
+ *  run ("999999999 GB", count×each overflow) fed tier/ladder pricing
+ *  past safe-integer VND. No sellable node exceeds this. */
+export const MAX_PARSED_RAM_GB = 4096;
+const capRamGb = (gb: number): number => Math.min(MAX_PARSED_RAM_GB, gb);
+
 export function parseRamGb(ram: string | number | null | undefined): number | null {
-  if (typeof ram === 'number') return Number.isFinite(ram) && ram > 0 ? ram : null;
+  if (typeof ram === 'number') return Number.isFinite(ram) && ram > 0 ? capRamGb(ram) : null;
   if (!ram) return null;
   // L11: "2x4 GB" / "4 GB x2" là 8GB, không phải 4GB.
   const multi = /(\d+)\s*[x×]\s*([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\b/i.exec(ram)
@@ -387,13 +393,13 @@ export function parseRamGb(ram: string | number | null | undefined): number | nu
     const unit = isCountFirst ? multi[3] : multi[2];
     if (!Number.isFinite(count) || !Number.isFinite(each) || count <= 0 || each <= 0) return null;
     const total = count * each;
-    return /^m/i.test(unit) ? total / 1024 : total;
+    return capRamGb(/^m/i.test(unit) ? total / 1024 : total);
   }
   const match = /([\d]+(?:[.,]\d+)?)\s*(GB|MB|G|M)\b/i.exec(ram);
   if (!match) return null;
   const value = Number(match[1].replace(',', '.'));
   if (!Number.isFinite(value) || value <= 0) return null;
-  return /^m/i.test(match[2]) ? value / 1024 : value;
+  return capRamGb(/^m/i.test(match[2]) ? value / 1024 : value);
 }
 
 /** Parse a CPU spec to cores. Percent-style specs ("50%") mean a fraction

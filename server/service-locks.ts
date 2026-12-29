@@ -105,3 +105,87 @@ export function isRestoreInProgress(serviceId: string): boolean {
 
 export const RESTORE_IN_PROGRESS_MESSAGE =
   'Đang khôi phục bản sao lưu cho server này, vui lòng chờ khôi phục hoàn tất.';
+
+/**
+ * Round7: restore-lock check usable INSIDE a caller's immediate
+ * transaction (backup delete/prune claim). The lock row insert and
+ * the caller's write transaction serialize on the SQLite write lock:
+ * either the restore lock lands first (this check sees it and the
+ * delete refuses) or the delete claims the row first (the restore
+ * then reads a missing backup and aborts before touching files).
+ * Checking isRestoreInProgress() before the transaction left a
+ * cross-process preemption window between check and unlink.
+ */
+export function restoreLockHeld(serviceId: string): boolean {
+  if (held.has(serviceId)) return true;
+  try {
+    const row = lockDb().query<{ heartbeat_at: number }, [string]>(
+      'SELECT heartbeat_at FROM service_restore_locks WHERE service_id = ?',
+    ).get(serviceId);
+    return Boolean(row && row.heartbeat_at >= Date.now() - LOCK_TTL_MS);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Round7: per-service panel power serialization. Power handlers
+ * checked panelPowerGuard, then awaited the node call with nothing
+ * stopping a second tab's stop/restart/kill interleaving into the
+ * first (start+stop ordering was whichever node call landed last,
+ * and a start could land mid-restore-extract after passing the
+ * guard before the restore lock was taken). The panel API lives in
+ * the web process, so an in-memory queue per service is the right
+ * scope; callers recheck their guards inside the lock. Waiters are
+ * bounded and time out instead of executing stale intent minutes
+ * later (same shape as the modpack install lock).
+ */
+const POWER_LOCK_WAIT_MS = 45_000;
+const POWER_LOCK_MAX_WAITERS = 4;
+const powerLocks = new Map<string, { tail: Promise<void>; waiters: number }>();
+
+export async function withServicePowerLock<T>(
+  serviceId: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  let lock = powerLocks.get(serviceId);
+  if (!lock) {
+    lock = { tail: Promise.resolve(), waiters: 0 };
+    powerLocks.set(serviceId, lock);
+  }
+  if (lock.waiters >= POWER_LOCK_MAX_WAITERS) {
+    throw new Error('Server đang xử lý lệnh nguồn khác; chờ xong rồi thử lại.');
+  }
+  const queued = lock.waiters > 0;
+  lock.waiters += 1;
+  let release!: () => void;
+  const mine = new Promise<void>((resolve) => { release = resolve; });
+  const previous = lock.tail;
+  lock.tail = previous.then(() => mine);
+  try {
+    if (queued) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Server đang xử lý lệnh nguồn khác; chờ xong rồi thử lại.')),
+          POWER_LOCK_WAIT_MS,
+        );
+        timer.unref?.();
+      });
+      try {
+        await Promise.race([previous, timedOut]);
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      await previous;
+    }
+    return await run();
+  } finally {
+    lock.waiters -= 1;
+    release();
+    if (lock.waiters === 0 && powerLocks.get(serviceId) === lock) {
+      powerLocks.delete(serviceId);
+    }
+  }
+}

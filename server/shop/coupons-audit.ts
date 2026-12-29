@@ -1,5 +1,6 @@
 import { database } from '../accounts';
-import { likeContains } from '../like';
+import { clampLimit } from '../pagination';
+import { ensureSearchFoldFunction, foldedLikeContains } from '../search-fold';
 import { PROMO_COUPON_CODE_MINI, PROMO_COUPON_FIRST_MONTH } from '../pricing';
 
 export interface ShopCoupon {
@@ -52,17 +53,20 @@ export function recordAdminAudit(
 }
 
 export function listAdminAuditLogs(limit = 120, query = ''): AdminAuditLog[] {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(300, Math.trunc(limit))) : 120;
-  const q = query.trim().toLowerCase();
-  if (!q) {
-    return database().query<AdminAuditLog, [number]>(
+  const safeLimit = clampLimit(limit, 120, 300);
+  const db = database();
+  if (!query.trim()) {
+    return db.query<AdminAuditLog, [number]>(
       'SELECT * FROM admin_audit_logs ORDER BY created_at DESC, id DESC LIMIT ?'
     ).all(safeLimit);
   }
-  const like = likeContains(q);
-  return database().query<AdminAuditLog, [string, string, string, string, number]>(
+  // Round7: SQLite lower()/LIKE fold ASCII only — Vietnamese audit
+  // detail ("Xuất Đơn Hàng") was unfindable by "xuat don" or "ĐƠN".
+  ensureSearchFoldFunction(db);
+  const like = foldedLikeContains(query);
+  return db.query<AdminAuditLog, [string, string, string, string, number]>(
     `SELECT * FROM admin_audit_logs
-     WHERE lower(actor_email) LIKE ? ESCAPE '\\' OR lower(action) LIKE ? ESCAPE '\\' OR lower(target_id) LIKE ? ESCAPE '\\' OR lower(detail) LIKE ? ESCAPE '\\'
+     WHERE mica_fold(actor_email) LIKE ? ESCAPE '\\' OR mica_fold(action) LIKE ? ESCAPE '\\' OR mica_fold(target_id) LIKE ? ESCAPE '\\' OR mica_fold(detail) LIKE ? ESCAPE '\\'
      ORDER BY created_at DESC, id DESC LIMIT ?`
   ).all(like, like, like, like, safeLimit);
 }
@@ -148,10 +152,12 @@ export function evaluateCoupon(
 ): { valid: true; code: string; discountAmount: number; finalAmount: number; description: string; firstMonthPromo: boolean } | { valid: false; error: string } {
   const code = normalizeCouponCode(codeInput);
   if (!code) return { valid: false, error: 'Chưa nhập mã giảm giá.' };
-  if (!Number.isFinite(subtotal) || subtotal < 0) return { valid: false, error: 'Số tiền đơn hàng không hợp lệ.' };
+  // Round7: VND is integer money — a fractional/unsafe subtotal or
+  // planted fractional coupon value must not mint fractional VND.
+  if (!Number.isSafeInteger(subtotal) || subtotal < 0) return { valid: false, error: 'Số tiền đơn hàng không hợp lệ.' };
   const row = database().query<ShopCoupon, [string]>('SELECT * FROM coupons WHERE code = ?').get(code);
   if (!row || row.enabled !== 1) return { valid: false, error: 'Mã giảm giá không tồn tại hoặc đang tắt.' };
-  if (!Number.isFinite(row.discount_value) || row.discount_value < 1 || (row.discount_type === 'percent' && row.discount_value > 100) || (row.discount_type === 'fixed' && row.discount_value > 100_000_000)) {
+  if (!Number.isSafeInteger(row.discount_value) || row.discount_value < 1 || (row.discount_type === 'percent' && row.discount_value > 100) || (row.discount_type === 'fixed' && row.discount_value > 100_000_000)) {
     return { valid: false, error: 'Mã giảm giá bị lỗi cấu hình.' };
   }
   if (row.expires_at !== null && row.expires_at <= Date.now()) return { valid: false, error: 'Mã giảm giá đã hết hạn.' };
@@ -261,7 +267,7 @@ export function evaluateCoupon(
       return { valid: false, error: 'Mã ưu đãi chỉ dành cho đơn game/code đầu tiên của tài khoản.' };
     }
   }
-  const termMonths = Math.max(1, Math.trunc(options.termMonths ?? 1));
+  const termMonths = Number.isFinite(options.termMonths) ? Math.max(1, Math.trunc(options.termMonths!)) : 1;
   /* L3 (bughunt13): promo % giảm tháng đầu theo GIÁ NIÊM YẾT tháng
      (monthlyPriceVnd), không theo giá tháng đã trừ chiết khấu kỳ hạn.
      Thiếu monthlyPriceVnd (caller cũ) thì chia subtotal như trước. */
@@ -271,13 +277,16 @@ export function evaluateCoupon(
         : Math.floor(subtotal / termMonths))
     : subtotal;
   let discount = row.discount_type === 'percent' ? Math.floor((discountBase * row.discount_value) / 100) : row.discount_value;
-  if (row.max_discount > 0) discount = Math.min(discount, row.max_discount);
+  if (row.max_discount > 0) discount = Math.min(discount, Math.trunc(row.max_discount));
   /* Mã 100% do admin tạo là comp có chủ đích: đơn 0 ₫ cấp phát ngay
      (createOrder), không qua cổng thanh toán nên không cần mức tối
      thiểu VietQR. Promo tháng đầu không bao giờ đạt 100%. */
   const maxAllowedDiscount = Math.max(0, subtotal);
   discount = Math.min(discount, maxAllowedDiscount);
   const finalAmount = subtotal - discount;
+  if (!Number.isSafeInteger(discount) || !Number.isSafeInteger(finalAmount) || finalAmount < 0) {
+    return { valid: false, error: 'Mã giảm giá bị lỗi cấu hình.' };
+  }
   return {
     valid: true,
     code: row.code,

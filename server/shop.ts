@@ -8,6 +8,8 @@ import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunk
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
+import { clampLimit, type AdminListFilter } from './pagination';
+import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
 import { createLogger } from './logger';
@@ -978,18 +980,30 @@ export function product(row: CatalogRow, usedMap?: Map<string, number>): Catalog
 }
 
 
+/* Round7: billing months anchor on the VIETNAM calendar day. Public
+   copy promises expiry/renewal in Vietnam time (GMT+7), but the old
+   UTC math gave a Jan 31 00:30 VN purchase (Jan 30 UTC) a Feb 28
+   17:30 UTC = Mar 1 VN expiry — a free day every month-end cycle
+   bought in the small hours. Shift into VN wall-clock, do the month
+   math there, shift back. Vietnam has no DST, so a fixed offset is
+   exact. */
+export const VIETNAM_UTC_OFFSET_MS = 7 * 3_600_000;
 export function addBillingMonths(timestamp: number, months: number, anchorTimestamp = timestamp) {
-  const target = new Date(timestamp);
-  const anchor = new Date(anchorTimestamp);
+  if (!Number.isFinite(timestamp) || !Number.isFinite(months) || !Number.isFinite(anchorTimestamp)) {
+    throw new Error('invalid billing period');
+  }
+  const wholeMonths = Math.trunc(months);
+  const target = new Date(timestamp + VIETNAM_UTC_OFFSET_MS);
+  const anchor = new Date(anchorTimestamp + VIETNAM_UTC_OFFSET_MS);
   const anchorDay = anchor.getUTCDate();
   const anchorEnd = new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 0)).getUTCDate();
 
   /* Giữ ngày cuối tháng khi chu kỳ bắt đầu vào ngày cuối tháng; setUTCMonth trực tiếp sẽ tràn sang tháng sau. */
   target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + months);
+  target.setUTCMonth(target.getUTCMonth() + wholeMonths);
   const targetEnd = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
   target.setUTCDate(anchorDay === anchorEnd ? targetEnd : Math.min(anchorDay, targetEnd));
-  return target.getTime();
+  return target.getTime() - VIETNAM_UTC_OFFSET_MS;
 }
 
 export function listCatalogProducts(availableOnly = false) {
@@ -998,10 +1012,10 @@ export function listCatalogProducts(availableOnly = false) {
     ? database().query<CatalogRow, [string, string]>(
         // Generated custom-* products are checkout artifacts, not plans:
         // keep them out of the storefront/upgrade catalog.
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC"
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND id NOT LIKE 'custom-%' AND name NOT LIKE 'DEMO %' AND is_template = 0 AND enabled = 1 AND monthly_price > 0 ORDER BY kind, monthly_price ASC, name ASC, id ASC"
       ).all(demoProductId, walletTopupProductId)
     : database().query<CatalogRow, [string, string]>(
-        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC"
+        "SELECT * FROM catalog_products WHERE id NOT IN (?, ?) AND name NOT LIKE 'DEMO %' ORDER BY kind, CASE WHEN monthly_price > 0 THEN 0 ELSE 1 END, monthly_price ASC, name ASC, id ASC"
       ).all(demoProductId, walletTopupProductId);
   const stockedIds = rows
     .filter((row) => Object.keys(parseLocationStock(row.location_stock)).length > 0)
@@ -1306,18 +1320,39 @@ export function listCustomerSshKeys(accountId: number): CustomerSshKey[] {
   ).all(accountId);
 }
 
+export const MAX_CUSTOMER_SSH_KEYS = 20;
+
 export function saveCustomerSshKey(accountId: number, labelInput: string, publicKeyInput: string) {
   const normalized = normalizeSshPublicKey(publicKeyInput);
   if (!normalized) throw new Error('invalid SSH public key');
   const label = labelInput.trim().replace(/\s+/g, ' ').slice(0, 60) || normalized.split(/\s+/)[2]?.slice(0, 60) || 'SSH Key';
   const fingerprint = sshKeyFingerprint(normalized);
-  const id = randomUUID();
-  database().query(
-    `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key`,
-  ).run(id, accountId, label, normalized, fingerprint, Date.now());
-  return { id, label, fingerprint, public_key: normalized };
+  const db = database();
+  // Round7: cap + upsert in one immediate transaction (concurrent
+  // saves could not race past the cap), and RETURNING the real row id
+  // — the conflict-update path previously returned a fresh phantom id
+  // that delete-by-id could never find.
+  const run = db.transaction(() => {
+    const existing = db.query<{ id: string }, [number, string]>(
+      'SELECT id FROM customer_ssh_keys WHERE account_id = ? AND fingerprint = ?',
+    ).get(accountId, fingerprint);
+    if (!existing) {
+      const count = db.query<{ n: number }, [number]>(
+        'SELECT COUNT(*) AS n FROM customer_ssh_keys WHERE account_id = ?',
+      ).get(accountId)?.n ?? 0;
+      if (count >= MAX_CUSTOMER_SSH_KEYS) {
+        throw new Error(`Mỗi tài khoản lưu tối đa ${MAX_CUSTOMER_SSH_KEYS} khóa SSH. Hãy xóa khóa cũ trước.`);
+      }
+    }
+    return db.query<{ id: string }, [string, number, string, string, string, number]>(
+      `INSERT INTO customer_ssh_keys (id, account_id, label, public_key, fingerprint, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(account_id, fingerprint) DO UPDATE SET label=excluded.label, public_key=excluded.public_key
+       RETURNING id`,
+    ).get(randomUUID(), accountId, label, normalized, fingerprint, Date.now())!;
+  });
+  const row = run.immediate();
+  return { id: row.id, label, fingerprint, public_key: normalized };
 }
 
 export const VPS_OS_OPTIONS = [
@@ -1458,11 +1493,38 @@ const adminInvoiceFrom = `
     LEFT JOIN invoice_payment_details pd ON pd.invoice_id = i.id`;
 const adminInvoiceSelect = `${invoiceSelect}, a.email, COALESCE(a.full_name, '') AS account_name, s.id AS service_id`;
 
-export function listAdminInvoices(limit = 1000) {
-  ensureGatewayLedger(database());
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<InvoiceRow, [number]>(`${adminInvoiceSelect} ${adminInvoiceFrom}
-    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at LIMIT ?`).all(safeLimit);
+export function listAdminInvoices(limit = 1000, filter: AdminListFilter = {}) {
+  const db = database();
+  ensureGatewayLedger(db);
+  const safeLimit = clampLimit(limit, 1000, 5000);
+  // Round7: search/status in SQL BEFORE the limit. Filtering the
+  // first 1000 rows in JS (unpaid-first order) hid every paid
+  // invoice behind an unpaid backlog, in admin search and CSV
+  // export alike — "narrow the filter" could never reach it.
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  const status = (filter.status ?? 'all').trim();
+  if (status === 'pending') {
+    where.push("i.status = 'unpaid' AND p.status = 'pending'");
+  } else if (status === 'overdue') {
+    where.push("i.status = 'unpaid' AND (p.status IS NULL OR p.status <> 'pending') AND i.due_at < ?");
+    params.push(Date.now());
+  } else if (status && status !== 'all') {
+    where.push('i.status = ?');
+    params.push(status);
+  }
+  if (filter.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filter.query);
+    where.push(`(mica_fold(i.number) LIKE ? ESCAPE '\\' OR mica_fold(i.order_id) LIKE ? ESCAPE '\\'
+      OR mica_fold(a.email) LIKE ? ESCAPE '\\' OR mica_fold(o.product_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(p.reference) LIKE ? ESCAPE '\\' OR mica_fold(p.method) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like, like, like);
+  }
+  return db.query<InvoiceRow, Array<string | number>>(`${adminInvoiceSelect} ${adminInvoiceFrom}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY CASE i.status WHEN 'unpaid' THEN 0 ELSE 1 END, i.due_at, i.rowid LIMIT ?`)
+    .all(...params, safeLimit);
 }
 
 /** L7: targeted lookup for payment webhooks — never scan every invoice. */
@@ -4986,18 +5048,66 @@ export function listRecentAdminServiceHistory(limitServices = 20) {
   return [...byService.values()];
 }
 
-export function listAdminServices(limit = 1000) {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 1000;
-  return database().query<ShopService, [number]>(`SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, cp.product_code AS product_code, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
-    (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_status,
-    (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_job_phase,
-    (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_task_id,
-    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC LIMIT 1) AS provision_error, n.nat_public_host AS node_nat_public_host
+const adminServiceSelect = `SELECT s.*, a.email, o.ssh_public_key, o.ptero_databases, o.ptero_allocations, o.ptero_backups, COALESCE(cp.network_spec, '') AS network_spec, cp.product_code AS product_code, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo,
+    (SELECT status FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_job_status,
+    (SELECT phase FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_job_phase,
+    (SELECT task_id FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_task_id,
+    (SELECT error FROM proxmox_provision_jobs p WHERE p.service_id = s.id ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1) AS provision_error, n.nat_public_host AS node_nat_public_host
     FROM services s JOIN accounts a ON a.id = s.account_id JOIN orders o ON o.id = s.order_id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
-    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
-    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at LIMIT ?`)
-    .all(safeLimit);
+    LEFT JOIN infra_nodes n ON n.id = s.infra_node_id`;
+
+export function listAdminServices(limit = 1000, filter: AdminListFilter = {}) {
+  const db = database();
+  const safeLimit = clampLimit(limit, 1000, 5000);
+  // Round7: search/status in SQL BEFORE the limit (pending-first
+  // order hid newer active services past the slice from admin
+  // search, CSV export and detail/action lookups).
+  const where: string[] = [];
+  const params: Array<string | number> = [];
+  const status = (filter.status ?? 'all').trim();
+  const now = Date.now();
+  if (status && status !== 'all') {
+    where.push(`(o.product_id <> '${demoProductId}' AND o.product_name NOT LIKE 'DEMO %')`);
+    if (status === 'expired') {
+      where.push("s.status = 'active' AND s.expires_at <= ?");
+      params.push(now);
+    } else if (status === 'active') {
+      where.push("s.status = 'active' AND s.expires_at > ?");
+      params.push(now);
+    } else if (status === 'expiring') {
+      where.push("s.status = 'active' AND s.expires_at > ? AND s.expires_at <= ?");
+      params.push(now, now + 7 * 86_400_000);
+    } else if (status === 'provisioning') {
+      where.push("s.status IN ('pending', 'provisioning')");
+    } else {
+      where.push('s.status = ?');
+      params.push(status);
+    }
+  }
+  if (filter.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(filter.query);
+    where.push(`(mica_fold(s.id) LIKE ? ESCAPE '\\' OR mica_fold(s.order_id) LIKE ? ESCAPE '\\'
+      OR mica_fold(a.email) LIKE ? ESCAPE '\\' OR mica_fold(s.product_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(cp.product_code) LIKE ? ESCAPE '\\' OR mica_fold(s.display_name) LIKE ? ESCAPE '\\'
+      OR mica_fold(s.location) LIKE ? ESCAPE '\\' OR mica_fold(s.ip_address) LIKE ? ESCAPE '\\'
+      OR mica_fold(s.hostname) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like, like, like, like, like, like);
+  }
+  return db.query<ShopService, Array<string | number>>(`${adminServiceSelect}
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY CASE s.status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END, s.created_at, s.rowid LIMIT ?`)
+    .all(...params, safeLimit);
+}
+
+/** Round7: targeted lookup — admin actions/details must never scan
+ *  the capped list and miss a service past the window. */
+export function getAdminServiceById(serviceId: string): ShopService | null {
+  if (!serviceId) return null;
+  return database().query<ShopService, [string]>(
+    `${adminServiceSelect} WHERE s.id = ? LIMIT 1`,
+  ).get(serviceId) ?? null;
 }
 
 type ServiceConnectionInput = {
@@ -10737,7 +10847,9 @@ export function saveCustomPlanPricing(kind: CustomPlanKind, input: Partial<Custo
 }
 
 function snapSliderValue(value: number, min: number, max: number, step: number) {
-  const clamped = Math.min(max, Math.max(min, Math.trunc(value)));
+  // Round7: NaN input propagated to a NaN monthly price.
+  const safeValue = Number.isFinite(value) ? value : min;
+  const clamped = Math.min(max, Math.max(min, Math.trunc(safeValue)));
   const snapped = min + Math.round((clamped - min) / step) * step;
   return Math.min(max, Math.max(min, snapped));
 }

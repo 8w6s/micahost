@@ -23,6 +23,7 @@ import {
 } from './op-progress';
 import {
   RESTORE_IN_PROGRESS_MESSAGE, acquireRestoreLock, isRestoreInProgress, releaseRestoreLock,
+  restoreLockHeld,
 } from './service-locks';
 
 export { isRestoreInProgress };
@@ -962,8 +963,18 @@ export function pruneBackups(serviceId: string, cfg = backupConfig()): number {
     .all(serviceId, cfg.keepScheduled, cfg.keepPreRestore);
   let pruned = 0;
   for (const row of excess) {
+    // Round7: claim the row inside an immediate transaction that
+    // rechecks the restore lock — a restore acquiring the lock after
+    // the prune's outer check must not have its target unlinked
+    // mid-extract. Unlink only after the claim commits.
+    const claim = db.transaction((): boolean => {
+      if (restoreLockHeld(serviceId)) return false;
+      return db.query(
+        "DELETE FROM service_backups WHERE id = ? AND status <> 'running'",
+      ).run(row.id).changes > 0;
+    });
+    if (!claim.immediate()) continue;
     rmSync(assertArtifactInside(cfg, artifactPath(cfg, serviceId, row.id)), { force: true });
-    db.query('DELETE FROM service_backups WHERE id = ?').run(row.id);
     pruned += 1;
   }
   return pruned;
@@ -996,17 +1007,37 @@ function ownedBackup(serviceId: string, backupId: string, accountId: number | un
 }
 
 export function deleteServiceBackup(serviceId: string, backupId: string, accountId?: number): void {
-  if (isRestoreInProgress(serviceId)) {
-    throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
-  }
   const db = database();
-  const backup = ownedBackup(serviceId, backupId, accountId);
-  if (backup.status === 'running') {
-    throw new BackupError('conflict', 'Bản sao lưu đang chạy, chưa thể xóa.', 409);
-  }
+  ensureBackupSchema(db);
   const cfg = backupConfig();
-  rmSync(assertArtifactInside(cfg, artifactPath(cfg, serviceId, backup.id)), { force: true });
-  db.query('DELETE FROM service_backups WHERE id = ?').run(backup.id);
+  // Round7: claim the row inside an immediate transaction that
+  // rechecks the restore lock (see restoreLockHeld) — checking the
+  // lock, then unlinking, left a cross-process window where a
+  // restore could acquire the lock, validate the artifact, and have
+  // it deleted mid-extract. The artifact is unlinked only after the
+  // claim commits. A double-submit (row already gone) replays
+  // success; a row that exists but belongs to someone else refuses.
+  const claim = db.transaction((): string | null => {
+    if (restoreLockHeld(serviceId)) {
+      throw new BackupError('conflict', RESTORE_IN_PROGRESS_MESSAGE, 409);
+    }
+    const backup = getBackupRow(db, backupId);
+    if (!backup || backup.service_id !== serviceId) return null;
+    if (accountId !== undefined && accountId !== backup.account_id) {
+      throw new BackupError('forbidden', 'Bản sao lưu thuộc về tài khoản khác.', 403);
+    }
+    if (backup.status === 'running') {
+      throw new BackupError('conflict', 'Bản sao lưu đang chạy, chưa thể xóa.', 409);
+    }
+    const deleted = db.query(
+      "DELETE FROM service_backups WHERE id = ? AND status <> 'running'",
+    ).run(backup.id).changes;
+    return deleted > 0 ? backup.id : null;
+  });
+  const claimedId = claim.immediate();
+  if (claimedId) {
+    rmSync(assertArtifactInside(cfg, artifactPath(cfg, serviceId, claimedId)), { force: true });
+  }
 }
 
 /** Resolve a downloadable artifact (owner-checked, hash present, file on disk). */
