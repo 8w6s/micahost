@@ -212,7 +212,7 @@ test('reviewer fixes: API-process /metrics needs OTP proof; reset onto new email
   // server/index.ts runs outside the Astro middleware gate, so its
   // /metrics full-admin path must check the session OTP proof itself.
   const api = read('server/index.ts');
-  expect(api).toContain('sessionCanAccessAdmin(account) && isFullAdmin(account!.id)');
+  expect(api).toContain('sessionCanAccessAdmin(account) && isFullAdmin(account.id)');
 
   // Mailbox handover via OTP reset must kill split-bill guest links
   // minted for the old owner (same rule as admin email change).

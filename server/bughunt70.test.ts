@@ -51,9 +51,9 @@ describe('hunt70 accessibility claims anchored to code', () => {
 
   test('focus ring meets the >=3:1 non-text claim and search/env inputs show it', () => {
     const css = read('src/styles/global.css');
-    const match = css.match(/--focus-ring: 0 0 0 3px rgb\(2 132 199 \/ (\d+)%\)/);
+    const match = css.match(/--focus-ring: 0 0 0 3px rgb\(125 211 252 \/ (\d+)%\)/);
     expect(match).not.toBeNull();
-    // Brand blue at low alpha washes out on the light canvas; 90% clears 3:1.
+    // Sky accent at low alpha washes out on the black canvas; 90% clears 3:1.
     expect(Number(match![1])).toBeGreaterThanOrEqual(85);
     expect(read('src/components/EggRecipes.astro')).toContain(
       '.er-search-box:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }',

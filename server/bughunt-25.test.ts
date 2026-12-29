@@ -132,8 +132,7 @@ describe('bughunt25 catalog state derivation', () => {
   test('home hero live/draft comes from live lineup, per-person floors like splitShares', () => {
     const home = read('src/pages/index.astro');
     expect(home).toContain('liveLineupEntry(publishedPlans');
-    expect(home).not.toContain('heroPriceLine(hasPublishedPlans ?');
-    expect(home).toContain('Math.floor(heroSessionVnd / 4)');
+    expect(home).toContain('heroLive ? liveEntry.minSession3hVnd! : lineupEntry.minSession3hVnd');
     // Pay-by-play plans have no monthly fee: they must not set the
     // "from X/month" group summary.
     expect(home).toContain("billingType !== 'pay_by_play'");

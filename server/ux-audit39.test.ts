@@ -50,8 +50,7 @@ describe('ux39 charts/metrics comprehension', () => {
     // VI preview decimals use the comma the live formatter prints.
     expect(game).toContain("'Trung bình 3,2 GiB · Đỉnh 3,6 GiB'");
     expect(game).toContain("'18,4 KiB/s'");
-    // Homepage hero axis carries the same unit.
-    expect(read('src/pages/index.astro')).toContain("'-5 min' : '-5 phút'");
+    // Landing console demo removed 2026-12-29; panel axis asserted above.
   });
 
   test('unknown/stale readings never stand as live zeros or stale currents', () => {

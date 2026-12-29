@@ -723,7 +723,7 @@ export const panelEn = {
     shareAddressBtn: 'Share',
     addrSubNoteJava: 'This memorable address points to the shared IP/host with its assigned port — Minecraft Java players type just this name, no port. Renaming or recreating the container re-syncs it automatically.',
     addrSubNotePort: 'This memorable address points to the shared IP/host with its assigned port — type it with the :port part as shown. Renaming or recreating the container re-syncs it automatically.',
-    addrUnassignedNext: 'Appears as soon as the server is provisioned.',
+    addrUnassignedNext: 'Appears as soon as the server is provisioned. If it stays missing for a long time, send a support request with this server name.',
     extraPortsLabel: 'Extra egg ports',
     portPurposeBedrock: 'Bedrock / Geyser',
     portPurposeJava: 'Minecraft Java',

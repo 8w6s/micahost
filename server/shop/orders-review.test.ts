@@ -62,12 +62,11 @@ test('wallet checkout two-step: createOrder then payInvoiceWithBalance deducts o
 test('corrupt coupon row cannot mint a negative or over-discounted invoice', () => {
   const acct = insertAccount('coupon@ordrev.local');
   // CHECK (discount_value > 0) blocks a negative row at the DB layer;
-  // a >100% row is clamped by evaluateCoupon and re-guarded in
-  // createOrder, so the invoice floors at 0 instead of going negative.
+  // a >100% row is rejected by evaluateCoupon (coupons review B2), so
+  // createOrder throws and no invoice is minted at all.
   shop.saveAdminCoupon({ code: 'ORDREVNEG', discountType: 'percent', discountValue: 100 });
   db.query("UPDATE coupons SET discount_value = 150 WHERE code = 'ORDREVNEG'").run();
-  const order = shop.createOrder(acct, 'ordrev-game', location, 1, '', '', 'ORDREVNEG');
-  expect(order.amount).toBe(0);
+  expect(() => shop.createOrder(acct, 'ordrev-game', location, 1, '', '', 'ORDREVNEG')).toThrow();
   expect(db.query<{ n: number }, [number]>(
     'SELECT COUNT(*) AS n FROM invoices WHERE account_id = ? AND amount < 0').get(acct)!.n).toBe(0);
 });

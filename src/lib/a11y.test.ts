@@ -37,8 +37,8 @@ describe('a11y contrast tokens', () => {
   });
 
   test('CTA classes outrank container link rules (muted-on-white regression)', () => {
-    expect(globalCss).toContain('.product-header nav a.header-link { color: var(--on-brand)');
-    expect(globalCss).toContain('.product-header nav a.header-login { color: var(--ink)');
+    expect(globalCss).toContain('.product-header nav a.header-link { height: 40px; padding-inline: 16px; color: var(--on-brand)');
+    expect(globalCss).toContain('.product-header nav a.header-login { height: 40px; padding-inline: 15px; color: var(--ink)');
     expect(workspaceCss).toContain('.ws-card-head > a.ws-primary { color: var(--on-brand)');
   });
 });

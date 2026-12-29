@@ -76,9 +76,8 @@ describe('hunt72 charts/metrics truth', () => {
     expect(game).toContain("{preview ? '148%'");
     // Last CPU point y for 148/400 on the live scale: 46-148/400*44=29.7.
     expect(game).toContain('240 29.7');
-    const index = read('src/pages/index.astro');
-    expect(index).toContain("'-5 min' : '-5 phút'"); // ux39: axis carries its unit
-    expect(index).not.toContain('<span>23:00</span>');
+    // Landing console demo removed 2026-12-29; axis unit lives in panel.
+    expect(game).toContain("const chartAxisStart = lang === 'en' ? '-5 min' : '-5 phút';");
     const vi = read('src/lib/locales/vi.ts');
     expect(vi).toContain('Đĩa chưa đo dung lượng đang dùng trong panel');
   });
