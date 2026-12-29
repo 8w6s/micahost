@@ -1694,7 +1694,7 @@ if (Astro.request.method === 'POST' && section === 'ma-giam-gia') {
         discountValue: Number(form.get('discount_value') ?? 0),
         maxDiscount: Number(form.get('max_discount') ?? 0),
         minAmount: Number(form.get('min_amount') ?? 0),
-        appliesTo: (String(form.get('applies_to') ?? 'all') as 'all' | 'hosting' | 'vps' | 'game'),
+        appliesTo: (String(form.get('applies_to') ?? 'all') as 'all' | 'hosting' | 'vps' | 'game' | 'code'),
         maxUses: Number(form.get('max_uses') ?? 0),
         expiresAt,
         enabled: form.get('enabled') === '1',

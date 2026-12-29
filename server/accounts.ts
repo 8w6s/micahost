@@ -392,7 +392,7 @@ export function database() {
       discount_value INTEGER NOT NULL CHECK (discount_value > 0),
       max_discount INTEGER NOT NULL DEFAULT 0 CHECK (max_discount >= 0),
       min_amount INTEGER NOT NULL DEFAULT 0 CHECK (min_amount >= 0),
-      applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game')),
+      applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game', 'code')),
       max_uses INTEGER NOT NULL DEFAULT 0 CHECK (max_uses >= 0),
       used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
       expires_at INTEGER,
@@ -828,6 +828,29 @@ export function database() {
     });
     db!.run('PRAGMA foreign_keys = OFF;');
     try { migrate.immediate(); } finally { db!.run('PRAGMA foreign_keys = ON;'); }
+  }
+  const couponDdl = db!.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'coupons'").get()?.sql ?? '';
+  if (couponDdl && !couponDdl.includes("'code'")) {
+    const migrateCoupons = db!.transaction(() => {
+      db!.run(`
+        CREATE TABLE coupons_v2 (
+          code TEXT PRIMARY KEY, description TEXT NOT NULL DEFAULT '',
+          discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed')),
+          discount_value INTEGER NOT NULL CHECK (discount_value > 0),
+          max_discount INTEGER NOT NULL DEFAULT 0 CHECK (max_discount >= 0),
+          min_amount INTEGER NOT NULL DEFAULT 0 CHECK (min_amount >= 0),
+          applies_to TEXT NOT NULL DEFAULT 'all' CHECK (applies_to IN ('all', 'hosting', 'vps', 'game', 'code')),
+          max_uses INTEGER NOT NULL DEFAULT 0 CHECK (max_uses >= 0),
+          used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
+          expires_at INTEGER, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO coupons_v2 SELECT * FROM coupons;
+        DROP TABLE coupons;
+        ALTER TABLE coupons_v2 RENAME TO coupons;
+      `);
+    });
+    migrateCoupons.immediate();
   }
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
