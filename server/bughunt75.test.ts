@@ -94,6 +94,12 @@ beforeAll(async () => {
   ).run().lastInsertRowid);
   db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, enabled, is_template, updated_at)
     VALUES ('hunt75-product', 'hosting', 'game', 'Minecraft 2GB', '1 vCPU', '2 GB', '10 GB', '-', 49000, '["Singapore, SG"]', 1, 0, 0)`).run();
+  // Webhook/callback process now require the gateway enabled (kill-switch).
+  payments.saveCryptoSettings({
+    enabled: true, mode: 'nowpayments',
+    nowpayments_api_key: 'hunt75-api-key', nowpayments_ipn_secret: 'hunt75-ipn-secret',
+  });
+  cardTopup.saveCardTopupSettings({ enabled: true, mode: 'mock' }, adminId);
 });
 
 afterAll(() => {

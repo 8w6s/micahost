@@ -477,6 +477,15 @@ export function getPaymentSettings(): PaymentSettings {
   };
 }
 
+/* Stored credential vs env: JSON null is the admin-cleared sentinel and
+   must not resurrect the env value; blank/missing legacy values still
+   fall back to env. Stored secrets here are ciphertext — presence only. */
+function storedCredentialOrEnv(stored: unknown, envValue: string | undefined): string {
+  if (stored === null) return '';
+  if (typeof stored === 'string' && stored) return stored;
+  return envValue ?? '';
+}
+
 export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, invoiceId: string) {
   const settings = getPaymentSettings();
   const stored = db.query<{ value: string }, [string]>(
@@ -505,7 +514,7 @@ export function snapshotInvoicePaymentDetails(db: ReturnType<typeof database>, i
     account_number: accountNumber,
     account_name: accountName,
     bank_code: sepayBank?.code,
-    webhook_token: (typeof sepay?.webhook_token === 'string' && sepay.webhook_token) || envToken,
+    webhook_token: storedCredentialOrEnv(sepay?.webhook_token, envToken),
   });
   const memoPrefix = (typeof sepay?.memo_prefix === 'string' && sepay.memo_prefix.trim()
     ? sepay.memo_prefix
@@ -550,7 +559,7 @@ export function isCheckoutAvailable() {
     account_name: (typeof sepay?.account_name === 'string' && sepay.account_name)
       || values.account_name || (process.env.SEPAY_ACCOUNT_NAME ?? '').trim(),
     bank_code: sepayBank?.code,
-    webhook_token: (typeof sepay?.webhook_token === 'string' && sepay.webhook_token) || envSepayToken,
+    webhook_token: storedCredentialOrEnv(sepay?.webhook_token, envSepayToken),
   })) return true;
   let fxRates: Record<string, number> = {};
   try {
@@ -565,8 +574,8 @@ export function isCheckoutAvailable() {
       fx_rates: fxRates,
       coin_usd_rates: crypto?.coin_usd_rates,
       wallets: crypto?.wallets,
-      nowpayments_api_key: crypto?.nowpayments_api_key || process.env.NOWPAYMENTS_API_KEY,
-      nowpayments_ipn_secret: crypto?.nowpayments_ipn_secret || process.env.NOWPAYMENTS_IPN_SECRET,
+      nowpayments_api_key: storedCredentialOrEnv(crypto?.nowpayments_api_key, process.env.NOWPAYMENTS_API_KEY),
+      nowpayments_ipn_secret: storedCredentialOrEnv(crypto?.nowpayments_ipn_secret, process.env.NOWPAYMENTS_IPN_SECRET),
     })) return true;
   } catch {}
   try {
@@ -576,8 +585,8 @@ export function isCheckoutAvailable() {
       mode: paypal?.mode || process.env.PAYPAL_MODE || 'sandbox',
       currency: paypal?.currency || 'USD',
       fx_rates: fxRates,
-      client_id: paypal?.client_id || process.env.PAYPAL_CLIENT_ID,
-      client_secret: paypal?.client_secret || process.env.PAYPAL_CLIENT_SECRET,
+      client_id: storedCredentialOrEnv(paypal?.client_id, process.env.PAYPAL_CLIENT_ID),
+      client_secret: storedCredentialOrEnv(paypal?.client_secret, process.env.PAYPAL_CLIENT_SECRET),
     })) return true;
   } catch {}
   return false;

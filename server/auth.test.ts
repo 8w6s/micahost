@@ -473,7 +473,7 @@ test('Cổng thanh toán đa phương thức: SePay webhook, Crypto đa coin/fia
     }),
   });
   expect(saveSepay.status).toBe(303);
-  expect(saveSepay.headers.get('location')).toBe('/admin/settings/?saved=sepay#sepay');
+  expect(saveSepay.headers.get('location')).toMatch(/^\/admin\/settings\/\?saved=sepay&sepay_resnapshotted=\d+#sepay$/);
 
   const saveFx = await fetch(origin + '/admin/settings/', {
     method: 'POST',

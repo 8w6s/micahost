@@ -13,7 +13,8 @@ import {
   revokeGuestLink,
   rotateInviteCode,
 } from '../../../../../server/session-rental';
-import { createPaymentQr, getPaymentSettings, paymentMemo } from '../../../../../server/shop';
+import { getAdminInvoiceById } from '../../../../../server/shop';
+import { createInvoicePaymentQr } from '../../../../../server/payments';
 import { requireIdempotencyKey } from '../../../../../server/idempotency';
 import { serializeSessionView, sessionBodyInt, sessionBodyObject, sessionErrorResponse, sessionRateLimited } from '../_shared';
 
@@ -57,21 +58,24 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         break;
       case 'pay-qr': {
         const invoice = createShareQrInvoice(sessionId, account.id);
-        const settings = getPaymentSettings();
-        const qr = await createPaymentQr(
-          { number: invoice.number, amount: invoice.amount },
-          settings,
+        /* QR from the invoice payment snapshot (SePay/manual), like the
+           customer invoice page — not the live manual bank settings. */
+        const payment = await createInvoicePaymentQr(
+          getAdminInvoiceById(invoice.invoiceId)
+            ?? { number: invoice.number, amount: invoice.amount, payment_bank_name: null, payment_bank_bin: null, payment_account_number: null, payment_account_name: null, payment_note: null, payment_sepay_snapshot_version: null, payment_sepay_enabled: null, payment_sepay_bank_code: null, payment_sepay_bank_name: null, payment_sepay_account_number: null, payment_sepay_account_name: null, payment_sepay_memo_prefix: null },
+          invoice.amount,
         );
         extra = {
           invoice_id: invoice.invoiceId,
           invoice_number: invoice.number,
           amount: invoice.amount,
           share_amount: invoice.shareAmount ?? invoice.amount,
-          memo: paymentMemo(invoice.number),
-          qr,
-          bank_name: settings.bank_name,
-          account_number: settings.account_number,
-          account_name: settings.account_name,
+          memo: payment.memo,
+          qr: payment.qr,
+          bank_name: payment.bank_name,
+          account_number: payment.account_number,
+          account_name: payment.account_name,
+          payment_method: payment.method,
         };
         break;
       }
@@ -92,21 +96,22 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
         break;
       case 'extend-qr': {
         const invoice = createExtendQrInvoice(sessionId, account.id, hours!);
-        const settings = getPaymentSettings();
-        const qr = await createPaymentQr(
-          { number: invoice.number, amount: invoice.amount },
-          settings,
+        const payment = await createInvoicePaymentQr(
+          getAdminInvoiceById(invoice.invoiceId)
+            ?? { number: invoice.number, amount: invoice.amount, payment_bank_name: null, payment_bank_bin: null, payment_account_number: null, payment_account_name: null, payment_note: null, payment_sepay_snapshot_version: null, payment_sepay_enabled: null, payment_sepay_bank_code: null, payment_sepay_bank_name: null, payment_sepay_account_number: null, payment_sepay_account_name: null, payment_sepay_memo_prefix: null },
+          invoice.amount,
         );
         extra = {
           invoice_id: invoice.invoiceId,
           invoice_number: invoice.number,
           amount: invoice.amount,
           hours: invoice.hours,
-          memo: paymentMemo(invoice.number),
-          qr,
-          bank_name: settings.bank_name,
-          account_number: settings.account_number,
-          account_name: settings.account_name,
+          memo: payment.memo,
+          qr: payment.qr,
+          bank_name: payment.bank_name,
+          account_number: payment.account_number,
+          account_name: payment.account_name,
+          payment_method: payment.method,
         };
         break;
       }

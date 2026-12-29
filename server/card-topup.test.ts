@@ -33,6 +33,8 @@ beforeAll(async () => {
   // Staff có role giới hạn (không phải full admin).
   db.query("INSERT INTO staff_roles (id, name, description, permissions_mask, created_at, updated_at) VALUES ('r1','Billing','','2',0,0)").run();
   db.query("UPDATE accounts SET staff_role_id = 'r1' WHERE id = ?").run(staffId);
+  // Callback verify/process now require a resolved provider (kill-switch).
+  card.saveCardTopupSettings({ enabled: true, mode: 'mock' }, adminId);
 });
 
 afterAll(() => {
@@ -229,8 +231,8 @@ test('settings cổng thẻ mã hoá key at-rest, chỉ full admin sửa', () =>
   expect(raw).not.toContain('super-secret-api-key');
   expect(raw).not.toContain('cb-secret-1234567890');
   expect(card.getCardTopupSettings().api_key).toBe('super-secret-api-key');
-  // Tắt lại để không ảnh hưởng test khác / trạng thái mặc định.
-  card.saveCardTopupSettings({ enabled: false, mode: 'mock', base_url: '', partner_id: '' }, adminId);
+  // Về mock đang bật: callback các test sau cần provider resolved.
+  card.saveCardTopupSettings({ enabled: true, mode: 'mock', base_url: '', partner_id: '' }, adminId);
 });
 
 test('HTTP provider ký md5 đúng mẫu charging v2 và map status', async () => {
@@ -358,7 +360,7 @@ test('bật HTTP thiếu callback secret đủ dài bị chặn', () => {
   } finally {
     if (prevEnvSecret === undefined) delete process.env.MICAHOST_CARD_CALLBACK_SECRET;
     else process.env.MICAHOST_CARD_CALLBACK_SECRET = prevEnvSecret;
-    card.saveCardTopupSettings({ enabled: false, mode: 'mock', base_url: '', partner_id: '' }, adminId);
+    card.saveCardTopupSettings({ enabled: true, mode: 'mock', base_url: '', partner_id: '' }, adminId);
   }
 });
 

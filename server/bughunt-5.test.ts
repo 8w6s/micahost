@@ -61,6 +61,8 @@ beforeAll(async () => {
   db.query(`INSERT INTO catalog_products (id, kind, panel_type, name, cpu, ram, disk, use_case, monthly_price, locations, ptero_backups, provision_config, enabled, is_template, updated_at)
     VALUES ('bh5-product', 'hosting', 'game', 'Minecraft Paper', '2 vCPU', '4 GB', '20 GB', 'game', 72000, '[]', 3, ?, 1, 0, ?)`)
     .run(JSON.stringify({ eggId: 'minecraft-paper' }), T0);
+  // Callback process now requires a resolved provider (kill-switch).
+  card.saveCardTopupSettings({ enabled: true, mode: 'mock' }, adminId);
 });
 
 afterAll(() => {
