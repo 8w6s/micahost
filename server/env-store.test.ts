@@ -11,12 +11,16 @@ const envPath = join(dir, '.env');
 let store: typeof import('./env-store');
 
 beforeAll(async () => {
+  // Pin the target file explicitly: module cache order in a shared
+  // test process must not decide which .env this suite writes.
+  process.env.MICAHOST_ENV_FILE = envPath;
   process.chdir(dir);
   store = await import('./env-store');
   process.chdir(originalCwd);
 });
 
 afterAll(() => {
+  delete process.env.MICAHOST_ENV_FILE;
   for (const key of ['MICA_TEST_A', 'MICA_TEST_B', 'MICA_TEST_C', 'MICA_TEST_D', 'MICA_TEST_E']) delete process.env[key];
   rmSync(dir, { recursive: true, force: true });
 });

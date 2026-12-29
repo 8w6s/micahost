@@ -100,6 +100,14 @@ export interface LaunchSnapshot {
   /** L5 additions (optional for hand-built snapshots in tests). */
   wakeMode?: string;
   lastSuccessfulBackupAt?: number | null;
+  /** Đợt 24 verify evidence (epoch ms): presence of config alone is
+   *  'warn — configured, not verified'; only recent evidence is ok.
+   *  SMTP evidence = a successfully sent email in email_logs;
+   *  Turnstile/wake have no evidence store yet, so the collector
+   *  leaves them null and they stay warn until verified by hand. */
+  smtpVerifiedAt?: number | null;
+  turnstileVerifiedAt?: number | null;
+  wakeVerifiedAt?: number | null;
   /** Collector clock for staleness checks (tests pin it). */
   now?: number;
   /** Minimum-age policy prep (comp43 gate): optional for hand-built
@@ -110,11 +118,17 @@ export interface LaunchSnapshot {
   nodeCoverageDetailVi?: string;
 }
 
+export type LaunchVerdict = 'blocked' | 'conditional' | 'ready';
+
 export interface LaunchReadiness {
   production: boolean;
-  /** True only in production with zero blockers (bughunt6 L3: a dev
-   *  host with no blockers is a preview, never "ready to sell";
-   *  warnings/manual drills may still remain and are counted). */
+  /** Đợt 24 three-level verdict: 'blocked' (any blocker, or dev
+   *  host), 'conditional' (no blockers but warnings/manual drills
+   *  remain — NOT ready to sell), 'ready' (production, nothing left
+   *  but ok/off). */
+  verdict: LaunchVerdict;
+  /** True only when verdict is 'ready': production with zero
+   *  blockers, zero warnings and zero manual drills remaining. */
   readyToSell: boolean;
   counts: Record<LaunchStatus, number>;
   checks: LaunchCheck[];
@@ -125,6 +139,15 @@ const check = (
   titleVi: string, titleEn: string, detailVi: string, detailEn: string,
   href?: string,
 ): LaunchCheck => ({ id, group, status, titleVi, titleEn, detailVi, detailEn, href });
+
+const VERIFY_EVIDENCE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+function recentlyVerified(
+  at: number | null | undefined, now: number,
+  maxAgeMs: number = VERIFY_EVIDENCE_MAX_AGE_MS,
+): boolean {
+  return typeof at === 'number' && at <= now + 5 * 60_000
+    && now - at <= maxAgeMs;
+}
 
 export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
   const checks: LaunchCheck[] = [];
@@ -437,18 +460,29 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'Sao lưu', 'Backups',
       `Thư mục backup ghi được (${s.backupDir}) nhưng chưa có MICAHOST_BACKUP_OFFSITE_CMD: bản sao chỉ nằm trên cùng đĩa panel. Cài hook rclone/restic (docs/deploy.md mục 5).`,
       `Backup directory is writable (${s.backupDir}) but MICAHOST_BACKUP_OFFSITE_CMD is unset: copies live only on the panel disk. Add an rclone/restic hook (docs/deploy.md section 5).`));
+  } else if (!recentlyVerified(s.lastSuccessfulBackupAt, s.now ?? Date.now(), 48 * 60 * 60 * 1000)) {
+    checks.push(check('backup', 'ops', 'warn',
+      'Sao lưu', 'Backups',
+      'Đã cấu hình thư mục backup + hook offsite nhưng chưa có backup thành công gần đây để chứng minh đường backup/offsite chạy thật — đã cấu hình, chưa verify.',
+      'Backup directory + offsite hook are configured but no recent successful backup proves the backup/offsite path works — configured, not verified.'));
   } else {
     checks.push(check('backup', 'ops', 'ok',
       'Sao lưu', 'Backups',
-      `Thư mục backup ghi được và đã có hook offsite. Vẫn cần diễn tập restore (mục thủ công).`,
-      'Backup directory is writable and the offsite hook is configured. A restore drill is still required (manual item).'));
+      `Thư mục backup ghi được, đã có hook offsite và có backup thành công gần đây. Vẫn cần diễn tập restore (mục thủ công).`,
+      'Backup directory is writable, the offsite hook is configured and a backup succeeded recently. A restore drill is still required (manual item).'));
   }
 
-  checks.push(s.smtpReady
+  checks.push(s.smtpReady && recentlyVerified(s.smtpVerifiedAt, s.now ?? Date.now())
     ? check('smtp', 'ops', 'ok',
       'Email (SMTP)', 'Email (SMTP)',
-      'SMTP đã cấu hình: quên mật khẩu, hóa đơn và waitlist gửi được. Gửi một email test trong Cài đặt mail để chắc chắn.',
-      'SMTP is configured: password reset, invoices and waitlist mail can send. Send a test email in Mail settings to be sure.',
+      'SMTP đã cấu hình và có email gửi thành công gần đây (bằng chứng verify trong 7 ngày).',
+      'SMTP is configured and a recent email was delivered successfully (verify evidence within 7 days).',
+      '/admin/settings/?tab=mail')
+    : s.smtpReady
+    ? check('smtp', 'ops', 'warn',
+      'Email (SMTP)', 'Email (SMTP)',
+      'SMTP đã cấu hình nhưng chưa verify: chưa có email gửi thành công gần đây. Gửi email test / kiểm tra kết nối trong Cài đặt mail trước khi mở bán.',
+      'SMTP is configured but not verified: no recently delivered email. Send a test email / verify the connection in Mail settings before selling.',
       '/admin/settings/?tab=mail')
     : check('smtp', 'ops', 'warn',
       'Email (SMTP)', 'Email (SMTP)',
@@ -487,11 +521,16 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       '/admin/settings/#security'));
   }
 
-  checks.push(s.turnstileConfigured
+  checks.push(s.turnstileConfigured && recentlyVerified(s.turnstileVerifiedAt, s.now ?? Date.now())
     ? check('turnstile', 'ops', 'ok',
       'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
-      'Turnstile đã cấu hình.',
-      'Turnstile is configured.')
+      'Turnstile đã cấu hình và đã verify gần đây.',
+      'Turnstile is configured and recently verified.')
+    : s.turnstileConfigured
+    ? check('turnstile', 'ops', 'warn',
+      'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
+      'Turnstile đã cấu hình nhưng chưa verify: tự đăng ký/đăng nhập thử một lần để chắc chắn widget + secret khớp domain thật.',
+      'Turnstile is configured but not verified: register/sign in once yourself to confirm the widget + secret match the real domain.')
     : check('turnstile', 'ops', 'warn',
       'Chống bot đăng nhập/đăng ký', 'Login/register bot protection',
       'Chưa cấu hình Turnstile: đăng nhập/đăng ký chỉ còn rate limit, và gói Free/promo tháng đầu/buổi đầu dễ bị tạo nhiều tài khoản để lấy lại. Bật trước khi công khai link.',
@@ -513,10 +552,16 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
       'MICAHOST_WAKE_MODE chưa đặt: server ngủ sẽ không tự thức khi người chơi vào. Đặt node/panel, hoặc off nếu chủ đích tắt.',
       'MICAHOST_WAKE_MODE is unset: sleeping servers will not wake on player join. Set node/panel, or off if intentionally disabled.'));
   } else if (s.wakeMode) {
-    checks.push(check('wake', 'ops', s.wakeMode === 'off' ? 'off' : 'ok',
+    const wakeVerified = recentlyVerified(s.wakeVerifiedAt, s.now ?? Date.now());
+    checks.push(check('wake', 'ops',
+      s.wakeMode === 'off' ? 'off' : wakeVerified ? 'ok' : 'warn',
       'Wake-on-join (pay-by-play)', 'Wake-on-join (pay-by-play)',
-      `MICAHOST_WAKE_MODE=${s.wakeMode}.`,
-      `MICAHOST_WAKE_MODE=${s.wakeMode}.`));
+      s.wakeMode === 'off' || wakeVerified
+        ? `MICAHOST_WAKE_MODE=${s.wakeMode}.`
+        : `MICAHOST_WAKE_MODE=${s.wakeMode} đã cấu hình nhưng chưa verify: vào game thử một server đang ngủ để chắc chắn proxy đánh thức được.`,
+      s.wakeMode === 'off' || wakeVerified
+        ? `MICAHOST_WAKE_MODE=${s.wakeMode}.`
+        : `MICAHOST_WAKE_MODE=${s.wakeMode} is configured but not verified: join a sleeping server once to confirm the proxy wakes it.`));
   }
   // Ux6: when there is no Mica Agent node at all, the 'node' blocker
   // above already names the root cause and the fix — a second coverage
@@ -576,7 +621,14 @@ export function buildLaunchChecks(s: LaunchSnapshot): LaunchCheck[] {
 export function summarizeLaunchChecks(checks: LaunchCheck[], production: boolean): LaunchReadiness {
   const counts: Record<LaunchStatus, number> = { ok: 0, warn: 0, block: 0, off: 0, manual: 0 };
   for (const entry of checks) counts[entry.status] += 1;
-  return { production, readyToSell: production && counts.block === 0, counts, checks };
+  /* Đợt 24: warn/manual remaining means NOT ready to sell — the old
+     verdict said "ready" with manual drills outstanding. */
+  const verdict: LaunchVerdict = !production || counts.block > 0
+    ? 'blocked'
+    : counts.warn > 0 || counts.manual > 0
+      ? 'conditional'
+      : 'ready';
+  return { production, verdict, readyToSell: verdict === 'ready', counts, checks };
 }
 
 /* ------------------------------------------------------------------ */
@@ -822,6 +874,13 @@ export function collectLaunchSnapshot(
     backupDirWritable: backupDirWritable(backup.dir),
     backupOffsiteConfigured: Boolean(backup.offsiteCmd),
     smtpReady: emailDeliveryReady(),
+    smtpVerifiedAt: (() => {
+      try {
+        return database().query<{ t: number | null }, []>(
+          "SELECT MAX(created_at) AS t FROM email_logs WHERE status = 'sent'",
+        ).get()?.t ?? null;
+      } catch { return null; }
+    })(),
     unenrolledAdminCount: (() => { try { return countUnenrolledAdmins(); } catch { snapshotErrors.push('admin OTP enrollment'); return 0; } })(),
     adminOtpEmergencyDisabled: adminOtpEmergencyDisabled(env),
     metricsTokenSet: (env.MICAHOST_METRICS_TOKEN ?? '').trim().length >= 16 || (env.MICAHOST_HEALTH_TOKEN ?? '').trim().length >= 16,

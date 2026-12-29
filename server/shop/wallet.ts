@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '../accounts';
 import { clampLimit } from '../pagination';
+import { idempotencyFingerprint, runIdempotentSync } from '../idempotency';
 import { emailCustomerBilingual } from '../notifications';
 import { topupBonusVnd } from '../pricing';
 import { recordAdminAudit } from './coupons-audit';
@@ -201,7 +202,25 @@ export function payInvoiceWithBalance(invoiceId: string, accountId: number) {
   return outcome;
 }
 
-export function adminAdjustAccountBalance(targetAccountId: number, deltaAmount: number, noteInput: string, adminId: number) {
+export function adminAdjustAccountBalance(
+  targetAccountId: number, deltaAmount: number, noteInput: string, adminId: number,
+  idempotencyKey?: string | null,
+) {
+  // Đợt 24: double-submit (double-click / retry) with the same form
+  // key replays the first result instead of crediting twice. No key
+  // keeps the legacy direct-call behaviour.
+  return runIdempotentSync(
+    {
+      accountId: adminId,
+      action: 'admin-adjust-balance',
+      key: idempotencyKey,
+      fingerprint: idempotencyFingerprint([targetAccountId, Math.round(Number(deltaAmount)), noteInput.trim()]),
+    },
+    () => adminAdjustAccountBalanceOnce(targetAccountId, deltaAmount, noteInput, adminId),
+  );
+}
+
+function adminAdjustAccountBalanceOnce(targetAccountId: number, deltaAmount: number, noteInput: string, adminId: number) {
   const delta = Math.round(Number(deltaAmount));
   if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 500_000_000) {
     throw new Error('Số tiền điều chỉnh không hợp lệ (khác 0 và tối đa 500.000.000 ₫).');

@@ -8,7 +8,8 @@ import { database, getAccountBanStatus, isFullAdmin, purgeExpiredAuthTokensChunk
 export { getAccountBanStatus, setAccountBanStatus };
 import { customerEmailQueueDepth, emailCustomerBilingual, enqueueCustomerEmailBilingual, resumeCustomerEmailQueue } from './notifications';
 import { recordGuestRefundHold } from './guest-refund-holds';
-import { clampLimit, type AdminListFilter } from './pagination';
+import { clampLimit, clampOffset, type AdminListFilter } from './pagination';
+import { idempotencyFingerprint, runIdempotentSync } from './idempotency';
 import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { ensurePaymentReconciliationSchema } from './payment-reconciliation';
 import { recordHeartbeat, recordHeartbeatError } from './heartbeat';
@@ -422,6 +423,8 @@ interface ProxmoxProvisionJob {
   status: 'starting' | 'running' | 'failed' | 'complete';
   error: string | null;
   task_read_failures?: number;
+  claim_token?: string | null;
+  claimed_until?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -4413,17 +4416,20 @@ export async function runBillingSweepChunked(options: {
 }
 
 let scheduler: ReturnType<typeof setInterval> | undefined;
+let schedulerTickPromise: Promise<void> | null = null;
+let schedulerStopped = false;
 
-export function startShopScheduler() {
+export function startShopScheduler(intervalMs = 15 * 60 * 1000, tickOverride?: () => Promise<void>) {
   if (scheduler) return;
+  schedulerStopped = false;
   // Perf3: drain sweep mail persisted by a previous process before
   // the first sweep adds more (durable email outbox).
   resumeCustomerEmailQueue();
   let running = false;
   const run = async () => {
-    if (running) return;
+    if (running || schedulerStopped) return;
     running = true;
-    recordHeartbeat('billing', 15 * 60 * 1000);
+    recordHeartbeat('billing', intervalMs);
     const billingStarted = performance.now();
     try {
       const auto = getAutomationSettings();
@@ -4448,27 +4454,48 @@ export function startShopScheduler() {
       recordSchedulerRun('billing', 'ok', (performance.now() - billingStarted) / 1000);
       if (issued || cancelled || suspended || authRecords || schedules || sweptPartials || expiredPending || notifiedWaitlist.length) log.info('billing.run', { issued, cancelled, suspended, schedules, authRecords, expiredPending, sweptPartials, waitlistNotified: notifiedWaitlist.length });
     } catch (error) {
-      recordHeartbeatError('billing', 15 * 60 * 1000);
+      recordHeartbeatError('billing', intervalMs);
       recordSchedulerRun('billing', 'error', (performance.now() - billingStarted) / 1000);
       log.error('billing.run_failed', { err: error });
     } finally {
       running = false;
     }
   };
-  void run();
-  scheduler = setInterval(() => void run(), 15 * 60 * 1000);
+  const tick = () => {
+    if (schedulerStopped || schedulerTickPromise) return;
+    schedulerTickPromise = (tickOverride ?? run)().finally(() => { schedulerTickPromise = null; });
+  };
+  tick();
+  scheduler = setInterval(tick, intervalMs);
+  scheduler.unref?.();
   log.info('billing.scheduler_started');
 }
 
-export function listCustomerServices(accountId: number) {
+/** Đợt 24 shutdown: stop ticking, resolve once the in-flight billing
+ *  tick settles (same pattern as stopBackupScheduler). */
+export async function stopShopScheduler(): Promise<void> {
+  schedulerStopped = true;
+  if (scheduler) clearInterval(scheduler);
+  scheduler = undefined;
+  await schedulerTickPromise?.catch(() => {});
+}
+
+export function listCustomerServices(
+  accountId: number,
+  opts: { limit?: number; offset?: number } = {},
+) {
   const db = database();
-  const rows = db.query<ShopService & { order_product_id: string }, [number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host
+  /* Đợt 24: bounded (default newest 200) — this loads on every
+     customer page; an account with thousands of services paid the
+     full scan + batched lookups per render. */
+  const rows = db.query<ShopService & { order_product_id: string }, [number, number, number]>(`SELECT s.*, o.ssh_public_key, o.term_months, o.monthly_price, o.product_id AS order_product_id, (o.product_id = '${demoProductId}' OR o.product_name LIKE 'DEMO %') AS is_demo, COALESCE(pref.auto_renew, 1) AS auto_renew, COALESCE(cp.network_spec, '') AS network_spec, n.nat_public_host AS node_nat_public_host
     FROM services s
     JOIN orders o ON o.id = s.order_id
     LEFT JOIN service_preferences pref ON pref.service_id = s.id
     LEFT JOIN catalog_products cp ON cp.id = o.product_id
     LEFT JOIN infra_nodes n ON n.id = s.infra_node_id
-    WHERE s.account_id = ? ORDER BY s.created_at DESC`).all(accountId);
+    WHERE s.account_id = ? ORDER BY s.created_at DESC LIMIT ? OFFSET ?`)
+    .all(accountId, clampLimit(opts.limit ?? 200, 200, 1000), clampOffset(opts.offset ?? 0));
   if (!rows.length) return [];
   // Bughunt39: batched eligibility + open-invoice truth. Ux12 ran
   // 3-4 queries per service here (session/sleep/catalog), and this
@@ -5545,7 +5572,7 @@ export function setServiceStatus(serviceId: string, status: 'active' | 'suspende
       // nothing destroyable (web/DirectAdmin — no delete API,
       // residual) release the IP immediately as before.
       const cleanupJobs = enqueueTerminationCleanup(db, serviceId, now);
-      db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = 'Dịch vụ đã bị chấm dứt', updated_at = ? WHERE service_id = ? AND status IN ('starting', 'running')")
+      db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = 'Dịch vụ đã bị chấm dứt', updated_at = ?, claim_token = NULL, claimed_until = NULL WHERE service_id = ? AND status IN ('starting', 'running')")
         .run(now, serviceId);
       if (!cleanupJobs) syncServiceIpAssignment(db, serviceId, null);
       db.query(`UPDATE payments SET status = 'rejected', reviewed_at = ?, reviewed_by = ?
@@ -5713,7 +5740,7 @@ function parseRebuildContext(inputJson: string): ProxmoxRebuildContext | null {
   }
 }
 
-function patchRebuildContext(jobId: string, patch: Partial<ProxmoxRebuildContext>) {
+function patchRebuildContext(jobId: string, patch: Partial<ProxmoxRebuildContext>, claimToken?: string) {
   const db = database();
   const row = db.query<{ input_json: string }, [string]>(
     'SELECT input_json FROM proxmox_provision_jobs WHERE id = ?',
@@ -5722,8 +5749,13 @@ function patchRebuildContext(jobId: string, patch: Partial<ProxmoxRebuildContext
   try {
     const parsed = JSON.parse(row.input_json) as Record<string, unknown>;
     parsed.__rebuild = { ...(parsed.__rebuild as object ?? {}), ...patch };
-    db.query('UPDATE proxmox_provision_jobs SET input_json = ?, updated_at = ? WHERE id = ?')
-      .run(JSON.stringify(parsed), Date.now(), jobId);
+    if (claimToken) {
+      db.query('UPDATE proxmox_provision_jobs SET input_json = ?, updated_at = ? WHERE id = ? AND claim_token = ?')
+        .run(JSON.stringify(parsed), Date.now(), jobId, claimToken);
+    } else {
+      db.query('UPDATE proxmox_provision_jobs SET input_json = ?, updated_at = ? WHERE id = ?')
+        .run(JSON.stringify(parsed), Date.now(), jobId);
+    }
   } catch { /* context patch is best-effort */ }
 }
 
@@ -5853,14 +5885,25 @@ export async function queueProxmoxProvision(
   });
   reserve.immediate();
 
+  /* Đợt 24: creator owns the claim while the clone task is started,
+     so another process's scheduler cannot fail/drive the job in the
+     window before task_id is saved. */
+  const creatorToken = claimProxmoxProvisionJob(db, jobId);
+  const creatorHeartbeat = creatorToken ? setInterval(() => {
+    try { renewProxmoxProvisionJobClaim(db, jobId, creatorToken); } catch { /* lease backstop */ }
+  }, 30_000) : undefined;
+  creatorHeartbeat?.unref?.();
   try {
     const task = await startProxmoxVmClone(safeInput);
     db.query("UPDATE proxmox_provision_jobs SET task_id = ?, status = 'running', updated_at = ? WHERE id = ? AND status = 'starting'")
       .run(task.taskId, Date.now(), jobId);
     return task;
   } catch (error) {
-    failProxmoxProvisionJob(jobId, error instanceof Error ? error.message : 'Không thể tạo task clone Proxmox.');
+    failProxmoxProvisionJob(jobId, error instanceof Error ? error.message : 'Không thể tạo task clone Proxmox.', creatorToken ?? undefined);
     throw error;
+  } finally {
+    if (creatorHeartbeat) clearInterval(creatorHeartbeat);
+    if (creatorToken) releaseProxmoxProvisionJobClaim(db, jobId, creatorToken);
   }
 }
 
@@ -5879,7 +5922,7 @@ function scrubProvisionJobSecret(db: ReturnType<typeof database>, jobId: string)
   } catch { /* scrubbing must never block job completion */ }
 }
 
-function failProxmoxProvisionJob(jobId: string, reason: string) {
+function failProxmoxProvisionJob(jobId: string, reason: string, claimToken?: string) {
   const db = database();
   const note = reason.trim().slice(0, 240) || 'Task cấp phát Proxmox thất bại.';
   const run = db.transaction(() => {
@@ -5887,9 +5930,16 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
       "SELECT * FROM proxmox_provision_jobs WHERE id = ? AND status IN ('starting', 'running')"
     ).get(jobId);
     if (!job) return;
+    /* Đợt 24: when called by a claim owner, only fail the job if we
+       still own it — a takeover owner is driving it now. */
+    if (claimToken && job.claim_token !== claimToken) return;
     scrubProvisionJobSecret(db, jobId);
-    db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?")
-      .run(note, Date.now(), jobId);
+    const failed = claimToken
+      ? db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = ?, updated_at = ?, claim_token = NULL, claimed_until = NULL WHERE id = ? AND claim_token = ? AND status IN ('starting', 'running')")
+        .run(note, Date.now(), jobId, claimToken)
+      : db.query("UPDATE proxmox_provision_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?")
+        .run(note, Date.now(), jobId);
+    if (!failed.changes) return;
     const service = db.query<{ status: ShopService['status']; order_id: string; ip_address: string | null }, [string]>(
       'SELECT status, order_id, ip_address FROM services WHERE id = ?'
     ).get(job.service_id);
@@ -5957,7 +6007,7 @@ function failProxmoxProvisionJob(jobId: string, reason: string) {
  *  cleanup queue (failProxmoxProvisionJob enqueues it — lifecycle
  *  đợt 23; the old inline destroy swallowed errors and orphaned the
  *  VM). A stopped old VM of a failed rebuild is restarted here. */
-async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: string) {
+async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: string, claimToken?: string) {
   /* Re-read input_json: oldStopped flag is patched into the DB row
      during processing, the in-memory job may be stale. */
   const fresh = database().query<{ input_json: string }, [string]>(
@@ -5968,7 +6018,7 @@ async function failProxmoxJobWithCleanup(job: ProxmoxProvisionJob, reason: strin
     && !(typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now())) {
     await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'start').catch(() => {});
   }
-  failProxmoxProvisionJob(job.id, reason);
+  failProxmoxProvisionJob(job.id, reason, claimToken);
 }
 
 /** MICAHOST_PROXMOX_JOB_MAX_HOURS (default 6): a provision job older
@@ -5980,15 +6030,60 @@ export function proxmoxJobMaxAgeMs(): number {
   return hours * 3_600_000;
 }
 
-async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
+/* Đợt 24: cross-process claim lease for provision jobs. Claim is a
+   CAS UPDATE: exactly one process wins while the lease is live; an
+   expired lease (crashed owner) can be taken over. The owner
+   heartbeats claimed_until and stamps every phase transition with
+   its token, checking changes — a loser stops instead of driving
+   the VM a second time. */
+export const PROXMOX_JOB_LEASE_MS = 120_000;
+
+export function claimProxmoxProvisionJob(
+  db: ReturnType<typeof database>,
+  jobId: string,
+  token: string = randomUUID(),
+  now: number = Date.now(),
+  leaseMs: number = PROXMOX_JOB_LEASE_MS,
+): string | null {
+  const result = db.query(
+    `UPDATE proxmox_provision_jobs
+     SET claim_token = ?, claimed_until = ?
+     WHERE id = ? AND status IN ('starting', 'running')
+       AND (claimed_until IS NULL OR claimed_until < ? OR claim_token = ?)`,
+  ).run(token, now + leaseMs, jobId, now, token);
+  return result.changes ? token : null;
+}
+
+export function renewProxmoxProvisionJobClaim(
+  db: ReturnType<typeof database>, jobId: string, token: string,
+  now: number = Date.now(), leaseMs: number = PROXMOX_JOB_LEASE_MS,
+): boolean {
+  return db.query(
+    `UPDATE proxmox_provision_jobs SET claimed_until = ?
+     WHERE id = ? AND claim_token = ? AND status IN ('starting', 'running')`,
+  ).run(now + leaseMs, jobId, token).changes > 0;
+}
+
+export function releaseProxmoxProvisionJobClaim(
+  db: ReturnType<typeof database>, jobId: string, token: string,
+): void {
+  try {
+    db.query(
+      `UPDATE proxmox_provision_jobs SET claim_token = NULL, claimed_until = NULL
+       WHERE id = ? AND claim_token = ?`,
+    ).run(jobId, token);
+  } catch { /* lease expiry is the backstop */ }
+}
+
+async function processProxmoxProvisionJob(job: ProxmoxProvisionJob, claimToken: string) {
   if (Date.now() - job.created_at > proxmoxJobMaxAgeMs()) {
     await failProxmoxJobWithCleanup(job,
-      'Task cấp phát Proxmox quá thời gian tối đa; đã hủy và xếp hàng xóa VM để cấp phát lại.');
+      'Task cấp phát Proxmox quá thời gian tối đa; đã hủy và xếp hàng xóa VM để cấp phát lại.', claimToken);
     return;
   }
   if (!job.task_id) {
     if (Date.now() - job.updated_at > 5 * 60 * 1000) {
-      failProxmoxProvisionJob(job.id, 'Không lưu được mã task Proxmox. Kiểm tra task trên node trước khi cấp phát lại.');
+      failProxmoxProvisionJob(job.id, 'Không lưu được mã task Proxmox. Kiểm tra task trên node trước khi cấp phát lại.', claimToken);
     }
     return;
   }
@@ -5999,7 +6094,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Không đọc được trạng thái task Proxmox.';
     if (/từ chối xác thực|chưa có đủ quyền|không tìm thấy tài nguyên|từ chối yêu cầu \(HTTP 4\d\d\)/i.test(message)) {
-      failProxmoxProvisionJob(job.id, message);
+      failProxmoxProvisionJob(job.id, message, claimToken);
     } else {
       // Count consecutive read failures: a node that never answers
       // must eventually fail the job (with cleanup) instead of
@@ -6007,28 +6102,28 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
       const failures = (job.task_read_failures ?? 0) + 1;
       if (failures > 20) {
         await failProxmoxJobWithCleanup(job,
-          `Không đọc được trạng thái task Proxmox sau ${failures} lần thử: ${message.slice(0, 160)}`);
+          `Không đọc được trạng thái task Proxmox sau ${failures} lần thử: ${message.slice(0, 160)}`, claimToken);
       } else {
-        database().query("UPDATE proxmox_provision_jobs SET error = ?, task_read_failures = ?, updated_at = ? WHERE id = ? AND status = 'running'")
-          .run(message.slice(0, 240), failures, Date.now(), job.id);
+        database().query("UPDATE proxmox_provision_jobs SET error = ?, task_read_failures = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?")
+          .run(message.slice(0, 240), failures, Date.now(), job.id, claimToken);
         log.error('proxmox.task_read_failed', { taskId: job.task_id, failures, err: error });
       }
     }
     return;
   }
   if (job.error || job.task_read_failures) {
-    database().query("UPDATE proxmox_provision_jobs SET error = NULL, task_read_failures = 0, updated_at = ? WHERE id = ? AND status = 'running'")
-      .run(Date.now(), job.id);
+    database().query("UPDATE proxmox_provision_jobs SET error = NULL, task_read_failures = 0, updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?")
+      .run(Date.now(), job.id, claimToken);
   }
   if (task.status === 'running') {
     // Touch updated_at so the ORDER BY updated_at rotation reaches
     // jobs beyond the first 20 instead of starving them.
-    database().query("UPDATE proxmox_provision_jobs SET updated_at = ? WHERE id = ? AND status = 'running'")
-      .run(Date.now(), job.id);
+    database().query("UPDATE proxmox_provision_jobs SET updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?")
+      .run(Date.now(), job.id, claimToken);
     return;
   }
   if (task.exitstatus !== 'OK') {
-    await failProxmoxJobWithCleanup(job, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`);
+    await failProxmoxJobWithCleanup(job, `Task Proxmox kết thúc với trạng thái ${task.exitstatus || 'không rõ'}.`, claimToken);
     return;
   }
 
@@ -6040,7 +6135,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     ).value as unknown as ProvisionProxmoxVmInput);
     const rebuild = parseRebuildContext(job.input_json);
     if (job.phase === 'clone') {
-      patchRebuildContext(job.id, { createdNewVm: true });
+      patchRebuildContext(job.id, { createdNewVm: true }, claimToken);
       await configureProxmoxVmFromTemplate(input);
       if (rebuild && !input.startAfterCreate) {
         // Rebuild kept stopped: still quarantine the old VM, otherwise
@@ -6049,7 +6144,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
         const oldStatus = await getProxmoxVmStatus(rebuild.prevNode, rebuild.prevVmid).catch(() => null);
         if (oldStatus?.status === 'running') {
           const stop = await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'stop');
-          patchRebuildContext(job.id, { oldStopped: true });
+          patchRebuildContext(job.id, { oldStopped: true }, claimToken);
           await waitForProxmoxTask(rebuild.prevNode, stop.taskId);
         }
       }
@@ -6060,15 +6155,19 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
           const oldStatus = await getProxmoxVmStatus(rebuild.prevNode, rebuild.prevVmid).catch(() => null);
           if (oldStatus?.status === 'running') {
             const stop = await runProxmoxPowerAction(rebuild.prevNode, rebuild.prevVmid, 'stop');
-            patchRebuildContext(job.id, { oldStopped: true });
+            patchRebuildContext(job.id, { oldStopped: true }, claimToken);
             await waitForProxmoxTask(rebuild.prevNode, stop.taskId);
           }
         }
-        database().query("UPDATE proxmox_provision_jobs SET phase = 'start', task_id = NULL, status = 'starting', updated_at = ? WHERE id = ? AND status = 'running'")
-          .run(Date.now(), job.id);
+        const phaseMoved = database().query("UPDATE proxmox_provision_jobs SET phase = 'start', task_id = NULL, status = 'starting', updated_at = ? WHERE id = ? AND status = 'running' AND claim_token = ?")
+          .run(Date.now(), job.id, claimToken);
+        if (!phaseMoved.changes) return; // claim lost: takeover owner drives the start
         const startTask = await runProxmoxPowerAction(job.node, job.vmid, 'start');
-        database().query("UPDATE proxmox_provision_jobs SET task_id = ?, status = 'running', updated_at = ? WHERE id = ? AND status = 'starting'")
-          .run(startTask.taskId, Date.now(), job.id);
+        const taskSaved = database().query("UPDATE proxmox_provision_jobs SET task_id = ?, status = 'running', updated_at = ? WHERE id = ? AND status = 'starting' AND claim_token = ?")
+          .run(startTask.taskId, Date.now(), job.id, claimToken);
+        if (!taskSaved.changes) {
+          log.error('proxmox.start_task_claim_lost', { jobId: job.id, taskId: startTask.taskId });
+        }
         return;
       }
     }
@@ -6091,7 +6190,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
       ipAddress,
       sshUsername: input.sshUsername,
       started: input.startAfterCreate,
-    }, job.id);
+    }, job.id, claimToken);
     if (rebuild && input.startAfterCreate
       && (rebuild.prevStatus === 'suspended'
         || (typeof rebuild.prevExpiresAt === 'number' && rebuild.prevExpiresAt <= Date.now()))) {
@@ -6129,6 +6228,7 @@ async function processProxmoxProvisionJob(job: ProxmoxProvisionJob) {
     await failProxmoxJobWithCleanup(
       job,
       error instanceof Error ? error.message : 'Không hoàn tất được cấu hình Proxmox.',
+      claimToken,
     );
   }
 }
@@ -6144,7 +6244,20 @@ export async function processProxmoxProvisionJobsOnce(): Promise<void> {
     const jobs = database().query<ProxmoxProvisionJob, []>(
       "SELECT * FROM proxmox_provision_jobs WHERE status IN ('starting', 'running') ORDER BY updated_at ASC, created_at ASC LIMIT 20"
     ).all();
-    for (const job of jobs) await processProxmoxProvisionJob(job);
+    for (const job of jobs) {
+      const token = claimProxmoxProvisionJob(database(), job.id);
+      if (!token) continue; // another process owns this job
+      const heartbeat = setInterval(() => {
+        try { renewProxmoxProvisionJobClaim(database(), job.id, token); } catch { /* lease backstop */ }
+      }, 30_000);
+      heartbeat.unref?.();
+      try {
+        await processProxmoxProvisionJob(job, token);
+      } finally {
+        clearInterval(heartbeat);
+        releaseProxmoxProvisionJobClaim(database(), job.id, token);
+      }
+    }
   } finally {
     processingProxmoxJobs = false;
   }
@@ -6173,6 +6286,7 @@ export function attachProxmoxProvisionedVm(
   adminId: number,
   fields: { proxmoxNode: string; proxmoxVmid: number; hostname: string; ipAddress?: string; sshUsername?: string; started?: boolean },
   provisionJobId?: string,
+  claimToken?: string,
 ) {
   if (!isValidServiceId(serviceId)) throw new Error('invalid service');
   const db = database();
@@ -6246,10 +6360,15 @@ export function attachProxmoxProvisionedVm(
     );
     if (provisionJobId) {
       scrubProvisionJobSecret(db, provisionJobId);
-      const result = db.query(`UPDATE proxmox_provision_jobs
-        SET status = 'complete', phase = CASE WHEN ? = 1 THEN phase ELSE 'stopped' END, error = NULL, updated_at = ?
-        WHERE id = ? AND status = 'running'`)
-        .run(started ? 1 : 0, now, provisionJobId);
+      const result = claimToken
+        ? db.query(`UPDATE proxmox_provision_jobs
+            SET status = 'complete', phase = CASE WHEN ? = 1 THEN phase ELSE 'stopped' END, error = NULL, updated_at = ?, claim_token = NULL, claimed_until = NULL
+            WHERE id = ? AND status = 'running' AND claim_token = ?`)
+          .run(started ? 1 : 0, now, provisionJobId, claimToken)
+        : db.query(`UPDATE proxmox_provision_jobs
+            SET status = 'complete', phase = CASE WHEN ? = 1 THEN phase ELSE 'stopped' END, error = NULL, updated_at = ?
+            WHERE id = ? AND status = 'running'`)
+          .run(started ? 1 : 0, now, provisionJobId);
       if (!result.changes) throw new Error('provision job unavailable');
     }
   });
@@ -8980,6 +9099,24 @@ export async function quickProvisionVpsFromPool(
 }
 
 export function adminCreateDirectService(
+  input: Parameters<typeof adminCreateDirectServiceOnce>[0] & { idempotencyKey?: string | null },
+  adminId: number,
+) {
+  // Đợt 24: same form key submitted twice creates one service; the
+  // duplicate replays the first outcome (no second order/invoice).
+  const { idempotencyKey, ...rest } = input;
+  return runIdempotentSync(
+    {
+      accountId: adminId,
+      action: 'admin-create-direct-service',
+      key: idempotencyKey,
+      fingerprint: idempotencyFingerprint(rest),
+    },
+    () => adminCreateDirectServiceOnce(rest, adminId),
+  );
+}
+
+function adminCreateDirectServiceOnce(
   input: {
     accountId: number;
     productId: string;

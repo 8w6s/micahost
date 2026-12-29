@@ -5,6 +5,7 @@ import { gameDomain } from './subdomain';
 import { database } from '../accounts';
 import { recordAdminAudit } from './coupons-audit';
 import { RateLimiter } from '../rate-limit';
+import { clampLimit, clampOffset } from '../pagination';
 
 export const MAX_DOMAINS_PER_ACCOUNT = 20;
 export const MAX_DOMAINS_PER_SERVICE = 10;
@@ -238,7 +239,10 @@ export interface ServiceDomainRow {
   updated_at: number;
 }
 
-export function listServiceDomains(accountId?: number): ServiceDomainRow[] {
+export function listServiceDomains(
+  accountId?: number,
+  opts: { limit?: number; offset?: number } = {},
+): ServiceDomainRow[] {
   const db = ensureDomainColumns();
   sweepExpiredDomainClaims(db);
   const baseSql = `
@@ -255,9 +259,14 @@ export function listServiceDomains(accountId?: number): ServiceDomainRow[] {
     LEFT JOIN services s ON s.id = d.service_id
     LEFT JOIN orders o ON o.id = s.order_id
   `;
+  /* Đợt 24: bounded list (account view 200, admin global 500 by
+     default; routing passes an explicit larger cap). */
+  const safeLimit = clampLimit(opts.limit ?? (typeof accountId === 'number' ? 200 : 500),
+    typeof accountId === 'number' ? 200 : 500, 5000);
+  const safeOffset = clampOffset(opts.offset ?? 0);
   const rows = typeof accountId === 'number'
-    ? db.query<ServiceDomainRow, [number]>(`${baseSql} WHERE d.account_id = ? ORDER BY d.created_at DESC`).all(accountId)
-    : db.query<ServiceDomainRow, []>(`${baseSql} ORDER BY d.created_at DESC`).all();
+    ? db.query<ServiceDomainRow, [number, number, number]>(`${baseSql} WHERE d.account_id = ? ORDER BY d.created_at DESC LIMIT ? OFFSET ?`).all(accountId, safeLimit, safeOffset)
+    : db.query<ServiceDomainRow, [number, number]>(`${baseSql} ORDER BY d.created_at DESC LIMIT ? OFFSET ?`).all(safeLimit, safeOffset);
   // Hunt74: d.* carried the verification token to every list consumer.
   // Only the owning customer with a pending claim needs it (to publish
   // the TXT); admin lists and verified rows never expose it.
@@ -273,7 +282,7 @@ export function listServiceDomains(accountId?: number): ServiceDomainRow[] {
  *  suspended/expired services and account-mismatched rows never are. */
 export function listRoutableServiceDomains(now = Date.now()): ServiceDomainRow[] {
   const db = ensureDomainColumns();
-  return listServiceDomains().filter((d) => {
+  return listServiceDomains(undefined, { limit: 5000 }).filter((d) => {
     if (d.verification_status !== 'verified'
       || !isFreshDomainVerification(d.verified_at, now)
       || d.service_status !== 'active'

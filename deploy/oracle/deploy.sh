@@ -150,7 +150,8 @@ systemctl daemon-reload
 systemctl enable --now micahost-api micahost-web
 systemctl restart micahost-api micahost-web
 # Wake proxy is opt-in: enable only when MICAHOST_WAKE_PROXY_PORT is set.
-if grep -qE '^MICAHOST_WAKE_PROXY_PORT=[0-9]+' "$APP_DIR/.env" 2>/dev/null; then
+if grep -qE '^MICAHOST_WAKE_PROXY_PORT=[0-9]+' "$APP_DIR/.env" 2>/dev/null \
+  && ! grep -qE '^MICAHOST_WAKE_PROXY_EMBEDDED=1' "$APP_DIR/.env" 2>/dev/null; then
   systemctl enable --now micahost-wake-proxy
   systemctl restart micahost-wake-proxy
 fi

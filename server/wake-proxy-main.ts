@@ -7,7 +7,9 @@ import { startWakeProxyFromEnv, wakeMode } from './shop/wake-proxy';
  * agent/wake-proxy.ts); this unit must stay stopped in that mode so two
  * proxies never compete for the same hostnames.
  *
- * The API process can also host the panel proxy, but running it
+ * The API process can also host the panel proxy only with explicit
+ * MICAHOST_WAKE_PROXY_EMBEDDED=1 (then this unit must stay stopped),
+ * but running it
  * separately means restarting the proxy never restarts the billing
  * schedulers, and the public Minecraft port can be firewalled/monitored
  * on its own. It shares the panel SQLite DB (WAL) for hostname routing
@@ -30,8 +32,16 @@ if (!process.env.MICAHOST_WAKE_PROXY_PORT?.trim()) {
   process.exit(1);
 }
 
-if (!startWakeProxyFromEnv()) {
-  console.error(`Invalid MICAHOST_WAKE_PROXY_PORT: ${process.env.MICAHOST_WAKE_PROXY_PORT}`);
+/* Đợt 24: await the bind — EADDRINUSE (e.g. the API process also
+   embedding the proxy) must exit non-zero so systemd reports the
+   unit failed instead of a healthy-looking idle process. */
+try {
+  if (!await startWakeProxyFromEnv({ standalone: true })) {
+    console.error(`Invalid MICAHOST_WAKE_PROXY_PORT: ${process.env.MICAHOST_WAKE_PROXY_PORT}`);
+    process.exit(1);
+  }
+} catch (error) {
+  console.error('wake-proxy failed to bind', error);
   process.exit(1);
 }
 

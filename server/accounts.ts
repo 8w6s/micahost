@@ -4,6 +4,8 @@ import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { SqliteRateLimiter } from './rate-limit';
 import { likeContains } from './like';
+import { clampLimit, clampOffset } from './pagination';
+import { ensureSearchFoldFunction, foldedLikeContains } from './search-fold';
 import { isValidEmailAddressSpec } from './email-address';
 import { DB_SCHEMA_VERSION } from './db-schema';
 
@@ -736,6 +738,11 @@ export function database() {
   // Lifecycle đợt 23: consecutive Proxmox task-read failures; >20
   // fails the job (with cleanup) instead of retrying forever.
   addColumn('proxmox_provision_jobs', 'task_read_failures', 'task_read_failures INTEGER NOT NULL DEFAULT 0');
+  // Đợt 24: cross-process job claim lease (token + expiry). The old
+  // guard was an in-process boolean, so two panel processes could
+  // drive the same job (double configure/start/attach).
+  addColumn('proxmox_provision_jobs', 'claim_token', 'claim_token TEXT');
+  addColumn('proxmox_provision_jobs', 'claimed_until', 'claimed_until INTEGER');
   addColumn('payments', 'method', "method TEXT NOT NULL DEFAULT 'bank_transfer'");
   addColumn('payments', 'metadata', 'metadata TEXT');
   addColumn('invoice_payment_details', 'sepay_snapshot_version', 'sepay_snapshot_version INTEGER NOT NULL DEFAULT 0');
@@ -1321,8 +1328,8 @@ export function createSupportTicket(accountId: number, subject: string, departme
   return run.immediate();
 }
 
-export function listSupportTickets(accountId: number) {
-  return database().query<SupportTicket, [number]>(`
+export function listSupportTickets(accountId: number, limit = 100, offset = 0) {
+  return database().query<SupportTicket, [number, number, number]>(`
     SELECT t.id, t.subject, t.department, t.body, t.status, t.created_at,
       s.id AS service_id, s.product_name AS service_name, s.location AS service_location, s.ip_address AS service_ip,
       cp.product_code AS service_product_code,
@@ -1332,7 +1339,8 @@ export function listSupportTickets(accountId: number) {
     LEFT JOIN orders o ON o.id = s.order_id LEFT JOIN catalog_products cp ON cp.id = o.product_id
     WHERE t.account_id = ?
     ORDER BY COALESCE((SELECT MAX(r.created_at) FROM support_replies r WHERE r.ticket_id = t.id), t.created_at) DESC
-  `).all(accountId);
+    LIMIT ? OFFSET ?
+  `).all(accountId, clampLimit(limit, 100, 500), clampOffset(offset));
 }
 
 export function listAllSupportTickets(status = 'all', query = '', limit = 200) {
@@ -1393,7 +1401,7 @@ export function getSupportTicket(ticketId: number, accountId?: number) {
   return ticket ?? null;
 }
 
-export function listSupportReplies(ticketId: number, accountId?: number) {
+export function listSupportReplies(ticketId: number, accountId?: number, limit = 200, offset = 0) {
   // Defense in depth: customer callers pass accountId and replies are
   // only returned for their own ticket; admin callers omit it after
   // their section permission gate.
@@ -1402,11 +1410,16 @@ export function listSupportReplies(ticketId: number, accountId?: number) {
       'SELECT account_id FROM support_tickets WHERE id = ?').get(ticketId);
     if (!owner || owner.account_id !== accountId) return [];
   }
-  return database().query<SupportReply, [number]>(`
+  /* Đợt 24: bounded to the LATEST window (a long ticket must not
+     hide its newest replies behind an ASC cap), returned in
+     chronological order for the UI. */
+  const rows = database().query<SupportReply, [number, number, number]>(`
     SELECT r.id, r.ticket_id, r.account_id, r.author_role, a.email, r.body, r.created_at
     FROM support_replies r JOIN accounts a ON a.id = r.account_id
-    WHERE r.ticket_id = ? ORDER BY r.created_at, r.id
-  `).all(ticketId);
+    WHERE r.ticket_id = ? ORDER BY r.created_at DESC, r.id DESC
+    LIMIT ? OFFSET ?
+  `).all(ticketId, clampLimit(limit, 200, 1000), clampOffset(offset));
+  return rows.reverse();
 }
 
 /** Returns true when a reply was inserted; false for an identical
@@ -2298,9 +2311,43 @@ export interface AdminAccountRow {
   active_sessions: number;
 }
 
-export function listAccountsWithStats(): AdminAccountRow[] {
-  return database()
-    .query<AdminAccountRow, [number]>(`
+export interface AdminAccountListOptions {
+  limit?: number;
+  offset?: number;
+  query?: string;
+  /** 'customer' | 'admin' | 'banned' | 'all' */
+  role?: string;
+}
+
+/**
+ * Đợt 24: filter + LIMIT in SQL before the per-account aggregates.
+ * The old version loaded every account with 6 correlated subqueries
+ * and let callers slice/filter in JS, so search past the first page
+ * was impossible and cost grew with total accounts.
+ */
+export function listAccountsWithStats(opts: AdminAccountListOptions = {}): AdminAccountRow[] {
+  const db = database();
+  const where: string[] = [];
+  const params: Array<string | number> = [Date.now()];
+  const role = (opts.role ?? 'all').trim();
+  if (role === 'customer' || role === 'admin') {
+    where.push('a.role = ?');
+    params.push(role);
+  } else if (role === 'banned') {
+    where.push('a.banned_at IS NOT NULL AND a.banned_at > 0');
+  }
+  if (opts.query?.trim()) {
+    ensureSearchFoldFunction(db);
+    const like = foldedLikeContains(opts.query);
+    where.push(`(mica_fold(a.email) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(a.full_name, '')) LIKE ? ESCAPE '\\'
+      OR mica_fold(COALESCE(a.username, '')) LIKE ? ESCAPE '\\'
+      OR CAST(a.id AS TEXT) LIKE ? ESCAPE '\\')`);
+    params.push(like, like, like, like);
+  }
+  params.push(clampLimit(opts.limit ?? 200, 200, 5000), clampOffset(opts.offset ?? 0));
+  return db
+    .query<AdminAccountRow, Array<string | number>>(`
       SELECT
         a.id,
         a.email,
@@ -2318,9 +2365,47 @@ export function listAccountsWithStats(): AdminAccountRow[] {
         (SELECT COUNT(*) FROM support_tickets t WHERE t.account_id = a.id) AS ticket_count,
         (SELECT COUNT(*) FROM sessions se WHERE se.account_id = a.id AND se.expires_at > ?) AS active_sessions
       FROM accounts a
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ORDER BY a.id DESC
+      LIMIT ? OFFSET ?
     `)
-    .all(Date.now());
+    .all(...params);
+}
+
+export interface AdminAccountCounts {
+  totalCustomers: number;
+  totalAdmins: number;
+  bannedCount: number;
+  demoAccounts: number;
+  activeSessions: number;
+}
+
+/** Badge counts for Admin → Customers without loading every account
+ *  (the list itself is now SQL-filtered/capped, đợt 24). Demo =
+ *  .local mailbox, matching the component's isDemoAccount. */
+export function countAdminAccountStats(): AdminAccountCounts {
+  const db = database();
+  const row = db.query<{
+    total_customers: number; total_admins: number;
+    banned_count: number; demo_accounts: number;
+  }, []>(`
+    SELECT
+      SUM(CASE WHEN role = 'customer' AND LOWER(email) NOT LIKE '%.local' THEN 1 ELSE 0 END) AS total_customers,
+      SUM(CASE WHEN role = 'admin' AND LOWER(email) NOT LIKE '%.local' THEN 1 ELSE 0 END) AS total_admins,
+      SUM(CASE WHEN banned_at IS NOT NULL AND banned_at > 0 THEN 1 ELSE 0 END) AS banned_count,
+      SUM(CASE WHEN LOWER(email) LIKE '%.local' THEN 1 ELSE 0 END) AS demo_accounts
+    FROM accounts`).get();
+  const sessions = db.query<{ n: number }, [number]>(`
+    SELECT COUNT(*) AS n FROM sessions se
+    JOIN accounts a ON a.id = se.account_id
+    WHERE se.expires_at > ? AND LOWER(a.email) NOT LIKE '%.local'`).get(Date.now());
+  return {
+    totalCustomers: row?.total_customers ?? 0,
+    totalAdmins: row?.total_admins ?? 0,
+    bannedCount: row?.banned_count ?? 0,
+    demoAccounts: row?.demo_accounts ?? 0,
+    activeSessions: sessions?.n ?? 0,
+  };
 }
 
 /** Light account list for admin selects (perf 2026-12-27): the

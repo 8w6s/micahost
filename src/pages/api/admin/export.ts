@@ -132,15 +132,12 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'customers') {
-    const allCustomers = listAccountsWithStats();
-    // Round7: filter first, slice after — slice-then-filter made
-    // every customer past row 1000 unexportable by search.
-    const filteredCustomers = allCustomers.filter((a) =>
-      (statusFilter === 'all' || (statusFilter === 'banned'
-        ? a.banned_at !== null && a.banned_at > 0
-        : a.role === statusFilter))
-      && (!query || foldSearchText(a.email).includes(query) || foldSearchText(a.full_name || '').includes(query) || String(a.id) === query),
-    );
+    // Đợt 24: filter + limit in SQL (1001 to detect truncation) —
+    // loading every account to slice in JS made export cost grow
+    // with total accounts.
+    const filteredCustomers = listAccountsWithStats({
+      query: rawQuery, role: statusFilter, limit: 1001,
+    });
     if (filteredCustomers.length > 1000) truncatedAt = 1000;
     const rows = filteredCustomers.slice(0, 1000);
     csvBody = toCsv(

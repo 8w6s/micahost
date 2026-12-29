@@ -1,13 +1,15 @@
 ---
+import { randomUUID } from 'node:crypto';
 import Badge from './ui/Badge.astro';
 import EmptyState from './ui/EmptyState.astro';
 import Notice from './ui/Notice.astro';
 import Icon from './Icon.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
-import type { AdminAccountRow } from '../../server/accounts';
+import type { AdminAccountCounts, AdminAccountRow } from '../../server/accounts';
 
 interface Props {
   accounts: AdminAccountRow[];
+  counts?: AdminAccountCounts;
   currentAccountId: number;
   roleFilter?: string;
   query?: string;
@@ -19,6 +21,7 @@ interface Props {
 
 const {
   accounts,
+  counts,
   currentAccountId,
   roleFilter = 'all',
   query = '',
@@ -51,12 +54,14 @@ const intlLocale = lang === 'en' ? 'en-GB' : 'vi-VN';
 
 const formatVnd = (amount: number) => `${new Intl.NumberFormat(intlLocale).format(amount)} ₫`;
 const isDemoAccount = (item: AdminAccountRow) => item.email.toLowerCase().endsWith('.local');
+/* Đợt 24: accounts is SQL-filtered/capped; badge totals come from
+   countAdminAccountStats so searching does not shrink them. */
 const liveAccounts = accounts.filter((item) => !isDemoAccount(item));
-const totalCustomers = liveAccounts.filter((item) => item.role === 'customer').length;
-const totalAdmins = liveAccounts.filter((item) => item.role === 'admin').length;
-const bannedCount = accounts.filter((item) => item.banned_at !== null && item.banned_at !== undefined && item.banned_at > 0).length;
-const demoAccounts = accounts.length - liveAccounts.length;
-const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sessions, 0);
+const totalCustomers = counts?.totalCustomers ?? liveAccounts.filter((item) => item.role === 'customer').length;
+const totalAdmins = counts?.totalAdmins ?? liveAccounts.filter((item) => item.role === 'admin').length;
+const bannedCount = counts?.bannedCount ?? accounts.filter((item) => item.banned_at !== null && item.banned_at !== undefined && item.banned_at > 0).length;
+const demoAccounts = counts?.demoAccounts ?? (accounts.length - liveAccounts.length);
+const activeSessions = counts?.activeSessions ?? liveAccounts.reduce((sum, item) => sum + item.active_sessions, 0);
 // Perf 2026-12-27: rendering every account was 10.4MB HTML at 2k
 // accounts. Render the first 100 matches (badges above use the full
 // list); search/filter/export narrow or dump the rest.
@@ -330,6 +335,7 @@ const capNote = filtered.length > rendered.length
     </div>
     <form method="post" action="/admin/customers/" class="admin-wallet-modal-form">
       <input type="hidden" name="intent" value="adjust-balance" />
+      <input type="hidden" name="idempotency_key" id="admin-wallet-idempotency-key" value={randomUUID()} />
       <input type="hidden" name="account_id" id="admin-wallet-account-id" value="" />
       <div class="admin-wallet-presets">
         <span>{m.quickPickLabel}</span>
@@ -386,6 +392,7 @@ const capNote = filtered.length > rendered.length
   const walletIdInput = document.querySelector<HTMLInputElement>('#admin-wallet-account-id');
   const walletDeltaInput = document.querySelector<HTMLInputElement>('#admin-wallet-delta');
   const walletNoteInput = document.querySelector<HTMLInputElement>('#admin-wallet-note');
+  const walletKeyInput = document.querySelector<HTMLInputElement>('#admin-wallet-idempotency-key');
   const vndFormatter = new Intl.NumberFormat(document.documentElement.lang === 'en' ? 'en-GB' : 'vi-VN');
 
   document.querySelectorAll<HTMLButtonElement>('[data-wallet-adjust]').forEach((btn) => {
@@ -397,6 +404,9 @@ const capNote = filtered.length > rendered.length
       if (walletCurrentEl) walletCurrentEl.textContent = `${vndFormatter.format(balance)} ₫`;
       walletDeltaInput.value = '';
       walletNoteInput.value = '';
+      /* Fresh key per modal open: reusing one key for a different
+         account/amount would trip the idempotency fingerprint. */
+      if (walletKeyInput) walletKeyInput.value = crypto.randomUUID();
       walletDialog.showModal();
       walletDeltaInput.focus();
     });

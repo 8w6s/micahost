@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
   createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync,
-  statfsSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { database } from './accounts';
 import { getInfraNodeWithToken, isValidServiceId, type InfraNode } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
@@ -13,7 +12,7 @@ import {
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
-  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload, sha256File,
   rollbackRestorePaths,
   type ServiceBackup,
 } from './service-backups';
@@ -30,6 +29,10 @@ import {
 } from './world-import-format';
 
 import { javaPropertyValue } from './java-properties';
+import {
+  PANEL_DISK_RESERVE_BYTES, UploadBudgetError, panelFreeBytes,
+  reserveUploadBytes,
+} from './upload-budget';
 
 export { WorldImportError } from './world-import-format';
 export type { WorldImportSummary } from './world-import-format';
@@ -352,31 +355,49 @@ export function sweepWorldImportTmp(
   return removed;
 }
 
-const PANEL_DISK_RESERVE_BYTES = 512 * 1024 * 1024;
-
-function panelFreeBytes(dir: string): number | null {
-  try {
-    const fsStat = statfsSync(existsSync(dir) ? dir : dirname(dir));
-    return fsStat.bavail * fsStat.bsize;
-  } catch {
-    return null;
-  }
-}
-
 /** Stream an uploaded .zip body to a capped temp file. */
 export async function receiveWorldUpload(
   body: ReadableStream<Uint8Array> | null,
   cfg = worldImportConfig(),
+  opts: { contentLength?: number | null } = {},
 ): Promise<string> {
   if (!body) {
     throw new WorldImportError('invalid', 'Chưa nhận được file .zip.', 400);
   }
   try { sweepWorldImportTmp(Date.now(), cfg); } catch { /* best-effort */ }
-  const freeAtStart = panelFreeBytes(cfg.tmpDir);
-  if (freeAtStart !== null && freeAtStart < 1024 ** 3) {
-    throw new WorldImportError('failed',
-      'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409);
+  /* Đợt 24: reserve the expected size in the shared (DB-backed,
+     cross-process) upload budget before streaming; a concurrent
+     snap/world upload that would breach the disk reserve is refused
+     here instead of filling the disk mid-stream. */
+  const declared = opts.contentLength != null && Number.isFinite(opts.contentLength)
+    ? Math.trunc(opts.contentLength) : null;
+  if (declared !== null && declared > cfg.maxBytes) {
+    throw new WorldImportError('too-large',
+      `File .zip vượt quá giới hạn ${Math.round(cfg.maxBytes / 1024 ** 3)} GiB.`, 413);
   }
+  let reservation;
+  try {
+    reservation = reserveUploadBytes(
+      Math.min(declared ?? cfg.maxBytes, cfg.maxBytes), { dir: cfg.tmpDir });
+  } catch (error) {
+    if (error instanceof UploadBudgetError) {
+      throw new WorldImportError('failed',
+        'Đĩa máy chủ panel sắp đầy, tạm thời không nhận thêm file world. Vui lòng liên hệ hỗ trợ.', 409);
+    }
+    throw error;
+  }
+  try {
+    return await receiveWorldUploadReserved(body, cfg, reservation);
+  } finally {
+    reservation.release();
+  }
+}
+
+async function receiveWorldUploadReserved(
+  body: ReadableStream<Uint8Array>,
+  cfg: WorldImportConfig,
+  reservation: ReturnType<typeof reserveUploadBytes>,
+): Promise<string> {
   const filePath = tmpPath(cfg, '.upload.zip');
   const out = createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
   /* Immediate error handler: ENOSPC mid-upload must reject this
@@ -396,6 +417,7 @@ export async function receiveWorldUpload(
       if (done) break;
       size += value.length;
       sinceFreeCheck += value.length;
+      reservation.written(size);
       if (size > cfg.maxBytes) {
         await reader.cancel().catch(() => {});
         throw new WorldImportError('too-large',
@@ -625,7 +647,8 @@ async function importWorldZipInner(
     wroteFiles = true;
     const restored = await deps.restore(
       support.node, ctx.docker_container_id!, plan.summary.targetPaths,
-      fileReadableStream(tarPath), caps.maxTotalBytes);
+      fileReadableStream(tarPath), caps.maxTotalBytes,
+      { sha256: await sha256File(tarPath) });
 
     const fileLabel = options.fileName
       ? ` từ ${options.fileName.replace(/[^\w.\- ]+/g, '').slice(0, 80)}` : '';
@@ -668,7 +691,8 @@ async function importWorldZipInner(
              the old world may exceed the current disk cap (plan
              downgrade). The agent still applies its own ceiling. */
           200 * 1024 ** 3,
-          { clearPaths: rollback.clearPaths });
+          { clearPaths: rollback.clearPaths,
+            sha256: safety.sha256 ?? await sha256File(safetyFile.filePath) });
         log.error('world.import_failed', { serviceId, message });
         recordWorldEvent(ctx,
           `Nhập world thất bại; đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,

@@ -62,6 +62,10 @@ function goodSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
     backupDirWritable: true,
     backupOffsiteConfigured: true,
     smtpReady: true,
+    smtpVerifiedAt: Date.now(),
+    turnstileVerifiedAt: Date.now(),
+    lastSuccessfulBackupAt: Date.now(),
+    now: Date.now(),
     metricsTokenSet: true,
     turnstileConfigured: true,
     agePolicy: { registerMinAge: 13, purchaseMinAge: 18, enforcedAck: true, invalid: [] },
@@ -75,7 +79,9 @@ const byId = (checks: ReturnType<typeof launch.buildLaunchChecks>, id: string) =
 test('launch: fully configured host has no blockers, manual drills remain', () => {
   const checks = launch.buildLaunchChecks(goodSnapshot());
   const summary = launch.summarizeLaunchChecks(checks, true);
-  expect(summary.readyToSell).toBe(true);
+  // Đợt 24: manual drills remaining = conditional, not ready to sell.
+  expect(summary.readyToSell).toBe(false);
+  expect(summary.verdict).toBe('conditional');
   expect(summary.counts.block).toBe(0);
   expect(summary.counts.warn).toBe(0);
   expect(summary.counts.manual).toBe(3);
@@ -111,7 +117,7 @@ test('launch: code line unpublished is a choice when game sells', () => {
     codeLine: { published: 0, drafts: 30, blocked: 0 },
   }));
   expect(byId(checks, 'publish-code').status).toBe('off');
-  expect(launch.summarizeLaunchChecks(checks, true).readyToSell).toBe(true);
+  expect(launch.summarizeLaunchChecks(checks, true).counts.block).toBe(0);
 });
 
 test('launch: demo data/flags/mock cards block in production, warn in dev', () => {
@@ -241,9 +247,11 @@ test('L3: dev host with zero blockers is not readyToSell', () => {
   const summary = launch.summarizeLaunchChecks(checks, false);
   expect(summary.counts.block).toBe(0);
   expect(summary.readyToSell).toBe(false);
-  // Production twin still verdicts ready (manual drills counted, not hidden).
+  // Production twin: no blockers but manual drills remain, so the
+  // verdict is conditional — not ready to sell (đợt 24).
   const prod = launch.summarizeLaunchChecks(launch.buildLaunchChecks(goodSnapshot()), true);
-  expect(prod.readyToSell).toBe(true);
+  expect(prod.readyToSell).toBe(false);
+  expect(prod.verdict).toBe('conditional');
   expect(prod.counts.manual).toBe(3);
 });
 

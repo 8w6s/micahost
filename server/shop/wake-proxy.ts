@@ -633,14 +633,27 @@ export function wakeMode(env: Record<string, string | undefined> = process.env):
  * Start the panel-host proxy in panel mode. In node mode the proxy runs
  * on the node instead and this is a no-op (config sync is started
  * separately, see startWakeNodeSync in wake-node.ts).
+ *
+ * Đợt 24: the API process no longer embeds the proxy by default —
+ * deploy also enables the standalone micahost-wake-proxy unit, and
+ * both raced for the same port (the loser swallowed EADDRINUSE and
+ * looked healthy). Embedded hosting is now explicit opt-in
+ * (MICAHOST_WAKE_PROXY_EMBEDDED=1, and then the unit must stay off);
+ * the standalone main passes { standalone: true }. Bind failures
+ * REJECT instead of being swallowed, so systemd sees the failure.
  */
-export function startWakeProxyFromEnv(): boolean {
+export async function startWakeProxyFromEnv(
+  opts: { standalone?: boolean } = {},
+): Promise<boolean> {
   if (wakeMode() !== 'panel') return false;
+  if (!opts.standalone && process.env.MICAHOST_WAKE_PROXY_EMBEDDED?.trim() !== '1') {
+    return false;
+  }
   const raw = process.env.MICAHOST_WAKE_PROXY_PORT?.trim();
   if (!raw || envProxy) return false;
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) return false;
-  void startWakeProxy({
+  const proxy = await startWakeProxy({
     port,
     resolve: (address) => resolveWakeTargetByHostname(address),
     getState: (serviceId) => {
@@ -660,11 +673,15 @@ export function startWakeProxyFromEnv(): boolean {
       const result = await requestWakeOnJoin(serviceId, 'proxy');
       return { accepted: result.accepted, reason: result.reason };
     },
-  }).then((proxy) => {
-    envProxy = proxy;
-    console.info(`sleep: wake-on-join proxy listening on :${proxy.port}`);
-  }).catch((error) => {
-    console.error('sleep: wake-on-join proxy failed to start', error);
   });
+  envProxy = proxy;
+  console.info(`sleep: wake-on-join proxy listening on :${proxy.port}`);
   return true;
+}
+
+/** Stop the env-started proxy (shutdown / tests). */
+export async function stopWakeProxyFromEnv(): Promise<void> {
+  const proxy = envProxy;
+  envProxy = null;
+  await proxy?.close();
 }

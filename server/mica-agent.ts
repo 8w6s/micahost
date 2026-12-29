@@ -12,7 +12,7 @@ import type { InfraNode } from './shop';
 import { validateInfraEndpoint } from './infra-endpoint';
 import type { AgentContainerLimits } from './code-hosting';
 import type { MicaEgg } from './mica-egg';
-import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
+import { agentPushRefusal, agentSupportsFeature, assessAgentVersion, parseAgentFeatures, type AgentSkew } from './agent-version';
 import { signedAgentHeaders } from './agent-signing';
 import { assertProvisionImageAllowed } from './image-pinning';
 import { isDangerousEnvKey, stripDangerousEnv } from './dangerous-env';
@@ -821,6 +821,12 @@ export interface RestoreArchiveOptions {
      when the safety backup was taken) that the agent must still clear
      to undo a failed import. See agent restoreBackupArchiveFileWithin. */
   clearPaths?: string[];
+  /* Đợt 24: sha256 of the archive bytes being streamed. Sent as
+     x-mica-backup-sha256 (bound into the signed stream hash) only
+     when the node agent advertises 'restore-sha256' — an old agent
+     would reject the v2 signature, so it keeps legacy behaviour
+     until upgraded. The agent refuses pre-extract on mismatch. */
+  sha256?: string | null;
 }
 
 export async function restoreAgentBackupArchive(
@@ -846,6 +852,9 @@ export async function restoreAgentBackupArchive(
             'x-mica-backup-clear-paths': Buffer.from(
               JSON.stringify(options.clearPaths), 'utf8').toString('base64url'),
           } : {}),
+        ...(options?.sha256 && /^[a-f0-9]{64}$/i.test(options.sha256)
+          && agentSupportsFeature(node.agent_version, parseAgentFeatures(node.agent_features), 'restore-sha256')
+          ? { 'x-mica-backup-sha256': options.sha256.toLowerCase() } : {}),
       },
       body: archive as BodyInit,
       // Bun/undici need duplex for streaming request bodies.

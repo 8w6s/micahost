@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 80 tables, 99 indexes.
+-- Objects: 81 tables, 101 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -572,7 +572,7 @@ CREATE TABLE IF NOT EXISTS proxmox_provision_jobs (
       error TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
-    , task_read_failures INTEGER NOT NULL DEFAULT 0);
+    , task_read_failures INTEGER NOT NULL DEFAULT 0, claim_token TEXT, claimed_until INTEGER);
 
 CREATE TABLE IF NOT EXISTS rate_limit_counters (
     key_hash TEXT NOT NULL,
@@ -1038,6 +1038,13 @@ CREATE TABLE IF NOT EXISTS system_updates (
       rolled_back_at INTEGER
     );
 
+CREATE TABLE IF NOT EXISTS upload_reservations (
+    id TEXT PRIMARY KEY,
+    bytes INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
 CREATE TABLE IF NOT EXISTS vnc_token_uses (
     jti TEXT PRIMARY KEY,
     exp INTEGER NOT NULL
@@ -1104,6 +1111,8 @@ CREATE INDEX IF NOT EXISTS game_subdomains_sync_due
     ON game_subdomains(sync_status, next_retry_at);
 
 CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition);
+
+CREATE INDEX IF NOT EXISTS idx_device_telemetry_account ON device_telemetry(account_id, id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC);
 
@@ -1301,6 +1310,8 @@ CREATE INDEX IF NOT EXISTS support_replies_account_created ON support_replies(ac
 CREATE INDEX IF NOT EXISTS support_replies_ticket ON support_replies(ticket_id, created_at);
 
 CREATE INDEX IF NOT EXISTS support_tickets_owner ON support_tickets(account_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS upload_reservations_expiry ON upload_reservations(expires_at);
 
 CREATE INDEX IF NOT EXISTS wake_links_service ON wake_links(service_id, revoked_at, expires_at);
 
