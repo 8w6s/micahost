@@ -489,6 +489,12 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
   const files: SnapFileEntry[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
   const seenFold = new Map<string, string>();
+  /* Folded proper ancestors of every entry seen so far: a file entry
+     arriving AFTER entries under it (world/a/b, then world/a as a
+     file) is the same file/dir conflict as the forward order, but the
+     ancestor-is-file check below only sees entries already declared.
+     Order in a hand-built manifest must not matter. */
+  const ancestorsFold = new Set<string>();
   let totalBytes = 0;
   for (const entry of m.files as unknown[]) {
     const e = (entry ?? {}) as Record<string, unknown>;
@@ -508,12 +514,22 @@ export function validateSnapManifest(raw: unknown, caps: SnapCaps): SnapManifest
       throw invalid('Manifest có đường dẫn xung đột hoa/thường hoặc chuẩn hóa Unicode.');
     }
     seenFold.set(fold, path);
-    for (let i = 1; i < path.split('/').length; i++) {
-      if (seen.get(path.split('/').slice(0, i).join('/')) === 'file') {
+    const segments = path.split('/');
+    for (let i = 1; i < segments.length; i++) {
+      const ancestor = segments.slice(0, i).join('/');
+      const foldAncestor = seenFold.get(snapPathFold(ancestor));
+      if (seen.get(ancestor) === 'file'
+        || (foldAncestor !== undefined && seen.get(foldAncestor) === 'file')) {
         throw invalid('Manifest có đường dẫn nằm dưới một tệp.');
       }
     }
+    if (type === 'file' && ancestorsFold.has(fold)) {
+      throw invalid('Manifest có tệp chứa đường dẫn khác nằm dưới nó.');
+    }
     seen.set(path, type);
+    for (let i = 1; i < segments.length; i++) {
+      ancestorsFold.add(snapPathFold(segments.slice(0, i).join('/')));
+    }
     /* Payload files are never executable (export strips the bits);
        an exec bit in a hand-built manifest is refused. */
     if (type === 'file' && (mode & 0o111) !== 0) {
@@ -897,6 +913,10 @@ function checkEntryShape(
   caps: SnapCaps,
   seen: Map<string, 'file' | 'dir'>,
   seenFold: Map<string, string>,
+  /* Folded proper ancestors of every entry seen so far (shared across
+     the scan/filter, like `seen`): rejects a file entry that arrives
+     after entries under it, not only entries under an earlier file. */
+  ancestorsFold: Set<string>,
   allowDuplicate = false,
 ): { path: string; type: 'file' | 'dir'; duplicate: boolean } {
   if (head.typeflag !== '0' && head.typeflag !== '\0' && head.typeflag !== '5') {
@@ -934,12 +954,21 @@ function checkEntryShape(
   }
   const segments = path.split('/');
   for (let i = 1; i < segments.length; i++) {
-    if (seen.get(segments.slice(0, i).join('/')) === 'file') {
+    const ancestor = segments.slice(0, i).join('/');
+    const foldAncestor = seenFold.get(snapPathFold(ancestor));
+    if (seen.get(ancestor) === 'file'
+      || (foldAncestor !== undefined && seen.get(foldAncestor) === 'file')) {
       throw invalid('File .micasnap có mục nằm dưới một tệp.');
     }
   }
+  if (type === 'file' && ancestorsFold.has(fold)) {
+    throw invalid('File .micasnap có tệp chứa mục khác nằm dưới nó.');
+  }
   seen.set(path, type);
   seenFold.set(fold, path);
+  for (let i = 1; i < segments.length; i++) {
+    ancestorsFold.add(snapPathFold(segments.slice(0, i).join('/')));
+  }
   return { path, type, duplicate };
 }
 
@@ -980,6 +1009,7 @@ export async function filterTarGz(
   const dropped: string[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
   const seenFold = new Map<string, string>();
+  const ancestorsFold = new Set<string>();
   const keptPaths = new Set<string>();
   let totalBytes = 0;
   let droppedBytes = 0;
@@ -988,7 +1018,7 @@ export async function filterTarGz(
   try {
     for await (const { head, copyData } of tarEntries(reader, caps)) {
       const { path, type, duplicate } = checkEntryShape(
-        head, caps, seen, seenFold, true);
+        head, caps, seen, seenFold, ancestorsFold, true);
       const size = type === 'dir' ? 0 : head.size;
       if (duplicate || keptPaths.has(path) || !keep({ path, type, size })) {
         dropped.push(path);
@@ -1096,9 +1126,11 @@ export async function scanTarGz(
   const entries: ScannedEntry[] = [];
   const seen = new Map<string, 'file' | 'dir'>();
   const seenFold = new Map<string, string>();
+  const ancestorsFold = new Set<string>();
   let totalBytes = 0;
   for await (const { head, copyData } of tarEntries(reader, caps)) {
-    const { path, type } = checkEntryShape(head, caps, seen, seenFold);
+    const { path, type } = checkEntryShape(
+      head, caps, seen, seenFold, ancestorsFold);
     if (entries.length + 1 > caps.maxEntries) {
       throw new SnapError('too-large', 'File .micasnap có quá nhiều tệp.', 413);
     }
