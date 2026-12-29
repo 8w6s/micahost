@@ -33,6 +33,12 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return done('invalid_payload', Response.json({ ok: false, reason: 'invalid_payload' }, { status: 400 }));
   }
-  const result = processSepayWebhook(payload as Record<string, unknown>);
-  return done(result.ok ? 'ok' : 'rejected', Response.json({ ...result, success: result.ok }, { status: result.status }));
+  /* R3: controlled JSON 500 + log/metric on process throw (retry-safe). */
+  try {
+    const result = processSepayWebhook(payload as Record<string, unknown>);
+    return done(result.ok ? 'ok' : 'rejected', Response.json({ ...result, success: result.ok }, { status: result.status }));
+  } catch (error) {
+    log.error('payment.webhook-error', { provider: 'sepay', err: error });
+    return done('error', Response.json({ ok: false, success: false, reason: 'internal_error' }, { status: 500 }));
+  }
 };

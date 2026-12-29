@@ -1,13 +1,21 @@
 import type { APIRoute } from 'astro';
 import { canStartInvoicePayment, completeGatewayReservation, getCustomerInvoice, releaseGatewayReservation, reserveGatewayPayment } from '../../../../../server/shop';
 import { createNowPaymentsInvoice, SUPPORTED_FIATS, type FiatCode } from '../../../../../server/payments';
+import { paymentCheckoutRateLimited } from '../../../../../server/rate-limit';
+import { configuredPublicOrigin } from '../../../../../server/public-origin';
+import { createLogger } from '../../../../../server/logger';
+
+const log = createLogger({ component: 'payments' });
 
 export const prerender = false;
 
-export const POST: APIRoute = async ({ request, locals, url, redirect }) => {
+export const POST: APIRoute = async ({ request, locals, clientAddress, redirect }) => {
   const account = locals.account;
   if (!account) return redirect('/login/', 303);
   if (!['customer', 'admin'].includes(account.role)) return redirect('/', 303);
+  if (paymentCheckoutRateLimited('crypto-create', account.id, clientAddress, request)) {
+    return redirect('/customer/invoices/?error=payment', 303);
+  }
 
   const form = await request.formData();
   const invoiceId = String(form.get('invoice_id') ?? '').trim();
@@ -31,7 +39,13 @@ export const POST: APIRoute = async ({ request, locals, url, redirect }) => {
     const reservation = reserveGatewayPayment(invoice.id, account.id, 'crypto');
     reservationReference = reservation.reference;
     if (reservation.existing) return redirect(reservation.existing.invoiceUrl, 303);
-    const origin = (process.env.MICAHOST_ORIGIN ?? '').trim().replace(/\/+$/, '') || url.origin;
+    /* R1: never fall back to the request origin — a forged Host behind
+       a misconfigured proxy would point the IPN callback elsewhere. */
+    const origin = configuredPublicOrigin();
+    if (!origin) {
+      log.error('payment.origin-missing', { provider: 'crypto' });
+      throw new Error('MICAHOST_ORIGIN is not configured');
+    }
     const created = await createNowPaymentsInvoice(invoice, origin, fiat, reservationReference);
     completeGatewayReservation(reservationReference, `NOWPAY-${created.id}`, {
       gateway: 'nowpayments',
