@@ -366,4 +366,7 @@ Desaturate the canvas toward neutral grey/off-white: `--bg #e0e3e6`,
 borders/shadows, hero sky wash halved. Sky blue remains only where it
 means something: primary buttons, nav active state, links, focus and
 status/category accents — not the page background. Not brighter:
-canvas stays mid-light grey so content keeps contrast.
+canvas stays mid-light grey so content keeps contrast. Hero top
+darkened 2026-12-29 (user: hero area too white): wash runs
+`#c2ccd3` -> `#d2d8dc` -> `--bg`, sky radials deepened/halved, so
+the hero sits at/below canvas tone instead of glaring above it.
