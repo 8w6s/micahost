@@ -186,6 +186,9 @@ const proxmoxStatusLabels: Record<string, string> = {
 };
 const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
 const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
+// Web-surface bughunt: render management_url only when https (server
+// enforces on write; defense in depth at the render layer).
+const managementUrl = service.management_url && /^https:\/\//i.test(service.management_url) ? service.management_url : null;
 const supportHref = preview ? '/faq/' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
 const transferSupportHref = preview
   ? '/faq/'
@@ -696,11 +699,11 @@ const activityItems = [
 
                   <a
                     class="discord-wide-btn"
-                    href={service.management_url ?? contractHref}
-                    target={service.management_url ? '_blank' : undefined}
-                    rel={service.management_url ? 'noreferrer' : undefined}
+                    href={managementUrl ?? contractHref}
+                    target={managementUrl ? '_blank' : undefined}
+                    rel={managementUrl ? 'noreferrer' : undefined}
                   >
-                    <Icon name="order" /> {preview ? pv.viewPlans : service.management_url ? pv.openExternalPanel : isAdmin ? pv.manageService : pv.manageContractRenew}
+                    <Icon name="order" /> {preview ? pv.viewPlans : managementUrl ? pv.openExternalPanel : isAdmin ? pv.manageService : pv.manageContractRenew}
                   </a>
                 </section>
               </div>
@@ -1549,7 +1552,7 @@ const activityItems = [
                 ) : hasDockerContainer ? (
                   <dl class="server-panel-spec-list">
                     <div><dt>{lang === 'en' ? 'Mode' : 'Chế độ mạng'}</dt><dd>{lang === 'en' ? 'Isolated Docker Bridge + NAT' : 'Docker Bridge + NAT'}</dd></div>
-                    {service.management_url && <div><dt>{lang === 'en' ? 'Web Endpoint' : 'Địa chỉ truy cập'}</dt><dd><a href={service.management_url} target="_blank" rel="noreferrer">{service.management_url}</a></dd></div>}
+                    {managementUrl && <div><dt>{lang === 'en' ? 'Web Endpoint' : 'Địa chỉ truy cập'}</dt><dd><a href={managementUrl} target="_blank" rel="noreferrer">{managementUrl}</a></dd></div>}
                     {address && <div><dt>{lang === 'en' ? 'Host Node IP' : 'IP Node'}</dt><dd>{address}</dd></div>}
                   </dl>
                 ) : (
@@ -1656,7 +1659,7 @@ const activityItems = [
                       </label>
                       <label>
                         {pv.setCiPassLabel}
-                        <input name="cipassword" type="password" minlength="6" maxlength="128" required placeholder={pv.setCiPassPlaceholder} disabled={preview || !proxmoxReady || service.status === 'terminated'} />
+                        <input name="cipassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required placeholder={pv.setCiPassPlaceholder} disabled={preview || !proxmoxReady || service.status === 'terminated'} />
                       </label>
                       <label class="panel-checkbox">
                         <input type="checkbox" name="reboot_after" value="1" disabled={preview || !proxmoxReady || service.status === 'terminated'} />
@@ -1700,7 +1703,7 @@ const activityItems = [
                           </label>
                           <label>
                             {pv.setOsTplPassLabel}
-                            <input name="cipassword" type="password" maxlength="128" placeholder={pv.setOsOptional} disabled={preview || service.status === 'terminated'} />
+                            <input name="cipassword" type="password" autocomplete="new-password" maxlength="128" placeholder={pv.setOsOptional} disabled={preview || service.status === 'terminated'} />
                           </label>
                         </>
                       )}

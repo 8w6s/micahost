@@ -265,7 +265,7 @@ if (Astro.request.method === 'POST') {
               <p><strong>{wl.joined}</strong> {wl.forPlan} {currentPlan.name} — {wl.position} #{waitlistFlash.slice(7)}. {wl.notifyNote}</p>
             )}
             {waitlistFlash === 'left' && <p><strong>{wl.left}</strong> {wl.forPlan} {currentPlan.name}.</p>}
-            {waitlistFlash.startsWith('error:') && <p><strong>{lang === 'en' ? wl.error : waitlistFlash.slice(6)}</strong></p>}
+            {waitlistFlash.startsWith('error:') && <p><strong>{wl.error}</strong></p>}
             {!waitlistFlash && myWaitlistEntry && (
               <p>
                 <strong>{myWaitlistEntry.status === 'notified' ? wl.slotReady : wl.onList}</strong>
@@ -305,7 +305,7 @@ if (Astro.request.method === 'POST') {
             <section class="waitlist-banner" role="status"><Icon name="mica-bell" /><div>
               <p>{interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}`
                 : interestFlash === 'withdrawn' ? it.withdrawn
-                : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6))
+                : interestFlash.startsWith('error:') ? it.error
                 : ''}</p>
             </div></section>
           )}

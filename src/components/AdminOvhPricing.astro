@@ -223,7 +223,7 @@ const roundSteps = [1000, 5000, 10000];
         </label>
         <label>
           <span>{m.appKeyLabel}</span>
-          <input type="text" name="appKey" value={settings.appKey} maxlength="128" placeholder="OVH App Key" autocomplete="off" />
+          <input type="password" name="appKey" value={settings.appKey ? maskOvhSecret(settings.appKey) : ''} maxlength="128" placeholder={m.keepEmptyHint} autocomplete="new-password" />
         </label>
         <label>
           <span>{m.consumerKeyLabel}</span>

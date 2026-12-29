@@ -1,7 +1,8 @@
 ---
 import Icon from './Icon.astro';
 import { formatVndLang, getMessages, localizeCatalogUseCase, resolveLang } from '../lib/i18n';
-import type { CatalogProduct } from '../../server/shop';
+import { deriveHourlyPriceVnd, type CatalogProduct } from '../../server/shop';
+import { codeTierHourlyVnd, monthlyCapVnd, parseRamGb } from '../../server/pricing';
 
 interface Props {
   plans: CatalogProduct[];
@@ -17,6 +18,33 @@ const hasGame = plans.some((p) => p.panel_type === 'game');
 const hasCode = plans.some((p) => p.panel_type === 'code');
 const hasWeb = plans.some((p) => p.panel_type === 'web');
 const currency = (amount: number) => formatVndLang(amount, lang);
+/* Web-surface bughunt: mirror PlanCard pricing — pay-by-play
+ * monthly_price is a 30-day cap, not a monthly fee, and code
+ * free-tier is Free; the matrix previously showed the cap under
+ * "price/month", contradicting the card on the same page. */
+const priceCell = (plan: CatalogProduct) => {
+  const isCode = plan.panel_type === 'code';
+  if (isCode && plan.provision_config?.codeTier === 'free') {
+    return { main: lang === 'en' ? 'Free' : 'Miễn phí', sub: '', sort: 0 };
+  }
+  if (plan.provision_config?.billingType === 'pay_by_play' && plan.monthly_price) {
+    const hourly = plan.provision_config?.hourlyPriceVnd
+      ?? (isCode ? codeTierHourlyVnd(plan.provision_config?.codeTier) : null)
+      ?? deriveHourlyPriceVnd(plan.ram);
+    const cap = isCode ? plan.monthly_price
+      : parseRamGb(plan.ram) !== null ? monthlyCapVnd(plan.ram) : plan.monthly_price;
+    return {
+      main: `${currency(hourly)}${lang === 'en' ? '/play hour' : '/giờ chơi'}`,
+      sub: lang === 'en' ? `30-day cap ${currency(cap ?? 0)}` : `trần 30 ngày ${currency(cap ?? 0)}`,
+      sort: hourly,
+    };
+  }
+  return {
+    main: plan.monthly_price ? currency(plan.monthly_price) : t.contactPrice,
+    sub: '',
+    sort: plan.monthly_price ?? 0,
+  };
+};
 const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b) => a.localeCompare(b, lang));
 ---
 {plans.length > 0 && (
@@ -74,7 +102,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
                 data-compare-row
                 data-index={String(index)}
                 data-plan-id={plan.id}
-                data-price={String(plan.monthly_price ?? 0)}
+                data-price={String(priceCell(plan).sort)}
                 data-locations={JSON.stringify(plan.locations)}
                 data-search={`${plan.name} ${plan.cpu} ${plan.ram} ${plan.disk} ${plan.use_case} ${plan.locations.join(' ')}`.toLocaleLowerCase(lang)}
               >
@@ -87,7 +115,7 @@ const allLocations = [...new Set(plans.flatMap((p) => p.locations))].sort((a, b)
                 <td><span class="catalog-compare-mobile-label">{t.colRam}</span>{plan.ram}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colDisk}</span>{plan.disk}</td>
                 <td><span class="catalog-compare-mobile-label">{t.colRegion}</span><small>{plan.locations.join(', ')}</small></td>
-                <td><span class="catalog-compare-mobile-label">{t.colPrice}</span><strong>{plan.monthly_price ? currency(plan.monthly_price) : t.contactPrice}</strong></td>
+                <td><span class="catalog-compare-mobile-label">{t.colPrice}</span><strong>{priceCell(plan).main}</strong>{priceCell(plan).sub && <small>{priceCell(plan).sub}</small>}</td>
                 <td>
                   {orderable ? (
                     <a class="catalog-compare-cta" href={`/order/?type=${plan.panel_type === 'game' ? 'game' : plan.panel_type === 'code' ? 'code' : plan.kind}&plan=${plan.id}`}>

@@ -240,7 +240,7 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
   <title>{current.label} · {admin ? wt.adminTitle : wt.customerTitle} — Micahost</title>
   {modularUiCss && <style set:html={modularUiCss}></style>}
 </head>
-<body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue}>
+<body class="workspace-body" data-lang={wsLang} data-copied={wt.copied} data-copied-short={wt.copiedShort} data-copy-failed={wt.copyFailed} data-open-menu={wt.openMenu} data-close-menu={wt.closeMenu} data-email-hidden={wt.emailHiddenTitle} data-collapse-sidebar={wt.collapseSidebarTitle} data-expand-sidebar={wt.expandSidebarTitle} data-confirm-title={wt.confirmTitle} data-confirm-continue={wt.confirmContinue} data-flash-error={wt.flashGenericError} data-flash-saved={wt.flashGenericSaved}>
   <a class="skip-link" href="#workspace-main">{wt.skipToContent}</a>
   <div class="workspace-shell" data-ui-mode={uiMode}>
     <header class="ws-mobile-header"><a class="ws-brand" href="/"><img src="/micahost-logo-96.png" alt="" width="34" height="34" /><strong>micahost</strong></a><button class="ws-menu" type="button" aria-controls="workspace-sidebar" aria-expanded="false" aria-label={wt.openMenu}><span class="ws-menu-bars"></span></button></header>
@@ -607,17 +607,20 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
       </div>}
       {admin && section === 'cai-dat' && (() => {
         const reqTab = Astro.url.searchParams.get('tab');
-        const settingsTab = reqTab === 'mail' || reqTab === 'security' || reqTab === 'payment' || reqTab === 'database'
+        // Web-surface bughunt: payment gateways are full-admin only
+        // (read + write); non-full staff land on mail instead of a
+        // payment tab whose data is hidden and POSTs are rejected.
+        const settingsTab = reqTab === 'mail' || reqTab === 'security' || reqTab === 'database' || (reqTab === 'payment' && ownerAccess)
           ? reqTab
           : (smtpSaved || smtpVerify || smtpErr || emailStatus || emailErr)
             ? 'mail'
             : Astro.url.searchParams.get('saved') === 'security'
               ? 'security'
-              : 'payment';
+              : ownerAccess ? 'payment' : 'mail';
         return (
           <>
             <nav class="client-filter-tabs" style="margin-bottom: 16px;" aria-label={wsLang === 'en' ? 'Settings sections' : 'Danh mục cài đặt'}>
-              <a class:list={{ active: settingsTab === 'payment' }} href="/admin/settings/?tab=payment">{wsLang === 'en' ? 'Payment Gateways' : 'Cổng thanh toán'}</a>
+              {ownerAccess && <a class:list={{ active: settingsTab === 'payment' }} href="/admin/settings/?tab=payment">{wsLang === 'en' ? 'Payment Gateways' : 'Cổng thanh toán'}</a>}
               <a class:list={{ active: settingsTab === 'mail' }} href="/admin/settings/?tab=mail">{wsLang === 'en' ? 'SMTP & Email' : 'SMTP & Quản lý Mail'}</a>
               <a class:list={{ active: settingsTab === 'security' }} href="/admin/settings/?tab=security">{wsLang === 'en' ? 'Security & Login OTP' : 'Bảo mật & OTP'}</a>
               <a class:list={{ active: settingsTab === 'database' }} href="/admin/settings/?tab=database">{wsLang === 'en' ? 'Database' : 'Cơ sở dữ liệu'}</a>
@@ -1407,12 +1410,14 @@ const uiMode = Astro.cookies.get('micahost_ui_mode')?.value === 'classic' ? 'def
     const flashOk = flashParams.get('auto_saved') || flashParams.get('flash') || flashParams.get('saved');
     const flashErr = flashParams.get('auto_err') || flashParams.get('error');
     if (window.micaNotify) {
-      // Mã lỗi dạng slug (vd 'topup-amount') đã có banner inline giải
-      // thích tại chỗ — toast chỉ hiện thông điệp người đọc được.
+      // Web-surface bughunt: never toast raw ?saved=/?error= text — a
+      // crafted link could put arbitrary instructions ("transfer to
+      // STK...") inside the trusted UI. Inline banners already map
+      // known codes to localized copy; the toast stays generic.
       if (flashErr && flashErr.length > 2 && /\s/.test(flashErr)) {
-        window.micaNotify?.({ tone: 'danger', message: flashErr, duration: 5000 });
-      } else if (flashOk && flashOk.length > 2 && flashOk !== '1' && flashOk !== 'true' && flashOk !== 'security') {
-        window.micaNotify?.({ tone: 'success', message: flashOk, duration: 4200 });
+        window.micaNotify?.({ tone: 'danger', message: document.body.dataset.flashError || '', duration: 5000 });
+      } else if (flashOk && flashOk.length > 2 && flashOk !== '1' && flashOk !== 'true' && flashOk !== 'security' && /\s/.test(flashOk)) {
+        window.micaNotify?.({ tone: 'success', message: document.body.dataset.flashSaved || '', duration: 4200 });
       }
     }
 
