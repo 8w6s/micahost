@@ -1,0 +1,62 @@
+---
+import { getDbBackendState } from '../../server/db-backend';
+
+const state = getDbBackendState();
+const saved = Astro.url.searchParams.get('saved') === 'db-backend';
+const mirror = Astro.url.searchParams.get('mirror');
+const last = state.lastMirror;
+---
+<section class="db-backend" id="db-backend">
+  <h2>Cơ sở dữ liệu</h2>
+  <p class="hint">
+    SQLite là mặc định và là nguồn sự thật. <strong>Shibadb (beta)</strong> chạy song song dạng
+    shadow: mirror mọi bảng thành tài liệu key-value qua thư viện native, kiểm chứng số dòng
+    và checksum, rồi chụp snapshot dự phòng. Chưa thay thế đường ghi chính vì shibadb còn
+    pre-1.0, chưa qua kiểm toán độc lập.
+  </p>
+  {saved && <p class="ok">Đã lưu lựa chọn backend.</p>}
+  {mirror === 'ok' && <p class="ok">Mirror và kiểm chứng xong.</p>}
+  {mirror === 'err' && <p class="err">Mirror thất bại, xem nhật ký quản trị.</p>}
+  <dl>
+    <div><dt>Backend đang chọn</dt><dd>{state.mode === 'sqlite' ? 'SQLite (mặc định)' : 'Shibadb beta (shadow)'}</dd></div>
+    <div><dt>Thư viện native</dt><dd>{state.nativeAvailable ? state.nativeLibrary : 'Chưa có — đặt MICAHOST_SHIBADB_LIB hoặc vendor/shibadb/libshibadb.so'}</dd></div>
+    <div><dt>Tệp mirror</dt><dd>{state.mirrorPath}</dd></div>
+    <div><dt>Mirror gần nhất</dt><dd>{last ? `${new Date(last.at).toLocaleString('vi-VN')} · ${last.totalRows} dòng · checksum ${last.checksum.slice(0, 12)}… · ${last.verified ? 'đã kiểm chứng' : 'chưa khớp'}` : 'Chưa chạy'}</dd></div>
+  </dl>
+  <form method="post" action="/admin/settings/?tab=database">
+    <input type="hidden" name="intent" value="db-backend-mode" />
+    <label>
+      <input type="radio" name="mode" value="sqlite" checked={state.mode === 'sqlite'} />
+      SQLite (mặc định)
+    </label>
+    <label>
+      <input type="radio" name="mode" value="shibadb-beta" checked={state.mode === 'shibadb-beta'} disabled={!state.nativeAvailable} />
+      Shibadb beta (shadow + dự phòng)
+    </label>
+    <button type="submit">Lưu lựa chọn</button>
+  </form>
+  <form method="post" action="/admin/settings/?tab=database">
+    <input type="hidden" name="intent" value="db-backend-mirror" />
+    <button type="submit" disabled={!state.nativeAvailable}>Mirror sang shibadb ngay</button>
+  </form>
+  <p class="hint">
+    Về tấn công: API key-value không có cú pháp SQL nên đường mirror không có chỗ cho SQL
+    injection. Nó không sửa được thiếu phân quyền hay dữ liệu chưa kiểm tra, và thư viện C
+    native thêm bề mặt bộ nhớ riêng. Đường chính vẫn dựa vào truy vấn SQL có tham số.
+  </p>
+</section>
+<style>
+  .db-backend { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--border, #ccd4da); border-radius: 16px; background: var(--surface, #f2f3f4); }
+  .db-backend h2 { margin: 0; font-size: 18px; }
+  .hint { margin: 0; color: var(--muted, #1a3a5c); line-height: 1.55; }
+  .ok { color: #166534; font-weight: 700; }
+  .err { color: #b91c1c; font-weight: 700; }
+  dl { display: grid; gap: 8px; margin: 0; }
+  dl div { display: grid; grid-template-columns: 180px 1fr; gap: 12px; }
+  dt { font-weight: 700; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  button { min-height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border, #ccd4da); background: #075985; color: #fff; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  @media (max-width: 640px) { dl div { grid-template-columns: 1fr; gap: 2px; } }
+</style>

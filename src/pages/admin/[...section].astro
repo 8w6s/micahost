@@ -8,6 +8,7 @@ import { currentSessionToken } from '../../lib/session';
 import { resolveSupportEmail } from '../../lib/support-email';
 import { emailSafeTicketSubject } from '../../../server/support-notifications';
 import { allowAdminMailAction, clearSmtpPanelSettings, emailCustomerBilingual, getSmtpPanelSettings, saveSmtpPanelSettings, sendShopEmailBilingual, sendShopEmailDetailed, sendTestShopEmail, verifySmtpConnection, type SmtpPanelSettings } from '../../../server/notifications';
+import { mirrorSqliteToShibadb, setDbBackendMode } from '../../../server/db-backend';
 import { checkProxmoxConnection, clearProxmoxPanelSettings, getNextProxmoxVmid, getProxmoxPanelSettings, listProxmoxNodeNetworks, listProxmoxNodes, listProxmoxNodeStorages, listProxmoxNodeTemplates, listProxmoxTasks, proxmoxConfigured, saveProxmoxPanelSettings } from '../../../server/proxmox';
 import type { ProxmoxConnectionResult, ProxmoxNetworkBridge, ProxmoxNode, ProxmoxPanelSettings, ProxmoxPowerAction, ProxmoxStorage, ProxmoxTask, ProxmoxTemplate } from '../../../server/proxmox';
 import { createDirectAdminAccount, directAdminConfigured } from '../../../server/directadmin';
@@ -927,6 +928,22 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
   const form = await Astro.request.formData();
   const intent = String(form.get('intent') ?? 'bank');
   try {
+    if (intent === 'db-backend-mode' || intent === 'db-backend-mirror') {
+      if (!isFullAdmin(account.id)) throw new Error(rm.noPermission);
+      if (intent === 'db-backend-mode') {
+        const next = setDbBackendMode(String(form.get('mode') ?? 'sqlite'));
+        recordAdminAudit(account.id, 'Đổi backend cơ sở dữ liệu', 'settings', 'db_backend', next.mode, account.email);
+        return Astro.redirect('/admin/settings/?tab=database&saved=db-backend', 303);
+      }
+      try {
+        const report = mirrorSqliteToShibadb();
+        recordAdminAudit(account.id, 'Mirror SQLite sang shibadb beta', 'settings', 'db_backend', `${report.totalRows} rows verified=${report.verified}`, account.email);
+        return Astro.redirect('/admin/settings/?tab=database&mirror=ok', 303);
+      } catch (error) {
+        recordAdminAudit(account.id, 'Mirror shibadb thất bại', 'settings', 'db_backend', error instanceof Error ? error.message.slice(0, 160) : 'unknown', account.email);
+        return Astro.redirect('/admin/settings/?tab=database&mirror=err', 303);
+      }
+    }
     if (intent === 'toggle-ovh-backup') {
       const nextEnabled = form.get('enabled') === '1';
       saveOvhCloudSettings({ enabled: nextEnabled });
