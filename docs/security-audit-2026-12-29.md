@@ -70,6 +70,33 @@ images still open. Guard tests: `server/sec-final-residual.test.ts`
 (swap-after-open, fd-escape, unverifiable-fd, cap/missing/symlink,
 unconfined archive preserved).
 
+## Round 9 (patched, summary)
+Accessibility/mobile UX: auth bfcache dead-submit + revealed-password
+re-hide, admin OTP paste-strip/submit-lock/error association, guest QR
+countdown live-region (announce state changes only), custom-select
+reposition on resize/scroll, iOS focus-zoom floor, forced-colors
+focus outline, clipboard fallback that no longer claims copied on
+failure, table/progressbar/slider semantics, 44px toast target.
+Performance/DoS: in-flight joins for modpack metadata, OVH live
+catalog, stock-watch and agent stats/logs (stampede); backup tick
+3N queries folded into one scan; waitlist positions, quota,
+allocation and analytics aggregation in SQL; bounded rental sweep,
+wake sync, op-progress/throttle/image-token memory; cached bank
+list, settings readers select only consumed keys; analytics/
+allocation indexes. Guard tests: `server/sec-round9-perf.test.ts`.
+
+## Final summary (round 10, 2026-12-30)
+Rounds 1-9 plus the final residual audit are all merged to `main`.
+CI on `main` verified green (run 52602340070, head `eb7b588`:
+typecheck, full test suite, dependency audit, Astro build). No CI
+failure to fix. Stale merged branches/worktrees cleaned; unmerged
+`loop/*` branches and worktrees with untracked screenshots kept.
+Open Dependabot PRs (#26 checkout 7, #29 @types/bun, #30
+typescript 7 — its CI fails) left for a separate decision, not
+merged into this round. Remaining exposure is exactly the ranked
+residuals below; items 1, 2 and 4 need node/registry work, not
+panel patches.
+
 ## Residuals (known, documented, ranked)
 1. Disk sampler is reactive (<=60s); hard quota needs xfs project
    quotas. A tenant can fill node disk inside one sampler interval;
