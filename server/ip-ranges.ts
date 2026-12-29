@@ -96,7 +96,10 @@ function isNonPublicIpv6Bytes(bytes: number[]): boolean {
   // IPv4-mapped ::ffff:a.b.c.d and NAT64 64:ff9b::/96, 64:ff9b:1::/48.
   if (prefix([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff], 96)) return embeddedV4(12);
   if (prefix([0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0], 96)) return embeddedV4(12);
-  if (prefix([0x00, 0x64, 0xff, 0x9b, 0x00, 0x01], 48)) return embeddedV4(12);
+  // RFC 6052 /48: IPv4 sits in bytes 6-7 and 9-10 (byte 8 is reserved).
+  if (prefix([0x00, 0x64, 0xff, 0x9b, 0x00, 0x01], 48)) {
+    return isNonPublicIpv4Bytes([bytes[6], bytes[7], bytes[9], bytes[10]]);
+  }
   // 6to4 2002::/16 embeds the IPv4 relay in bytes 2..5.
   if (prefix([0x20, 0x02], 16)) return embeddedV4(2);
   // Teredo 2001:0000::/32 embeds a (possibly private) server IPv4.
@@ -104,6 +107,7 @@ function isNonPublicIpv6Bytes(bytes: number[]): boolean {
   return prefix([0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], 64) // discard-only 100::/64
     || prefix([0x20, 0x01, 0x00, 0x02, 0x00, 0x00], 48) // benchmarking
     || prefix([0x20, 0x01, 0x0d, 0xb8], 32) // documentation
+    || prefix([0x3f, 0xff, 0x00], 20) // documentation 3fff::/20 (RFC 9637)
     || prefix([0x20, 0x01, 0x00, 0x10], 28) // ORCHID (deprecated)
     || prefix([0x20, 0x01, 0x00, 0x20], 28) // ORCHIDv2
     || prefix([0x5f, 0x00], 16) // SRv6 SIDs

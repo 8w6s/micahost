@@ -39,9 +39,36 @@ export function ensurePaymentReconciliationSchema(db: Database): void {
     created_at INTEGER NOT NULL,
     resolved_at INTEGER,
     resolved_by INTEGER,
-    resolution_note TEXT NOT NULL DEFAULT '',
-    UNIQUE(provider, external_id)
+    resolution_note TEXT NOT NULL DEFAULT ''
   )`);
+  // Bughunt16: uniqueness must be pending-only. The legacy table-level
+  // UNIQUE(provider, external_id) blocked a NEW hold for the same gateway
+  // event after the first was resolved (PayPal dispute RESOLVED after an
+  // early-resolved CREATED, crypto refunded_after_settle after failed),
+  // silently losing real money from the admin queue. Rebuild legacy tables.
+  const tableSql = db.query<{ sql: string }, []>(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payment_reconciliation_holds'",
+  ).get()?.sql ?? '';
+  if (/UNIQUE\s*\(\s*provider\s*,\s*external_id\s*\)/i.test(tableSql)) {
+    db.transaction(() => {
+      db.run(`CREATE TABLE payment_reconciliation_holds_new (
+        id TEXT PRIMARY KEY, provider TEXT NOT NULL, external_id TEXT NOT NULL,
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        invoice_numbers TEXT NOT NULL DEFAULT '[]', reason TEXT NOT NULL,
+        payload TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'resolved')),
+        created_at INTEGER NOT NULL, resolved_at INTEGER, resolved_by INTEGER,
+        resolution_note TEXT NOT NULL DEFAULT '')`);
+      db.run(`INSERT INTO payment_reconciliation_holds_new
+        SELECT id, provider, external_id, amount, invoice_numbers, reason,
+          payload, status, created_at, resolved_at, resolved_by, resolution_note
+        FROM payment_reconciliation_holds`);
+      db.run('DROP TABLE payment_reconciliation_holds');
+      db.run('ALTER TABLE payment_reconciliation_holds_new RENAME TO payment_reconciliation_holds');
+    }).immediate();
+  }
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS payment_reconciliation_holds_pending_unique
+    ON payment_reconciliation_holds(provider, external_id) WHERE status = 'pending'`);
   db.run(`CREATE INDEX IF NOT EXISTS payment_reconciliation_holds_status
     ON payment_reconciliation_holds(status, created_at DESC)`);
   schemaReadyFor.add(db);
@@ -67,25 +94,24 @@ export function recordPaymentReconciliationHold(input: {
   const result = db.query(`INSERT INTO payment_reconciliation_holds
     (id, provider, external_id, amount, invoice_numbers, reason, payload, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(provider, external_id) DO UPDATE SET
-      amount = excluded.amount,
-      invoice_numbers = excluded.invoice_numbers,
-      reason = excluded.reason,
-      payload = excluded.payload
-    WHERE payment_reconciliation_holds.status = 'pending'`)
+    ON CONFLICT(provider, external_id) WHERE status = 'pending' DO UPDATE SET
+      amount = MAX(payment_reconciliation_holds.amount, excluded.amount),
+      invoice_numbers = CASE WHEN excluded.amount >= payment_reconciliation_holds.amount
+        THEN excluded.invoice_numbers ELSE payment_reconciliation_holds.invoice_numbers END,
+      reason = CASE WHEN excluded.amount >= payment_reconciliation_holds.amount
+        THEN excluded.reason ELSE payment_reconciliation_holds.reason END,
+      payload = CASE WHEN excluded.amount >= payment_reconciliation_holds.amount
+        THEN excluded.payload ELSE payment_reconciliation_holds.payload END`)
     .run(id, input.provider.slice(0, 40), input.externalId.slice(0, 200), input.amount,
       JSON.stringify(input.invoiceNumbers.slice(0, 20)), input.reason.slice(0, 200),
       (input.payload ?? '').slice(0, 8000), input.now ?? Date.now());
   if (result.changes === 1) {
     const row = db.query<{ id: string }, [string, string]>(
-      'SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ?',
+      "SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ? AND status = 'pending'",
     ).get(input.provider.slice(0, 40), input.externalId.slice(0, 200));
     return row?.id ?? id;
   }
-  const existing = db.query<{ id: string }, [string, string]>(
-    'SELECT id FROM payment_reconciliation_holds WHERE provider = ? AND external_id = ?',
-  ).get(input.provider.slice(0, 40), input.externalId.slice(0, 200));
-  return existing?.id ?? null;
+  return null;
 }
 
 /** Count+total for badges/dashboard (perf 2026-12-27). */
@@ -113,8 +139,9 @@ export function listPaymentReconciliationHolds(
       'SELECT * FROM payment_reconciliation_holds ORDER BY created_at DESC LIMIT ?',
     ).all(capped);
   }
+  const order = status === 'resolved' ? 'DESC' : 'ASC';
   return db.query<PaymentReconciliationHold, [string, number]>(
-    'SELECT * FROM payment_reconciliation_holds WHERE status = ? ORDER BY created_at ASC, rowid ASC LIMIT ?',
+    `SELECT * FROM payment_reconciliation_holds WHERE status = ? ORDER BY created_at ${order}, rowid ${order} LIMIT ?`,
   ).all(status, capped);
 }
 

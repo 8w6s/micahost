@@ -9,7 +9,7 @@
  * command text is truncated because it can carry customer secrets.
  */
 
-const SENSITIVE_GET_ACTIONS = new Set(['file', 'files-read', 'logs', 'snap-export', 'game-backup-download']);
+const SENSITIVE_GET_ACTIONS = new Set(['file', 'files', 'files-list', 'files-read', 'config', 'logs', 'snap-export', 'game-backup-download']);
 
 export function shouldAuditPanelAction(
   method: string,
@@ -32,6 +32,12 @@ export function panelAuditDetail(
   url: URL,
 ): string {
   const parts: string[] = [];
+  // Bughunt16: cmd first — padding dir/path fields must not push the
+  // exec/command text past the 180-char audit truncation.
+  if (action === 'command' || action === 'exec') {
+    const command = clean(body?.command, 160);
+    if (command) parts.push(`cmd=${command}`);
+  }
   const directory = clean(body?.directory) || clean(url.searchParams.get('directory') ?? '');
   if (directory) parts.push(`dir=${directory}`);
   const file = clean(body?.file) || clean(body?.path) || clean(url.searchParams.get('file') ?? '')
@@ -67,10 +73,6 @@ export function panelAuditDetail(
     const installId = clean(body?.installId, 80);
     if (source || kind || project) parts.push(`addon=${source}/${kind}/${project}${version ? `@${version}` : ''}`);
     if (installId) parts.push(`install=${installId.slice(0, 8)}`);
-  }
-  if (action === 'command' || action === 'exec') {
-    const command = clean(body?.command, 160);
-    if (command) parts.push(`cmd=${command}`);
   }
   return parts.join(' ').slice(0, 180);
 }
