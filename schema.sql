@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 74 tables, 86 indexes.
+-- Objects: 74 tables, 87 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.)
@@ -1007,6 +1007,8 @@ CREATE TABLE wallet_transactions (
 
 CREATE INDEX abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
 
+CREATE UNIQUE INDEX accounts_email_lower_unique ON accounts(LOWER(email));
+
 CREATE UNIQUE INDEX accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
 
 CREATE INDEX admin_audit_created ON admin_audit_logs(created_at DESC);
@@ -1067,7 +1069,7 @@ CREATE INDEX login_history_created ON login_history(created_at);
 
 CREATE INDEX login_history_owner ON login_history(account_id, created_at DESC);
 
-CREATE UNIQUE INDEX login_history_token ON login_history(token_hash);
+CREATE UNIQUE INDEX login_history_token ON login_history(token_hash) WHERE token_hash <> '';
 
 CREATE INDEX login_otp_expiry ON login_otp_challenges(expires_at);
 
