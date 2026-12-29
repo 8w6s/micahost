@@ -1,13 +1,19 @@
 import type { APIRoute } from 'astro';
 import { currentAccount } from '../../../lib/session';
-import { hasStaffPermission, listAccountsWithStats } from '../../../../server/accounts';
+import { hasStaffPermission, listAccountsWithStats, sessionCanAccessAdmin } from '../../../../server/accounts';
 import { listAdminAuditLogs, listAdminInvoices, listAdminOrders, listAdminServices, listIpPool, recordAdminAudit } from '../../../../server/shop';
+import { RateLimiter } from '../../../../server/rate-limit';
+
+const exportLimiter = new RateLimiter();
 
 export const prerender = false;
 
 function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const safe = /^[\s\u0000-\u001f]*[=+\-@]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
+  /* Formula-injection guard, but a pure number (negative balance /
+     amount) must stay numeric or spreadsheets read it as text. */
+  const pureNumber = /^-?\d+(\.\d+)?$/.test(raw.trim());
+  const safe = !pureNumber && (/^[\s\u0000-\u001f]*[=+\-@]/.test(raw) || /^[\t\r\n]/.test(raw)) ? `'${raw}` : raw;
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
@@ -16,12 +22,32 @@ function toCsv(headers: string[], rows: unknown[][]): string {
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
 
-const formatIso = (ts?: number | null) => (ts && ts > 0 ? new Date(ts).toISOString() : '');
+const formatIso = (ts?: number | null) => {
+  if (!ts || ts <= 0 || !Number.isFinite(ts)) return '';
+  const date = new Date(ts);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+};
 
 export const GET: APIRoute = (context) => {
   const account = currentAccount(context);
   if (!account || account.role !== 'admin') {
     return new Response('Forbidden', { status: 403 });
+  }
+  /* Defense in depth (api-authz): the middleware OTP gate keys on
+     path prefixes; re-check here so a routing variant can never
+     export PII on a pre-OTP admin session. */
+  if (!sessionCanAccessAdmin(account)) {
+    return new Response('Forbidden', { status: 403 });
+  }
+  /* GET with an audit side-effect: refuse cross-site top-level
+     navigations forcing a download + audit spam (SameSite=Lax
+     still sends the cookie on those). Direct typing sends 'none'. */
+  const secFetchSite = context.request.headers.get('sec-fetch-site');
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return new Response('Forbidden', { status: 403 });
+  }
+  if (!exportLimiter.allow(`admin-export:${account.id}`, 10, 60_000)) {
+    return new Response('Too many exports', { status: 429, headers: { 'cache-control': 'no-store' } });
   }
 
   const type = context.url.searchParams.get('type') ?? 'invoices';
@@ -33,8 +59,11 @@ export const GET: APIRoute = (context) => {
     'ip-pool': 2,
     audit: 6,
   };
+  /* hasOwn: type=__proto__/constructor/toString must not inherit a
+     "bit" from Object.prototype (500 for staff, empty 200 + fake
+     audit row for full-admin). */
+  if (!Object.hasOwn(permissionByType, type)) return new Response('Unsupported export type', { status: 400 });
   const bit = permissionByType[type];
-  if (bit === undefined) return new Response('Unsupported export type', { status: 400 });
   if (!hasStaffPermission(account.id, bit)) return new Response('Forbidden', { status: 403 });
   const query = (context.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('vi');
   const statusFilter = context.url.searchParams.get('status') ?? 'all';
@@ -95,8 +124,12 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'customers') {
-    const rows = listAccountsWithStats().filter((a) =>
-      (statusFilter === 'all' || a.role === statusFilter)
+    const allCustomers = listAccountsWithStats();
+    if (allCustomers.length > 1000) truncatedAt = 1000;
+    const rows = allCustomers.slice(0, 1000).filter((a) =>
+      (statusFilter === 'all' || (statusFilter === 'banned'
+        ? a.banned_at !== null && a.banned_at > 0
+        : a.role === statusFilter))
       && (!query || a.email.toLocaleLowerCase('vi').includes(query) || (a.full_name || '').toLocaleLowerCase('vi').includes(query) || String(a.id) === query),
     );
     csvBody = toCsv(
@@ -135,7 +168,9 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'ip-pool') {
-    const rows = listIpPool({ status: statusFilter, query });
+    const allIps = listIpPool({ status: statusFilter, query });
+    if (allIps.length > 1000) truncatedAt = 1000;
+    const rows = allIps.slice(0, 1000);
     csvBody = toCsv(
       ['IP', 'CIDR', 'Gateway', 'Node', 'Vi tri', 'Bridge', 'Trang thai', 'Dich vu', 'Email khach', 'Hostname', 'Ghi chu', 'Cap nhat'],
       rows.map((ip) => [
@@ -154,8 +189,10 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'audit') {
-    const rows = listAdminAuditLogs(500, query);
-    if (rows.length >= 500) truncatedAt = 500;
+    /* listAdminAuditLogs clamps to 300; asking for 500 made the
+       TRUNCATED marker unreachable and silently dropped rows. */
+    const rows = listAdminAuditLogs(300, query);
+    if (rows.length >= 300) truncatedAt = 300;
     csvBody = toCsv(
       ['ID', 'Thoi gian', 'Admin', 'Hanh dong', 'Doi tuong', 'Target ID', 'Chi tiet'],
       rows.map((l) => [l.id, formatIso(l.created_at), l.actor_email, l.action, l.target_type, l.target_id, l.detail]),
@@ -170,7 +207,7 @@ export const GET: APIRoute = (context) => {
     'admin.export_csv',
     type,
     stamp,
-    `Xuất báo cáo CSV (${type}${query ? `, q=${query}` : ''})`,
+    `Xuất báo cáo CSV (${type}, status=${statusFilter.slice(0, 40)}${query ? `, q=${query.replace(/[\r\n]+/g, ' ').slice(0, 80)}` : ''}${truncatedAt ? ', truncated' : ''})`,
     account.email,
   );
 
