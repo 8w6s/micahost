@@ -61,16 +61,6 @@ const summarizeGroup = (group: typeof plans, fallback: string) => {
 const hostingPath = '/hosting/#cau-hinh';
 const vpsPath = '/vps/#cau-hinh';
 const paymentAvailability = getPaymentAvailability();
-// Real-logic R8: the hero payment claim is built from what is actually
-// configured/open — never promise VietQR/Crypto checkout that is off.
-const payMethods = [
-  paymentAvailability.vietqr ? 'VietQR' : null,
-  paymentAvailability.crypto ? 'Crypto' : null,
-  paymentAvailability.paypal ? 'PayPal' : null,
-].filter(Boolean);
-const payClaim = checkoutAvailable && payMethods.length
-  ? (lang === 'en' ? `pay by ${payMethods.join(' / ')}` : `thanh toán ${payMethods.join(' / ')}`)
-  : (lang === 'en' ? 'payment methods shown at checkout' : 'phương thức thanh toán hiện ở bước thanh toán');
 // Hero copy (user 2026-12-27): solo or group, session/play-hours/month
 // up front; split-bill is one feature in the panel demo, not the hook.
 // Gradient highlight (user 2026-12-29, HoYoverse account landing as
@@ -79,9 +69,12 @@ const payClaim = checkoutAvailable && payMethods.length
 const heroTitleWords = m.landing.heroTitleTop.split(' ');
 const heroTitleBefore = heroTitleWords.slice(0, -2).join(' ');
 const heroTitleHighlight = heroTitleWords.slice(-2).join(' ');
+// Copywriting pass (2026-12-29, diagnosis B/C): scene + price anchor +
+// differentiator (auto-sleep at 0₫), no hype. Prices come from the same
+// entry-price source as the facts row; draft state stays labeled below.
 const heroDesc = lang === 'en'
-  ? `${vpsEnabled ? 'Code/bot, hosting and Cloud VPS plans are listed below. ' : 'Code/bot and hosting plans are listed below. '}Each plan states its specs, price and server location; ${payClaim}.`
-  : `${vpsEnabled ? 'Gói code/bot, hosting và Cloud VPS ở phần dưới. ' : 'Gói code/bot và hosting ở phần dưới. '}Mỗi gói ghi cấu hình, giá và vị trí máy chủ; ${payClaim}.`;
+  ? `A 3-hour session starts at ${fmtVnd(heroSessionVnd)}. The server sleeps when empty and sleep hours cost 0₫; monthly plans are listed below with specs, price and location.`
+  : `Buổi chơi 3 giờ từ ${fmtVnd(heroSessionVnd)}. Server tự ngủ khi vắng người, giờ ngủ tính 0₫; gói tháng ở phần dưới, mỗi gói ghi cấu hình, giá và vị trí máy chủ.`;
 
 const questions = [
   vpsEnabled
