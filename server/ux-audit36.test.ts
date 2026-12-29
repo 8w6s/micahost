@@ -79,7 +79,7 @@ describe('ux36 accessibility comprehension', () => {
     for (const floor of ['minmax(min(235px, 100%), 1fr)', 'minmax(min(260px, 100%), 1fr)', 'minmax(min(220px, 100%), 1fr)']) {
       expect(css).toContain(floor);
     }
-    expect(css).toContain('.hero-demo-steps { display: inline-flex; flex-wrap: wrap;');
+    expect(css).toContain('.hero-receipt { position: relative; width: min(460px, 100%);');
     expect(css).toContain('.faq-layout > * { min-width: 0; }');
     const pc = read('src/components/PricingCompare.astro');
     expect(pc).toContain('minmax(min(260px, 100%), 5fr) minmax(0, 7fr)');

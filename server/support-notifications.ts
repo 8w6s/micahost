@@ -16,7 +16,7 @@ const TICKETS_PERMISSION_BIT = 4;
 export function supportEmailRecipients(): string[] {
   const rows = database().query<{ id: number; email: string }, []>(
     `SELECT id, email FROM accounts
-     WHERE role = 'admin' AND COALESCE(banned_at, 0) = 0
+     WHERE role = 'admin' AND COALESCE(banned_at, 0) <= 0
      ORDER BY id`,
   ).all();
   return rows

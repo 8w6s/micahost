@@ -775,7 +775,7 @@ export const adminEn = {
     walletBtn: 'Adjust Wallet',
     demoteConfirmPrefix: 'Demote',
     demoteConfirmSuffix: 'to Customer?',
-    promoteConfirmPrefix: 'Grant Administrator role to',
+    promoteConfirmPrefix: 'Grant full administrator access (unrestricted, no staff-role limits) to',
     demoteTitle: 'Demote Account',
     promoteTitle: 'Grant Admin Role',
     demoteLabel: 'Demote',

@@ -32,7 +32,7 @@ const q = query.trim().toLowerCase();
 const filtered = accounts.filter((item) => {
   if (roleFilter === 'customer' && item.role !== 'customer') return false;
   if (roleFilter === 'admin' && item.role !== 'admin') return false;
-  if (roleFilter === 'banned' && !item.banned_at) return false;
+  if (roleFilter === 'banned' && !(item.banned_at !== null && item.banned_at !== undefined && item.banned_at > 0)) return false;
   if (
     q
     && !item.email.toLowerCase().includes(q)
@@ -54,7 +54,7 @@ const isDemoAccount = (item: AdminAccountRow) => item.email.toLowerCase().endsWi
 const liveAccounts = accounts.filter((item) => !isDemoAccount(item));
 const totalCustomers = liveAccounts.filter((item) => item.role === 'customer').length;
 const totalAdmins = liveAccounts.filter((item) => item.role === 'admin').length;
-const bannedCount = accounts.filter((item) => Boolean(item.banned_at)).length;
+const bannedCount = accounts.filter((item) => item.banned_at !== null && item.banned_at !== undefined && item.banned_at > 0).length;
 const demoAccounts = accounts.length - liveAccounts.length;
 const activeSessions = liveAccounts.reduce((sum, item) => sum + item.active_sessions, 0);
 // Perf 2026-12-27: rendering every account was 10.4MB HTML at 2k
@@ -129,7 +129,7 @@ const capNote = filtered.length > rendered.length
         <tbody>
           {rendered.map((row) => {
             const isSelf = row.id === currentAccountId;
-            const isBanned = Boolean(row.banned_at);
+            const isBanned = row.banned_at !== null && row.banned_at !== undefined && row.banned_at > 0;
             const nextRole = row.role === 'admin' ? 'customer' : 'admin';
             return (
               <tr class:list={{ 'is-banned-row': isBanned }}>

@@ -775,7 +775,7 @@ export const adminVi = {
     walletBtn: 'Điều chỉnh Ví',
     demoteConfirmPrefix: 'Hạ quyền',
     demoteConfirmSuffix: 'xuống Khách hàng?',
-    promoteConfirmPrefix: 'Cấp quyền Quản trị viên cho',
+    promoteConfirmPrefix: 'Cấp quyền quản trị tối cao (toàn quyền, không giới hạn nhóm quyền) cho',
     demoteTitle: 'Hạ quyền tài khoản',
     promoteTitle: 'Cấp quyền quản trị',
     demoteLabel: 'Hạ quyền',

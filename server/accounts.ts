@@ -1290,7 +1290,22 @@ export async function authenticate(identifier: string, password: string): Promis
       COALESCE(created_at, 0) AS created_at, banned_at, password_hash
     FROM accounts WHERE ${byEmail ? 'email = ?' : "LOWER(username) = ? AND username <> ''"}
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
-  const hash = row?.password_hash ?? await (dummyHash ??= hashPassword(randomBytes(32).toString('hex')));
+  let hash = row?.password_hash;
+  if (!hash) {
+    // B3 (accounts review): never cache a rejected dummy-hash promise —
+    // one busy moment would break unknown-email logins until restart
+    // and leak which emails exist. Clear the cache so the next
+    // attempt retries.
+    if (!dummyHash) {
+      const pending = hashPassword(randomBytes(32).toString('hex'));
+      const cached: Promise<string> = pending.catch((err) => {
+        if (dummyHash === cached) dummyHash = undefined;
+        throw err;
+      });
+      dummyHash = cached;
+    }
+    hash = await dummyHash;
+  }
   if (!await verifyPassword(password, hash) || !row || (row.banned_at !== null && row.banned_at > 0)) return null;
   return {
     id: row.id,
@@ -1313,14 +1328,20 @@ export async function changePassword(accountId: number, sessionToken: string | u
   // A hijacked session must not get unlimited guesses at the current
   // password (auth M4): only failures count, success clears the bucket.
   const failureKey = `change-password:${accountId}`;
-  if (changePasswordFailures.exhausted(failureKey, CHANGE_PASSWORD_MAX_FAILURES)) {
+  // B1 (accounts review): reserve the attempt synchronously, before
+  // the Argon2 verify await. Checking exhausted() first and recording
+  // only on failure let a hijacked session fire dozens of parallel
+  // guesses that all passed the check before any failure landed.
+  // Success clears the bucket below, so only failures + in-flight
+  // attempts count against the limit.
+  if (!changePasswordFailures.allow(failureKey, CHANGE_PASSWORD_MAX_FAILURES, CHANGE_PASSWORD_WINDOW_MS)) {
     throw new Error('rate limited');
   }
   const account = database().query<{ password_hash: string }, [number]>(
     'SELECT password_hash FROM accounts WHERE id = ?'
   ).get(accountId);
   if (!account || !await verifyPassword(currentPassword, account.password_hash)) {
-    changePasswordFailures.record(failureKey, CHANGE_PASSWORD_WINDOW_MS);
+    // Attempt already reserved above; it stays counted as a failure.
     throw new Error('invalid password');
   }
   changePasswordFailures.clear(failureKey);
@@ -1548,7 +1569,7 @@ export function sessionAccount(token: string | undefined) {
       accounts.banned_at, COALESCE(accounts.ban_reason, '') AS ban_reason,
       accounts.email_verified_at, sessions.otp_verified_at AS session_otp_verified_at
     FROM sessions JOIN accounts ON accounts.id = sessions.account_id
-    WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) = 0
+    WHERE token_hash = ? AND expires_at > ? AND COALESCE(accounts.banned_at, 0) <= 0
   `).get(tokenHash(token), Date.now());
 }
 
@@ -1677,16 +1698,19 @@ export async function adminUpdateCustomerAccount(
     assertCanManageAccount(actorAccountId, targetAccountId);
     const actor = db.query<{ role: Role }, [number]>('SELECT role FROM accounts WHERE id = ?').get(actorAccountId);
     if (actor?.role !== 'admin') throw new Error('Quyền quản trị đã thay đổi.');
-    // Hunt63: re-check inside the transaction — permissions may have
-    // been downgraded while the new password was hashing.
-    if (sensitiveChange && !isFullAdmin(actorAccountId)) {
-      throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
-    }
-
     const target = db.query<{ id: number; email: string; full_name: string }, [number]>(
       "SELECT id, email, COALESCE(full_name, '') AS full_name FROM accounts WHERE id = ?"
     ).get(targetAccountId);
     if (!target) throw new Error('Tài khoản không còn tồn tại.');
+    // Hunt63 + B2 (accounts review): re-check inside the transaction —
+    // permissions may have been downgraded while the new password was
+    // hashing, and the target email itself may have changed in that
+    // window, turning a profile-only edit into an email change.
+    // Recompute sensitivity from the fresh row, never the pre-hash one.
+    const sensitiveChangeInTx = Boolean(nextHash) || normalizeEmail(target.email) !== nextEmail;
+    if (sensitiveChangeInTx && !isFullAdmin(actorAccountId)) {
+      throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
+    }
 
     const conflict = db.query<{ id: number }, [string, number]>(
       'SELECT id FROM accounts WHERE email = ? AND id <> ?'
@@ -1798,10 +1822,13 @@ export function getAccountBanStatus(identifier: string): { banned: boolean; bann
     )
     .get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   if (!row) return null;
+  // B6 (accounts review): one canonical rule everywhere — only
+  // banned_at > 0 is a ban; NULL/0/negative legacy values are not.
+  const banned = row.banned_at !== null && row.banned_at > 0;
   return {
-    banned: row.banned_at !== null,
-    bannedAt: row.banned_at,
-    reason: row.ban_reason || '',
+    banned,
+    bannedAt: banned ? row.banned_at : null,
+    reason: banned ? row.ban_reason || '' : '',
   };
 }
 
@@ -1886,12 +1913,15 @@ export function listStaffRoles(): StaffRoleRow[] {
 }
 
 export function staffPermissionMask(accountId: number): bigint | null {
-  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null }, [number]>(`
-    SELECT a.role, a.staff_role_id, r.permissions_mask
+  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null; banned_at: number | null }, [number]>(`
+    SELECT a.role, a.staff_role_id, r.permissions_mask, a.banned_at
     FROM accounts a LEFT JOIN staff_roles r ON r.id = a.staff_role_id
     WHERE a.id = ?
   `).get(accountId);
-  if (!row || row.role !== 'admin') return 0n;
+  // B5 (accounts review): a banned account holds no staff power at
+  // this layer either, not only at session lookup. 0n (not null) so
+  // a banned full admin is never read as unrestricted.
+  if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return 0n;
   if (!row.staff_role_id) return null; // full admin: unrestricted
   return row.permissions_mask ? BigInt(row.permissions_mask) : 0n;
 }
@@ -2052,10 +2082,11 @@ export function revokeStaffMember(input: { targetAccountId: number; actorAccount
 }
 
 export function isFullAdmin(accountId: number): boolean {
-  const row = database().query<{ role: Role; staff_role_id: string | null }, [number]>(
-    'SELECT role, staff_role_id FROM accounts WHERE id = ?'
+  const row = database().query<{ role: Role; staff_role_id: string | null; banned_at: number | null }, [number]>(
+    'SELECT role, staff_role_id, banned_at FROM accounts WHERE id = ?'
   ).get(accountId);
-  return row?.role === 'admin' && !row.staff_role_id;
+  return row?.role === 'admin' && !row.staff_role_id
+    && !(row.banned_at !== null && row.banned_at > 0);
 }
 
 function assertCanManageAccount(actorId: number, targetId: number) {
@@ -2067,13 +2098,13 @@ function assertCanManageAccount(actorId: number, targetId: number) {
 }
 
 export function hasStaffPermission(accountId: number, bit: number): boolean {
-  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null }, [number]>(`
-    SELECT a.role, a.staff_role_id, r.permissions_mask
+  const row = database().query<{ role: Role; staff_role_id: string | null; permissions_mask: string | null; banned_at: number | null }, [number]>(`
+    SELECT a.role, a.staff_role_id, r.permissions_mask, a.banned_at
     FROM accounts a
     LEFT JOIN staff_roles r ON r.id = a.staff_role_id
     WHERE a.id = ?
   `).get(accountId);
-  if (!row || row.role !== 'admin') return false;
+  if (!row || row.role !== 'admin' || (row.banned_at !== null && row.banned_at > 0)) return false;
   if (!row.staff_role_id) return true;
   if (!row.permissions_mask) return false;
   return (BigInt(row.permissions_mask) & (1n << BigInt(bit))) !== 0n;
@@ -2247,7 +2278,7 @@ export function sessionCanAccessAdmin(
 /** Admin/staff accounts that have not completed OTP enrollment yet. */
 export function countUnenrolledAdmins(): number {
   return database().query<{ count: number }, []>(
-    "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND email_verified_at IS NULL AND COALESCE(banned_at, 0) = 0",
+    "SELECT COUNT(*) AS count FROM accounts WHERE role = 'admin' AND email_verified_at IS NULL AND COALESCE(banned_at, 0) <= 0",
   ).get()?.count ?? 0;
 }
 
