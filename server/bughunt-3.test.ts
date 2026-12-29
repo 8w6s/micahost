@@ -126,14 +126,14 @@ test('M11: malformed encryption key fails closed, previous key decrypts + rotate
 test('M11: settings secrets stored encrypted, read back plaintext', () => {
   payments.saveSepaySettings({
     enabled: true, bank_code: 'MB', account_number: '1234567890',
-    account_name: 'Example Account', webhook_token: 'sepay-secret-token-123',
+    account_name: 'Example Account', webhook_token: 'sepay-secret-token-123-0123456789',
   } as never);
   const raw = db.query<{ value: string }, []>(
     "SELECT value FROM shop_settings WHERE key = 'sepay_settings'",
   ).get()!.value;
-  expect(raw).not.toContain('sepay-secret-token-123');
+  expect(raw).not.toContain('sepay-secret-token-123-0123456789');
   expect(raw).toContain('enc:v1:');
-  expect(payments.getSepaySettings().webhook_token).toBe('sepay-secret-token-123');
+  expect(payments.getSepaySettings().webhook_token).toBe('sepay-secret-token-123-0123456789');
 });
 
 /* ---------------- M12 / H4 env + PayPal ---------------- */

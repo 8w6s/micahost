@@ -32,10 +32,11 @@ export const POST: APIRoute = async ({ request, locals, url, redirect }) => {
     reservationReference = reservation.reference;
     if (reservation.existing) return redirect(reservation.existing.invoiceUrl, 303);
     const origin = (process.env.MICAHOST_ORIGIN ?? '').trim().replace(/\/+$/, '') || url.origin;
-    const created = await createNowPaymentsInvoice(invoice, origin, fiat);
+    const created = await createNowPaymentsInvoice(invoice, origin, fiat, reservationReference);
     completeGatewayReservation(reservationReference, `NOWPAY-${created.id}`, {
       gateway: 'nowpayments',
       providerInvoiceId: created.id,
+      attemptReference: reservationReference,
       invoiceUrl: created.invoiceUrl,
       priceAmount: created.priceAmount,
       priceCurrency: created.priceCurrency,
