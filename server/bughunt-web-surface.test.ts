@@ -101,7 +101,7 @@ describe('bughunt web-surface', () => {
 
   test('management_url renders https-only; cloud-init password autocomplete', () => {
     const panel = read('src/components/ServerControlPanel.astro');
-    expect(panel).toContain('const managementUrl = service.management_url');
+    expect(panel).toContain('const safeManagementUrl = customerPanelUrl(service.management_url);');
     expect(panel).not.toContain('href={service.management_url}');
     expect(panel.split('autocomplete="new-password"').length - 1).toBeGreaterThanOrEqual(2);
   });

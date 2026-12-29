@@ -2409,7 +2409,7 @@ function safeOtpNextPath(nextPath: string): string {
 export const LOGIN_OTP_MAX_FAILED_PER_HOUR = 20;
 export const LOGIN_OTP_RATE_LIMITED = 'otp-rate-limited';
 
-function recentOtpFailureCount(db: ReturnType<typeof database>, accountId: number, now: number): number {
+function recentFailureCount(db: ReturnType<typeof database>, accountId: number, now: number): number {
   db.query('DELETE FROM login_otp_failures WHERE account_id = ? AND failed_at <= ?')
     .run(accountId, now - LOGIN_OTP_FAILURE_WINDOW_MS);
   return db.query<{ n: number }, [number, number]>(
@@ -2426,7 +2426,7 @@ export function createLoginOtpChallenge(accountId: number, nextPath = '') {
   const code = String(randomInt(100_000, 1_000_000));
   const codeHash = otpCodeHash(challengeId, code);
   const run = db.transaction(() => {
-    if (recentOtpFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+    if (recentFailureCount(db, accountId, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       throw new Error(LOGIN_OTP_RATE_LIMITED);
     }
     db.query('DELETE FROM login_otp_challenges WHERE expires_at <= ? OR account_id = ?').run(now, accountId);
@@ -2455,7 +2455,7 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
       if (row) db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
       return null;
     }
-    if (recentOtpFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+    if (recentFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
       db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
       return null;
     }
@@ -2464,7 +2464,7 @@ export function verifyLoginOtpChallenge(challengeId: string, code: string, expec
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
       db.query('UPDATE login_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ?').run(challengeId);
       db.query('INSERT INTO login_otp_failures (account_id, failed_at) VALUES (?, ?)').run(row.account_id, now);
-      if (recentOtpFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
+      if (recentFailureCount(db, row.account_id, now) >= LOGIN_OTP_MAX_FAILED_PER_HOUR) {
         db.query('DELETE FROM login_otp_challenges WHERE challenge_id = ?').run(challengeId);
       }
       return null;

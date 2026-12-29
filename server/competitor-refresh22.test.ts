@@ -70,7 +70,7 @@ describe('competitor-refresh22 account-security truth is public and true', () =>
     }
     // Admin toggle label: switch = customers; admin OTP always on.
     const admin = read('src/components/AdminSecuritySettings.astro');
-    expect(admin).toContain('khi khách đăng nhập và đăng ký mới (OTP admin/nhân sự luôn bật');
+    expect(admin).toContain('khi khách đăng nhập và đăng ký mới (OTP admin/nhân sự luôn bật, không tắt được ở đây)');
     expect(admin).not.toContain('khi mọi tài khoản đăng nhập');
   });
 

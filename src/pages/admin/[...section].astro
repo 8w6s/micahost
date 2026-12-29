@@ -408,6 +408,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
     let gateway = String(form.get('gateway') ?? '').trim() || undefined;
     const nameserver = String(form.get('nameserver') ?? '').trim() || undefined;
     const ciPassword = String(form.get('cipassword') ?? '') || undefined;
+    if (ciPassword && !fullAdmin) throw new Error(rm.noPermission);
     const vlanValue = String(form.get('vlan_tag') ?? '').trim();
     const rateValue = String(form.get('rate_limit_mb') ?? '').trim();
     const vlanTag = vlanValue ? Number(vlanValue) : undefined;
@@ -1325,6 +1326,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       return Astro.redirect('/admin/services/?saved=ip-reassigned', 303);
     }
     if (intent === 'proxmox-service-provision') {
+      if (!fullAdmin && (String(form.get('cipassword') ?? '') || (String(form.get('ssh_public_key') ?? '').trim() && String(form.get('ssh_public_key') ?? '').trim() !== (service?.ssh_public_key ?? '')))) throw new Error(rm.noPermission);
       const nodeName = String(form.get('node') ?? '').trim();
       if (!nodeName) throw new Error(rm.pveSelectNode);
       const rawNewVmid = String(form.get('new_vmid') ?? '').trim();
@@ -1370,6 +1372,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       return Astro.redirect('/admin/services/?saved=proxmox-power', 303);
     }
     if (intent === 'proxmox-cloudinit') {
+      if (!fullAdmin && (String(form.get('cipassword') ?? '') || (String(form.get('ssh_public_key') ?? '').trim() && String(form.get('ssh_public_key') ?? '').trim() !== (service?.ssh_public_key ?? '')))) throw new Error(rm.noPermission);
       const vlanTagRaw = String(form.get('vlan_tag') ?? '').trim();
       const rateLimitRaw = String(form.get('rate_limit_mb') ?? '').trim();
       await adminUpdateServiceProxmoxCloudInit(id, account.id, {
@@ -1389,6 +1392,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       return Astro.redirect('/admin/services/?saved=proxmox-ip-synced', 303);
     }
     if (intent === 'reinstall-os') {
+      if (!fullAdmin && (String(form.get('cipassword') ?? '') || (String(form.get('ssh_public_key') ?? '').trim() && String(form.get('ssh_public_key') ?? '').trim() !== (service?.ssh_public_key ?? '')))) throw new Error(rm.noPermission);
       const tplRaw = String(form.get('template_vmid') ?? '').trim();
       await adminReinstallServiceOs(id, account.id, {
         selectedOs: String(form.get('selected_os') ?? ''),
