@@ -1502,6 +1502,9 @@ export async function requestWakeOnJoin(
 async function performSleep(
   db: ReturnType<typeof database>, ctx: ServiceCtx, now: number, reason: string, deps: SleepDeps,
 ): Promise<boolean> {
+  // Đợt 17: scheduler ticks reach performSleep without the manual
+  // wake/sleep lock checks; never stop a container mid-restore.
+  if (isRestoreInProgress(ctx.service_id)) return false;
   if (!claimState(db, ctx.service_id, ['awake', 'idle_warning'], 'stopping', now)) return false;
   ctx.state = 'stopping';
   const node = ctx.infra_node_id ? getInfraNode(ctx.infra_node_id) : null;

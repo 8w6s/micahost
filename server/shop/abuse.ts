@@ -25,7 +25,7 @@ export type AbuseStatus = 'pending' | 'actioned' | 'resolved';
 let abuseColumnsReadyFor: ReturnType<typeof database> | null = null;
 /** Ownership tracking: whether THIS report suspended the service, so
  *  resolving it only reactivates services it actually suspended. */
-function ensureAbuseColumns() {
+export function ensureAbuseColumns() {
   const db = database();
   if (abuseColumnsReadyFor === db) return db;
   const columns = db.query<{ name: string }, []>('PRAGMA table_info(abuse_reports)').all()

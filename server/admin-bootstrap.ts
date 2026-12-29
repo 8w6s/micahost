@@ -59,6 +59,22 @@ export function weakAdminPasswordReason(password: string, email = ''): string | 
 
 /** Does this DB already look like a live one (real business rows)? */
 export function databaseLooksLive(db = database()): boolean {
+  // Đợt 17: a live host that has customers/balances/sessions but no
+  // order yet is still live — minting another full admin there needs
+  // the confirm gate even when the shell lost NODE_ENV.
+  try {
+    const row = db.query<{ count: number }, []>(
+      `SELECT COUNT(*) AS count FROM accounts
+       WHERE role <> 'admin' OR COALESCE(balance, 0) <> 0`,
+    ).get();
+    if ((row?.count ?? 0) > 0) return true;
+    const sessions = db.query<{ count: number }, []>(
+      'SELECT COUNT(*) AS count FROM sessions',
+    ).get();
+    if ((sessions?.count ?? 0) > 0) return true;
+  } catch {
+    return true; // fail closed toward confirming, as below
+  }
   for (const table of ['orders', 'services', 'invoices', 'wallet_transactions']) {
     try {
       const row = db.query<{ count: number }, []>(
