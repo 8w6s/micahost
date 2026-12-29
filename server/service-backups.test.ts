@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
 setDefaultTimeout(30_000); // docs/testing.md: 5s default flakes under CPU load
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -473,4 +473,176 @@ test('A1/A3/A4: restore prunes safety copies after lock, clears only included pa
     .filter((b) => b.kind === 'pre-restore' && b.status === 'ready');
   expect(pre.length).toBe(3);
   expect(pre.map((b) => b.id)).toContain(result.preRestoreBackupId);
+});
+
+test('đợt23: write-stream ENOSPC rejects the pump instead of unhandled error/hang', async () => {
+  const { Writable } = await import('node:stream');
+  const enospc = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+  const out = new Writable({
+    highWaterMark: 1,
+    write(_chunk, _enc, callback) {
+      // Fail while the pump is parked waiting for drain.
+      setTimeout(() => callback(enospc), 5);
+    },
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1024).fill(7));
+      controller.enqueue(new Uint8Array(1024).fill(8));
+      controller.close();
+    },
+  });
+  await expect(backups.pumpToWritable(stream, out)).rejects.toThrow(/no space left/);
+});
+
+test('đợt23: download refuses a size-mismatched (torn) artifact with 409', async () => {
+  const { serviceId } = insertService();
+  const backup = await backups.createServiceBackup(serviceId, 'manual', {
+    accountId, now: T0, deps: fakeDeps(),
+  });
+  const resolved = backups.resolveBackupDownload(serviceId, backup.id, accountId);
+  appendFileSync(resolved.filePath, 'x'); // torn/replaced artifact
+  let caught: unknown;
+  try {
+    backups.resolveBackupDownload(serviceId, backup.id, accountId);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(backups.BackupError);
+  expect((caught as InstanceType<typeof backups.BackupError>).status).toBe(409);
+  expect((caught as Error).message).toContain('không khớp kích thước');
+});
+
+test('đợt23: global cap counts running progress — parallel create over cap is rejected', async () => {
+  const MiB = 1024 * 1024;
+  process.env.MICAHOST_BACKUP_GLOBAL_MAX_GIB = '1';
+  const seed = insertService();
+  const a = insertService();
+  const b = insertService();
+  const db = database();
+  backups.ensureBackupSchema(db);
+  // Earlier quota tests seeded multi-GiB ready rows; neutralize
+  // them so the 1GiB global cap starts from ~zero.
+  db.query('UPDATE service_backups SET size_bytes = 0 WHERE size_bytes > ?')
+    .run(10 * MiB);
+  const seedId = crypto.randomUUID();
+  // 100MiB of headroom under the 1GiB cap; each archive is 80MiB.
+  db.query(`INSERT INTO service_backups
+    (id, service_id, account_id, kind, status, size_bytes, created_at)
+    VALUES (?, ?, ?, 'manual', 'ready', ?, ?)`)
+    .run(seedId, seed.serviceId, accountId, 1024 * MiB - 100 * MiB, T0);
+  const chunk = new Uint8Array(MiB).fill(3);
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((resolve) => { releaseA = resolve; });
+  const chunkedDeps = (gateAt64: boolean) => {
+    const deps = fakeDeps();
+    deps.archive = async (_node, _containerId, paths) => {
+      let sent = 0;
+      return {
+        stream: new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            if (gateAt64 && sent === 64) await gateA;
+            if (sent >= 80) { controller.close(); return; }
+            sent += 1;
+            controller.enqueue(chunk);
+          },
+        }),
+        included: paths, skipped: [], entries: 1,
+      };
+    };
+    return deps;
+  };
+  try {
+    const createA = backups.createServiceBackup(a.serviceId, 'scheduled', {
+      now: T0, deps: chunkedDeps(true),
+    });
+    createA.catch(() => {}); // awaited below; avoid unhandled while polling
+    // Wait until A has published its 64MiB progress on the running row.
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const row = backups.listServiceBackups(a.serviceId)[0];
+      if (row?.status === 'running' && row.size_bytes >= 64 * MiB) break;
+      if (Date.now() > deadline) throw new Error('A never published progress bytes');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // B sees A's running bytes in the global sum and is refused
+    // mid-stream; A (first) completes once released.
+    await expect(backups.createServiceBackup(b.serviceId, 'scheduled', {
+      now: T0, deps: chunkedDeps(false),
+    })).rejects.toThrow(/giới hạn dung lượng/);
+    releaseA();
+    const backupA = await createA;
+    expect(backupA.status).toBe('ready');
+    expect(backupA.size_bytes).toBe(80 * MiB);
+    const rowB = backups.listServiceBackups(b.serviceId)[0];
+    expect(rowB.status).toBe('failed');
+    backups.deleteServiceBackup(a.serviceId, backupA.id, accountId);
+  } finally {
+    releaseA();
+    db.query('DELETE FROM service_backups WHERE service_id IN (?, ?, ?)')
+      .run(a.serviceId, b.serviceId, seed.serviceId);
+    delete process.env.MICAHOST_BACKUP_GLOBAL_MAX_GIB;
+  }
+});
+
+test('đợt23: offsite failure retries with backoff after tick, stops at attempt cap', async () => {
+  process.env.MICAHOST_BACKUP_OFFSITE_CMD = 'rclone copy "$MICAHOST_BACKUP_ARTIFACT" remote:micahost/';
+  try {
+    const { serviceId } = insertService();
+    offsiteCalls.length = 0;
+    offsiteFails = true;
+    const bad = await backups.createServiceBackup(serviceId, 'scheduled', {
+      now: T0, deps: fakeDeps(),
+    });
+    await backups.whenOffsiteSettled(bad.id);
+    let row = backups.listServiceBackups(serviceId).find((x) => x.id === bad.id)!;
+    expect(row.offsite_status).toBe('failed');
+    expect(row.offsite_attempts).toBe(1);
+    expect(row.offsite_next_retry_at).toBe(T0 + 15 * 60_000);
+    const callsFor = (id: string) =>
+      offsiteCalls.filter((c) => c.env.MICAHOST_BACKUP_ID === id).length;
+    // Tick before the backoff expires: no retry.
+    await backups.runBackupSchedulerTick(T0 + 14 * 60_000, fakeDeps());
+    await backups.whenOffsiteSettled(bad.id);
+    expect(callsFor(bad.id)).toBe(1);
+    // Tick after backoff with the remote back: retry succeeds.
+    offsiteFails = false;
+    await backups.runBackupSchedulerTick(T0 + 16 * 60_000, fakeDeps());
+    await backups.whenOffsiteSettled(bad.id);
+    row = backups.listServiceBackups(serviceId).find((x) => x.id === bad.id)!;
+    expect(callsFor(bad.id)).toBe(2);
+    expect(row.offsite_status).toBe('ok');
+    expect(row.offsite_attempts).toBe(2);
+    expect(row.offsite_next_retry_at).toBeNull();
+
+    // Cap: a permanently failing remote stops after 5 attempts.
+    const capped = insertService();
+    offsiteFails = true;
+    const doomed = await backups.createServiceBackup(capped.serviceId, 'scheduled', {
+      now: T0 + 24 * HOUR, deps: fakeDeps(),
+    });
+    await backups.whenOffsiteSettled(doomed.id);
+    for (let i = 0; i < 10; i++) {
+      const current = backups.listServiceBackups(capped.serviceId)
+        .find((x) => x.id === doomed.id)!;
+      if (current.offsite_next_retry_at === null) break;
+      await backups.runBackupSchedulerTick(current.offsite_next_retry_at + 1, fakeDeps());
+      await backups.whenOffsiteSettled(doomed.id);
+    }
+    const finalRow = backups.listServiceBackups(capped.serviceId)
+      .find((x) => x.id === doomed.id)!;
+    expect(finalRow.offsite_status).toBe('failed');
+    expect(finalRow.offsite_attempts).toBe(backups.OFFSITE_MAX_ATTEMPTS);
+    expect(finalRow.offsite_next_retry_at).toBeNull();
+    expect(callsFor(doomed.id)).toBe(backups.OFFSITE_MAX_ATTEMPTS);
+    // Even a much later tick does not retry past the cap.
+    await backups.runBackupSchedulerTick(T0 + 60 * 24 * HOUR, fakeDeps());
+    await backups.whenOffsiteSettled(doomed.id);
+    expect(callsFor(doomed.id)).toBe(backups.OFFSITE_MAX_ATTEMPTS);
+    // Let hooks kicked for other services by those ticks settle.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } finally {
+    offsiteFails = false;
+    delete process.env.MICAHOST_BACKUP_OFFSITE_CMD;
+  }
 });

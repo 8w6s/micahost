@@ -42,10 +42,12 @@ function seedProduct(id: string, panel: string, price: number, config: unknown =
       config === null ? null : typeof config === 'string' ? config : JSON.stringify(config));
 }
 
+let seedSeq = 0;
 function seedService(opts: {
   accountId?: number; productId?: string; panel?: string; price?: number;
   status?: string; expiresAt?: number; ram?: string; statusNote?: string;
 } = {}) {
+  seedSeq += 1;
   const oid = randomUUID(); const sid = randomUUID();
   const acct = opts.accountId ?? customerId;
   db.query(`INSERT INTO orders (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
@@ -53,10 +55,10 @@ function seedService(opts: {
     .run(oid, acct, opts.productId ?? 'bh13-game', opts.panel ?? 'game', location,
       opts.ram ?? '4 GB', opts.price ?? 95_000, opts.price ?? 95_000, now - 40 * DAY);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, status_note, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
-    VALUES (?, ?, ?, 'Svc', 'hosting', ?, ?, '2 vCPU', ?, '20 GB', ?, ?, ?, ?, 'ctr-x', ?, '127.0.0.1')`)
+    VALUES (?, ?, ?, 'Svc', 'hosting', ?, ?, '2 vCPU', ?, '20 GB', ?, ?, ?, ?, ?, ?, '127.0.0.1')`)
     .run(sid, oid, acct, opts.panel ?? 'game', location, opts.ram ?? '4 GB',
       opts.status ?? 'active', opts.statusNote ?? null, now - 40 * DAY,
-      opts.expiresAt ?? now + 30 * DAY, nodeId);
+      opts.expiresAt ?? now + 30 * DAY, `ctr-x-${seedSeq}`, nodeId);
   return { oid, sid };
 }
 

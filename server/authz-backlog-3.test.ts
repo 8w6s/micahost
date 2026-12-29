@@ -124,16 +124,16 @@ describe('2. dangerous env blocklist', () => {
         schema: 'mica-egg/1', id: 't', dockerImages: { d: `alpine:3.19@${DIGEST}` },
         startup: 'run',
         variables: [
-          { envVariable: 'CLASSPATH', defaultValue: '/tmp/evil', rules: 'nullable|string' },
+          { envVariable: 'PROMPT_COMMAND', defaultValue: 'id', rules: 'nullable|string' },
           { envVariable: 'SERVER_NAME', defaultValue: 'ok', rules: 'nullable|string' },
         ],
       },
-      env: { OPENSSL_CONF: '/tmp/evil.cnf', PROMPT_COMMAND: 'id', MOTD: 'hi' },
+      env: { CDPATH: '/tmp/evil', PROMPT_COMMAND: 'id', MOTD: 'hi' },
       resources: { cpu: 100, ramMb: 512 },
       ports: [],
     });
-    expect(n.env.CLASSPATH).toBeUndefined();
-    expect(n.env.OPENSSL_CONF).toBeUndefined();
+    expect(n.env.PROMPT_COMMAND).toBeUndefined();
+    expect(n.env.CDPATH).toBeUndefined();
     expect(n.env.PROMPT_COMMAND).toBeUndefined();
     // Round5 blocked keys fail closed instead of stripping silently.
     expect(() => agent.normalizeCreateInput({

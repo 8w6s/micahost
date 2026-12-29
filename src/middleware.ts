@@ -11,6 +11,7 @@ import { bodyCapForPath, withBodyCap } from '../server/http-body';
 import { assertProductionEnv } from '../server/env-validation';
 import { createLogger, resolveRequestId, runWithRequestId } from '../server/logger';
 import { normalizeRoute, recordHttpRequest } from '../server/metrics';
+import { checkpointAndCloseDatabase, drainWithBudget, emailDrainTask } from '../server/shutdown';
 
 const log = createLogger({ component: 'web' });
 const emergencyBypassAudited = new Set<string>();
@@ -22,6 +23,36 @@ if (!process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
   for (const warning of assertProductionEnv()) {
     log.warn('env-check.warning', { warning });
   }
+}
+
+/* Đợt 23: the Astro standalone web process had no signal handler —
+   SIGTERM cut queued customer mail, the in-memory email buffers and
+   left the WAL uncheckpointed. Drain mail inside ~8s, flush buffers,
+   checkpoint + close the DB, then exit; hard cap 10s, second signal
+   forces exit. Registered once per process (dev reloads re-import
+   middleware) and never during `astro build`. Schedulers live in
+   the API process, so there are no intervals to clear here. */
+const shutdownFlag = globalThis as { __micahostWebShutdown?: boolean };
+if (!shutdownFlag.__micahostWebShutdown
+  && !process.argv.some((arg) => arg === 'build' || arg.endsWith('astro'))) {
+  shutdownFlag.__micahostWebShutdown = true;
+  let webShuttingDown = false;
+  const webShutdown = (signal: string) => {
+    if (webShuttingDown) process.exit(1);
+    webShuttingDown = true;
+    log.info('web.shutdown', { signal });
+    setTimeout(() => process.exit(1), 10_000).unref?.();
+    void (async () => {
+      const drained = await drainWithBudget([emailDrainTask()], 8_000);
+      if (drained.timedOut.length || drained.failed.length) {
+        log.warn('web.shutdown.drain-incomplete', { ...drained });
+      }
+      checkpointAndCloseDatabase();
+      process.exit(0);
+    })();
+  };
+  process.once('SIGTERM', () => webShutdown('SIGTERM'));
+  process.once('SIGINT', () => webShutdown('SIGINT'));
 }
 
 const TOKEN_PATH = /^\/(?:wake\/|sessions\/(?:guest|join)\/|api\/wake\/|api\/sessions\/guest\/|customer\/sessions\/join\/|reset-password(?:\/|$))/;

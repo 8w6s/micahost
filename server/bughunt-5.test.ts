@@ -377,10 +377,13 @@ test('L6/L12: orphan sweep, failed manual keeps cooldown free, download size fro
     { accountId: customerId, now: T0 + 1000, deps: fakeDeps() });
   expect(backup.status).toBe('ready');
 
-  // Download size reflects the file, not the DB row.
+  // Download size is the recorded size, verified against disk:
+  // a truncated/corrupt file (đợt 23) refuses instead of downloading.
   const resolved = backups.resolveBackupDownload(serviceId, backup.id, customerId);
+  expect(resolved.sizeBytes).toBe(backup.size_bytes);
   truncateSync(resolved.filePath, 10);
-  expect(backups.resolveBackupDownload(serviceId, backup.id, customerId).sizeBytes).toBe(10);
+  expect(() => backups.resolveBackupDownload(serviceId, backup.id, customerId))
+    .toThrow(/không khớp kích thước/);
 
   // Orphan sweep removes stale tmp + unknown artifacts, keeps known.
   const dir = join(backupDir, serviceId);

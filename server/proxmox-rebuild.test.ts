@@ -97,8 +97,8 @@ function seedVps(vmid: number | null, node: string | null = 'pve1') {
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, status, location,
       cpu, ram, disk, hostname, ip_address, proxmox_node, proxmox_vmid, selected_os, created_at, expires_at)
     VALUES (?, ?, ?, 'VPS Basic', 'vps', 'vps', 'active', 'Singapore', '1 vCPU', '2 GB', '20 GB',
-      ?, '203.0.113.10', ?, ?, 'Debian 12', ?, ?)`)
-    .run(serviceId, orderId, accountId, `vps-${seq}.micahost.vn`, node, vmid, now, now + 30 * 86_400_000);
+      ?, ?, ?, ?, 'Debian 12', ?, ?)`)
+    .run(serviceId, orderId, accountId, `vps-${seq}.micahost.vn`, `203.0.113.${10 + seq}`, node, vmid, now, now + 30 * 86_400_000);
   if (vmid) vmStatus.set(vmid, 'running');
   return { accountId, orderId, serviceId };
 }

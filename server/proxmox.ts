@@ -684,7 +684,7 @@ function planBackupQuota(node: string, vmid: string): number | null {
   try {
     const row = database().query<{ ptero_backups: number }, [string, number]>(`
       SELECT o.ptero_backups FROM services s JOIN orders o ON o.id = s.order_id
-      WHERE s.proxmox_node = ? AND s.proxmox_vmid = ? AND s.status <> 'terminated'
+      WHERE LOWER(s.proxmox_node) = LOWER(?) AND s.proxmox_vmid = ? AND s.status <> 'terminated'
       ORDER BY s.created_at DESC LIMIT 1
     `).get(node, Number(vmid));
     return row && row.ptero_backups > 0 ? Math.min(100, row.ptero_backups) : null;

@@ -12,8 +12,15 @@ describe('external review server/index.ts', () => {
     const shutdown = index.slice(index.indexOf('const shutdown'));
     expect(shutdown).toContain('state.client?.close(1001');
     expect(shutdown).toContain('state.upstream.close(1001');
-    expect(shutdown.indexOf('app.stop()')).toBeLessThan(shutdown.indexOf('process.exit(0)'));
+    expect(shutdown.indexOf('app.stop()')).toBeLessThan(shutdown.indexOf('process.exit(stopFailed'));
     expect(shutdown).not.toContain('void app.stop()');
+    // Đợt 23: intervals cleared, drain budget, checkpoint+close.
+    expect(shutdown).toContain('clearInterval(vncSweepTimer)');
+    expect(shutdown).toContain('clearInterval(rentalSweepTimer)');
+    expect(shutdown).toContain('drainWithBudget([');
+    expect(shutdown).toContain('emailDrainTask()');
+    expect(shutdown.indexOf('checkpointAndCloseDatabase()'))
+      .toBeGreaterThan(shutdown.indexOf('drainWithBudget(['));
   });
   test('I1: rental sweep flag held until settle, watchdog only warns', () => {
     expect(index).toContain('RENTAL_SWEEP_TIMEOUT_MS = 50_000');
