@@ -834,7 +834,7 @@ function activateSession(db: ReturnType<typeof database>, session: RentalSession
   const orderId = randomUUID();
   const invoiceId = randomUUID();
   const serviceId = randomUUID();
-  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
   const product = db.query<{ kind: string; panel_type: string }, [string]>(
     'SELECT kind, panel_type FROM catalog_products WHERE id = ?',
   ).get(session.product_id);
@@ -1655,7 +1655,7 @@ export function createShareQrInvoice(sessionId: string, accountId: number, now =
     const topupAmount = Math.max(me.share_amount, SESSION_QR_MIN_TOPUP_VND);
     const orderId = randomUUID();
     const invoiceId = randomUUID();
-    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
     db.query(`INSERT INTO orders
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
       VALUES (?, ?, ?, ?, 'hosting', 'wallet', 'Ví tài khoản', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)
@@ -1983,7 +1983,7 @@ export function extendRentalSession(
       `Gia hạn buổi chơi thêm ${extraHours}h`, now);
     const applied = applyExtension(db, session, extraHours, price, now, 'từ ví');
     const invoiceId = randomUUID();
-    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, due_at, paid_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'paid', 'session', 1, ?, ?, ?, ?)`)
@@ -2312,7 +2312,8 @@ export function sweepRentalSessions(now = Date.now()): {
   const stalePayments = db.query<{ id: string; invoice_id: string | null }, [number]>(
     `SELECT p.id, p.invoice_id FROM rental_session_payments p
      JOIN invoices i ON i.id = p.invoice_id
-     WHERE p.status = 'pending' AND i.status = 'unpaid' AND i.due_at < ?`,
+     WHERE p.status = 'pending'
+       AND ((i.status = 'unpaid' AND i.due_at < ?) OR i.status = 'cancelled')`,
   ).all(now);
   for (const payment of stalePayments) {
     if (payment.invoice_id) {
@@ -2918,7 +2919,7 @@ function insertSessionPaymentInvoice(
 ): { invoiceId: string; number: string } {
   const orderId = randomUUID();
   const invoiceId = randomUUID();
-  const number = `MICA-${new Date(input.now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const number = `MICA-${new Date(input.now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
   db.query(`INSERT INTO orders
     (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk, term_months, monthly_price, amount, status, created_at)
     VALUES (?, ?, ?, ?, 'hosting', 'game', 'Buổi chơi', '-', '-', '-', 1, ?, ?, 'pending_payment', ?)`)

@@ -52,7 +52,7 @@ export function createWalletTopupInvoice(accountId: number, rawAmount: number) {
   const now = Date.now();
   const orderId = randomUUID();
   const invoiceId = randomUUID();
-  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
 
   const run = db.transaction(() => {
     assertTopupCreationCaps(db, accountId);

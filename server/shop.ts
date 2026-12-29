@@ -1442,6 +1442,19 @@ export function findAdminInvoicesByNumbers(numbers: string[]): InvoiceRow[] {
   ).all(...unique);
 }
 
+/** Prefix lookup for memos truncated by the 25-char VietQR purpose
+ *  limit (e.g. SEVQR + MICA + date + 10-hex suffix only fits 8 hex).
+ *  Returns rows only when the prefix is unambiguous. */
+export function findAdminInvoicesByNumberPrefix(prefix: string): InvoiceRow[] {
+  const clean = prefix.trim().toUpperCase();
+  if (!/^(MICA|UPG)-\d{8}-[0-9A-F]{5,9}$/.test(clean)) return [];
+  ensureGatewayLedger(database());
+  const rows = database().query<InvoiceRow, [string]>(
+    `${adminInvoiceSelect} ${adminInvoiceFrom} WHERE UPPER(i.number) LIKE ? LIMIT 2`,
+  ).all(`${clean}%`);
+  return rows.length === 1 ? rows : [];
+}
+
 export function getCustomerInvoice(invoiceId: string, accountId: number) {
   if (!/^[0-9a-f-]{36}$/i.test(invoiceId)) return null;
   ensureGatewayLedger(database());
@@ -1612,20 +1625,32 @@ export function assertOrderCreationCaps(
   accountId: number,
   now = Date.now(),
 ): void {
+  // Session-share orders are minted by whoever holds a guest link (or
+  // by the host extending a session) and reserve no shop stock or
+  // coupon slot; counting them here let a guest-link holder lock the
+  // host out of checkout by minting pending guest QRs.
   const pending = db.query<{ n: number }, [number]>(
-    "SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND status = 'pending_payment'",
+    `SELECT COUNT(*) AS n FROM orders o
+     WHERE o.account_id = ? AND o.status = 'pending_payment'
+       AND NOT EXISTS (SELECT 1 FROM invoices i
+         WHERE i.order_id = o.id AND i.invoice_type = 'session_share')`,
   ).get(accountId)?.n ?? 0;
   if (pending >= MAX_UNPAID_PENDING_ORDERS) {
     throw new Error('too many unpaid orders: pay or cancel an existing order first');
   }
   const unpaid = db.query<{ n: number }, [number]>(
-    "SELECT COUNT(*) AS n FROM invoices WHERE account_id = ? AND status = 'unpaid'",
+    `SELECT COUNT(*) AS n FROM invoices
+     WHERE account_id = ? AND status = 'unpaid'
+       AND COALESCE(invoice_type, 'service') <> 'session_share'`,
   ).get(accountId)?.n ?? 0;
   if (unpaid >= MAX_UNPAID_INVOICES) {
     throw new Error('too many unpaid invoices: pay or cancel an existing invoice first');
   }
   const recent = db.query<{ n: number }, [number, number]>(
-    'SELECT COUNT(*) AS n FROM orders WHERE account_id = ? AND created_at > ?',
+    `SELECT COUNT(*) AS n FROM orders o
+     WHERE o.account_id = ? AND o.created_at > ?
+       AND NOT EXISTS (SELECT 1 FROM invoices i
+         WHERE i.order_id = o.id AND i.invoice_type = 'session_share')`,
   ).get(accountId, now - 3_600_000)?.n ?? 0;
   if (recent >= MAX_ORDERS_PER_HOUR) {
     throw new Error('order creation rate limit: try again later');
@@ -1636,8 +1661,17 @@ export function assertTopupCreationCaps(
   db: ReturnType<typeof database>,
   accountId: number,
 ): void {
+  // Member share-QR invoices are topup-typed but belong to a session
+  // split, not a wallet topup the member chose to open; joining three
+  // sessions must not block topping up the wallet itself.
+  const hasMembers = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rental_session_members'",
+  ).get();
   const unpaidTopups = db.query<{ n: number }, [number]>(
-    "SELECT COUNT(*) AS n FROM invoices WHERE account_id = ? AND status = 'unpaid' AND invoice_type = 'topup'",
+    `SELECT COUNT(*) AS n FROM invoices i
+     WHERE i.account_id = ? AND i.status = 'unpaid' AND i.invoice_type = 'topup'
+     ${hasMembers ? `AND NOT EXISTS (SELECT 1 FROM rental_session_members m
+         WHERE m.invoice_id = i.id)` : ''}`,
   ).get(accountId)?.n ?? 0;
   if (unpaidTopups >= MAX_UNPAID_TOPUP_INVOICES) {
     throw new Error('too many unpaid topup invoices: pay or cancel an existing topup first');
@@ -3918,7 +3952,7 @@ function issueRenewalInvoicesChunk(
       const end = addBillingMonths(start, service.term_months, service.billing_anchor_at);
       const amount = calculateTermCharge(service.monthly_price, service.term_months).finalSubtotal;
       if (!Number.isSafeInteger(amount) || amount < 1) continue;
-      const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+      const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
       // L14: a manual renewal invoice for an overlapping period is
       // already payable — issuing the auto one too double-bills.
       const overlappingOpen = db.query<{ id: string }, [string, number, number]>(`
@@ -4557,7 +4591,7 @@ export function createExpiredRenewalInvoice(serviceId: string, accountId: number
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('invalid amount');
 
     const id = randomUUID();
-    const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, due_at, period_start, period_end)
       VALUES (?, ?, ?, ?, ?, 'unpaid', ?, ?, ?)`)
@@ -7184,7 +7218,7 @@ export function createManualRenewalInvoice(serviceId: string, accountId: number,
     if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('invalid amount');
 
     const id = randomUUID();
-    const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `MICA-${new Date(start).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
     // Bughunt40: an early renewal invoice is due at expiry like the
     // auto-issued one; due=now+24h stale-cancelled it weeks before
     // expiry, killing the QR the customer was told to pay.
@@ -7503,7 +7537,7 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
       ? addBillingMonths(now, 1, now)
       : Math.max(service.expires_at, periodStart + 86_400_000);
     const id = randomUUID();
-    const number = `UPG-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `UPG-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
 
     db.query(`INSERT INTO invoices
       (id, order_id, account_id, number, amount, status, invoice_type, term_months, upgrade_target_product_id, upgrade_target_monthly_price,
@@ -8125,7 +8159,7 @@ export function adminCreateDirectService(
 
   const orderId = randomUUID();
   const invoiceId = randomUUID();
-  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+  const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
   const periodEnd = addBillingMonths(now, months, now);
   // hunt57: same total the customer order path charges — term
   // discount + one-time setup fee, not gross monthly x months.

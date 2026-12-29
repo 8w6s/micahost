@@ -1580,7 +1580,7 @@ export async function useRecipe(input: {
     const invoiceId = randomUUID();
     const serviceId = randomUUID();
     const installId = randomUUID();
-    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const number = `MICA-${new Date(now).toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`;
     const periodEnd = now + 30 * 86_400_000;
     db.query(`INSERT INTO orders
       (id, account_id, product_id, product_name, kind, panel_type, location, cpu, ram, disk,

@@ -12,6 +12,7 @@ import { decryptSettingSecrets, encryptSettingSecrets } from './secret-box';
 import {
   createPaymentQr,
   demoProductId,
+  findAdminInvoicesByNumberPrefix,
   findAdminInvoicesByNumbers,
   getAdminInvoiceById,
   getPaymentSettings,
@@ -439,6 +440,13 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
         ).get(candidate)
         || database().query<{ id: string }, [string]>(
           "SELECT id FROM payment_gateway_transactions WHERE provider = 'sepay' AND external_id = ?",
+        ).get(candidate)
+        // Money that parked in the reconciliation queue and was
+        // resolved by an admin (credited by hand) must not requeue
+        // as a fresh pending hold on gateway redelivery.
+        || database().query<{ id: string }, [string]>(
+          `SELECT id FROM payment_reconciliation_holds
+           WHERE provider = 'sepay' AND external_id = ? AND status = 'resolved'`,
         ).get(candidate));
       if (seen) return { ok: true, status: 200, ignored: 'duplicate' };
     } catch { /* ledger table not created yet */ }
@@ -523,10 +531,25 @@ export function processSepayWebhook(payload: SepayWebhookPayload) {
       .map((match) => `MICA-${match[1]}-${match[2]}`),
     ...[...candidateText.matchAll(/MICA(\d{8})([0-9A-F]{6})/g)]
       .map((match) => `MICA-${match[1]}-${match[2]}`),
+    ...[...candidateText.matchAll(/UPG(\d{8})([0-9A-F]{10})/g)]
+      .map((match) => `UPG-${match[1]}-${match[2]}`),
     ...[...candidateText.matchAll(/UPG(\d{8})([0-9A-F]{6})/g)]
       .map((match) => `UPG-${match[1]}-${match[2]}`),
   ])];
-  const candidates = findAdminInvoicesByNumbers(numbers)
+  // A long memo prefix (SEVQR) truncates the 10-hex suffix at the
+  // 25-char VietQR purpose limit, so the memo carries only a prefix
+  // of the invoice number. Resolve it when unambiguous; the token
+  // check below still requires the exact truncated payment code.
+  const partialPrefixes = [...new Set([
+    ...[...candidateText.matchAll(/(MICA|UPG)(\d{8})([0-9A-F]{5,9})/g)]
+      .map((match) => `${match[1]}-${match[2]}-${match[3]}`),
+  ])];
+  const prefixCandidates = partialPrefixes
+    .flatMap((prefix) => findAdminInvoicesByNumberPrefix(prefix));
+  const candidates = [...new Map(
+    [...findAdminInvoicesByNumbers(numbers), ...prefixCandidates]
+      .map((inv) => [inv.id, inv]),
+  ).values()]
     .filter((inv) => !inv.is_demo)
     .sort((a, b) => Number(b.status === 'unpaid') - Number(a.status === 'unpaid'));
   const matches = candidates.filter((inv) => {
@@ -1036,6 +1059,35 @@ export function processNowPaymentsWebhook(payload: {
         payload: JSON.stringify(payload),
       });
       return { ok: true, status: 200, ignored: 'status_refunded', reconciliationHoldId: holdId };
+    }
+    // Ledger money must be bound to the checkout attempt that quoted
+    // it and proportionable from pay_amount. An unbound partial used
+    // to fall back to the full invoice amount as its quote (booking
+    // remainder-quote coin against the whole invoice), and a missing
+    // pay_amount booked the full quote for any coin received — both
+    // mint ledger VND the stranded/covered sweeps later credit to
+    // the wallet. Park those in the queue only, amount unknown.
+    const bookable = Boolean(attempt) && paidCoin
+      && Number.isFinite(payAmount) && payAmount > 0;
+    if (!bookable) {
+      const reason = status === 'partially_paid' ? 'crypto_partially_paid'
+        : status === 'failed' ? 'crypto_payment_failed'
+        : status === 'expired' ? 'crypto_payment_expired'
+        : 'crypto_unknown_status_paid';
+      const holdId = recordPaymentReconciliationHold({
+        provider: 'crypto',
+        externalId: status === 'partially_paid' ? `crypto-partial:${externalId}` : `crypto:${externalId}`,
+        amount: 1, invoiceNumbers: [invoice.number], reason,
+        payload: JSON.stringify(payload),
+      });
+      const totalPartial = database().query<{ total: number }, [string]>(
+        "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
+      ).get(invoice.id)?.total ?? 0;
+      return {
+        ok: true, status: 200, ignored: `status_${status}`, reconciliationHoldId: holdId,
+        receivedAmount: totalPartial,
+        remainingAmount: Math.max(0, invoice.amount - totalPartial),
+      };
     }
     // A4: book the partial coin in the gateway ledger (upsert-max);
     // the invoice remainder drops by the cumulative amount.
