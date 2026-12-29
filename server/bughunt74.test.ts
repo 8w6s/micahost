@@ -35,8 +35,8 @@ function seedService(accountId: number, opts: { panelType?: string; status?: str
     VALUES (?, ?, 'hunt74-product', 'Web Test', 'hosting', ?, 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', 1, 49000, 49000, 'active', ?)`)
     .run(orderId, accountId, opts.panelType ?? 'web', now);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, ip_address)
-    VALUES (?, ?, ?, 'Web Test', 'hosting', ?, 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', ?, ?, ?, '203.0.113.10')`)
-    .run(serviceId, orderId, accountId, opts.panelType ?? 'web', opts.status ?? 'active', now, opts.expiresAt ?? now + 30 * DAY);
+    VALUES (?, ?, ?, 'Web Test', 'hosting', ?, 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', ?, ?, ?, ?)`)
+    .run(serviceId, orderId, accountId, opts.panelType ?? 'web', opts.status ?? 'active', now, opts.expiresAt ?? now + 30 * DAY, `203.0.113.${10 + seq}`);
   return serviceId;
 }
 

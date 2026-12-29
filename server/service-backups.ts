@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, statfsSync,
+  closeSync, createReadStream, createWriteStream, existsSync, fsyncSync, mkdirSync,
+  openSync, readdirSync, renameSync, rmSync, statSync, statfsSync,
 } from 'node:fs';
+import type { Writable } from 'node:stream';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { database } from './accounts';
@@ -90,6 +92,8 @@ export interface ServiceBackup {
   error: string | null;
   offsite_status: OffsiteStatus;
   offsite_error: string | null;
+  offsite_attempts: number;
+  offsite_next_retry_at: number | null;
   created_at: number;
   completed_at: number | null;
 }
@@ -186,12 +190,25 @@ export function ensureBackupSchema(db: ReturnType<typeof database>) {
       error TEXT,
       offsite_status TEXT NOT NULL DEFAULT 'none' CHECK (offsite_status IN ('none', 'pending', 'ok', 'failed')),
       offsite_error TEXT,
+      offsite_attempts INTEGER NOT NULL DEFAULT 0,
+      offsite_next_retry_at INTEGER,
       created_at INTEGER NOT NULL,
       completed_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS service_backups_service ON service_backups(service_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS service_backups_status ON service_backups(status, created_at DESC);
   `);
+  // Đợt 23: offsite failures used to be terminal — the scheduler only
+  // re-kicked 'pending', so one rclone outage lost the offsite copy
+  // forever. Retry bookkeeping columns (migration for existing DBs).
+  const backupCols = db.query<{ name: string }, []>(
+    'PRAGMA table_info(service_backups)').all();
+  if (!backupCols.some((c) => c.name === 'offsite_attempts')) {
+    db.run('ALTER TABLE service_backups ADD COLUMN offsite_attempts INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!backupCols.some((c) => c.name === 'offsite_next_retry_at')) {
+    db.run('ALTER TABLE service_backups ADD COLUMN offsite_next_retry_at INTEGER');
+  }
   // L10 (bughunt11): cross-process claim — at most one running backup
   // per service, enforced by the DB, not an in-process Set. Legacy
   // duplicate running rows: keep newest, fail the rest first.
@@ -341,6 +358,82 @@ function assertArtifactInside(cfg: BackupConfig, filePath: string) {
   return resolved;
 }
 
+/* Đợt 23: durability — a 'ready' row must not point at a torn
+   archive after a panel crash/power loss. fsync the tmp file before
+   the rename and the directory after it (pattern: db-backup.ts).
+   Non-POSIX filesystems cannot fsync dirs; those errnos are ignored,
+   real write errors (ENOSPC/EIO) fail the backup instead. */
+function fsyncPath(path: string) {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'EINVAL' && code !== 'ENOTSUP' && code !== 'EPERM') throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Pump a readable into a writable with the write-error handler
+ * attached IMMEDIATELY (đợt 23): ENOSPC mid-stream used to emit an
+ * unhandled 'error' (handler was only attached at end-of-stream),
+ * crashing/hanging the panel and stranding the row 'running' for
+ * 3h. A pending drain/read rejects with the stream error instead.
+ * `onChunk` runs before each write (quota/disk checks, hashing);
+ * throwing from it cancels the source and destroys the sink.
+ */
+export async function pumpToWritable(
+  stream: ReadableStream<Uint8Array>,
+  out: Writable,
+  onChunk?: (value: Uint8Array, size: number) => Promise<void> | void,
+): Promise<number> {
+  let streamError: Error | null = null;
+  let rejectPending: ((error: Error) => void) | null = null;
+  out.on('error', (error) => {
+    streamError = error;
+    rejectPending?.(error);
+    rejectPending = null;
+  });
+  const reader = stream.getReader();
+  let size = 0;
+  try {
+    for (;;) {
+      if (streamError) throw streamError;
+      const { done, value } = await new Promise<{ done: boolean; value?: Uint8Array }>(
+        (resolveRead, rejectRead) => {
+          rejectPending = rejectRead;
+          reader.read().then(
+            (result) => { rejectPending = null; resolveRead(result); },
+            (error) => { rejectPending = null; rejectRead(error); },
+          );
+        });
+      if (done) break;
+      size += value!.length;
+      await onChunk?.(value!, size);
+      if (streamError) throw streamError;
+      if (!out.write(value!)) {
+        await new Promise<void>((resolveDrain, rejectDrain) => {
+          rejectPending = rejectDrain;
+          out.once('drain', () => { rejectPending = null; resolveDrain(); });
+        });
+      }
+    }
+    await new Promise<void>((resolveEnd, rejectEnd) => {
+      if (streamError) { rejectEnd(streamError); return; }
+      rejectPending = rejectEnd;
+      out.end(() => { rejectPending = null; resolveEnd(); });
+    });
+    return size;
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    out.destroy();
+    throw error;
+  }
+}
+
 function recordBackupEvent(db: ReturnType<typeof database>, ctx: ServiceCtx, note: string, now: number) {
   try {
     db.query(`INSERT INTO service_events (service_id, actor_account_id, event_type, from_status, to_status, note, created_at)
@@ -406,14 +499,38 @@ export function whenOffsiteSettled(backupId: string): Promise<void> {
   return offsiteInFlight.get(backupId) ?? Promise.resolve();
 }
 
-async function runOffsiteHook(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps): Promise<void> {
+/* Đợt 23: bounded offsite retry — backoff after attempts 1..4,
+   give up after OFFSITE_MAX_ATTEMPTS total attempts. */
+export const OFFSITE_MAX_ATTEMPTS = 5;
+const OFFSITE_RETRY_DELAYS_MS = [15 * 60_000, 3_600_000, 6 * 3_600_000, 6 * 3_600_000];
+
+async function runOffsiteHook(
+  backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps, now = Date.now(),
+): Promise<void> {
   const db = database();
   ensureBackupSchema(db);
   if (!cfg.offsiteCmd) {
     db.query("UPDATE service_backups SET offsite_status = 'none' WHERE id = ?").run(backup.id);
     return;
   }
-  db.query("UPDATE service_backups SET offsite_status = 'pending', offsite_error = NULL WHERE id = ?").run(backup.id);
+  /* Claim atomically: web+API schedulers re-kicking the same failed
+     row must not run the hook twice concurrently. While pending,
+     offsite_next_retry_at doubles as the claim lease (hook timeout
+     + slack); an orphaned pending row becomes claimable again only
+     after that lease expires. Legacy failed rows (attempts=0, no
+     retry time) are due immediately. */
+  const claimed = db.query(
+    `UPDATE service_backups SET offsite_status = 'pending', offsite_error = NULL,
+       offsite_attempts = offsite_attempts + 1, offsite_next_retry_at = ?
+     WHERE id = ? AND status = 'ready' AND offsite_attempts < ?
+       AND (offsite_status = 'none'
+         OR (offsite_status IN ('pending', 'failed')
+           AND (offsite_next_retry_at IS NULL OR offsite_next_retry_at <= ?)))`,
+  ).run(Math.max(now, Date.now()) + cfg.offsiteTimeoutMs + 60_000, backup.id, OFFSITE_MAX_ATTEMPTS, now);
+  if (!claimed.changes) return;
+  const attempts = db.query<{ offsite_attempts: number }, [string]>(
+    'SELECT offsite_attempts FROM service_backups WHERE id = ?',
+  ).get(backup.id)?.offsite_attempts ?? 1;
   const env = {
     MICAHOST_BACKUP_ARTIFACT: artifactPath(cfg, backup.service_id, backup.id),
     MICAHOST_BACKUP_ID: backup.id,
@@ -424,12 +541,19 @@ async function runOffsiteHook(backup: ServiceBackup, cfg: BackupConfig, deps: Ba
   };
   try {
     await deps.offsite(cfg.offsiteCmd, env, cfg.offsiteTimeoutMs);
-    db.query("UPDATE service_backups SET offsite_status = 'ok', offsite_error = NULL WHERE id = ?").run(backup.id);
+    db.query(
+      "UPDATE service_backups SET offsite_status = 'ok', offsite_error = NULL, offsite_next_retry_at = NULL WHERE id = ?",
+    ).run(backup.id);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     log.error('backup.offsite_failed', { backupId: backup.id, serviceId: backup.service_id, message });
-    db.query("UPDATE service_backups SET offsite_status = 'failed', offsite_error = ? WHERE id = ?")
-      .run(message.slice(0, 500), backup.id);
+    const delay = OFFSITE_RETRY_DELAYS_MS[attempts - 1];
+    const nextRetryAt = attempts < OFFSITE_MAX_ATTEMPTS && delay !== undefined
+      ? now + delay
+      : null;
+    db.query(
+      'UPDATE service_backups SET offsite_status = ?, offsite_error = ?, offsite_next_retry_at = ? WHERE id = ?',
+    ).run('failed', message.slice(0, 500), nextRetryAt, backup.id);
   }
 }
 
@@ -445,7 +569,7 @@ const OFFSITE_MAX_QUEUED = 200;
 let offsiteActive = 0;
 const offsiteWaiters: Array<() => void> = [];
 
-function kickOffsite(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps) {
+function kickOffsite(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps, now = Date.now()) {
   if (offsiteInFlight.has(backup.id)) return;
   if (cfg.offsiteCmd && offsiteWaiters.length >= OFFSITE_MAX_QUEUED) {
     // Leave the row pending for the scheduler's re-kick instead of
@@ -465,7 +589,7 @@ function kickOffsite(backup: ServiceBackup, cfg: BackupConfig, deps: BackupDeps)
       offsiteActive += 1;
     }
     try {
-      await runOffsiteHook(backup, cfg, deps);
+      await runOffsiteHook(backup, cfg, deps, now);
     } finally {
       const next = offsiteWaiters.shift();
       if (next) next(); // slot transfers; offsiteActive unchanged
@@ -566,6 +690,19 @@ function prunableScheduledBytes(
       ORDER BY created_at DESC, id DESC
       LIMIT -1 OFFSET ?)`)
     .get(serviceId, Math.max(0, keepScheduled - 1))?.total ?? 0;
+}
+
+/* Đợt 23: global cap counts ready + RUNNING progress bytes. Running
+   rows record size_bytes at the 64MiB cadence, so a concurrent
+   create in the other process (web vs API) is visible instead of
+   both passing a ready-only check and overshooting together.
+   `excludeId` avoids double-counting the caller's own archive
+   (its full in-memory size is added by the caller). */
+function globalBackupBytes(db: ReturnType<typeof database>, excludeId?: string): number {
+  return db.query<{ total: number }, [string]>(
+    `SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups
+     WHERE status IN ('ready', 'running') AND id <> ?`,
+  ).get(excludeId ?? '')?.total ?? 0;
 }
 
 export function getBackupStatus(serviceId: string, now = Date.now()): BackupStatusInfo | null {
@@ -760,9 +897,7 @@ async function createServiceBackupInner(
   // restore anyway. Refuse up front, before touching anything.
   if (kind !== 'pre-restore') {
     if (cfg.globalMaxBytes > 0) {
-      const globalUsed = db.query<{ total: number }, []>(
-        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
-      ).get()?.total ?? 0;
+      const globalUsed = globalBackupBytes(db);
       if (globalUsed >= cfg.globalMaxBytes) {
         throw new BackupError('quota',
           'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
@@ -813,70 +948,51 @@ async function createServiceBackupInner(
     const archive = await deps.archive(support.node, ctx.docker_container_id, archivePaths);
     mkdirSync(dirname(finalPath), { recursive: true, mode: 0o700 });
     const hash = createHash('sha256');
-    let size = 0;
     let nextDiskCheckAt = 64 * 1024 * 1024;
     const out = createWriteStream(tmpPath, { flags: 'wx', mode: 0o600 });
-    try {
-      const reader = archive.stream.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        /* Bytes-so-far only: the archive total is unknowable until
-           the stream ends, so no percent is ever derived from this. */
-        progress.update({ bytesDone: size });
-        if (size >= nextDiskCheckAt) {
-          nextDiskCheckAt = size + 64 * 1024 * 1024;
-          /* Mid-stream panel-disk reserve for EVERY kind, not just
-             pre-restore: the pre-create check only required 1GiB
-             free at start, and per-service quotas do not stop many
-             concurrent creates (manual across services, scheduled
-             workers, web+API processes) from collectively filling
-             the panel disk — SQLite and the OS included — before
-             any of them finished. Abort while 256MiB remains. */
-          try {
-            const fsStat = statfsSync(cfg.dir);
-            if (fsStat.bavail * fsStat.bsize < 256 * 1024 * 1024) {
-              await reader.cancel().catch(() => {});
-              throw new BackupError('quota',
-                kind === 'pre-restore'
-                  ? 'Đĩa máy chủ panel sắp đầy trong lúc tạo bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.'
-                  : 'Đĩa máy chủ panel sắp đầy trong lúc sao lưu nên đã hủy bản sao lưu này. Vui lòng liên hệ hỗ trợ.', 409);
-            }
-          } catch (error) {
-            if (error instanceof BackupError) throw error;
-            /* statfs unavailable mid-stream: keep going */
+    const size = await pumpToWritable(archive.stream, out, async (value, sizeSoFar) => {
+      /* Bytes-so-far only: the archive total is unknowable until
+         the stream ends, so no percent is ever derived from this. */
+      progress.update({ bytesDone: sizeSoFar });
+      if (sizeSoFar >= nextDiskCheckAt) {
+        nextDiskCheckAt = sizeSoFar + 64 * 1024 * 1024;
+        /* Đợt 23: publish progress bytes on the running row so the
+           global cap in the other process sees this archive. */
+        db.query(
+          "UPDATE service_backups SET size_bytes = ? WHERE id = ? AND status = 'running'",
+        ).run(sizeSoFar, backupId);
+        /* Mid-stream panel-disk reserve for EVERY kind, not just
+           pre-restore: the pre-create check only required 1GiB
+           free at start, and per-service quotas do not stop many
+           concurrent creates (manual across services, scheduled
+           workers, web+API processes) from collectively filling
+           the panel disk — SQLite and the OS included — before
+           any of them finished. Abort while 256MiB remains. */
+        try {
+          const fsStat = statfsSync(cfg.dir);
+          if (fsStat.bavail * fsStat.bsize < 256 * 1024 * 1024) {
+            throw new BackupError('quota',
+              kind === 'pre-restore'
+                ? 'Đĩa máy chủ panel sắp đầy trong lúc tạo bản sao lưu an toàn nên đã hủy khôi phục/nhập (dữ liệu chưa bị đụng). Vui lòng liên hệ hỗ trợ.'
+                : 'Đĩa máy chủ panel sắp đầy trong lúc sao lưu nên đã hủy bản sao lưu này. Vui lòng liên hệ hỗ trợ.', 409);
           }
-          /* Global cap was likewise only a pre-create check on
-             ready bytes: concurrent streams each passed it and
-             together overshot by their full archive sizes. */
-          if (kind !== 'pre-restore' && cfg.globalMaxBytes > 0) {
-            const globalUsed = db.query<{ total: number }, []>(
-              "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
-            ).get()?.total ?? 0;
-            if (globalUsed + size > cfg.globalMaxBytes) {
-              await reader.cancel().catch(() => {});
-              throw new BackupError('quota',
-                'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
-            }
-          }
+        } catch (error) {
+          if (error instanceof BackupError) throw error;
+          /* statfs unavailable mid-stream: keep going */
         }
-        if (usedBytes + size > quota && kind !== 'pre-restore') {
-          await reader.cancel().catch(() => {});
+        /* Global cap counts other ready+running bytes (đợt 23). */
+        if (kind !== 'pre-restore' && cfg.globalMaxBytes > 0
+          && globalBackupBytes(db, backupId) + sizeSoFar > cfg.globalMaxBytes) {
           throw new BackupError('quota',
-            'Bản sao lưu vượt hạn mức dung lượng của gói. Hãy xóa bản cũ hoặc nâng gói.', 409);
+            'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
         }
-        hash.update(value);
-        if (!out.write(value)) await new Promise<void>((r) => out.once('drain', r));
       }
-      await new Promise<void>((resolveEnd, rejectEnd) => {
-        out.on('error', rejectEnd);
-        out.end(() => resolveEnd());
-      });
-    } catch (error) {
-      out.destroy();
-      throw error;
-    }
+      if (usedBytes + sizeSoFar > quota && kind !== 'pre-restore') {
+        throw new BackupError('quota',
+          'Bản sao lưu vượt hạn mức dung lượng của gói. Hãy xóa bản cũ hoặc nâng gói.', 409);
+      }
+      hash.update(value);
+    });
     if (size === 0) throw new BackupError('failed', 'Bản sao lưu rỗng từ node.', 502);
     /* Final global-cap check: archives under the 64MiB mid-stream
        cadence never hit the in-loop check, and the pre-create check
@@ -884,15 +1000,15 @@ async function createServiceBackupInner(
        archive's size — many small concurrent creates could each
        pass and collectively overshoot. */
     if (kind !== 'pre-restore' && cfg.globalMaxBytes > 0) {
-      const globalUsed = db.query<{ total: number }, []>(
-        "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM service_backups WHERE status = 'ready'",
-      ).get()?.total ?? 0;
+      const globalUsed = globalBackupBytes(db, backupId);
       if (globalUsed + size > cfg.globalMaxBytes) {
         throw new BackupError('quota',
           'Kho sao lưu của hệ thống đã đạt giới hạn dung lượng. Vui lòng liên hệ hỗ trợ.', 409);
       }
     }
+    fsyncPath(tmpPath);
     renameSync(tmpPath, finalPath);
+    fsyncPath(dirname(finalPath));
     const sha256 = hash.digest('hex');
     const completedAt = options.now ?? Date.now();
     db.query(`UPDATE service_backups SET status = 'ready', size_bytes = ?, sha256 = ?,
@@ -908,7 +1024,7 @@ async function createServiceBackupInner(
     recordBackupOutcome(kind, 'ready');
     log.info('backup.created', { backupId, serviceId, kind, sizeBytes: size });
     pruneBackups(serviceId, cfg);
-    kickOffsite(backup, cfg, deps);
+    kickOffsite(backup, cfg, deps, completedAt);
     return backup;
   } catch (error) {
     rmSync(tmpPath, { force: true });
@@ -1036,10 +1152,17 @@ export function resolveBackupDownload(
     throw new BackupError('not-found', 'Tệp sao lưu không còn trên máy chủ panel.', 404);
   }
   const stamp = new Date(backup.created_at).toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  // L12: Content-Length must come from the file on disk, not the DB
-  // row (a truncated/replaced artifact would hang or corrupt clients).
+  /* Đợt 23: a torn/truncated artifact (crash before fsync existed,
+     disk corruption, partial replace) must not download as if it
+     were the recorded backup — size mismatch refuses plainly.
+     (Restore additionally verifies sha256.) */
+  const diskSize = statSync(filePath).size;
+  if (diskSize !== backup.size_bytes) {
+    throw new BackupError('failed',
+      'Tệp sao lưu trên máy chủ panel không khớp kích thước đã ghi (có thể đã hỏng), không tải được. Vui lòng liên hệ hỗ trợ.', 409);
+  }
   return {
-    backup, filePath, sizeBytes: statSync(filePath).size,
+    backup, filePath, sizeBytes: diskSize,
     fileName: `micahost-backup-${serviceId.slice(0, 8)}-${stamp}.tar.gz`,
   };
 }
@@ -1372,15 +1495,21 @@ async function runBackupSchedulerTickInner(
         error = 'Panel khởi động lại trong lúc sao lưu', completed_at = ?
       WHERE id = ? AND status = 'running'`).run(now, row.id);
   }
-  // L10: offsite 'pending' orphaned by a restart never recovered —
-  // re-kick ready rows whose hook is not running in this process.
+  // L10 + đợt 23: offsite 'pending' orphaned by a restart and
+  // 'failed' rows past their retry backoff are re-kicked (bounded
+  // attempts; the claim in runOffsiteHook is the cross-process
+  // guard, the lease in offsite_next_retry_at keeps a live pending
+  // hook in another process from being double-run).
   if (cfg.offsiteCmd) {
-    const pending = db.query<BackupRow, []>(
-      `SELECT * FROM service_backups WHERE status = 'ready' AND offsite_status = 'pending'
+    const due = db.query<BackupRow, [number, number]>(
+      `SELECT * FROM service_backups WHERE status = 'ready'
+         AND offsite_attempts < ?
+         AND (offsite_status IN ('pending', 'failed')
+           AND (offsite_next_retry_at IS NULL OR offsite_next_retry_at <= ?))
        ORDER BY created_at ASC LIMIT 20`,
-    ).all();
-    for (const row of pending) {
-      if (!offsiteInFlight.has(row.id)) kickOffsite(toBackup(row), cfg, deps);
+    ).all(OFFSITE_MAX_ATTEMPTS, now);
+    for (const row of due) {
+      if (!offsiteInFlight.has(row.id)) kickOffsite(toBackup(row), cfg, deps, now);
     }
   }
   try { sweepBackupArtifacts(now, cfg); } catch (error) {
@@ -1455,22 +1584,37 @@ async function runBackupSchedulerTickInner(
 }
 
 let schedulerStarted = false;
+let schedulerTimer: ReturnType<typeof setInterval> | undefined;
+let schedulerTickPromise: Promise<unknown> | null = null;
 export function startBackupScheduler(intervalMs = 15 * 60_000) {
   if (schedulerStarted) return;
   schedulerStarted = true;
   const tick = () => {
     recordHeartbeat('service-backup', intervalMs);
     const backupStarted = performance.now();
-    void runBackupSchedulerTick()
+    schedulerTickPromise = runBackupSchedulerTick()
       .then((result) => recordSchedulerRun('service-backup', result.failed > 0 ? 'error' : 'ok', (performance.now() - backupStarted) / 1000))
       .catch((error) => {
         recordHeartbeatError('service-backup', intervalMs);
         recordSchedulerRun('service-backup', 'error', (performance.now() - backupStarted) / 1000);
         log.error('backup.scheduler_failed', { err: error });
-      });
+      })
+      .finally(() => { schedulerTickPromise = null; });
   };
   tick();
-  setInterval(tick, intervalMs).unref?.();
+  schedulerTimer = setInterval(tick, intervalMs);
+  schedulerTimer.unref?.();
+}
+
+/** Đợt 23 shutdown: stop ticking and resolve once the in-flight
+ *  tick and any offsite hooks it kicked have settled. The caller
+ *  bounds the wait with its own budget race. */
+export async function stopBackupScheduler(): Promise<void> {
+  if (schedulerTimer) clearInterval(schedulerTimer);
+  schedulerTimer = undefined;
+  schedulerStarted = false;
+  await schedulerTickPromise?.catch(() => {});
+  await Promise.allSettled([...offsiteInFlight.values()]);
 }
 
 /* ------------------------------------------------------------------ */

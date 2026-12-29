@@ -272,9 +272,14 @@ function insertPaidGuestPayment(sessionId: string, amount: number) {
   db.query(`INSERT INTO invoices (id, order_id, account_id, number, amount, status, invoice_type, due_at, paid_at, period_start, period_end)
     VALUES (?, ?, ?, ?, ?, 'paid', 'session_share', ?, ?, ?, ?)`)
     .run(invoiceId, orderId, customerId, `BH11G-${invoiceId.slice(0, 8)}`, amount, now, now, now, now + 3_600_000);
-  db.query(`INSERT INTO rental_session_payments (id, session_id, kind, display_name, amount, invoice_id, status, created_at)
-    VALUES (?, ?, 'guest_share', 'Guest', ?, ?, 'pending', ?)`)
-    .run(paymentId, sessionId, amount, invoiceId, now);
+  // Round6 sync escrows guest payments whose link is missing/revoked,
+  // so the fixture needs a live guest link like real guest QRs have.
+  const jti = randomUUID();
+  db.query(`INSERT INTO rental_guest_links (jti, session_id, created_by, expires_at, created_at)
+    VALUES (?, ?, ?, ?, ?)`).run(jti, sessionId, customerId, now + 3_600_000, now);
+  db.query(`INSERT INTO rental_session_payments (id, session_id, kind, display_name, amount, invoice_id, link_jti, status, created_at)
+    VALUES (?, ?, 'guest_share', 'Guest', ?, ?, ?, 'pending', ?)`)
+    .run(paymentId, sessionId, amount, invoiceId, jti, now);
   return paymentId;
 }
 

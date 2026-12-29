@@ -1284,3 +1284,16 @@ test('B6: integer variable max below 10 bounds the value', () => {
   expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '25565')).toBe(true);
   expect(snap.variableValueAllowed('required|integer|min:1024|max:65535', '70000')).toBe(false);
 });
+
+test('đợt23: streamToFile write error rejects instead of unhandled error/hang', async () => {
+  const target = join(workDir, 'missing-dir', 'payload.bin');
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(64 * 1024).fill(1));
+      controller.enqueue(new Uint8Array(64 * 1024).fill(2));
+      controller.close();
+    },
+  });
+  await expect(snap.streamToFile(stream, target, 1024 * 1024)).rejects.toThrow();
+  expect(existsSync(target)).toBe(false);
+});

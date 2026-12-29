@@ -3,7 +3,7 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 79 tables, 92 indexes.
+-- Objects: 80 tables, 99 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
 --        idempotent, so applying this first is optional but supported.
@@ -572,7 +572,7 @@ CREATE TABLE IF NOT EXISTS proxmox_provision_jobs (
       error TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
-    );
+    , task_read_failures INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS rate_limit_counters (
     key_hash TEXT NOT NULL,
@@ -676,6 +676,24 @@ CREATE TABLE IF NOT EXISTS rental_sessions (
       updated_at INTEGER NOT NULL
     , bundle_id TEXT, warned_15m_at INTEGER, power_synced_at INTEGER, power_attempts INTEGER NOT NULL DEFAULT 0, power_claim_until INTEGER, provisioned_at INTEGER, provision_deadline_at INTEGER, is_promo INTEGER NOT NULL DEFAULT 0);
 
+CREATE TABLE IF NOT EXISTS resource_cleanup_jobs (
+      id TEXT PRIMARY KEY,
+      service_id TEXT REFERENCES services(id) ON DELETE SET NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('vm', 'container')),
+      infra_node_id TEXT,
+      proxmox_node TEXT,
+      vmid INTEGER,
+      container_id TEXT,
+      container_name TEXT,
+      ip_address TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'failed-manual')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      retry_after INTEGER,
+      last_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
 CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       require_customer_login_otp INTEGER NOT NULL DEFAULT 0 CHECK (require_customer_login_otp IN (0, 1)),
@@ -744,6 +762,8 @@ CREATE TABLE IF NOT EXISTS service_backups (
       error TEXT,
       offsite_status TEXT NOT NULL DEFAULT 'none' CHECK (offsite_status IN ('none', 'pending', 'ok', 'failed')),
       offsite_error TEXT,
+      offsite_attempts INTEGER NOT NULL DEFAULT 0,
+      offsite_next_retry_at INTEGER,
       created_at INTEGER NOT NULL,
       completed_at INTEGER
     );
@@ -908,7 +928,7 @@ CREATE TABLE IF NOT EXISTS services (
       proxmox_node TEXT,
       proxmox_vmid INTEGER,
       display_name TEXT
-    , panel_type TEXT NOT NULL DEFAULT 'web', hosting_username TEXT, infra_driver TEXT, infra_node_id TEXT, nat_public_host TEXT, published_host_port INTEGER, nat_port_start INTEGER, nat_port_end INTEGER, docker_container_id TEXT, docker_image TEXT, workspace_root TEXT, status_note TEXT, container_deleted_at INTEGER, container_delete_attempts INTEGER NOT NULL DEFAULT 0, container_delete_retry_after INTEGER, container_delete_error TEXT, selected_os TEXT);
+    , panel_type TEXT NOT NULL DEFAULT 'web', hosting_username TEXT, infra_driver TEXT, infra_node_id TEXT, nat_public_host TEXT, published_host_port INTEGER, nat_port_start INTEGER, nat_port_end INTEGER, docker_container_id TEXT, docker_image TEXT, workspace_root TEXT, status_note TEXT, container_deleted_at INTEGER, container_delete_attempts INTEGER NOT NULL DEFAULT 0, container_delete_retry_after INTEGER, container_delete_error TEXT, provision_claimed_at INTEGER, provision_claim_token TEXT, selected_os TEXT);
 
 CREATE TABLE IF NOT EXISTS session_bundles (
       id TEXT PRIMARY KEY,
@@ -1189,6 +1209,12 @@ CREATE INDEX IF NOT EXISTS rental_sessions_service ON rental_sessions(service_id
 
 CREATE INDEX IF NOT EXISTS rental_sessions_status ON rental_sessions(status, collect_deadline_at);
 
+CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_pending
+      ON resource_cleanup_jobs(status, retry_after, created_at);
+
+CREATE INDEX IF NOT EXISTS resource_cleanup_jobs_service
+      ON resource_cleanup_jobs(service_id, status);
+
 CREATE INDEX IF NOT EXISTS server_schedules_service ON server_schedules(service_id, created_at DESC);
 
 CREATE UNIQUE INDEX IF NOT EXISTS service_addons_path_unique
@@ -1220,15 +1246,38 @@ CREATE INDEX IF NOT EXISTS service_usage_ledger_service ON service_usage_ledger(
 
 CREATE INDEX IF NOT EXISTS services_admin_list ON services((CASE status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END), created_at);
 
+CREATE UNIQUE INDEX IF NOT EXISTS services_container_unique
+       ON services(infra_node_id, docker_container_id)
+       WHERE infra_node_id IS NOT NULL AND docker_container_id IS NOT NULL AND status <> 'terminated';
+
 CREATE UNIQUE INDEX IF NOT EXISTS services_hostname_live_unique
       ON services(lower(hostname))
       WHERE hostname IS NOT NULL AND hostname <> '' AND status <> 'terminated';
+
+CREATE UNIQUE INDEX IF NOT EXISTS services_nat_port_unique
+       ON services(infra_node_id, nat_port_start)
+       WHERE infra_node_id IS NOT NULL AND nat_port_start IS NOT NULL AND status <> 'terminated';
 
 CREATE INDEX IF NOT EXISTS services_order ON services(order_id);
 
 CREATE INDEX IF NOT EXISTS services_owner ON services(account_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS services_panel_status_expiry ON services(panel_type, status, expires_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS services_private_ip_unique
+       ON services(infra_node_id, LOWER(ip_address))
+       WHERE infra_node_id IS NOT NULL AND ip_address IS NOT NULL AND ip_address <> ''
+         AND status <> 'terminated' AND (ip_address LIKE '10.%' OR ip_address LIKE '192.168.%' OR ip_address LIKE '172.16.%' OR ip_address LIKE '172.17.%' OR ip_address LIKE '172.18.%' OR ip_address LIKE '172.19.%' OR ip_address LIKE '172.2_.%' OR ip_address LIKE '172.30.%' OR ip_address LIKE '172.31.%');
+
+CREATE UNIQUE INDEX IF NOT EXISTS services_proxmox_vmid_unique
+       ON services(LOWER(proxmox_node), proxmox_vmid)
+       WHERE proxmox_node IS NOT NULL AND proxmox_vmid IS NOT NULL AND status <> 'terminated';
+
+CREATE UNIQUE INDEX IF NOT EXISTS services_public_ip_unique
+       ON services(LOWER(ip_address))
+       WHERE ip_address IS NOT NULL AND ip_address <> '' AND status <> 'terminated'
+         AND ip_address NOT LIKE '127.%' AND LOWER(ip_address) <> '::1'
+         AND NOT (ip_address LIKE '10.%' OR ip_address LIKE '192.168.%' OR ip_address LIKE '172.16.%' OR ip_address LIKE '172.17.%' OR ip_address LIKE '172.18.%' OR ip_address LIKE '172.19.%' OR ip_address LIKE '172.2_.%' OR ip_address LIKE '172.30.%' OR ip_address LIKE '172.31.%');
 
 CREATE INDEX IF NOT EXISTS services_status_expiry ON services(status, expires_at);
 

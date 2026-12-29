@@ -490,7 +490,17 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const saved: string[] = [];
     for (const { file, name } of planned) {
       if (request.signal.aborted) break;
+      /* Đợt 23: the restore-conflict check at the top of POST is a
+         TOCTOU snapshot — multipart parsing can take long enough
+         for a restore to start meanwhile. Re-check immediately
+         before each write; files already saved stay saved. */
+      if (isRestoreInProgress(service.id)) {
+        return errJson(m, 'restoreInProgress', 409);
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isRestoreInProgress(service.id)) {
+        return errJson(m, 'restoreInProgress', 409);
+      }
       if (isAgentNode(node)) {
         await writeAgentFileBytes(node, containerId, toAgentGameRel(`${directory}/${name}`), bytes);
       } else {
@@ -536,6 +546,8 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
     const file = typeof body?.file === 'string' ? body.file : '';
     const contents = typeof body?.contents === 'string' ? body.contents : null;
     if (!file || contents === null || new TextEncoder().encode(contents).byteLength > 1_000_000) return errJson(m, 'fileLimit', 413);
+    // Đợt 23: re-check right before the write (see upload loop).
+    if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
     if (isAgentNode(node)) await writeAgentFile(node, containerId, toAgentGameRel(file), contents);
     else {
       if (await dockerDiskCapRefused(
@@ -804,6 +816,8 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
       return errJson(m, 'fileLimit', 400);
     }
+    // Đợt 23: re-check right before the write (see upload loop).
+    if (isRestoreInProgress(service.id)) return errJson(m, 'restoreInProgress', 409);
     if (isAgentNode(node)) {
       await writeAgentFile(node, service.docker_container_id!, toAgentRel(service, filePath), content);
       return json({ path: filePath });

@@ -17,6 +17,7 @@ let adminId: number;
 let seq = 0;
 
 function seedService(expiresAt: number, productId = 'money-test-product') {
+  seq += 1;
   const db = database();
   const now = Date.now();
   const orderId = crypto.randomUUID();
@@ -25,8 +26,8 @@ function seedService(expiresAt: number, productId = 'money-test-product') {
     VALUES (?, ?, ?, 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', 1, 49000, 49000, 'active', ?, ?)`)
     .run(orderId, customerId, productId, expiresAt, now - 40 * DAY);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id)
-    VALUES (?, ?, ?, 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, 'ctr-money', 'node-money')`)
-    .run(serviceId, orderId, customerId, now - 40 * DAY, expiresAt);
+    VALUES (?, ?, ?, 'Minecraft 2GB', 'hosting', 'game', 'Singapore, SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, ?, 'node-money')`)
+    .run(serviceId, orderId, customerId, now - 40 * DAY, expiresAt, `ctr-money-${seq}`);
   return { orderId, serviceId };
 }
 
