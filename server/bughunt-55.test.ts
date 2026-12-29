@@ -81,7 +81,7 @@ test('OAuth pre-hijack invalidation kills reset + OTP artifacts and hashes Argon
   const session = accounts.startSession(victim.id);
   const reset = accounts.createPasswordReset('pre-hijack@test.local')!;
   const challenge = accounts.createLoginOtpChallenge(victim.id);
-  const linked = findOrCreateOAuthAccount('pre-hijack@test.local', 'Victim');
+  const linked = await findOrCreateOAuthAccount('pre-hijack@test.local', 'Victim');
   expect(linked.passwordInvalidated).toBe(true);
   expect(accounts.sessionAccount(session.token)).toBeNull();
   expect(await accounts.resetPassword(reset.token, 'new-password-123')).toBe(false);
@@ -90,7 +90,7 @@ test('OAuth pre-hijack invalidation kills reset + OTP artifacts and hashes Argon
     'SELECT password_hash FROM accounts WHERE id = ?').get(victim.id)!;
   expect(row.password_hash.startsWith('$argon2id$v=19$m=65536,t=2')).toBe(true);
 
-  const fresh = findOrCreateOAuthAccount('oauth-fresh@test.local', 'Fresh');
+  const fresh = await findOrCreateOAuthAccount('oauth-fresh@test.local', 'Fresh');
   const freshRow = db.query<{ password_hash: string }, [number]>(
     'SELECT password_hash FROM accounts WHERE id = ?').get(fresh.id)!;
   expect(freshRow.password_hash.startsWith('$argon2id$v=19$m=65536,t=2')).toBe(true);

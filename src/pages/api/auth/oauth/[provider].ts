@@ -1,17 +1,28 @@
 import { randomBytes } from 'node:crypto';
 import type { APIRoute } from 'astro';
-import { buildOAuthAuthorizeUrl, type OAuthProvider } from '../../../../../server/oauth';
+import { allowOAuthAttempt, buildOAuthAuthorizeUrl, oauthClientIp, oauthStateCookieValue, type OAuthProvider } from '../../../../../server/oauth';
+import { isProductionEnv } from '../../../../../server/env-validation';
+import { configuredPublicOrigin } from '../../../../../server/public-origin';
 import { safeCheckoutDestination } from '../../../../lib/checkout';
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ params, url, cookies, redirect }) => {
+export const GET: APIRoute = async ({ params, url, cookies, redirect, clientAddress, request }) => {
   const provider = params.provider as OAuthProvider;
   if (provider !== 'google' && provider !== 'discord') {
     return new Response('Not found', { status: 404 });
   }
+  if (!allowOAuthAttempt('initiate', oauthClientIp(clientAddress, request))) {
+    return redirect('/login/?error=oauth-failed', 303);
+  }
 
-  const origin = process.env.MICAHOST_ORIGIN ?? url.origin;
+  // Canonical configured origin only (payments R1 lesson): a forged Host
+  // must not shape redirect_uri or downgrade the state cookie's Secure
+  // flag. Request origin is a dev-only fallback.
+  const origin = configuredPublicOrigin() ?? (isProductionEnv() ? null : url.origin);
+  if (!origin) {
+    return redirect('/login/?error=oauth-unconfigured', 303);
+  }
   const state = randomBytes(16).toString('hex');
   const authUrl = buildOAuthAuthorizeUrl(provider, origin, state);
   if (!authUrl) {
@@ -20,11 +31,11 @@ export const GET: APIRoute = async ({ params, url, cookies, redirect }) => {
 
   const next = safeCheckoutDestination(url.searchParams.get('next') ?? '');
   const secure = origin.startsWith('https://');
-  cookies.set('micahost_oauth_state', state, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
+  cookies.set('micahost_oauth_state', oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   if (next) {
     cookies.set('micahost_oauth_next', next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   } else {
-    cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
+    cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure });
   }
 
   return redirect(authUrl, 302);

@@ -50,6 +50,14 @@ function secretBoxKeys(): Buffer[] {
   const current = configKeyFromEnv('MICAHOST_CONFIG_ENCRYPTION_KEY');
   const previous = configKeyFromEnv('MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS');
   if (current) return previous ? [current, previous] : [current];
+  if (previous) {
+    // Rotation half-configured: silently falling through to the
+    // session/dev key would encrypt new secrets under a different key
+    // than the operator believes, splitting the keyspace.
+    throw new Error(
+      'MICAHOST_CONFIG_ENCRYPTION_KEY_PREVIOUS is set but MICAHOST_CONFIG_ENCRYPTION_KEY is missing; refusing to fall back to a different key.',
+    );
+  }
   const sessionSecret = (process.env.MICAHOST_SESSION_SECRET ?? '').trim();
   if (sessionSecret.length >= 32) {
     return [createHash('sha256').update(`micahost-secret-box:${sessionSecret}`).digest()];
@@ -96,12 +104,23 @@ export function decryptSecret(stored: string, aad: string): string {
     throw new Error('stored secret is corrupt');
   }
   const [ivB64, tagB64, dataB64] = parts;
+  // Pin the v1 wire format: 12-byte IV, 16-byte GCM tag, canonical
+  // base64url. Buffer.from(..., 'base64url') silently ignores junk
+  // characters, and some runtimes accept truncated auth tags — a
+  // shortened tag must never verify at reduced strength.
+  const b64url = /^[A-Za-z0-9_-]*$/;
+  const iv = Buffer.from(ivB64, 'base64url');
+  const tag = Buffer.from(tagB64, 'base64url');
+  if (!b64url.test(ivB64) || !b64url.test(tagB64) || !b64url.test(dataB64)
+    || iv.length !== 12 || tag.length !== 16) {
+    throw new Error('stored secret is corrupt');
+  }
   let lastError: unknown = null;
   for (const key of secretBoxKeys()) {
     try {
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64url'));
+      const decipher = createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
       decipher.setAAD(Buffer.from(aad, 'utf8'));
-      decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+      decipher.setAuthTag(tag);
       return Buffer.concat([
         decipher.update(Buffer.from(dataB64, 'base64url')),
         decipher.final(),
@@ -213,17 +232,32 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
   const report: SecretRotationReport = { rotated: 0, encryptedPlaintext: 0, failed: 0, failures: [] };
   const tableExists = (name: string) => Boolean(db.query<{ name: string }, [string]>(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  // Re-encrypt without counting yet: a value only counts once its
+  // compare-and-swap UPDATE lands. The sweep may run while the server
+  // is live (secrets:rotate), so every UPDATE is guarded by the exact
+  // value that was read — a token/settings change racing the sweep
+  // must win, never be overwritten by the stale re-encryption (which
+  // could resurrect a just-revoked token).
   const rotateValue = (stored: string, aad: string, label: string): string | null => {
     if (!stored) return null;
     try {
-      const next = rotateSecretValue(stored, aad);
-      if (isEncryptedSecret(stored)) report.rotated += 1;
-      else report.encryptedPlaintext += 1;
-      return next;
+      return rotateSecretValue(stored, aad);
     } catch {
       report.failed += 1;
       report.failures.push(label);
       return null;
+    }
+  };
+  const countApplied = (storedValues: string[]) => {
+    for (const stored of storedValues) {
+      if (isEncryptedSecret(stored)) report.rotated += 1;
+      else report.encryptedPlaintext += 1;
+    }
+  };
+  const countConflict = (labels: string[]) => {
+    for (const label of labels) {
+      report.failed += 1;
+      report.failures.push(label);
     }
   };
 
@@ -235,15 +269,18 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
       try { parsed = JSON.parse(row.value); } catch { continue; }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
       const obj = parsed as Record<string, unknown>;
-      let changed = false;
+      const applied: string[] = [];
+      const labels: string[] = [];
       for (const [field, raw] of Object.entries(obj)) {
         if (typeof raw !== 'string' || !isEncryptedSecret(raw)) continue;
         const next = rotateValue(raw, `setting:${row.key}:${field}`, `${row.key}.${field}`);
-        if (next) { obj[field] = next; changed = true; }
+        if (next) { obj[field] = next; applied.push(raw); labels.push(`${row.key}.${field}`); }
       }
-      if (changed) {
-        db.query('UPDATE shop_settings SET value = ?, updated_at = ? WHERE key = ?')
-          .run(JSON.stringify(obj), Date.now(), row.key);
+      if (applied.length) {
+        const res = db.query('UPDATE shop_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?')
+          .run(JSON.stringify(obj), Date.now(), row.key, row.value);
+        if (res.changes > 0) countApplied(applied);
+        else countConflict(labels);
       }
     }
   }
@@ -251,10 +288,13 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
     const rows = db.query<{ service_id: string; key: string; value: string }, []>(
       "SELECT service_id, key, value FROM service_code_env WHERE is_secret = 1 AND value <> ''").all();
     for (const row of rows) {
-      const next = rotateValue(row.value, `code-env:${row.service_id}:${row.key}`, `code-env:${row.service_id}:${row.key}`);
+      const label = `code-env:${row.service_id}:${row.key}`;
+      const next = rotateValue(row.value, label, label);
       if (next) {
-        db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ?')
-          .run(next, row.service_id, row.key);
+        const res = db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ? AND value = ?')
+          .run(next, row.service_id, row.key, row.value);
+        if (res.changes > 0) countApplied([row.value]);
+        else countConflict([label]);
       }
     }
   }
@@ -262,8 +302,14 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
     const rows = db.query<{ id: string; agent_token: string }, []>(
       "SELECT id, agent_token FROM ovh_provisioning WHERE agent_token <> ''").all();
     for (const row of rows) {
-      const next = rotateValue(row.agent_token, `ovh-provisioning:${row.id}`, `ovh-provisioning:${row.id}`);
-      if (next) db.query('UPDATE ovh_provisioning SET agent_token = ? WHERE id = ?').run(next, row.id);
+      const label = `ovh-provisioning:${row.id}`;
+      const next = rotateValue(row.agent_token, label, label);
+      if (next) {
+        const res = db.query('UPDATE ovh_provisioning SET agent_token = ? WHERE id = ? AND agent_token = ?')
+          .run(next, row.id, row.agent_token);
+        if (res.changes > 0) countApplied([row.agent_token]);
+        else countConflict([label]);
+      }
     }
   }
   if (tableExists('node_token_rotations')) {
@@ -271,8 +317,14 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
       'SELECT node_id, pending_token, previous_token FROM node_token_rotations').all();
     for (const row of rows) {
       for (const field of ['pending_token', 'previous_token'] as const) {
-        const next = rotateValue(row[field], `node-rotation:${row.node_id}`, `node-rotation:${row.node_id}.${field}`);
-        if (next) db.query(`UPDATE node_token_rotations SET ${field} = ? WHERE node_id = ?`).run(next, row.node_id);
+        const label = `node-rotation:${row.node_id}.${field}`;
+        const next = rotateValue(row[field], `node-rotation:${row.node_id}`, label);
+        if (next) {
+          const res = db.query(`UPDATE node_token_rotations SET ${field} = ? WHERE node_id = ? AND ${field} = ?`)
+            .run(next, row.node_id, row[field]);
+          if (res.changes > 0) countApplied([row[field]]);
+          else countConflict([label]);
+        }
       }
     }
   }
@@ -280,8 +332,14 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
     const rows = db.query<{ id: string; auth_token: string }, []>(
       "SELECT id, auth_token FROM infra_nodes WHERE auth_token <> ''").all();
     for (const row of rows) {
-      const next = rotateValue(row.auth_token, `infra-node:${row.id}`, `infra-node:${row.id}`);
-      if (next) db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ?').run(next, row.id);
+      const label = `infra-node:${row.id}`;
+      const next = rotateValue(row.auth_token, label, label);
+      if (next) {
+        const res = db.query('UPDATE infra_nodes SET auth_token = ? WHERE id = ? AND auth_token = ?')
+          .run(next, row.id, row.auth_token);
+        if (res.changes > 0) countApplied([row.auth_token]);
+        else countConflict([label]);
+      }
     }
   }
   return report;

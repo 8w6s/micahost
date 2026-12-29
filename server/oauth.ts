@@ -1,7 +1,41 @@
-import { randomBytes } from 'node:crypto';
-import { cleanDisplayName, database, dashboard, isReservedDisplayName, normalizeEmail, PASSWORD_HASH_OPTIONS, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
+import { cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
+import { envFlagOn } from './env-validation';
+import { RateLimiter } from './rate-limit';
 
 export type OAuthProvider = 'google' | 'discord';
+
+/* OAuth initiate/callback had no rate limit while password login is
+ * capped per IP: a callback with a self-issued state + junk code forced
+ * two outbound provider fetches, and first-time OAuth sign-ins bypassed
+ * the registration cap. Same per-IP budget shape as [action].ts. */
+const oauthAttempts = new RateLimiter();
+const OAUTH_WINDOW_MS = 15 * 60 * 1000;
+
+export function oauthClientIp(clientAddress: string, request: Request): string {
+  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
+    ? request.headers.get('cf-connecting-ip')
+    : null;
+  return cfIp && isIP(cfIp) ? cfIp : clientAddress;
+}
+
+export function allowOAuthAttempt(flow: 'initiate' | 'callback', ip: string): boolean {
+  return oauthAttempts.allow(`oauth-${flow}-ip:${ip}`, 30, OAUTH_WINDOW_MS);
+}
+
+/** State cookie value binds the state to its provider (mix-up guard). */
+export function oauthStateCookieValue(provider: OAuthProvider, state: string): string {
+  return `${provider}.${state}`;
+}
+
+export function oauthStateMatches(provider: OAuthProvider, state: string, cookieValue: string): boolean {
+  const dot = cookieValue.indexOf('.');
+  if (dot <= 0 || cookieValue.slice(0, dot) !== provider) return false;
+  const expected = Buffer.from(cookieValue.slice(dot + 1));
+  const actual = Buffer.from(state);
+  return expected.length > 0 && expected.length === actual.length && timingSafeEqual(expected, actual);
+}
 
 export function getOAuthProviders() {
   const googleReady = Boolean((process.env.GOOGLE_CLIENT_ID ?? '').trim() && (process.env.GOOGLE_CLIENT_SECRET ?? '').trim());
@@ -102,16 +136,21 @@ export async function exchangeOAuthCode(
   return { email, name };
 }
 
-export function findOrCreateOAuthAccount(email: string, fullName: string): { id: number; role: Role; home: string; email: string; passwordInvalidated: boolean } {
+type OAuthAccountRow = {
+  id: number; role: Role; banned_at: number | null;
+  email_verified_at: number | null; password_set: number;
+};
+
+export async function findOrCreateOAuthAccount(email: string, fullName: string): Promise<{ id: number; role: Role; home: string; email: string; passwordInvalidated: boolean }> {
   const db = database();
   const normalized = normalizeEmail(email);
   if (!validEmail(normalized)) throw new Error('invalid email');
   // Caller (exchangeOAuthCode) only returns provider-verified emails.
-  const existing = db.query<{ id: number; role: Role; banned_at: number | null; email_verified_at: number | null; password_set: number }, [string]>(
+  const selectExisting = () => db.query<OAuthAccountRow, [string]>(
     'SELECT id, role, banned_at, email_verified_at, password_set FROM accounts WHERE lower(email) = ?',
   ).get(normalized);
 
-  if (existing) {
+  const linkExisting = async (existing: OAuthAccountRow) => {
     if (existing.banned_at !== null && existing.banned_at > 0) throw new Error('suspended');
     let passwordInvalidated = false;
     if (!existing.email_verified_at && existing.password_set) {
@@ -120,29 +159,49 @@ export function findOrCreateOAuthAccount(email: string, fullName: string): { id:
       // who pre-registered the victim's email. The OAuth login proves mailbox
       // ownership, so it wins: invalidate the unproven password and revoke
       // existing sessions instead of silently linking into the account.
-      const randomSecret = randomBytes(24).toString('hex');
-      db.query('UPDATE accounts SET password_hash = ?, password_set = 0, email_verified_at = ? WHERE id = ?')
-        .run(Bun.password.hashSync(randomSecret, PASSWORD_HASH_OPTIONS), Date.now(), existing.id);
-      // Hunt55: sessions alone are not enough — a pending reset link or
-      // OTP challenge from the pre-registered password era must die too.
-      revokeAllAuthArtifacts(existing.id);
+      // Hash through the bounded Argon2 semaphore (hashSync blocked the
+      // event loop and bypassed the RAM cap), then mutate + revoke in one
+      // transaction: a crash between the UPDATE and the revoke used to
+      // leave the pre-registrant's sessions alive forever, because the
+      // next login saw email_verified_at set and skipped the guard.
+      const hash = await hashPassword(randomBytes(24).toString('hex'));
+      const run = db.transaction(() => {
+        db.query('UPDATE accounts SET password_hash = ?, password_set = 0, email_verified_at = ? WHERE id = ?')
+          .run(hash, Date.now(), existing.id);
+        // Hunt55: sessions alone are not enough — a pending reset link or
+        // OTP challenge from the pre-registered password era must die too.
+        revokeAllAuthArtifacts(existing.id);
+      });
+      run.immediate();
       passwordInvalidated = true;
     } else if (!existing.email_verified_at) {
       db.query('UPDATE accounts SET email_verified_at = ? WHERE id = ?').run(Date.now(), existing.id);
     }
     return { id: existing.id, role: existing.role, home: dashboard(existing.role), email: normalized, passwordInvalidated };
-  }
+  };
 
-  const randomSecret = randomBytes(24).toString('hex');
-  const hash = Bun.password.hashSync(randomSecret, PASSWORD_HASH_OPTIONS);
+  const existing = selectExisting();
+  if (existing) return linkExisting(existing);
+
+  const hash = await hashPassword(randomBytes(24).toString('hex'));
   const now = Date.now();
   // Hunt63: provider profile names get the same anti-impersonation
   // rule as self-chosen display names.
   const rawName = cleanDisplayName(fullName).slice(0, 80);
   const cleanName = isReservedDisplayName(rawName) ? '' : rawName;
-  const res = db.query(
-    'INSERT INTO accounts (email, password_hash, role, full_name, created_at, email_verified_at, password_set) VALUES (?, ?, ?, ?, ?, ?, 0)',
-  ).run(normalized, hash, 'customer', cleanName, now, now);
-  const id = Number(res.lastInsertRowid);
-  return { id, role: 'customer', home: dashboard('customer'), email: normalized, passwordInvalidated: false };
+  // Concurrent first logins (two tabs, Google+Discord same email, or a
+  // race with password registration) used to throw UNIQUE and surface as
+  // a bogus "suspended" error. Loser of the race links to the winner row.
+  const inserted = db.query<{ id: number }, [string, string, string, number, number]>(`
+    INSERT INTO accounts (email, password_hash, role, full_name, created_at, email_verified_at, password_set)
+    VALUES (?, ?, 'customer', ?, ?, ?, 0)
+    ON CONFLICT(email) DO NOTHING
+    RETURNING id
+  `).get(normalized, hash, cleanName, now, now);
+  if (inserted) {
+    return { id: inserted.id, role: 'customer', home: dashboard('customer'), email: normalized, passwordInvalidated: false };
+  }
+  const winner = selectExisting();
+  if (!winner) throw new Error('oauth account creation conflict');
+  return linkExisting(winner);
 }
