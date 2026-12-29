@@ -25,7 +25,13 @@ export const DEMO_PREVIEW_PATHS = [
 
 /** Normalize like the middleware does: no trailing slash (root stays '/'). */
 export function isDemoPreviewPath(pathname: string): boolean {
-  const path = pathname.replace(/\/+$/, '') || '/';
+  // Bughunt14: Astro decodes route params, so /panel/%64emo renders the
+  // demo page while the raw pathname slips past this guard. Decode each
+  // segment (malformed escapes stay literal) before comparing.
+  const decoded = pathname.split('/').map((segment) => {
+    try { return decodeURIComponent(segment); } catch { return segment; }
+  }).join('/');
+  const path = decoded.replace(/\/+$/, '') || '/';
   return (DEMO_PREVIEW_PATHS as readonly string[]).includes(path);
 }
 

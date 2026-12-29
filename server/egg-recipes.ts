@@ -190,7 +190,7 @@ const AUTHOR_NAME_SQL = `
   CASE
     WHEN TRIM(COALESCE(a.full_name, '')) <> '' THEN a.full_name
     WHEN TRIM(COALESCE(a.username, '')) <> '' THEN a.username
-    ELSE substr(a.email, 1, instr(a.email, '@') - 1)
+    ELSE 'Người dùng Micahost'
   END`;
 
 function getRecipeRow(db: ReturnType<typeof database>, recipeId: string): EggRecipeRow | null {
@@ -599,11 +599,13 @@ export function setRecipeVisibility(input: {
     const isOwner = row.owner_account_id === input.actor.id;
     const isAdmin = input.actor.isFullAdmin === true;
     if (!isOwner && !isAdmin) throw new Error('owner only');
-    if (row.visibility === 'hidden' && input.visibility === 'public' && !isAdmin) {
+    // Bughunt14: hidden is a moderation state, not a visibility the
+    // owner can walk out of — hidden -> private -> public used to erase
+    // it. Only an admin moves a hidden recipe anywhere; the owner's
+    // appeal path is updateRecipe (stays hidden, sets appeal_at).
+    if (row.visibility === 'hidden' && !isAdmin) {
       throw new Error('recipe hidden');
     }
-    // Owner withdrawing a hidden recipe to private is the appeal path;
-    // republishing still needs an admin.
     db.query('UPDATE egg_recipes SET visibility = ?, updated_at = ? WHERE id = ?')
       .run(input.visibility, now, row.id);
     return getRecipeRow(db, row.id)!;
@@ -1247,12 +1249,34 @@ async function downloadArtifactDefault(
     }
     let parsed: {
       id?: string;
+      project_id?: string;
       files?: Array<{ url?: string; primary?: boolean; filename?: string }>;
     };
     try {
       parsed = JSON.parse(new TextDecoder().decode(meta)) as typeof parsed;
     } catch {
       throw new RecipeArtifactError(`Artifact ${artifact.name} từ Modrinth: phản hồi không phải JSON; chưa trừ tiền.`);
+    }
+    // Bughunt14: the version must belong to the project the recipe
+    // advertises — otherwise a trusted projectId can front a jar from
+    // an unrelated project (hash pin only proves the author's bytes).
+    // projectId may be a slug, so resolve it before comparing ids.
+    if (parsed.project_id && artifact.source.projectId
+      && parsed.project_id !== artifact.source.projectId) {
+      let resolvedId = '';
+      try {
+        const projectMeta = await fetchWithRateLimitBackoff(
+          fetchHttp,
+          `https://api.modrinth.com/v2/project/${encodeURIComponent(artifact.source.projectId)}`,
+          1024 * 1024, MODRINTH_API_HOSTS, deadlineAt, sleepMs,
+          { spacingMs: recipeInstallDeps.upstreamSpacingMs },
+        );
+        resolvedId = (JSON.parse(new TextDecoder().decode(projectMeta)) as { id?: string }).id ?? '';
+      } catch { /* unresolved slug falls through to refusal below */ }
+      if (resolvedId !== parsed.project_id) {
+        throw new RecipeArtifactError(
+          `Artifact ${artifact.name} từ Modrinth: phiên bản không thuộc dự án đã khai; chưa trừ tiền.`);
+      }
     }
     if (parsed.id !== artifact.source.versionId) {
       throw new RecipeArtifactError(
@@ -1328,6 +1352,7 @@ async function installFilesDefault(input: {
   const agent = node.driver === 'mica-agent';
   // Stop first so the server does not overwrite config/artifacts on shutdown.
   await runContainerCorePower(node, containerId, 'stop').catch(() => undefined);
+  let installed = false;
   try {
     for (const { artifact, bytes } of input.artifacts) {
       const dir = ARTIFACT_TARGET_DIRS[artifact.kind];
@@ -1351,8 +1376,12 @@ async function installFilesDefault(input: {
       if (agent) await writeAgentFile(node, containerId, path, merged);
       else await writeDockerFile(node, containerId, `/app/${path}`, merged, { confineRoot: '/app' });
     }
+    installed = true;
   } finally {
-    await runContainerCorePower(node, containerId, 'start');
+    // Bughunt14: only restart after a fully successful install. On
+    // failure the caller refunds + suspends; starting here ran the
+    // half-installed server for free until the next suspend sweep.
+    if (installed) await runContainerCorePower(node, containerId, 'start');
   }
 }
 

@@ -393,7 +393,7 @@ test('safePackPath allowlist rules', () => {
   expect(addons.safePackPath('mods/a.jar', { index: true })).toBe('mods/a.jar');
   expect(addons.safePackPath('mods/a.txt', { index: true })).toBeNull();
   expect(addons.safePackPath('config/sub/a.toml', { index: false })).toBe('config/sub/a.toml');
-  expect(addons.safePackPath('server.properties', { index: false })).toBe('server.properties');
+  expect(addons.safePackPath('server.properties', { index: false })).toBe('server.properties'); // bughunt14: allowed but sanitized at staging
   expect(addons.safePackPath('server.properties', { index: true })).toBeNull();
   expect(addons.safePackPath('../mods/a.jar', { index: true })).toBeNull();
   expect(addons.safePackPath('/mods/a.jar', { index: true })).toBeNull();

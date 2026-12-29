@@ -107,9 +107,18 @@ export function evaluateAgeGate(
   scope: AgeGateScope,
   attestation?: AgeAttestation | null,
 ): AgeGateDecision {
+  // Bughunt14: a misconfigured policy must fail closed, never silently
+  // allow (invalid config / NaN attestation used to pass every check).
+  if (config.invalid.length) return { allowed: false, reason: 'attestation-required' };
   const minAge = scope === 'register' ? config.registerMinAge : config.purchaseMinAge;
   if (minAge === null) return { allowed: true, reason: 'gate-off' };
-  if (!attestation) return { allowed: false, reason: 'attestation-required' };
+  if (!attestation
+    || !Number.isInteger(attestation.attestedMinAge)
+    || attestation.attestedMinAge < MIN_PLAUSIBLE_AGE
+    || attestation.attestedMinAge > MAX_PLAUSIBLE_AGE
+    || !Number.isFinite(attestation.attestedAt) || attestation.attestedAt < 0) {
+    return { allowed: false, reason: 'attestation-required' };
+  }
   if (attestation.attestedMinAge < minAge) return { allowed: false, reason: 'below-minimum' };
   return { allowed: true, reason: 'attested' };
 }

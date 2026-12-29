@@ -237,7 +237,7 @@ test('verify: agent-signed request accepted (interop), tamper/replay/stale/wrong
   }, NOW)).toMatchObject({ ok: false, status: 401 });
 });
 
-test('handle: accepted wake runs guarded hook + pushes refreshed config; denial passes reason', async () => {
+test('handle: accepted wake runs guarded hook + pushes refreshed config; denial reason is generic', async () => {
   wakeNode.resetWakeCallbackReplayCache();
   const serviceId = insertService({ hostname: 'handle.example.test' });
   const pushes: string[] = [];
@@ -268,7 +268,9 @@ test('handle: accepted wake runs guarded hook + pushes refreshed config; denial 
     pushConfig: async () => {},
   });
   expect(denied.status).toBe(409);
-  expect(denied.body.reason).toContain('Ví cần tối thiểu');
+  // Bughunt14: financial denial detail must not reach the player.
+  expect(denied.body.reason).not.toContain('Ví');
+  expect(denied.body.reason).toContain('chưa đánh thức được');
 });
 
 test('handle: per-service rate limit caps wake floods', async () => {

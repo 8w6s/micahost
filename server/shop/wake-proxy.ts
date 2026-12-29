@@ -343,7 +343,9 @@ async function handleConnection(client: Socket, opts: Required<Omit<WakeProxyOpt
       client.off('data', onHoldData);
       if (!client.destroyed) {
         client.end(buildLoginDisconnectPacket(
-          result.reason ?? 'Server đang ngủ và chưa đánh thức được. Thử lại sau ít phút hoặc liên hệ chủ server.'));
+          // Bughunt14: generic kick text — result.reason can carry the
+          // owner's wallet/budget/suspension details.
+          'Server đang ngủ và chưa đánh thức được. Thử lại sau ít phút hoặc liên hệ chủ server.'));
       }
       return;
     }

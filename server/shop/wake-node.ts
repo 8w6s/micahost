@@ -645,7 +645,10 @@ export async function handleAgentWakeRequest(
       accepted: result.accepted,
       state: result.state,
       etaSeconds: result.etaSeconds,
-      reason: result.reason,
+      // Bughunt14: never leak the owner's financial denial reason
+      // (wallet balance / budget cap / suspension) to a joining player.
+      reason: result.accepted ? result.reason
+        : 'Server đang ngủ và chưa đánh thức được. Thử lại sau ít phút hoặc liên hệ chủ server.',
     },
   };
 }

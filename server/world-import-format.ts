@@ -928,7 +928,9 @@ export async function scanWorldZip(
   const tarDirs = new Set<string>();
   for (const { source, targetPath } of planned) {
     const segments = targetPath.split('/');
-    if (segments.length > 64) {
+    // Bughunt14: agent restore rejects depth > 32 / path > 1024; align
+    // the preview caps so worlds fail here, not after the server stop.
+    if (segments.length > 32 || Buffer.byteLength(targetPath) > 1024) {
       throw tooLarge('File .zip có đường dẫn quá sâu sau khi nhập vào thư mục world đích.');
     }
     for (const segment of segments) {
