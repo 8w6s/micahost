@@ -69,15 +69,28 @@ tar -czf micahost-release.tar.gz package.json bun.lock astro.config.mjs \
 # Panel host
 scp micahost-release.tar.gz ubuntu@<PANEL_IP>:/tmp/
 ssh ubuntu@<PANEL_IP>
-sudo mkdir -p /opt/micahost/app
-sudo tar -xzf /tmp/micahost-release.tar.gz -C /opt/micahost/app
+# Không extract tarball bằng root: deploy.sh tự validate (chặn path
+# tuyệt đối/../link member) rồi mới extract vào staging. Lần chạy đầu
+# sẽ dừng ở env:check vì chưa có .env — đó là dự kiến.
+mkdir -p /tmp/micahost-bootstrap
+tar -xzf /tmp/micahost-release.tar.gz -C /tmp/micahost-bootstrap
+sudo bash /tmp/micahost-bootstrap/deploy/oracle/deploy.sh /tmp/micahost-release.tar.gz
 sudo cp /opt/micahost/app/deploy/oracle/.env.production.example /opt/micahost/app/.env
-sudo chmod 600 /opt/micahost/app/.env
 sudoedit /opt/micahost/app/.env        # điền secret thật (mục 1)
 sudo bash /opt/micahost/app/deploy/oracle/deploy.sh /tmp/micahost-release.tar.gz
 sudo cp /opt/micahost/app/deploy/oracle/Caddyfile /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 ```
+
+Quyền sở hữu (round4): cây app + script deploy + `.env` thuộc
+`root:micahost` (750/640, service chỉ đọc) để panel bị chiếm quyền
+không sửa được code/script/unit mà root chạy lại sau đó (deploy,
+rollback, cron backup đọc offsite hook từ `.env`). Chỉ
+`node_modules/` (cài lại từ frozen lockfile mỗi deploy),
+`/opt/micahost/data` và `/opt/micahost/backups` (700) là ghi được bởi
+user `micahost`. Hệ quả: sửa `.env` qua panel và self-update trong
+panel không dùng được trên đường systemd này (ProtectSystem=strict
+vốn đã chặn) — sửa trực tiếp trên máy chủ rồi restart.
 
 `deploy.sh` tự: tạo user `micahost`, cài Bun nếu thiếu, snapshot code +
 backup DB trước khi ghi đè, `bun install --production --frozen-lockfile`,

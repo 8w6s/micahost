@@ -26,6 +26,15 @@ COMPOSE_DIR="${MICAHOST_COMPOSE_DIR:-$PWD}"
 HOST_BACKUP_DIR="${MICAHOST_HOST_BACKUP_DIR:-$COMPOSE_DIR/backups}"
 RETENTION_DAYS="${MICAHOST_BACKUP_RETENTION_DAYS:-14}"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
+# Round4: retention feeds find -mtime; a non-integer/zero value must
+# fail before any backup/prune, never prune with a guessed window.
+case "$RETENTION_DAYS" in
+  ''|*[!0-9]*) echo "ERROR: MICAHOST_BACKUP_RETENTION_DAYS must be an integer 1-3650" >&2; exit 1 ;;
+esac
+if [ "$RETENTION_DAYS" -lt 1 ] || [ "$RETENTION_DAYS" -gt 3650 ]; then
+  echo "ERROR: MICAHOST_BACKUP_RETENTION_DAYS must be an integer 1-3650" >&2; exit 1
+fi
+
 NAME="micahost-$STAMP.sqlite"
 
 cd "$COMPOSE_DIR"

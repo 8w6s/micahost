@@ -11,6 +11,9 @@
 # (Restore must never run under a live panel: its open SQLite handle
 # would keep pointing at the pre-restore file.)
 set -u
+# Round4: DB/WAL/backup files created by either process (or a one-off
+# restore) are private by default, matching systemd UMask=0077.
+umask 077
 cd "${MICAHOST_APP_DIR:-/app}" || exit 1
 
 if [ "$#" -gt 0 ]; then

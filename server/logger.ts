@@ -36,12 +36,16 @@ export function parseLogFormat(raw: string | undefined): 'json' | 'text' {
 
 /* webhook/dsn values are credentials in URL form (Discord/Slack
    webhook token in the path, Sentry DSN key in userinfo). */
-const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key|signature|serial|otp|webhook|dsn/i;
+const SECRET_KEY = /token|password|passwd|secret|authorization|cookie|pin|api[_-]?key|credential|session|private[_-]?key|signature|serial|otp|webhook|dsn|bearer|csrf|xsrf|mnemonic/i;
 /* Short ambiguous names (code/auth/key) only as whole key segments, so
    e.g. `statusCode` stays visible but `code`, `card_code`, `auth`,
    `api_key` (also caught above) are redacted (bughunt5 L3: card PINs
    travel as `code` in the provider protocol). */
-const SECRET_KEY_SEGMENT = /(^|[_-])(code|auth|key)([_-]|$)/i;
+/* Round4: camelCase secret-code names too — inviteCode/joinCode/
+   resetCode/verificationCode carried live codes past the segment
+   rule, which only understood snake/kebab names. statusCode and
+   errorCode stay visible: they are not credentials. */
+const SECRET_KEY_SEGMENT = /(^|[_-])(code|auth|key|hash)([_-]|$)|^(code|auth|key|hash)[A-Z]|(invite|join|reset|verification|verify|guest|card|otp)Code$/;
 export const REDACTED = '[REDACTED]';
 
 /** Scrub secret-looking substrings out of a free-form string (error
@@ -61,15 +65,22 @@ export function scrubSecrets(text: string): string {
     // Cookie header value: `cookie: a=b; c=d` — eat the whole ;-chain.
     .replace(/\b(cookie)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+(?:;[^\s,;]+)*)/gi, `$1$2${REDACTED}`)
     .replace(
-      /\b(authorization|access[_-]?token|refresh[_-]?token|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp|webhook[_-]?url|webhook|dsn)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b(authorization|access[_-]?token|refresh[_-]?token|guest[_-]?token|reset[_-]?token|auth[_-]?token|csrf[_-]?token|session[_-]?id|otp[_-]?challenge|verification[_-]?code|invite[_-]?code|join[_-]?code|client[_-]?secret|password[_-]?hash|private[_-]?key|token|password|passwd|secret|pin|api[_-]?key|credential|session|signature|sig|serial|otp|webhook[_-]?url|webhook|dsn)\b(\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
     // Ambiguous short names need an explicit `key=value`/`key: value`
     // shape so ordinary prose ("status code 200") is not mangled.
+    // Round4: OAuth state / coupon / invite values are credentials
+    // in query strings even though the words are ordinary in prose.
     .replace(
-      /\b(code|auth|key)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
+      /\b(code|auth|key|state|coupon|invite)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,
       `$1$2${REDACTED}`,
     )
+    // Round4: percent-encoded query names (?tok%65n=…) decode to the
+    // real parameter in URLSearchParams but dodge every literal-name
+    // rule above (and the Caddy log filter). Any encoded name's
+    // value is redacted; legitimate encoded names are vanishingly rare.
+    .replace(/([?&][A-Za-z0-9_-]*%[0-9A-Fa-f]{2}[A-Za-z0-9%_-]*=)[^&\s"']*/g, `$1${REDACTED}`)
     .replace(/\b(passwordHash|privateKey|clientSecret|accessToken|refreshToken)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/g, `$1$2${REDACTED}`)
     // Webhook URLs carry the credential in the path, under any key:
     // Discord /api/webhooks/<id>/<token>, Slack /services/T../B../<token>,
@@ -82,24 +93,35 @@ export function scrubSecrets(text: string): string {
 
 const MAX_DEPTH = 4;
 const MAX_STRING = 2_000;
+/* Round4: scrub only a bounded prefix — the kept output is capped at
+   MAX_STRING anyway, and running a dozen regexes over a multi-MB
+   error string is a CPU sink on the request path. A secret starting
+   before the kept window is still fully inside the scrubbed prefix. */
+const MAX_SCRUB_INPUT = 8_192;
+const MAX_OBJECT_KEYS = 100;
+function scrubBounded(text: string): string {
+  return scrubSecrets(text.slice(0, MAX_SCRUB_INPUT)).slice(0, MAX_STRING);
+}
 
 function redactValue(value: unknown, depth: number): unknown {
   if (value === null || value === undefined) return value;
   if (value instanceof Error) {
     return {
       name: value.name,
-      message: scrubSecrets(value.message).slice(0, MAX_STRING),
-      ...(value.stack ? { stack: scrubSecrets(value.stack).slice(0, MAX_STRING) } : {}),
+      message: scrubBounded(value.message),
+      ...(value.stack ? { stack: scrubBounded(value.stack) } : {}),
     };
   }
-  if (typeof value === 'string') return scrubSecrets(value).slice(0, MAX_STRING);
+  if (typeof value === 'string') return scrubBounded(value);
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value === 'bigint') return value.toString();
   if (depth >= MAX_DEPTH) return '[truncated]';
   if (Array.isArray(value)) return value.slice(0, 50).map((entry) => redactValue(entry, depth + 1));
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    // Round4: cap key count like arrays — a huge fields object must
+    // not mint a multi-MB log line (disk-fill via log flooding).
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>).slice(0, MAX_OBJECT_KEYS)) {
       out[key] = SECRET_KEY.test(key) || SECRET_KEY_SEGMENT.test(key) ? REDACTED : redactValue(entry, depth + 1);
     }
     return out;
@@ -192,17 +214,27 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       };
       const safe = redactFields(merged);
       const ts = new Date(now()).toISOString();
-      const safeMsg = scrubSecrets(msg).slice(0, MAX_STRING);
+      const safeMsg = scrubBounded(msg);
       if (format === 'text') {
-        // Escape CR/LF so a field value cannot forge extra log lines.
-        const flat = (value: string) => value.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+        // Escape CR/LF so a field value cannot forge extra log lines;
+        // Round4: also neutralize ANSI escapes / C0 controls / bidi
+        // overrides so a user-controlled value cannot repaint or
+        // reorder the operator's terminal/journal view.
+        const flat = (value: string) => value
+          .replace(/\r/g, '\\r').replace(/\n/g, '\\n')
+          .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,
+            (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
         const extras = Object.entries(safe)
           .map(([key, value]) => `${flat(key)}=${flat(typeof value === 'string' ? value : JSON.stringify(value))}`)
           .join(' ');
         sink(`${ts} ${level.toUpperCase()} ${flat(safeMsg)}${extras ? ` ${extras}` : ''}`, level);
       } else {
         // Reserved keys last: caller fields must not forge ts/level/msg.
-        sink(JSON.stringify({ ...safe, ts, level, msg: safeMsg }), level);
+        // Bidi overrides survive JSON.stringify raw; escape them so a
+        // log viewer cannot be made to display a reordered line.
+        sink(JSON.stringify({ ...safe, ts, level, msg: safeMsg })
+          .replace(/[\u202a-\u202e\u2066-\u2069]/g,
+            (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`), level);
       }
     } catch {
       /* Logging must never break the request/scheduler it describes. */

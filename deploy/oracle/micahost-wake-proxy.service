@@ -10,12 +10,30 @@ Group=micahost
 WorkingDirectory=/opt/micahost/app
 EnvironmentFile=/opt/micahost/app/.env
 Environment=NODE_ENV=production
+# Round4: bind/DB/backup paths are pinned by the unit (the Caddyfile
+# and deploy scripts hardcode them anyway) so a stray .env edit
+# cannot expose the bind or redirect the DB into a served tree.
+Environment=MICAHOST_DB=/opt/micahost/data/micahost.sqlite
 # Requires MICAHOST_WAKE_PROXY_PORT in .env; exits immediately without it.
 ExecStart=/usr/local/bin/bun run server/wake-proxy-main.ts
 Restart=always
 RestartSec=3
 TimeoutStopSec=15
 NoNewPrivileges=true
+UMask=0077
+CapabilityBoundingSet=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true

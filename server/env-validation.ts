@@ -17,6 +17,7 @@
  * Never include secret *values* in messages — names only.
  */
 
+import { isIP } from 'node:net';
 import { isValidEmailAddressSpec } from './email-address';
 import { readAgeGateConfig } from './age-gate';
 
@@ -38,6 +39,25 @@ function checkPort(env: Env, key: string, errors: string[]) {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     errors.push(`${key} must be an integer port 1-65535 (got "${raw}").`);
   }
+}
+
+/** Round4: loopback bind spellings shared by HOST / API host checks. */
+function isLoopbackHost(raw: string): boolean {
+  const host = raw.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return !host || host === 'localhost' || host === '::1'
+    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+/** Round4: private/loopback/link-local IP (trusted-proxy sanity). */
+function isNonPublicIp(ip: string): boolean {
+  const v = ip.toLowerCase().replace(/^::ffff:/, '');
+  if (v === '::1' || v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea')
+    || v.startsWith('feb') || v.startsWith('fc') || v.startsWith('fd')) return true;
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(v);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0;
 }
 
 /** A feature group where setting any member requires the required members. */
@@ -126,6 +146,49 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     }
   }
 
+  // Round4: the Docker Caddyfile substitutes MICAHOST_DOMAIN textually
+  // into the site address ({$MICAHOST_DOMAIN}) and adds www.<domain> —
+  // a malformed value breaks/injects Caddy config, and a domain that
+  // differs from MICAHOST_ORIGIN serves the panel on a host whose
+  // cookies/CSRF/OAuth callbacks all point elsewhere.
+  const domain = get(env, 'MICAHOST_DOMAIN').toLowerCase();
+  if (domain) {
+    const labels = domain.split('.');
+    const validDomain = domain.length <= 253 && labels.length >= 2
+      && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+      && !domain.startsWith('www.');
+    let originHost = '';
+    try { originHost = new URL(origin).hostname.toLowerCase(); } catch { /* origin error above */ }
+    if (!validDomain) {
+      errors.push('MICAHOST_DOMAIN must be a bare apex hostname like micahost.space (no scheme, port, path or www. prefix — Caddy adds www. itself).');
+    } else if (originHost && domain !== originHost) {
+      errors.push('MICAHOST_DOMAIN must match the MICAHOST_ORIGIN hostname (Caddy would serve a different host than cookies/CSRF/OAuth use).');
+    }
+  }
+
+  // Round4: a DB/backup dir under the statically served tree is a
+  // public download of password hashes / backup artifacts; a DB in
+  // /tmp dies with PrivateTmp/tmpfs on restart.
+  for (const [key, label] of [['MICAHOST_DB', 'database'], ['MICAHOST_BACKUP_DIR', 'backup directory']] as const) {
+    const rawPath = get(env, key);
+    if (!rawPath || rawPath === ':memory:') continue;
+    const segments = rawPath.replace(/\\/g, '/').split('/').filter((seg) => seg && seg !== '.');
+    const inStaticTree = segments.some((seg, i) => seg === 'public'
+      || (seg === 'dist' && segments[i + 1] === 'client'));
+    if (inStaticTree) {
+      errors.push(`${key} points inside the statically served tree (public/ or dist/client/): the ${label} would be downloadable. Move it to a private data directory.`);
+    }
+    if (rawPath === '/tmp' || rawPath.startsWith('/tmp/')) {
+      if (key === 'MICAHOST_DB') {
+        errors.push('MICAHOST_DB under /tmp would lose all data on restart (systemd PrivateTmp / container tmpfs); point it at persistent disk.');
+      } else {
+        warnings.push('MICAHOST_BACKUP_DIR under /tmp: backups vanish on restart; point it at persistent disk.');
+      }
+    } else if (!rawPath.startsWith('/')) {
+      warnings.push(`${key} is a relative path; use an absolute path on persistent disk so the web/API/backup processes cannot resolve different files.`);
+    }
+  }
+
   if (/^[a-f0-9]{64}$/i.test(get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY'))
     && isWeakSecret(get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY'))) {
     errors.push('MICAHOST_CONFIG_ENCRYPTION_KEY looks like a placeholder (repeated characters); generate a random 64-hex key.');
@@ -178,11 +241,46 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_WAKE_MODE unset: wake-on-join is OFF (sleeping servers will not wake on player join). Set node/panel, or off to silence.');
   }
   const apiHost = get(env, 'MICAHOST_API_HOST');
-  const apiHostNorm = apiHost.toLowerCase().replace(/^\[|\]$/g, '');
-  const apiHostLoopback = !apiHostNorm || apiHostNorm === 'localhost' || apiHostNorm === '::1'
-    || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(apiHostNorm);
-  if (!apiHostLoopback && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
+  if (!isLoopbackHost(apiHost) && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
     errors.push('MICAHOST_API_HOST binds the API/VNC/health port on all interfaces; keep it on 127.0.0.1 behind the reverse proxy, or set MICAHOST_API_ALLOW_PUBLIC=1 if a firewall already restricts it.');
+  }
+  // Round4: the web bind had no equivalent guard — HOST=0.0.0.0 in
+  // production exposes the panel over plain HTTP around Caddy (no
+  // HSTS/log redaction, spoofable proxy headers). The Docker compose
+  // path sets HOST=0.0.0.0 inside the container network together with
+  // MICAHOST_API_ALLOW_PUBLIC=1, which is the firewall attestation.
+  if (!isLoopbackHost(get(env, 'HOST')) && !isOn(env, 'MICAHOST_API_ALLOW_PUBLIC')) {
+    errors.push('HOST binds the web panel on all interfaces; keep it on 127.0.0.1 behind the reverse proxy, or set MICAHOST_API_ALLOW_PUBLIC=1 if a firewall/container network already restricts it.');
+  }
+  // Round4: effective-port collisions (defaults included) make one
+  // process crash-loop or silently answer for the other.
+  const effectivePorts: Array<[string, number]> = [
+    ['PORT (web)', Number(get(env, 'PORT')) || 4321],
+    ['MICAHOST_API_PORT', Number(get(env, 'MICAHOST_API_PORT')) || 3001],
+  ];
+  if (get(env, 'MICAHOST_WAKE_PROXY_PORT')) {
+    effectivePorts.push(['MICAHOST_WAKE_PROXY_PORT', Number(get(env, 'MICAHOST_WAKE_PROXY_PORT'))]);
+  }
+  for (let i = 0; i < effectivePorts.length; i += 1) {
+    for (let j = i + 1; j < effectivePorts.length; j += 1) {
+      if (effectivePorts[i][1] === effectivePorts[j][1]) {
+        errors.push(`${effectivePorts[i][0]} and ${effectivePorts[j][0]} both use port ${effectivePorts[i][1]}; the web/API/wake processes need distinct ports.`);
+      }
+    }
+  }
+  // Round4: trusted-proxy entries are exact-IP matches in client-ip;
+  // a CIDR/malformed entry silently never matches (every client falls
+  // into one bucket), and a public trusted IP lets that host spoof
+  // X-Real-IP for rate limits if it can reach the bind directly.
+  for (const entry of get(env, 'MICAHOST_TRUSTED_PROXY_IPS').split(',').map((v) => v.trim()).filter(Boolean)) {
+    if (!isIP(entry)) {
+      errors.push('MICAHOST_TRUSTED_PROXY_IPS entries must be single IP addresses (no CIDR ranges — matching is exact).');
+      break;
+    }
+    if (!isNonPublicIp(entry)) {
+      warnings.push('MICAHOST_TRUSTED_PROXY_IPS contains a public IP: that host can spoof X-Real-IP for rate limits if it can reach the panel bind directly. Only list the reverse proxy itself.');
+      break;
+    }
   }
   if (isOn(env, 'MICAHOST_TRUST_CLOUDFLARE')) {
     warnings.push('MICAHOST_TRUST_CLOUDFLARE=1: cf-connecting-ip is trusted for rate limits. Only enable when every request really arrives via Cloudflare, otherwise clients can spoof it.');
@@ -270,14 +368,17 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   const wakeSecret = get(env, 'MICAHOST_WAKE_LINK_SECRET');
   if (wakeSecret && wakeSecret.length < 16) {
     errors.push('MICAHOST_WAKE_LINK_SECRET must be at least 16 chars when set, otherwise wake links silently never issue.');
-  } else if (wakeSecret && (wakeSecret.length < 32 || isWeakSecret(wakeSecret))) {
+  } else if (wakeSecret && isWeakSecret(wakeSecret)) {
+    errors.push('MICAHOST_WAKE_LINK_SECRET looks like a placeholder (repeated/predictable characters); use a random secret (it signs public wake links).');
+  } else if (wakeSecret && wakeSecret.length < 32) {
     warnings.push('MICAHOST_WAKE_LINK_SECRET should be a random 32+ char secret (it signs public wake links).');
   }
 
   /* ---- Feature groups: all-or-nothing ---- */
   const sepay = checkGroup(env, 'SePay', ['SEPAY_BANK_CODE', 'SEPAY_ACCOUNT_NUMBER', 'SEPAY_WEBHOOK_TOKEN'], ['SEPAY_ACCOUNT_NAME', 'SEPAY_MEMO_PREFIX'], errors);
-  if (sepay && get(env, 'SEPAY_WEBHOOK_TOKEN') && get(env, 'SEPAY_WEBHOOK_TOKEN').length < 16) {
-    errors.push('SEPAY_WEBHOOK_TOKEN must be at least 16 chars (it is the only webhook authentication).');
+  if (sepay && get(env, 'SEPAY_WEBHOOK_TOKEN')
+    && !isStrongSecret(get(env, 'SEPAY_WEBHOOK_TOKEN'), 16)) {
+    errors.push('SEPAY_WEBHOOK_TOKEN must be at least 16 chars and not a weak/repeated placeholder (it is the only webhook authentication).');
   }
   if (!sepay) warnings.push('SePay not configured via env: VietQR auto-verification is off unless configured in Admin settings.');
   const paypal = checkGroup(env, 'PayPal', ['PAYPAL_CLIENT_ID', 'PAYPAL_CLIENT_SECRET'], ['PAYPAL_WEBHOOK_ID', 'PAYPAL_MODE'], errors);
@@ -291,6 +392,10 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     errors.push('PAYPAL_MODE must be set explicitly to "live" in production when PayPal credentials are configured (the default is sandbox).');
   }
   checkGroup(env, 'NOWPayments', ['NOWPAYMENTS_API_KEY', 'NOWPAYMENTS_IPN_SECRET'], [], errors);
+  if (get(env, 'NOWPAYMENTS_IPN_SECRET')
+    && !isStrongSecret(get(env, 'NOWPAYMENTS_IPN_SECRET'), 16)) {
+    errors.push('NOWPAYMENTS_IPN_SECRET must be at least 16 chars and not a weak/repeated placeholder (it is the only IPN webhook authentication).');
+  }
   checkGroup(env, 'Turnstile', ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY'], [], errors);
   if (!get(env, 'TURNSTILE_SITE_KEY')) warnings.push('Turnstile not configured: login/register have no bot challenge (rate limits still apply).');
   checkGroup(env, 'Google OAuth', ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'], [], errors);
@@ -340,6 +445,20 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     } catch {
       errors.push('MICAHOST_OVH_PLAN_CODES must be a JSON object mapping plan id -> OVH planCode.');
     }
+  }
+  // Round4: a non-allowlisted OVH endpoint silently disables the
+  // signed client (fail-closed in ovh/client.ts) and the public
+  // stock-watch base was fetched verbatim — an operator typo or a
+  // panel-planted value turned it into an SSRF client. Fail loud.
+  const ovhEndpoint = get(env, 'MICAHOST_OVH_ENDPOINT').replace(/\/+$/, '');
+  if (ovhEndpoint && !['https://eu.api.ovh.com/1.0', 'https://ca.api.ovh.com/1.0',
+    'https://api.us.ovhcloud.com/1.0'].includes(ovhEndpoint)) {
+    errors.push('MICAHOST_OVH_ENDPOINT must be a real OVH API endpoint (https://eu.api.ovh.com/1.0, https://ca.api.ovh.com/1.0 or https://api.us.ovhcloud.com/1.0); signed requests never go elsewhere.');
+  }
+  const ovhPublicBase = get(env, 'MICAHOST_OVH_PUBLIC_API_BASE').replace(/\/+$/, '');
+  if (ovhPublicBase && !['https://eu.api.ovh.com/v1', 'https://ca.api.ovh.com/v1',
+    'https://api.us.ovhcloud.com/v1'].includes(ovhPublicBase)) {
+    errors.push('MICAHOST_OVH_PUBLIC_API_BASE must be a real OVH public API base (https://ca.api.ovh.com/v1 or the eu/us equivalents); the stock watch never fetches arbitrary URLs.');
   }
   if (isOn(env, 'MICAHOST_OVH_ALLOW_ORDER')) {
     warnings.push('MICAHOST_OVH_ALLOW_ORDER=1: real OVH orders (spending) are UNLOCKED. Turn it back off after ordering.');
@@ -413,8 +532,59 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   }
   for (const key of ['MICAHOST_METRICS_TOKEN', 'MICAHOST_HEALTH_TOKEN']) {
     const value = get(env, key);
-    if (value && value.length < 16) {
-      warnings.push(`${key} is shorter than 16 chars; use a random 32+ char token (it gates /metrics and detailed /health).`);
+    if (value && !isStrongSecret(value, 16)) {
+      errors.push(`${key} must be at least 16 chars and not a weak/repeated placeholder (it gates /metrics and detailed /health; use a random 32+ char token).`);
+    }
+  }
+  if (logLevel === 'debug') {
+    warnings.push('MICAHOST_LOG_LEVEL=debug in production: verbose logs fill disk faster and widen what a log leak exposes; use info outside a debugging window.');
+  }
+  // Round4: endpoint overrides that receive credentials/tokens must
+  // fail loud instead of silently disabling or leaking cleartext.
+  const vncWsUrl = get(env, 'MICAHOST_VNC_WS_URL');
+  if (vncWsUrl) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(vncWsUrl); } catch { /* reported below */ }
+    const loopback = parsed ? isLoopbackHost(parsed.hostname) : false;
+    if (!parsed || (parsed.protocol !== 'wss:' && !(parsed.protocol === 'ws:' && loopback))
+      || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      errors.push('MICAHOST_VNC_WS_URL must be a wss:// URL with no userinfo/query/fragment (the single-use VNC token is appended as ?token= and must never travel cleartext).');
+    }
+  }
+  const discordWebhook = get(env, 'MICAHOST_DISCORD_WAKE_WEBHOOK_URL');
+  if (discordWebhook) {
+    let parsed: URL | null = null;
+    try { parsed = new URL(discordWebhook); } catch { /* reported below */ }
+    if (!parsed || parsed.protocol !== 'https:'
+      || !/(^|\.)discord(app)?\.com$/.test(parsed.hostname)
+      || !parsed.pathname.startsWith('/api/webhooks/')) {
+      errors.push('MICAHOST_DISCORD_WAKE_WEBHOOK_URL must be an https://discord.com/api/webhooks/… URL (anything else is silently ignored at runtime).');
+    }
+  }
+  // Round4: one secret, one purpose. A monitor token shared with a
+  // signing/webhook secret turns the lowest-trust holder (uptime
+  // monitor, payment gateway) into a token forger. HEALTH==METRICS
+  // is the documented single-monitor-secret fallback and is exempt.
+  const purposeSecrets: Array<[string, string]> = [
+    ['MICAHOST_CONFIG_ENCRYPTION_KEY', get(env, 'MICAHOST_CONFIG_ENCRYPTION_KEY').toLowerCase()],
+    ['MICAHOST_SESSION_SECRET', get(env, 'MICAHOST_SESSION_SECRET')],
+    ['MICAHOST_WAKE_LINK_SECRET', get(env, 'MICAHOST_WAKE_LINK_SECRET')],
+    ['MICAHOST_HEALTH_TOKEN', get(env, 'MICAHOST_HEALTH_TOKEN')],
+    ['MICAHOST_METRICS_TOKEN', get(env, 'MICAHOST_METRICS_TOKEN')],
+    ['SEPAY_WEBHOOK_TOKEN', get(env, 'SEPAY_WEBHOOK_TOKEN')],
+    ['NOWPAYMENTS_IPN_SECRET', get(env, 'NOWPAYMENTS_IPN_SECRET')],
+    ['MICAHOST_CARD_CALLBACK_SECRET', get(env, 'MICAHOST_CARD_CALLBACK_SECRET')],
+  ].filter(([, value]) => value) as Array<[string, string]>;
+  for (let i = 0; i < purposeSecrets.length; i += 1) {
+    for (let j = i + 1; j < purposeSecrets.length; j += 1) {
+      const [keyA, valueA] = purposeSecrets[i];
+      const [keyB, valueB] = purposeSecrets[j];
+      const same = keyA === 'MICAHOST_CONFIG_ENCRYPTION_KEY'
+        ? valueA === valueB.toLowerCase() : valueA === valueB;
+      const exempt = [keyA, keyB].sort().join('+') === 'MICAHOST_HEALTH_TOKEN+MICAHOST_METRICS_TOKEN';
+      if (same && !exempt) {
+        errors.push(`${keyA} and ${keyB} must not be the same secret (one secret, one purpose — a leak of the lower-trust one must not forge the other).`);
+      }
     }
   }
   if (!get(env, 'MICAHOST_METRICS_TOKEN') && !get(env, 'MICAHOST_HEALTH_TOKEN')) {

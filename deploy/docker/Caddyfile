@@ -1,6 +1,16 @@
 # Caddy for the Docker Compose path (docs/production-deploy.md §3).
 # Replace the domain, or set MICAHOST_DOMAIN in .env and use {$MICAHOST_DOMAIN}.
 # Same routing as deploy/oracle/Caddyfile, upstreams are compose services.
+# Round4: bound slow-header (slowloris) connections; body/idle
+# stay unbounded for large snap/world uploads and VNC websockets.
+{
+	servers {
+		timeouts {
+			read_header 10s
+		}
+	}
+}
+
 {$MICAHOST_DOMAIN:micahost.space}, www.{$MICAHOST_DOMAIN:micahost.space} {
 	encode zstd gzip
 
@@ -48,7 +58,9 @@
 		header Cache-Control "public, max-age=31536000, immutable" {
 			match status 2xx
 		}
-		reverse_proxy micahost:4321
+		reverse_proxy micahost:4321 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
 	# Astro SSR: storefront, auth, checkout, webhooks, panel APIs
@@ -62,13 +74,16 @@
 
 	# B8: guest token / invite code / wake+reset token must never land
 	# in the access log plaintext (URI segment or query, incl. Referer).
+	# Round4: percent-encoded query names (?tok%65n=) decode to the real
+	# parameter in the app but dodge literal-name rules — any encoded
+	# name has its value redacted too.
 	log {
 		output stdout
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*" "${1}${2}REDACTED"
-				request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*" "${1}${2}REDACTED"
+				request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*|([?&][^=& ]*%[0-9A-Fa-f]{2}[^=& ]*=)[^&]*" "${1}${2}${3}REDACTED"
+				request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code|otp_challenge|state|coupon)=)[^&]*|([?&][^=& ]*%[0-9A-Fa-f]{2}[^=& ]*=)[^&]*" "${1}${2}${3}REDACTED"
 				request>headers>Cookie delete
 				request>headers>Authorization delete
 				request>headers>X-Health-Token delete
@@ -76,6 +91,9 @@
 				request>headers>X-Metrics-Token delete
 				request>headers>X-Nowpayments-Sig delete
 				request>headers>Paypal-Transmission-Sig delete
+				request>headers>X-Mica-Nonce delete
+				request>headers>Idempotency-Key delete
+				request>headers>X-Api-Key delete
 			}
 		}
 	}
