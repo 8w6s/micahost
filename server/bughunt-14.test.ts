@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { isBlockedEnvKey } from './env-store';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+// env-store resolves .env from cwd at import; import from a temp dir so
+// the module cache cannot poison env-store.test.ts in a full-suite run.
+const originalCwd = process.cwd();
+process.chdir(mkdtempSync(join(tmpdir(), 'micahost-hunt14-')));
+const { isBlockedEnvKey } = await import('./env-store');
+process.chdir(originalCwd);
 import { isDemoPreviewPath } from './demo-guard';
 import { evaluateAgeGate, readAgeGateConfig } from './age-gate';
 import { parseRecipe } from './egg-recipe';

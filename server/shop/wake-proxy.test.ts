@@ -162,7 +162,7 @@ test('login while sleeping: held, wakes, then splices with replayed bytes', asyn
   client.destroy();
 });
 
-test('login guard: refused wake returns disconnect reason, never splices', async () => {
+test('login guard: refused wake returns generic disconnect, never splices', async () => {
   const backend = await mockBackend();
   const proxy = await startWakeProxy({
     port: 0,
@@ -177,7 +177,9 @@ test('login guard: refused wake returns disconnect reason, never splices', async
   const buf = await readUntil(client, (b) => parsePacket(b) !== null);
   const packet = parsePacket(buf)!;
   expect(packet.id).toBe(0x00); // login disconnect
-  expect(packet.payload.toString('utf8')).toContain('tạm ngưng');
+  // Bughunt14: suspension/financial detail stays panel-side.
+  expect(packet.payload.toString('utf8')).not.toContain('tạm ngưng');
+  expect(packet.payload.toString('utf8')).toContain('chưa đánh thức được');
   expect(backend.received.length).toBe(0);
   client.destroy();
 });
