@@ -39,7 +39,12 @@ export function splitLegalText(text: string): LegalTextPart[] {
     // /panel/) is not a same-site path. Same for an email glued to
     // a URL ("https://user@evil.example/" is not a mailto).
     const prev = index > 0 ? [...text.slice(0, index)].at(-1) ?? '' : '';
-    if (/[\p{L}\p{N}/:\\._-]/u.test(prev)) continue;
+    if (/[\p{L}\p{N}/:\\._=-]/u.test(prev)) continue;
+    // Round6: a query value the tight charset truncated
+    // (?next=https://evil.example, ?next=/admin/) must not linkify
+    // as a same-site prefill link pointing somewhere else entirely.
+    const after = text[index + token.length] ?? '';
+    if (token.includes('?') && (after === ':' || after === '/')) continue;
     if (index > last) parts.push({ text: text.slice(last, index) });
     parts.push(token.includes('@')
       ? { text: token, href: `mailto:${token}` }

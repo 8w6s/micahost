@@ -14,8 +14,11 @@ export function resolveLang(cookies: AstroCookies, url: URL): Lang {
   if (queryLang === 'en' || queryLang === 'vi') {
     // Hunt67: a lang cookie set without Secure on the https site can be
     // overwritten from a plain-http sibling/subdomain; mirror session.ts.
+    // Round6: Secure if EITHER the configured origin or this request
+    // is https — an http dev origin must not downgrade the cookie on
+    // an https tunnel/proxy request (sibling-subdomain overwrite).
     const secure = (typeof process !== 'undefined' ? process.env.MICAHOST_ORIGIN : undefined)
-      ?.startsWith('https://') ?? url.protocol === 'https:';
+      ?.startsWith('https://') || url.protocol === 'https:';
     cookies.set(LANG_COOKIE, queryLang, { path: '/', maxAge: 31_536_000, sameSite: 'lax', secure });
     return queryLang;
   }
@@ -34,7 +37,7 @@ export function localizeCatalogUseCase(value: string, lang: Lang): string {
     'Môi trường thử nghiệm': 'Development and testing',
   };
 
-  return translations[value] ?? value;
+  return Object.hasOwn(translations, value) ? translations[value] : value;
 }
 
 
@@ -46,7 +49,7 @@ export function localizePaymentCopy(value: string, lang: Lang): string {
     'Chuyển khoản đúng nội dung để kích hoạt tự động': 'Use the exact transfer memo to credit your wallet automatically.',
   };
 
-  return translations[value] ?? value;
+  return Object.hasOwn(translations, value) ? translations[value] : value;
 }
 
 export function getMessages(lang: Lang): Messages {

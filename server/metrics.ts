@@ -47,50 +47,89 @@ const HELP: Record<string, string> = {
 };
 
 function seriesKey(name: string, labels: MetricLabels): string {
-  const parts = Object.keys(labels).sort().map((key) => `${key}=${labels[key]}`);
-  return `${name}{${parts.join(',')}}`;
+  // Round6: JSON encoding — the old `k=v,k=v` join collided
+  // {a:'b,c=d'} with {a:'b',c:'d'} into one merged series.
+  const parts = Object.keys(labels).sort().map((key) => [key, labels[key]]);
+  return JSON.stringify([name, parts]);
 }
 
 const METRIC_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_:]*$/;
+const LABEL_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+const MAX_LABELS = 16;
+const MAX_LABEL_VALUE = 128;
 
-export function incCounter(name: string, labels: MetricLabels = {}, by = 1): void {
+/** Round6: label keys were emitted raw — a key containing `"} 999\n`
+ *  forged extra samples and broke the whole scrape, and unbounded
+ *  label count/value length minted unbounded series keys. Drop
+ *  invalid keys, cap count, fold overlong values. */
+export function sanitizeLabels(labels: MetricLabels = {}): MetricLabels {
+  const out: MetricLabels = {};
+  for (const key of Object.keys(labels).sort()) {
+    if (Object.keys(out).length >= MAX_LABELS) break;
+    if (!LABEL_NAME_RE.test(key)) continue;
+    const value = String(labels[key] ?? '');
+    out[key] = value.length > MAX_LABEL_VALUE ? '__too_long__' : value;
+  }
+  return out;
+}
+
+/* Round6: the series cap was per-Map but overflow was per metric
+   NAME — 600 distinct names minted 600 series past the cap. A name
+   already present keeps its own overflow series; a brand-new name
+   at the cap folds into one fixed overflow family. */
+const counterNames = new Set<string>();
+const histogramNames = new Set<string>();
+const OVERFLOW_COUNTER = 'micahost_metrics_overflow_total';
+const OVERFLOW_HISTOGRAM = 'micahost_metrics_overflow_seconds';
+
+export function incCounter(name: string, rawLabels: MetricLabels = {}, by = 1): void {
   // Round4: counters are monotonic (a negative increment corrupts
   // rate()) and an invalid metric name would break the whole
   // exposition — refuse both instead of emitting them.
   if (!METRIC_NAME_RE.test(name) || !Number.isFinite(by) || by <= 0) return;
+  const labels = sanitizeLabels(rawLabels);
   let key = seriesKey(name, labels);
   let existing = counters.get(key);
   if (!existing && counters.size >= MAX_METRIC_SERIES) {
+    const overflowName = counterNames.has(name) ? name : OVERFLOW_COUNTER;
     const overflowLabels = { overflow: 'true' };
-    key = seriesKey(name, overflowLabels);
+    key = seriesKey(overflowName, overflowLabels);
     existing = counters.get(key);
     if (!existing) {
-      counters.set(key, { name, labels: overflowLabels, value: by });
+      counters.set(key, { name: overflowName, labels: overflowLabels, value: by });
+      counterNames.add(overflowName);
       return;
     }
     existing.value += by;
     return;
   }
   if (existing) existing.value += by;
-  else counters.set(key, { name, labels: { ...labels }, value: by });
+  else {
+    counters.set(key, { name, labels, value: by });
+    counterNames.add(name);
+  }
 }
 
-export function observeHistogram(name: string, labels: MetricLabels, seconds: number): void {
+export function observeHistogram(name: string, rawLabels: MetricLabels, seconds: number): void {
   if (!METRIC_NAME_RE.test(name) || !Number.isFinite(seconds) || seconds < 0) return;
+  const labels = sanitizeLabels(rawLabels);
   let key = seriesKey(name, labels);
   let series = histograms.get(key);
   if (!series && histograms.size >= MAX_METRIC_SERIES) {
+    const overflowName = histogramNames.has(name) ? name : OVERFLOW_HISTOGRAM;
     const overflowLabels = { overflow: 'true' };
-    key = seriesKey(name, overflowLabels);
+    key = seriesKey(overflowName, overflowLabels);
     series = histograms.get(key);
     if (!series) {
-      series = { name, labels: overflowLabels, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
+      series = { name: overflowName, labels: overflowLabels, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
       histograms.set(key, series);
+      histogramNames.add(overflowName);
     }
   }
   if (!series) {
-    series = { name, labels: { ...labels }, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
+    series = { name, labels, buckets: BUCKETS.map(() => 0), count: 0, sum: 0 };
     histograms.set(key, series);
+    histogramNames.add(name);
   }
   const idx = BUCKETS.findIndex((bound) => seconds <= bound);
   if (idx >= 0) series.buckets[idx] += 1;
@@ -102,9 +141,11 @@ export function observeHistogram(name: string, labels: MetricLabels, seconds: nu
 export function resetMetrics(): void {
   counters.clear();
   histograms.clear();
+  counterNames.clear();
+  histogramNames.clear();
 }
 export function counterValue(name: string, labels: MetricLabels = {}): number {
-  return counters.get(seriesKey(name, labels))?.value ?? 0;
+  return counters.get(seriesKey(name, sanitizeLabels(labels)))?.value ?? 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -209,21 +250,29 @@ export function recordHttpRequest(
     { process: labels.process, route: labels.route }, durationSec);
 }
 
+/* Round6: domain label values are a fixed vocabulary in code, but the
+   recorders accepted any string — one future caller passing a job /
+   provider / reason derived from input would mint series (and leak
+   the value to every metrics reader). Fold non-vocabulary to other. */
+const vocab = (value: string): string =>
+  /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value) ? value : 'other';
+
 export function recordSchedulerRun(job: string, outcome: 'ok' | 'error', durationSec: number): void {
-  incCounter('micahost_scheduler_runs_total', { job, outcome });
-  observeHistogram('micahost_scheduler_run_duration_seconds', { job }, durationSec);
+  incCounter('micahost_scheduler_runs_total', { job: vocab(job), outcome });
+  observeHistogram('micahost_scheduler_run_duration_seconds', { job: vocab(job) }, durationSec);
 }
 
 export function recordBackupOutcome(kind: string, outcome: 'ready' | 'failed'): void {
-  incCounter('micahost_backups_total', { kind, outcome });
+  incCounter('micahost_backups_total', { kind: vocab(kind), outcome });
 }
 
 export function recordPaymentWebhook(provider: string, outcome: string): void {
-  incCounter('micahost_payment_webhooks_total', { provider, outcome });
+  incCounter('micahost_payment_webhooks_total', { provider: vocab(provider), outcome: vocab(outcome) });
 }
 
 export function recordSleepTransition(transition: 'sleep' | 'wake' | 'sleep_failed' | 'wake_failed', reason?: string): void {
-  incCounter('micahost_sleep_transitions_total', reason ? { transition, reason } : { transition });
+  incCounter('micahost_sleep_transitions_total',
+    reason ? { transition, reason: vocab(reason) } : { transition });
 }
 
 export function recordAgentProbe(outcome: 'up' | 'degraded' | 'down'): void {
@@ -243,7 +292,8 @@ function escapeLabel(value: string): string {
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
 }
 
-function formatLabels(labels: MetricLabels): string {
+function formatLabels(rawLabels: MetricLabels): string {
+  const labels = sanitizeLabels(rawLabels);
   const keys = Object.keys(labels).sort();
   if (!keys.length) return '';
   return `{${keys.map((key) => `${key}="${escapeLabel(labels[key])}"`).join(',')}}`;
@@ -292,12 +342,15 @@ export function renderPrometheus(gauges: GaugeSample[] = []): string {
   // Invalid names are skipped and HELP text cannot break lines.
   const dedupedGauges = [...new Map(
     gauges.filter((g) => METRIC_NAME_RE.test(g.name))
-      .map((g) => [seriesKey(g.name, g.labels ?? {}), g]),
+      .map((g) => ({ ...g, labels: sanitizeLabels(g.labels ?? {}) }))
+      .map((g) => [seriesKey(g.name, g.labels), g]),
   ).values()];
   const gaugeNames = [...new Set(dedupedGauges.map((g) => g.name))].sort();
   for (const name of gaugeNames) {
     const help = dedupedGauges.find((g) => g.name === name)?.help;
-    if (help) lines.push(`# HELP ${name} ${help.replace(/[\r\n]+/g, ' ')}`);
+    // Round6: HELP escapes are \\ and \n in Prometheus text format;
+    // a raw backslash can corrupt the line for strict parsers.
+    if (help) lines.push(`# HELP ${name} ${help.replace(/\\/g, '\\\\').replace(/[\r\n]+/g, ' ')}`);
     lines.push(`# TYPE ${name} gauge`);
     for (const gauge of dedupedGauges.filter((g) => g.name === name)) {
       lines.push(`${name}${formatLabels(gauge.labels ?? {})} ${formatNumber(gauge.value)}`);
