@@ -66,7 +66,7 @@ describe('ux37 font + section drawer', () => {
   });
 
   test('FAQ topics collapse into the same drawer on mobile', () => {
-    const home = read('src/pages/index.astro');
+    const home = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(home).toContain('<SectionDrawer');
     expect(home).toContain('faq-contents');
     expect(home).toContain('data-faq-topics');

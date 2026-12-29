@@ -65,7 +65,7 @@ describe('competitor-refresh16 file/MySQL/extra-port truth is public and true', 
     expect(vi).toContain('cổng ngoài egg không tự mở được trong panel');
     expect(vi).toContain('cổng phụ công khai theo egg');
     expect(vi).toContain('đừng mua dựa trên giả định chắc chắn có cổng phụ');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q7, m.landing.faq.a7],');
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('Truy cập tệp, cơ sở dữ liệu và cổng phụ (server game)');

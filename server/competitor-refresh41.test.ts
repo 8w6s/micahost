@@ -41,10 +41,10 @@ describe('comp41 custom domain/SSL truth anchored to code', () => {
     const hosting = read('src/components/HostingPanel.astro');
     expect(hosting).not.toContain('SSL status updates automatically');
     expect(hosting).toContain('HTTPS is configured manually by Micahost');
-    expect(hosting).toContain('href="/#faq-q32"');
+    expect(hosting).toContain('href="/faq/#faq-q32"');
     const customer = read('src/components/CustomerWorkspace.astro');
     expect(customer).toContain('c.domains.faqNote');
-    expect(customer).toContain('href="/#faq-q32"');
+    expect(customer).toContain('href="/faq/#faq-q32"');
     expect(read('src/lib/locales/customer-vi.ts')).toContain(
       'chưa tự cấp chứng chỉ',
     );
@@ -72,10 +72,10 @@ describe('comp41 custom domain/SSL truth anchored to code', () => {
     expect(en).toContain('pre-fills the [Domain] subject tag');
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q32, m.landing.faq.a32]');
     expect(index).toContain('href="#faq-q32"');
-    expect(read('src/lib/locales/legal-vi.ts')).toContain('"/#faq-q32"');
-    expect(read('src/lib/locales/legal-en.ts')).toContain('"/#faq-q32"');
+    expect(read('src/lib/locales/legal-vi.ts')).toContain('"/faq/#faq-q32"');
+    expect(read('src/lib/locales/legal-en.ts')).toContain('"/faq/#faq-q32"');
   });
 });

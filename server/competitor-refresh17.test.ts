@@ -74,7 +74,7 @@ describe('competitor-refresh17 version/type/game-switch truth is public and true
     expect(vi).toContain('được lọc theo đúng phiên bản và loader đang cấp');
     expect(vi).toContain('chờ xác nhận trước khi trả tiền');
     expect(vi).toContain('Hạ phiên bản Minecraft cũng không an toàn cho world đã mở ở phiên bản mới hơn');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q8, m.landing.faq.a8],');
     const legal = read('src/lib/locales/legal-vi.ts');
     expect(legal).toContain('Phiên bản, loại server và đổi game (server game)');

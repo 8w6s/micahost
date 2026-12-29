@@ -71,7 +71,7 @@ describe('competitor-refresh18 slot/vCPU/RAM truth is public and true', () => {
     expect(en).toContain('does not publish the CPU model or clock speed per plan');
     expect(en).toContain('total container limit with no extra swap');
     expect(en).toContain('not a promise of TPS or of a smooth player count');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q9, m.landing.faq.a9]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q9, m.landing.faq.a9]');
   });
 
   test('terms publish the same resource truth in VI and EN', () => {

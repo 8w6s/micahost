@@ -66,7 +66,7 @@ describe('comp39 resource graphs/history truth anchored to code', () => {
     expect(en).toContain('pre-fills the [Performance] subject tag');
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q30, m.landing.faq.a30]');
     expect(index).toContain('href="#faq-q30"');
   });

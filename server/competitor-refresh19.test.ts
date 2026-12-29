@@ -71,7 +71,7 @@ describe('competitor-refresh19 disk truth is public and true', () => {
     expect(en).toContain('file writes/uploads through the panel file manager are refused past the cap');
     expect(en).toContain('does not publish the drive type (NVMe/SSD) or read/write speed per plan');
     expect(en).toContain('does not promise a specific disk speed');
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q10, m.landing.faq.a10]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q10, m.landing.faq.a10]');
   });
 
   test('terms publish the same disk truth in VI and EN', () => {

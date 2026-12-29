@@ -100,7 +100,7 @@ describe('comp35 cookie/tracking truth anchored to code', () => {
     // a24 filter count stays truthful after q26 lands.
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q26, m.landing.faq.a26]');
     expect(index).toContain('href="#faq-q26"');
     for (const rel of ['src/lib/locales/legal-vi.ts', 'src/lib/locales/legal-en.ts']) {

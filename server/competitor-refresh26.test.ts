@@ -63,7 +63,7 @@ describe('comp26 retention/deletion/export truth anchored to code', () => {
     expect(en).toContain('q17:');
     expect(en).toContain('container and files on the node are also deleted on a scheduled cleanup run after termination');
     expect(en).toContain('no self-serve account-deletion button');
-    expect(read('src/pages/index.astro')).toContain('m.landing.faq.q17');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('m.landing.faq.q17');
     const legalVi = read('src/lib/locales/legal-vi.ts');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('3. Lưu giữ, xóa và xuất dữ liệu');

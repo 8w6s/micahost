@@ -71,7 +71,7 @@ describe('ux39 charts/metrics comprehension', () => {
     expect(game).toContain('chưa đo dung lượng đang dùng, không phải đĩa trống');
     expect(game).toContain('usage not measured yet, not an empty disk');
     // Panel links to the explanation and (for owners) the lag ticket.
-    expect(game).toContain('href="/#faq-q30"');
+    expect(game).toContain('href="/faq/#faq-q30"');
     expect(game).toContain('Giải thích biểu đồ & lịch sử tài nguyên');
     expect(game).toContain('Báo lag kèm số biểu đồ');
     expect(game).toContain('[Hiệu năng] ');
@@ -105,10 +105,10 @@ describe('ux39 charts/metrics comprehension', () => {
     const legalVi = read('src/lib/locales/legal-vi.ts');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('"trang tạo ticket [Hiệu năng]"');
-    expect(legalVi).toContain('"/#faq-q30": "câu hỏi biểu đồ và lịch sử tài nguyên trên trang chủ"');
+    expect(legalVi).toContain('"/faq/#faq-q30": "câu hỏi biểu đồ và lịch sử tài nguyên ở trang hỏi đáp"');
     expect(legalEn).toContain('"the [Performance] ticket form"');
-    expect(legalEn).toContain('"/#faq-q30": "the charts and resource-history question on the homepage"');
-    expect(read('src/pages/index.astro')).toContain('[part.href] ||');
+    expect(legalEn).toContain('"/faq/#faq-q30": "the charts and resource-history question on the FAQ page"');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[part.href] ||');
     expect(read('src/components/LegalPage.astro')).toContain('legalLinkLabels[part.href] ||');
   });
 

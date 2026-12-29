@@ -103,7 +103,7 @@ describe('comp32 email/notification truth anchored to code', () => {
     ] as const) {
       for (const needle of needles) expect(copy).toContain(needle);
     }
-    expect(read('src/pages/index.astro')).toContain('[m.landing.faq.q23, m.landing.faq.a23]');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('[m.landing.faq.q23, m.landing.faq.a23]');
     // Feed empty-state no longer promises maintenance/promo/infra notices.
     expect(read('src/lib/locales/customer-vi.ts')).not.toContain('Thông báo bảo trì, khuyến mãi và cập nhật hạ tầng sẽ hiển thị tại đây');
     expect(read('src/lib/locales/customer-en.ts')).not.toContain('Maintenance notices, promos and infrastructure updates will appear here');

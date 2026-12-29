@@ -58,7 +58,7 @@ describe('ux36 accessibility comprehension', () => {
   });
 
   test('FAQ answer links read as words, not raw paths', () => {
-    const home = read('src/pages/index.astro');
+    const home = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(home).toContain('m.legal.links as Record<string, string>');
     expect(home).toContain("part.href.split('?')[0]");
   });

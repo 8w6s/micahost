@@ -72,7 +72,7 @@ describe('comp38 subprocessor/DPA truth anchored to code', () => {
     // a24 filter count stays truthful after q29 lands.
     expect(vi).toContain('chỉ lọc 35 câu hiện có');
     expect(en).toContain('only filters these 35 questions');
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q29, m.landing.faq.a29]');
     expect(index).toContain('href="#faq-q29"');
     // Privacy section 4 no longer omits DNS/OAuth/offsite categories
@@ -81,9 +81,9 @@ describe('comp38 subprocessor/DPA truth anchored to code', () => {
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalVi).toContain('bản ghi DNS được tạo qua Cloudflare DNS');
     expect(legalVi).toContain('chưa công bố danh sách subprocessor nêu tên từng nhà cung cấp');
-    expect(legalVi).toContain('/#faq-q29');
+    expect(legalVi).toContain('/faq/#faq-q29');
     expect(legalEn).toContain('the DNS record is created through Cloudflare DNS');
     expect(legalEn).toContain('has not published a subprocessor list naming each provider');
-    expect(legalEn).toContain('/#faq-q29');
+    expect(legalEn).toContain('/faq/#faq-q29');
   });
 });

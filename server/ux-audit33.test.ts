@@ -58,7 +58,7 @@ describe('ux33 EN/international comprehension', () => {
     expect(read('src/lib/locales/vi.ts')).toContain('priceCurrencyNote:');
     expect(read('src/pages/games/index.astro')).toContain('data-price-currency-note');
     expect(read('src/pages/services/index.astro')).toContain('data-price-currency-note');
-    expect(read('src/pages/index.astro')).toContain('href="#faq-q25">{m.landing.faqTopicLocale}');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('href="#faq-q25">{m.landing.faqTopicLocale}');
     expect(read('src/lib/locales/en.ts')).toContain("faqTopicLocale: 'Language, currency & time'");
     expect(read('src/lib/locales/vi.ts')).toContain('faqTopicLocale:');
   });

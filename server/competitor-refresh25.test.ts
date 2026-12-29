@@ -60,7 +60,7 @@ describe('comp25 IP/port allocation truth anchored to code', () => {
     expect(en).toContain('q16:');
     expect(en).toContain('not a dedicated IP and not the game default port');
     expect(en).toContain('does not currently sell a dedicated-IP');
-    expect(read('src/pages/index.astro')).toContain('m.landing.faq.q16');
+    expect((read('src/pages/index.astro') + read('src/components/FaqSection.astro'))).toContain('m.landing.faq.q16');
     for (const rel of ['src/lib/locales/surfaces-vi.ts', 'src/lib/locales/surfaces-en.ts']) {
       expect(read(rel)).toContain('addressShort:');
       expect(read(rel)).toContain('addressStickyTag:');

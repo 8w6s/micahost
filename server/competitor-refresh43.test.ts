@@ -66,13 +66,13 @@ describe('comp43 age/minor truth anchored to code', () => {
     expect(legalVi).toContain('Độ tuổi và phụ huynh: Micahost hiện chưa công bố độ tuổi tối thiểu');
     expect(legalVi).toContain('không hỏi ngày sinh, không kiểm tra tuổi');
     expect(legalVi).toContain('Dữ liệu trẻ em và độ tuổi: đăng ký không hỏi ngày sinh hay tuổi');
-    expect(legalVi).toContain('"/#faq-q34"');
+    expect(legalVi).toContain('"/faq/#faq-q34"');
     expect(legalVi).toContain('subject=%5BTu%E1%BB%95i%5D%20');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalEn).toContain('Age and parents: Micahost does not currently publish a minimum age');
     expect(legalEn).toContain('does not ask for a date of birth, does not check age');
     expect(legalEn).toContain("Children's data and age: registration does not ask for a date of birth or age");
-    expect(legalEn).toContain('"/#faq-q34"');
+    expect(legalEn).toContain('"/faq/#faq-q34"');
     expect(legalEn).toContain('subject=%5BAge%5D%20');
   });
 
@@ -103,7 +103,7 @@ describe('comp43 age/minor truth anchored to code', () => {
     expect(en).toContain('only filters these 35 questions');
     expect(vi).toContain("faqTopicAge: 'Tuổi & phụ huynh'");
     expect(en).toContain("faqTopicAge: 'Age & parents'");
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q34, m.landing.faq.a34]');
     expect(index).toContain('href="#faq-q34"');
   });

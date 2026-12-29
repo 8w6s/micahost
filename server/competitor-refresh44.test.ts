@@ -102,7 +102,7 @@ describe('comp44 copyright/DMCA truth anchored to code', () => {
     expect(en).toContain('only filters these 35 questions');
     expect(vi).toContain("faqTopicCopyright: 'Bản quyền & DMCA'");
     expect(en).toContain("faqTopicCopyright: 'Copyright & DMCA'");
-    const index = read('src/pages/index.astro');
+    const index = (read('src/pages/index.astro') + read('src/components/FaqSection.astro'));
     expect(index).toContain('[m.landing.faq.q35, m.landing.faq.a35]');
     expect(index).toContain('href="#faq-q35"');
   });
@@ -112,13 +112,13 @@ describe('comp44 copyright/DMCA truth anchored to code', () => {
     expect(legalVi).toContain('Báo cáo bản quyền: nội dung vi phạm bản quyền trên dịch vụ của khách hàng bị cấm ở mục này');
     expect(legalVi).toContain('chưa đăng ký đại diện DMCA (designated agent) với Văn phòng Bản quyền Hoa Kỳ, chưa có hộp thư bản quyền riêng, form gỡ nội dung, form phản đối (counter-notice), cam kết thời gian gỡ hay chính sách tài khoản tái phạm với số lần cố định');
     expect(legalVi).toContain('Bản quyền và DMCA: Micahost chưa đăng ký đại diện DMCA');
-    expect(legalVi).toContain('"/#faq-q35"');
+    expect(legalVi).toContain('"/faq/#faq-q35"');
     expect(legalVi).toContain('subject=%5BB%E1%BA%A3n%20quy%E1%BB%81n%5D%20');
     const legalEn = read('src/lib/locales/legal-en.ts');
     expect(legalEn).toContain('Copyright reports: copyright-infringing content on a customer service is banned by this section');
     expect(legalEn).toContain('has not registered a DMCA designated agent with the U.S. Copyright Office and has no dedicated copyright mailbox, takedown form, counter-notice form, promised removal time, or repeat-infringer policy with a fixed strike count yet');
     expect(legalEn).toContain('Copyright and DMCA: Micahost has not registered a DMCA designated agent');
-    expect(legalEn).toContain('"/#faq-q35"');
+    expect(legalEn).toContain('"/faq/#faq-q35"');
     expect(legalEn).toContain('subject=%5BCopyright%5D%20');
   });
 });

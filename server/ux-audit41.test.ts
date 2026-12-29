@@ -88,7 +88,7 @@ describe('ux41 custom domain/SSL comprehension', () => {
       expect(surface).toContain('data-domain-ssl-note');
       expect(surface).toContain('c.domains.supportLink');
       expect(surface).toContain('domain-table');
-      expect(surface).toContain('href="/#faq-q32"');
+      expect(surface).toContain('href="/faq/#faq-q32"');
     }
     const viCust = read('src/lib/locales/customer-vi.ts');
     const enCust = read('src/lib/locales/customer-en.ts');

@@ -186,9 +186,9 @@ const proxmoxStatusLabels: Record<string, string> = {
 };
 const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
 const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
-const supportHref = preview ? '/#faq' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
+const supportHref = preview ? '/faq/' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
 const transferSupportHref = preview
-  ? '/#faq'
+  ? '/faq/'
   : isAdmin
     ? '/admin/support/'
     : `/customer/support/new/?service=${service.id}&department=${encodeURIComponent('Dịch vụ')}&subject=${encodeURIComponent(lang === 'en' ? 'Account email change / ownership question (do not paste your password)' : 'Đổi email tài khoản / hỏi về chủ sở hữu (không dán mật khẩu)')}&body=${encodeURIComponent(lang === 'en' ? 'I need to ask about (keep the line that applies, delete the other):\n- Changing my sign-in email. New email: ... Reason: ...\n- Ownership / transferring this service. Question: ...\nDo not paste your password into the ticket.' : 'Mình cần hỏi về (giữ lại dòng đúng ý, xóa dòng còn lại):\n- Đổi email đăng nhập. Email mới muốn đổi sang: ... Lý do: ...\n- Chủ sở hữu / chuyển nhượng dịch vụ này. Câu hỏi: ...\nKhông dán mật khẩu vào ticket.')}`;
