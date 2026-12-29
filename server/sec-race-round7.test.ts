@@ -82,8 +82,9 @@ function seedService(accountId: number, panelType = 'game'): string {
     VALUES (?, ?, 'race7-product', 'Minecraft Paper', 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 1, 49000, 49000, 'active', ?)`)
     .run(orderId, accountId, panelType, now);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, ip_address, infra_node_id, docker_container_id, published_host_port)
-    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, '45.67.89.10', ?, ?, 25565)`)
+    VALUES (?, ?, ?, 'Minecraft Paper', 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, ?, ?, ?, 25565)`)
     .run(serviceId, orderId, accountId, panelType, now, now + 30 * 86_400_000,
+      `45.67.89.${10 + (seq += 1)}`,
       nodeId, `ctr-${serviceId.slice(0, 8)}`);
   return serviceId;
 }
