@@ -510,14 +510,6 @@ main[id]:focus { outline: none; } /* skip-link target takes focus via tabindex=-
 .header-link { margin-left: auto; flex: none; height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--brand); color: var(--on-brand); font-size: 14px; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; transition: background .14s ease; }
 .header-link .icon { margin-left: 10px; flex: none; }
 .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: radial-gradient(720px 420px at 82% -80px, rgb(56 150 205 / 22%), transparent 64%), radial-gradient(560px 380px at -120px 110%, rgb(96 165 215 / 20%), transparent 62%), linear-gradient(180deg, #bfd9ee, #dde8f1 78%); }
-.hero::before, .hero::after { content: ''; position: absolute; border: 1.5px solid rgb(3 105 161 / 28%); border-radius: 50%; pointer-events: none; }
-.hero::before { width: 340px; height: 340px; top: -210px; left: -90px; }
-.hero::after { width: 460px; height: 460px; right: -260px; bottom: -330px; }
-.hero-sparkle { position: absolute; color: #075985; opacity: .55; pointer-events: none; filter: drop-shadow(0 1px 6px rgb(2 132 199 / 35%)); }
-.hero-sparkle svg { display: block; width: 100%; height: 100%; }
-.hero-sparkle.is-a { width: 26px; height: 26px; top: 64px; right: 12%; }
-.hero-sparkle.is-b { width: 15px; height: 15px; top: 150px; left: 6%; }
-.hero-sparkle.is-c { width: 18px; height: 18px; bottom: 72px; right: 42%; }
 .hero-inner { min-height: 560px; display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: 40px; padding-block: 40px; }
 .hero-copy { position: relative; z-index: 1; }
 .eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-size: 13px; letter-spacing: .01em; font-weight: 700; margin: 0; }
@@ -1142,11 +1134,6 @@ html, body { overflow-x: clip; }
     .header-link, .header-login { height: 38px; padding: 0 14px; font-size: 13px; }
 }
 @media (max-width: 900px) {
-  .hero-sparkle { position: absolute; color: #075985; opacity: .55; pointer-events: none; filter: drop-shadow(0 1px 6px rgb(2 132 199 / 35%)); }
-.hero-sparkle svg { display: block; width: 100%; height: 100%; }
-.hero-sparkle.is-a { width: 26px; height: 26px; top: 64px; right: 12%; }
-.hero-sparkle.is-b { width: 15px; height: 15px; top: 150px; left: 6%; }
-.hero-sparkle.is-c { width: 18px; height: 18px; bottom: 72px; right: 42%; }
 .hero-inner { grid-template-columns: 1fr 1fr; gap: 10px; }
   .choice-grid { grid-template-columns: 1fr 1fr; }
   .service-choice-grid { grid-template-columns: 1fr 1fr; }
@@ -1155,11 +1142,6 @@ html, body { overflow-x: clip; }
 }
 @media (max-width: 800px) {
   .container { width: min(var(--content), calc(100% - 32px)); }
-  .hero-sparkle { position: absolute; color: #075985; opacity: .55; pointer-events: none; filter: drop-shadow(0 1px 6px rgb(2 132 199 / 35%)); }
-.hero-sparkle svg { display: block; width: 100%; height: 100%; }
-.hero-sparkle.is-a { width: 26px; height: 26px; top: 64px; right: 12%; }
-.hero-sparkle.is-b { width: 15px; height: 15px; top: 150px; left: 6%; }
-.hero-sparkle.is-c { width: 18px; height: 18px; bottom: 72px; right: 42%; }
 .hero-inner { position: relative; grid-template-columns: 1fr; min-height: 0; padding-block: 36px 32px; }
   .hero .eyebrow { color: var(--muted); font-size: 13px; letter-spacing: .01em; font-weight: 500; }
   .hero h1 { font-size: clamp(32px, 8.5vw, 44px); }
@@ -1324,11 +1306,6 @@ html, body { overflow-x: clip; }
   .brand { font-size: 20px; gap: 7px; }
   .brand-symbol { width: 30px; height: 30px; }
   .product-menu-button { min-height: 44px; padding: 6px 10px; font-size: 13px; }
-  .hero-sparkle { position: absolute; color: #075985; opacity: .55; pointer-events: none; filter: drop-shadow(0 1px 6px rgb(2 132 199 / 35%)); }
-.hero-sparkle svg { display: block; width: 100%; height: 100%; }
-.hero-sparkle.is-a { width: 26px; height: 26px; top: 64px; right: 12%; }
-.hero-sparkle.is-b { width: 15px; height: 15px; top: 150px; left: 6%; }
-.hero-sparkle.is-c { width: 18px; height: 18px; bottom: 72px; right: 42%; }
 .hero-inner { padding-block: 24px 24px; }
   .hero .eyebrow { font-size: 12px; }
   .hero h1 { font-size: 30px; line-height: 1.26; margin: 8px 0 12px; }

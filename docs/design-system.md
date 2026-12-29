@@ -332,8 +332,8 @@ divergence. Guard tests: `src/lib/design-motion.test.ts`.
 ## Color1 (2026-12-29, user: monotonous, then AI-like)
 
 White/sky identity from the user's reference image (2026-12-29):
-white surfaces, airy sky-blue wash, thin white circles, three small
-original 4-point sparkles in the hero only. Dark navy ink
+white surfaces, airy sky-blue wash, no decorative circles or
+sparkles in the hero (user removed 2026-12-29). Dark navy ink
 (`--ink #0b2545`) on white, one brand blue (`--brand/--accent
 #0284c7`, solid, white text), quiet chrome, one memorable element
 per screen (hero panel demo). Console/log material stays deep
@@ -354,6 +354,5 @@ white), deeper hero wash (`#bfd9ee` -> `--bg`), darker ink/muted/dim
 (nav refine 2026-12-29 — darker than `--bg`, `--header-border #3f759f`,
 nav links are 40px pills with soft hover and inset-ring active state,
 actions split by a hairline divider, mobile rows 48px with the open
-menu button in brand) so logo/nav read clearly without glare; hero circles/sparkles are blue,
-not white-on-light. Pure white is reserved for text on brand and
+menu button in brand) so logo/nav read clearly without glare; hero has no circle/sparkle decoration. Pure white is reserved for text on brand and
 QR codes.
