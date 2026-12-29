@@ -341,3 +341,15 @@ game = sky, code = violet, session/split = coral, hosting = mint,
 status = success/warning/danger pairs. Plain `.button` always has
 a real surface + ink (never UA grey); primary = solid brand;
 ghost = sign-out/tertiary. Readability tokens unchanged.
+
+## Color2 (2026-12-29, user: white too bright, hides content)
+
+Keep the white/sky direction, remove the glare: blue-grey page
+(`--bg #dde8f1`), off-white cards (`--surface #f3f7fa`, never pure
+white), deeper hero wash (`#bfd9ee` -> `--bg`), darker ink/muted/dim
+(`#071c33` / `#21476d` / `#31597f`), stronger borders
+(`rgba(11,60,110,.34)`, `--border-strong #5f93ba`), deeper brand
+(`#0369a1`). Header is off-white `#eef3f8` with a strong bottom
+border so logo/nav read clearly; hero circles/sparkles are blue,
+not white-on-light. Pure white is reserved for text on brand and
+QR codes.
