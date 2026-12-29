@@ -61,7 +61,7 @@ export const vi = {
     gameTitle: 'Server game',
     gameDesc: 'Panel có console, quản lý tệp và sao lưu. Tính tiền theo buổi, giờ chơi hoặc tháng.',
     gameTags: 'Console · Tệp · Sao lưu',
-    gameCta: 'Tìm hiểu',
+    gameCta: 'Xem gói server game',
     plansEyebrow: 'GÓI ĐANG MỞ BÁN',
     plansHeading: 'Gói đang mở bán',
     filterAria: 'Lọc loại dịch vụ',

@@ -61,7 +61,7 @@ export const en = {
     gameTitle: 'Game Servers',
     gameDesc: 'The panel has a console, file manager and backups. Billed by session, play hours or month.',
     gameTags: 'Console · Files · Backups',
-    gameCta: 'Learn more',
+    gameCta: 'See game server plans',
     plansEyebrow: 'PLANS OPEN FOR SALE',
     plansHeading: 'Plans open for sale',
     filterAria: 'Filter service type',
