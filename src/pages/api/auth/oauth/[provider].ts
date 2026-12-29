@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { APIRoute } from 'astro';
-import { allowOAuthAttempt, buildOAuthAuthorizeUrl, oauthClientIp, oauthStateCookieValue, type OAuthProvider } from '../../../../../server/oauth';
+import { allowOAuthAttempt, buildOAuthAuthorizeUrl, oauthClientIp, oauthCookieNames, oauthStateCookieValue, type OAuthProvider } from '../../../../../server/oauth';
 import { isProductionEnv } from '../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../server/public-origin';
 import { safeCheckoutDestination } from '../../../../lib/checkout';
@@ -31,11 +31,12 @@ export const GET: APIRoute = async ({ params, url, cookies, redirect, clientAddr
 
   const next = safeCheckoutDestination(url.searchParams.get('next') ?? '');
   const secure = origin.startsWith('https://');
-  cookies.set('micahost_oauth_state', oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
+  const cookieNames = oauthCookieNames(secure);
+  cookies.set(cookieNames.state, oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   if (next) {
-    cookies.set('micahost_oauth_next', next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
+    cookies.set(cookieNames.next, next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
   } else {
-    cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure });
+    cookies.delete(cookieNames.next, { path: '/', httpOnly: true, sameSite: 'lax', secure });
   }
 
   return redirect(authUrl, 302);

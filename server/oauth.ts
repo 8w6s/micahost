@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validEmail, type Role } from './accounts';
+import { cleanDisplayName, database, dashboard, hashPassword, isReservedDisplayName, normalizeEmail, revokeAllAuthArtifacts, validMailboxEmail, type Role } from './accounts';
 import { resolveClientIp } from './client-ip';
 import { RateLimiter } from './rate-limit';
 
@@ -21,6 +21,18 @@ export function oauthClientIp(clientAddress: string, request: Request): string {
 
 export function allowOAuthAttempt(flow: 'initiate' | 'callback', ip: string): boolean {
   return oauthAttempts.allow(`oauth-${flow}-ip:${ip}`, 30, OAUTH_WINDOW_MS);
+}
+
+/** Sec-auth round2: __Host- prefix on secure origins, like the
+ *  session cookie. The plain names could be tossed by a sibling
+ *  customer subdomain (Domain=parent cookie), planting a known
+ *  state in the victim's browser and defeating the login-CSRF
+ *  state check; browsers reject Domain= on __Host- cookies.
+ *  Plain names remain only for http dev origins. */
+export function oauthCookieNames(secure: boolean): { state: string; next: string } {
+  return secure
+    ? { state: '__Host-micahost_oauth_state', next: '__Host-micahost_oauth_next' }
+    : { state: 'micahost_oauth_state', next: 'micahost_oauth_next' };
 }
 
 /** State cookie value binds the state to its provider (mix-up guard). */
@@ -126,7 +138,7 @@ export async function exchangeOAuthCode(
     email_verified?: boolean;
   };
   const email = normalizeEmail(profile.email ?? '');
-  if (!validEmail(email)) return null;
+  if (!validMailboxEmail(email)) return null;
   if (provider === 'google' ? profile.email_verified !== true : profile.verified !== true) return null;
   const name = (profile.name || profile.global_name || profile.username || email.split('@')[0] || '')
     .replace(/[\r\n\0]/g, ' ')
@@ -143,10 +155,10 @@ type OAuthAccountRow = {
 export async function findOrCreateOAuthAccount(email: string, fullName: string): Promise<{ id: number; role: Role; home: string; email: string; passwordInvalidated: boolean }> {
   const db = database();
   const normalized = normalizeEmail(email);
-  if (!validEmail(normalized)) throw new Error('invalid email');
+  if (!validMailboxEmail(normalized)) throw new Error('invalid email');
   // Caller (exchangeOAuthCode) only returns provider-verified emails.
   const selectExisting = () => db.query<OAuthAccountRow, [string]>(
-    'SELECT id, role, banned_at, email_verified_at, password_set FROM accounts WHERE lower(email) = ?',
+    'SELECT id, role, banned_at, email_verified_at, password_set FROM accounts WHERE lower(email) = ? ORDER BY id LIMIT 1',
   ).get(normalized);
 
   const linkExisting = async (existing: OAuthAccountRow) => {

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
+import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthCookieNames, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
 import { isProductionEnv } from '../../../../../../server/env-validation';
 import { configuredPublicOrigin } from '../../../../../../server/public-origin';
 import { LOGIN_OTP_RATE_LIMITED, adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
@@ -18,12 +18,13 @@ export const GET: APIRoute = async (context) => {
 
   const code = url.searchParams.get('code') ?? '';
   const state = url.searchParams.get('state') ?? '';
-  const expectedState = cookies.get('micahost_oauth_state')?.value ?? '';
-  const nextRaw = cookies.get('micahost_oauth_next')?.value ?? '';
   const origin = configuredPublicOrigin() ?? (isProductionEnv() ? null : url.origin);
   const secure = (origin ?? '').startsWith('https://');
-  cookies.delete('micahost_oauth_state', { path: '/', httpOnly: true, sameSite: 'lax', secure });
-  cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure });
+  const cookieNames = oauthCookieNames(secure);
+  const expectedState = cookies.get(cookieNames.state)?.value ?? '';
+  const nextRaw = cookies.get(cookieNames.next)?.value ?? '';
+  cookies.delete(cookieNames.state, { path: '/', httpOnly: true, sameSite: 'lax', secure });
+  cookies.delete(cookieNames.next, { path: '/', httpOnly: true, sameSite: 'lax', secure });
 
   if (!allowOAuthAttempt('callback', oauthClientIp(context.clientAddress, context.request))) {
     return redirect('/login/?error=oauth-failed', 303);

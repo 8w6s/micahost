@@ -15,6 +15,7 @@ import {
   normalizeUsername,
   resetPassword,
   validEmail,
+  validMailboxEmail,
   validNewPassword,
   validUsername,
   verifyLoginOtpChallenge,
@@ -227,7 +228,7 @@ export const POST: APIRoute = async (context) => {
   if (!allowAttempt(`${flow}-ip:${ip}`, register ? 10 : 30)) return fail('limit');
 
   const identifierValid = register
-    ? Boolean(input && validEmail(input.email))
+    ? Boolean(input && validMailboxEmail(input.email))
     : Boolean(input && input.identifier && (input.identifier.includes('@') ? validEmail(normalizeEmail(input.identifier)) : validUsername(normalizeUsername(input.identifier))));
   if (!input || !identifierValid || !input.password || input.password.length > 128) return fail('invalid', input?.next);
   if (register && input.hasUsername && !validUsername(input.username)) return fail('username', input.next);

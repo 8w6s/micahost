@@ -215,7 +215,7 @@ export const legalEn = {
             ["__Host-micahost_session", "Keeps you signed in (HttpOnly, SameSite=Lax, Secure on https; named micahost_session on plain-http internal runs)", "Up to 7 days"],
             ["micahost_lang", "The language you chose: Vietnamese or English (SameSite=Lax)", "1 year"],
             ["micahost_ui_mode", "The panel style you chose (SameSite=Lax)", "1 year"],
-            ["micahost_oauth_state, micahost_oauth_next", "Anti-forgery check and return page when signing in through an external provider (HttpOnly, SameSite=Lax)", "10 minutes"]
+            ["__Host-micahost_oauth_state, __Host-micahost_oauth_next", "Anti-forgery check and return page when signing in through an external provider (HttpOnly, SameSite=Lax)", "10 minutes"]
           ]
         },
         "bullets": [

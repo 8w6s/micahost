@@ -49,8 +49,8 @@ describe('comp35 cookie/tracking truth anchored to code', () => {
       "micahost_ui_mode=${next}; path=/; max-age=31536000; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}",
     );
     const oauth = read('src/pages/api/auth/oauth/[provider].ts');
-    expect(oauth).toContain("cookies.set('micahost_oauth_state', oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
-    expect(oauth).toContain("cookies.set('micahost_oauth_next', next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
+    expect(oauth).toContain("cookies.set(cookieNames.state, oauthStateCookieValue(provider, state), { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
+    expect(oauth).toContain("cookies.set(cookieNames.next, next, { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 })");
     // No other cookie writes anywhere in src.
     const writes = walk('src').flatMap((rel) =>
       [...read(rel).matchAll(/cookies\.set\(|document\.cookie\s*=/g)].map(() => rel));
@@ -105,7 +105,7 @@ describe('comp35 cookie/tracking truth anchored to code', () => {
     expect(index).toContain('href="#faq-q26"');
     for (const rel of ['src/lib/locales/legal-vi.ts', 'src/lib/locales/legal-en.ts']) {
       const legal = read(rel);
-      for (const name of ['__Host-micahost_session', 'micahost_lang', 'micahost_ui_mode', 'micahost_oauth_state, micahost_oauth_next']) {
+      for (const name of ['__Host-micahost_session', 'micahost_lang', 'micahost_ui_mode', '__Host-micahost_oauth_state, __Host-micahost_oauth_next']) {
         expect(legal).toContain(name);
       }
       expect(legal).toContain('"table"');

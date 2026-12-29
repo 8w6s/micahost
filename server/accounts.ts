@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { RateLimiter } from './rate-limit';
 import { likeContains } from './like';
+import { isValidEmailAddressSpec } from './email-address';
 import { DB_SCHEMA_VERSION } from './db-schema';
 
 export type Role = 'customer' | 'admin';
@@ -1198,6 +1199,18 @@ export function validEmail(email: string) {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+/** Sec-auth round2: validEmail alone accepts mailbox-undeliverable
+ *  forms (a..b@x, a,b@x, a@-x..y, 65-char local) that the mail
+ *  layer's recipient spec (server/email-address.ts) rejects at send
+ *  time — an account created with one could never receive its OTP,
+ *  reset or ban mail and was squatted/locked from birth. New
+ *  sign-in emails (register, OAuth, admin email change, OTP-reset
+ *  target, admin bootstrap) must be deliverable bare addresses.
+ *  Legacy rows keep signing in: login/forgot lookups stay validEmail. */
+export function validMailboxEmail(email: string) {
+  return validEmail(email) && !/[<>]/.test(email) && isValidEmailAddressSpec(email);
+}
+
 export const MIN_PASSWORD_LENGTH = 8;
 
 /** Applies to NEW passwords only; existing shorter passwords still log in
@@ -1391,7 +1404,7 @@ export async function createAccount(email: string, password: string, role: Role,
   // "admin"...) would let a fresh account pose as staff on the
   // split-bill guest page and in tickets. Report unavailable, same
   // as a taken username, so registration does not enumerate policy.
-  if (!validEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
+  if (!validMailboxEmail(email) || !validNewPassword(password)) throw new Error('invalid account');
   if (role !== 'admin' && (isReservedDisplayName(cleanUsername) || isReservedDisplayName(cleanName))) {
     await hashPassword(password).catch(() => '');
     return null;
@@ -1431,7 +1444,7 @@ export function loginRateKey(identifier: string): string {
   const clean = identifier.trim();
   const byEmail = clean.includes('@');
   const row = database().query<{ id: number }, [string]>(
-    `SELECT id FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}`,
+    `SELECT id FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"} ORDER BY id LIMIT 1`,
   ).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   return row ? `account:${row.id}` : `identifier:${clean.toLowerCase()}`;
 }
@@ -1443,6 +1456,7 @@ export async function authenticate(identifier: string, password: string): Promis
     SELECT id, email, COALESCE(username, '') AS username, role, COALESCE(balance, 0) AS balance, COALESCE(full_name, '') AS full_name,
       COALESCE(created_at, 0) AS created_at, banned_at, password_hash
     FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}
+    ORDER BY id LIMIT 1
   `).get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   let hash = row?.password_hash;
   if (!hash || password.length > 128) {
@@ -1597,6 +1611,13 @@ export async function purgeExpiredAuthTokensChunked(
   return total;
 }
 
+/** Sec-auth round2: cap live sessions per account. Password login is
+ *  bucketed per account, but the OAuth callback only per IP, so
+ *  distributed sign-ins could mint unlimited 7-day sessions (and an
+ *  unbounded account-page list). Oldest sessions are revoked first;
+ *  20 is far above a person's real devices. */
+export const MAX_SESSIONS_PER_ACCOUNT = 20;
+
 export function startSession(accountId: number, meta?: { userAgent?: string; ipAddress?: string; otpVerified?: boolean }) {
   const token = randomBytes(32).toString('hex');
   const hash = tokenHash(token);
@@ -1615,6 +1636,15 @@ export function startSession(accountId: number, meta?: { userAgent?: string; ipA
     // sessions is the retention purge's job, not one login's latency.
     store.query(`DELETE FROM sessions WHERE token_hash IN
       (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 500)`).run(now);
+    const liveSessions = store.query<{ n: number }, [number, number]>(
+      'SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND expires_at > ?',
+    ).get(accountId, now)?.n ?? 0;
+    if (liveSessions >= MAX_SESSIONS_PER_ACCOUNT) {
+      store.query(`DELETE FROM sessions WHERE token_hash IN
+        (SELECT token_hash FROM sessions WHERE account_id = ? AND expires_at > ?
+         ORDER BY created_at ASC, rowid ASC LIMIT ?)`)
+        .run(accountId, now, liveSessions - MAX_SESSIONS_PER_ACCOUNT + 1);
+    }
     store.query(
       'INSERT INTO sessions (token_hash, account_id, expires_at, created_at, user_agent, ip_address, otp_verified_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).run(hash, accountId, now + sessionSeconds * 1000, now, userAgent, ipAddress, meta?.otpVerified ? now : null);
@@ -1654,13 +1684,14 @@ export function listAccountSessions(accountId: number, currentToken?: string): A
     expires_at: number;
     user_agent: string;
     ip_address: string;
-  }, [number, number]>(`
+  }, [number, number, number]>(`
     SELECT token_hash, COALESCE(created_at, 0) AS created_at, expires_at,
       COALESCE(user_agent, '') AS user_agent, COALESCE(ip_address, '') AS ip_address
     FROM sessions
     WHERE account_id = ? AND expires_at > ?
-    ORDER BY created_at DESC, expires_at DESC
-  `).all(accountId, now).map((row) => ({
+    ORDER BY created_at DESC, rowid DESC
+    LIMIT ?
+  `).all(accountId, now, MAX_SESSIONS_PER_ACCOUNT).map((row) => ({
     token_prefix: row.token_hash.slice(0, 12),
     created_at: row.created_at || (row.expires_at - sessionSeconds * 1000),
     expires_at: row.expires_at,
@@ -1870,7 +1901,10 @@ export async function adminUpdateCustomerAccount(
   assertDisplayNameAllowed(cleanName, preTargetRole);
 
   const nextEmail = normalizeEmail(input.email ?? '');
-  if (!validEmail(nextEmail)) throw new Error('Địa chỉ email không hợp lệ.');
+  if (!validEmail(nextEmail)
+    || (nextEmail !== normalizeEmail(preTarget.email) && !validMailboxEmail(nextEmail))) {
+    throw new Error('Địa chỉ email không hợp lệ.');
+  }
 
   const nextPassword = input.newPassword ?? '';
   if (nextPassword && !validNewPassword(nextPassword)) {
@@ -1896,6 +1930,9 @@ export async function adminUpdateCustomerAccount(
       'SELECT role FROM accounts WHERE id = ?').get(targetAccountId)?.role;
     assertDisplayNameAllowed(cleanName, targetRole);
     const sensitiveChangeInTx = Boolean(nextHash) || normalizeEmail(target.email) !== nextEmail;
+    if (normalizeEmail(target.email) !== nextEmail && !validMailboxEmail(nextEmail)) {
+      throw new Error('Địa chỉ email không hợp lệ.');
+    }
     if (sensitiveChangeInTx && !isFullAdmin(actorAccountId)) {
       throw new Error('Chỉ quản trị tối cao được đổi email hoặc mật khẩu qua biểu mẫu này.');
     }
@@ -1906,10 +1943,10 @@ export async function adminUpdateCustomerAccount(
     if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
 
     if (nextHash) {
-      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ?, password_set = 1, email_verified_at = CASE WHEN email = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
+      db.query('UPDATE accounts SET email = ?, full_name = ?, password_hash = ?, password_set = 1, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
         .run(nextEmail, cleanName, nextHash, nextEmail, targetAccountId);
     } else {
-      db.query('UPDATE accounts SET email = ?, full_name = ?, email_verified_at = CASE WHEN email = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
+      db.query('UPDATE accounts SET email = ?, full_name = ?, email_verified_at = CASE WHEN LOWER(email) = ? THEN email_verified_at ELSE NULL END WHERE id = ?')
         .run(nextEmail, cleanName, nextEmail, targetAccountId);
     }
 
@@ -2012,7 +2049,7 @@ export function getAccountBanStatus(identifier: string): { banned: boolean; bann
   const byEmail = clean.includes('@');
   const row = database()
     .query<{ banned_at: number | null; ban_reason: string }, [string]>(
-      `SELECT banned_at, ban_reason FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"}`
+      `SELECT banned_at, ban_reason FROM accounts WHERE ${byEmail ? 'LOWER(email) = ?' : "LOWER(username) = ? AND username <> ''"} ORDER BY id LIMIT 1`
     )
     .get(byEmail ? normalizeEmail(clean) : normalizeUsername(clean));
   if (!row) return null;
@@ -2139,27 +2176,34 @@ function staffRoleMask(roleId: string): bigint | null {
 }
 
 export function saveStaffRole(input: { id?: string; name: string; description?: string; bits: number[]; actorAccountId: number }): StaffRoleRow {
-  if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
-  const actorMask = staffPermissionMask(input.actorAccountId);
-  if (actorMask !== null) {
-    const actorRow = database().query<{ staff_role_id: string | null }, [number]>(
-      'SELECT staff_role_id FROM accounts WHERE id = ?').get(input.actorAccountId);
-    if (input.id && actorRow?.staff_role_id && actorRow.staff_role_id === input.id.trim()) {
-      throw new Error('Không thể tự sửa nhóm quyền của chính mình.');
-    }
-    for (const bit of input.bits) {
-      if (Number.isInteger(bit) && bit >= 0 && bit <= 7 && (actorMask & (1n << BigInt(bit))) === 0n) {
-        throw new Error('Không thể cấp quyền mà chính bạn không có.');
+  // Sec-auth round2: guards re-run inside the write transaction —
+  // checking only beforehand let a concurrent mask widening / actor
+  // demotion between check and write slip a broader role through
+  // (siblings adminUpdate/updateAccountRole already re-check in-tx).
+  const assertSaveAllowed = () => {
+    if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+    const actorMask = staffPermissionMask(input.actorAccountId);
+    if (actorMask !== null) {
+      const actorRow = database().query<{ staff_role_id: string | null }, [number]>(
+        'SELECT staff_role_id FROM accounts WHERE id = ?').get(input.actorAccountId);
+      if (input.id && actorRow?.staff_role_id && actorRow.staff_role_id === input.id.trim()) {
+        throw new Error('Không thể tự sửa nhóm quyền của chính mình.');
+      }
+      for (const bit of input.bits) {
+        if (Number.isInteger(bit) && bit >= 0 && bit <= 7 && (actorMask & (1n << BigInt(bit))) === 0n) {
+          throw new Error('Không thể cấp quyền mà chính bạn không có.');
+        }
+      }
+      if (input.id?.trim()) {
+        const existingMask = staffRoleMask(input.id.trim());
+        if (existingMask !== null) {
+          assertMaskWithinActor(input.actorAccountId, existingMask,
+            'Không thể sửa nhóm quyền có quyền rộng hơn quyền của chính bạn.');
+        }
       }
     }
-    if (input.id?.trim()) {
-      const existingMask = staffRoleMask(input.id.trim());
-      if (existingMask !== null) {
-        assertMaskWithinActor(input.actorAccountId, existingMask,
-          'Không thể sửa nhóm quyền có quyền rộng hơn quyền của chính bạn.');
-      }
-    }
-  }
+  };
+  assertSaveAllowed();
   const name = input.name.trim();
   const description = (input.description ?? '').trim().slice(0, 240);
   if (name.length < 2 || name.length > 60) throw new Error('Tên vai trò cần từ 2 đến 60 ký tự.');
@@ -2177,7 +2221,7 @@ export function saveStaffRole(input: { id?: string; name: string; description?: 
   const db = database();
   const cleanId = (input.id ?? '').trim() || `role-${crypto.randomUUID().slice(0, 8)}`;
   const run = db.transaction(() => {
-    if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+    assertSaveAllowed();
     const dup = db.query<{ id: string }, [string, string]>(
       'SELECT id FROM staff_roles WHERE LOWER(name) = LOWER(?) AND id <> ?').get(name, cleanId);
     if (dup) throw new Error('Tên nhóm quyền đã tồn tại.');
@@ -2243,29 +2287,42 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
   }
   let roleName = 'Quản trị tối cao (Full)';
   const cleanRoleId = (input.staffRoleId ?? '').trim() || null;
-  if ((!cleanRoleId || isFullAdmin(target.id)) && !isFullAdmin(input.actorAccountId)) {
-    throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
-  }
   /* A staff manager must not hand out (or strip) permissions broader than
      their own: assigning an existing all-permissions role to a second
      account they control was a full-admin escalation, and reassigning a
-     broader-permission colleague is a demotion attack. */
-  const targetMask = staffPermissionMask(target.id);
-  if (targetMask === null && !isFullAdmin(input.actorAccountId)) {
-    throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
-  }
-  if (targetMask !== null && targetMask !== 0n) {
-    assertMaskWithinActor(input.actorAccountId, targetMask,
-      'Không thể thay đổi nhân sự có quyền rộng hơn quyền của chính bạn.');
-  }
-  if (cleanRoleId) {
-    const roleRow = db.query<{ name: string; permissions_mask: string }, [string]>(
-      'SELECT name, permissions_mask FROM staff_roles WHERE id = ?').get(cleanRoleId);
-    if (!roleRow) throw new Error('Vai trò không tồn tại.');
-    assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
-    roleName = roleRow.name;
-  }
+     broader-permission colleague is a demotion attack.
+     Sec-auth round2: re-run inside the write transaction — a target
+     promoted to full admin (or a role mask widened, or the actor
+     demoted) between the pre-check and the UPDATE previously let
+     limited bit-7 staff demote that full admin / grant the widened
+     mask. */
+  const assertAssignAllowed = () => {
+    if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+    if (target.id === input.actorAccountId && input.staffRoleId) {
+      throw new Error('Không thể tự hạ quyền của chính mình.');
+    }
+    if ((!cleanRoleId || isFullAdmin(target.id)) && !isFullAdmin(input.actorAccountId)) {
+      throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
+    }
+    const targetMask = staffPermissionMask(target.id);
+    if (targetMask === null && !isFullAdmin(input.actorAccountId)) {
+      throw new Error('Chỉ quản trị tối cao được bổ nhiệm hoặc thay đổi quản trị tối cao.');
+    }
+    if (targetMask !== null && targetMask !== 0n) {
+      assertMaskWithinActor(input.actorAccountId, targetMask,
+        'Không thể thay đổi nhân sự có quyền rộng hơn quyền của chính bạn.');
+    }
+    if (cleanRoleId) {
+      const roleRow = db.query<{ name: string; permissions_mask: string }, [string]>(
+        'SELECT name, permissions_mask FROM staff_roles WHERE id = ?').get(cleanRoleId);
+      if (!roleRow) throw new Error('Vai trò không tồn tại.');
+      assertMaskWithinActor(input.actorAccountId, BigInt(roleRow.permissions_mask || '0'));
+      roleName = roleRow.name;
+    }
+  };
+  assertAssignAllowed();
   const run = db.transaction(() => {
+    assertAssignAllowed();
     db.query("UPDATE accounts SET role = 'admin', staff_role_id = ? WHERE id = ?").run(cleanRoleId, target.id);
     // M9: a pre-existing (or hijacked) customer session must not silently
     // gain staff powers — force re-login after promotion/role change.
@@ -2276,20 +2333,29 @@ export function assignStaffMember(input: { email: string; staffRoleId: string | 
 }
 
 export function revokeStaffMember(input: { targetAccountId: number; actorAccountId: number }): { email: string } {
-  if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
-  if (isFullAdmin(input.targetAccountId) && !isFullAdmin(input.actorAccountId)) {
-    throw new Error('Không được thu hồi quyền quản trị tối cao.');
-  }
-  if (input.targetAccountId === input.actorAccountId) throw new Error('Không thể tự thu hồi quyền của chính mình.');
   const db = database();
+  // Sec-auth round2: same in-transaction re-check as assign — a
+  // target promoted to full admin between pre-check and UPDATE must
+  // not be revocable by limited bit-7 staff.
+  const assertRevokeAllowed = () => {
+    if (!hasStaffPermission(input.actorAccountId, 7)) throw new Error('Không có quyền quản lý nhân sự.');
+    if (isFullAdmin(input.targetAccountId) && !isFullAdmin(input.actorAccountId)) {
+      throw new Error('Không được thu hồi quyền quản trị tối cao.');
+    }
+    if (input.targetAccountId === input.actorAccountId) throw new Error('Không thể tự thu hồi quyền của chính mình.');
+    const fresh = db.query<{ id: number; role: Role }, [number]>('SELECT id, role FROM accounts WHERE id = ?').get(input.targetAccountId);
+    if (!fresh || fresh.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
+    const targetMask = staffPermissionMask(fresh.id);
+    if (targetMask !== null) {
+      assertMaskWithinActor(input.actorAccountId, targetMask,
+        'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
+    }
+  };
+  assertRevokeAllowed();
   const target = db.query<{ id: number; email: string; role: Role }, [number]>('SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
   if (!target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
-  const targetMask = staffPermissionMask(target.id);
-  if (targetMask !== null) {
-    assertMaskWithinActor(input.actorAccountId, targetMask,
-      'Không thể thu hồi quyền của nhân sự có quyền rộng hơn quyền của chính bạn.');
-  }
   const run = db.transaction(() => {
+    assertRevokeAllowed();
     db.query("UPDATE accounts SET role = 'customer', staff_role_id = NULL WHERE id = ?").run(target.id);
     revokeAuthArtifacts(db, target.id);
   });
@@ -2638,12 +2704,14 @@ export function resetStaffOtpEnrollment(input: {
     const target = db.query<{ id: number; email: string; role: Role }, [number]>(
       'SELECT id, email, role FROM accounts WHERE id = ?').get(input.targetAccountId);
     if (!actor || !target || target.role !== 'admin') throw new Error('Nhân sự không tồn tại.');
-    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : target.email;
-    if (!validEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
+    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : normalizeEmail(target.email);
+    if (input.newEmail && !validMailboxEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
     const emailChanged = nextEmail !== normalizeEmail(target.email);
     if (emailChanged) {
+      // Sec-auth round2: LOWER() like every other lookup — exact-case
+      // missed a legacy mixed-case row (raw UNIQUE throw / duplicate).
       const conflict = db.query<{ id: number }, [string, number]>(
-        'SELECT id FROM accounts WHERE email = ? AND id <> ?').get(nextEmail, target.id);
+        'SELECT id FROM accounts WHERE LOWER(email) = ? AND id <> ?').get(nextEmail, target.id);
       if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
       db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
     } else {
@@ -2677,15 +2745,15 @@ export function breakGlassResetAdminOtp(input: {
   const db = database();
   const run = db.transaction(() => {
     const target = db.query<{ id: number; email: string; role: Role }, [string]>(
-      'SELECT id, email, role FROM accounts WHERE email = ?').get(email);
+      'SELECT id, email, role FROM accounts WHERE LOWER(email) = ? ORDER BY id LIMIT 1').get(email);
     if (!target) throw new Error('Không tìm thấy tài khoản với email này.');
     if (target.role !== 'admin') throw new Error('Tài khoản này không phải quản trị/nhân sự; break-glass chỉ dành cho admin.');
-    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : target.email;
-    if (!validEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
+    const nextEmail = input.newEmail ? normalizeEmail(input.newEmail) : normalizeEmail(target.email);
+    if (input.newEmail && !validMailboxEmail(nextEmail)) throw new Error('Địa chỉ email mới không hợp lệ.');
     const emailChanged = nextEmail !== normalizeEmail(target.email);
     if (emailChanged) {
       const conflict = db.query<{ id: number }, [string, number]>(
-        'SELECT id FROM accounts WHERE email = ? AND id <> ?').get(nextEmail, target.id);
+        'SELECT id FROM accounts WHERE LOWER(email) = ? AND id <> ?').get(nextEmail, target.id);
       if (conflict) throw new Error('Email này đã được sử dụng bởi tài khoản khác.');
       db.query('UPDATE accounts SET email = ?, email_verified_at = NULL WHERE id = ?').run(nextEmail, target.id);
     } else {

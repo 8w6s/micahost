@@ -1,4 +1,4 @@
-import { database, hashPassword, normalizeEmail, validEmail } from './accounts';
+import { database, hashPassword, normalizeEmail, validMailboxEmail } from './accounts';
 import { isProductionEnv } from './env-validation';
 
 /**
@@ -107,7 +107,7 @@ export async function createAdminBootstrap(input: {
   now?: number;
 }): Promise<AdminBootstrapResult> {
   const email = normalizeEmail(input.email);
-  if (!validEmail(email)) {
+  if (!validMailboxEmail(email)) {
     return { ok: false, code: 'invalid-email', reason: 'email không hợp lệ', existingAdmins: 0 };
   }
   const weak = weakAdminPasswordReason(input.password, email);
@@ -130,6 +130,20 @@ export async function createAdminBootstrap(input: {
         ok: false,
         code: 'confirm-required',
         reason: `đã có ${existingAdmins} tài khoản quản trị và DB trông như DB thật (production hoặc đã có đơn/dịch vụ/giao dịch)`,
+        existingAdmins,
+      };
+    }
+    // Sec-auth round2: ON CONFLICT(email) is exact-case; a legacy
+    // mixed-case row for the same mailbox must read as email-used,
+    // not a raw UNIQUE throw (or a duplicate admin where the
+    // lower-unique index could not be built).
+    const clash = db.query<{ id: number }, [string]>(
+      'SELECT id FROM accounts WHERE LOWER(email) = ? ORDER BY id LIMIT 1').get(email);
+    if (clash) {
+      return {
+        ok: false,
+        code: 'email-used',
+        reason: 'email đã được dùng; không thay đổi quyền tài khoản hiện có',
         existingAdmins,
       };
     }
