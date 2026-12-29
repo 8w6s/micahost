@@ -153,6 +153,8 @@ const PANEL_RATE_LIMITS: Record<string, { limit: number; windowMs: number }> = {
   /* Handshake GET is cheap and precedes every batch/retry; sharing
      the POST bucket made a 30-file batch 429 its own tail (L3). */
   'file-upload-handshake': { limit: 60, windowMs: 10 * 60_000 },
+  'sleep-toggle': { limit: 10, windowMs: 60_000 },
+  'sleep-convert': { limit: 3, windowMs: 30 * 60_000 },
   'sleep-wake': { limit: 10, windowMs: 60_000 },
   'sleep-now': { limit: 10, windowMs: 60_000 },
   'sleep-link-rotate': { limit: 5, windowMs: 60_000 },
@@ -182,6 +184,15 @@ function panelRateLimited(
     rule.limit,
     rule.windowMs,
   );
+}
+
+/* api-authz: power on a sleep-enabled service spends/finalizes the
+   OWNER wallet (start = wake + metering, stop/kill = settle the
+   session) — the same reason sleep-wake/sleep-now are owner/full
+   only. Limited staff must not route around that lock via power. */
+function staffPowerOnSleepingService(service: ShopService, actorId: number): boolean {
+  if (actorId === service.account_id || isFullAdmin(actorId)) return false;
+  return Boolean(getSleepStatus(service.id)?.enabled);
 }
 
 async function serviceForRequest(context: Parameters<APIRoute>[0], m: ApiMessages) {
@@ -494,6 +505,7 @@ async function handleGameDockerPost(service: ShopService, action: string | undef
   if (action === 'power') {
     const signal = body?.signal;
     if (signal !== 'start' && signal !== 'stop' && signal !== 'restart' && signal !== 'kill') return errJson(m, 'powerInvalid', 400);
+    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
     const guard = panelPowerGuard(service.id, signal);
     if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
     await runContainerCorePower(node, containerId, signal);
@@ -668,23 +680,33 @@ async function handleVpsPost(service: ShopService, action: string | undefined, r
     return json(await createProxmoxSnapshot(node, vmid, name, description));
   }
   if (action === 'snapshot-rollback') {
+    if (body?.confirm !== true) return errJson(m, 'powerInvalid', 400);
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     return json(await rollbackProxmoxSnapshot(node, vmid, name));
   }
   if (action === 'snapshot-delete') {
+    if (body?.confirm !== true) return errJson(m, 'powerInvalid', 400);
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     return json(await deleteProxmoxSnapshot(node, vmid, name));
   }
   if (action === 'backup-create') {
     const storage = typeof body?.storage === 'string' ? body.storage : undefined;
     const notes = typeof body?.notes === 'string' ? body.notes : undefined;
+    /* A client-supplied scheduled-backup marker would make this
+       manual backup a retention-pruning candidate; template braces
+       are Proxmox notes-template syntax, not user text. */
+    if (notes && (/^\s*micahost-auto-/i.test(notes) || notes.includes('{{') || notes.includes('}}'))) {
+      return errJson(m, 'powerInvalid', 400);
+    }
     return json(await createProxmoxBackup(node, vmid, storage, notes));
   }
   if (action === 'backup-restore') {
+    if (body?.confirm !== true) return errJson(m, 'powerInvalid', 400);
     const volid = typeof body?.volid === 'string' ? body.volid : '';
     return json(await restoreProxmoxBackup(node, vmid, volid));
   }
   if (action === 'backup-delete') {
+    if (body?.confirm !== true) return errJson(m, 'powerInvalid', 400);
     const storage = typeof body?.storage === 'string' ? body.storage : '';
     const volid = typeof body?.volid === 'string' ? body.volid : '';
     await deleteProxmoxBackup(node, vmid, storage, volid);
@@ -736,7 +758,7 @@ async function handleDockerGet(service: ShopService, action: string | undefined,
   return errJson(m, 'containerActionNotFound', 404);
 }
 
-async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages) {
+async function handleDockerPost(service: ShopService, action: string | undefined, request: Request, m: ApiMessages, actorId: number) {
   const node = getInfraNode(service.infra_node_id!);
   if (!node) return errJson(m, 'dockerNodeMissing', 404);
   const body = await payload(request);
@@ -746,6 +768,7 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     if (!['start', 'stop', 'restart', 'kill'].includes(mapped)) {
       return errJson(m, 'powerInvalid', 400);
     }
+    if (staffPowerOnSleepingService(service, actorId)) return errJson(m, 'sleepOwnerOnly', 403);
     const guard = panelPowerGuard(service.id, mapped as 'start' | 'stop' | 'restart' | 'kill');
     if (!guard.allowed) return json({ error: m.guardBlocked, message: m.guardBlocked, code: 'panel.guardBlocked', detail: guard.reason }, 409);
     await runContainerCorePower(node, service.docker_container_id!, mapped as 'start' | 'stop' | 'restart' | 'kill');
@@ -763,8 +786,11 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     return json(await execDockerContainerCommand(node, service.docker_container_id!, command));
   }
   if (action === 'files-write') {
-    const filePath = typeof body?.path === 'string' ? body.path : '';
-    const content = typeof body?.content === 'string' ? body.content : '';
+    const filePath = typeof body?.path === 'string' ? body.path.trim() : '';
+    const content = typeof body?.content === 'string' ? body.content : null;
+    /* Empty path fell back to /root in cleanContainerPath and a
+       non-string content silently truncated the file to empty. */
+    if (!filePath || content === null) return errJson(m, 'fileLimit', 400);
     if (new TextEncoder().encode(content).byteLength > 1_048_576) {
       return errJson(m, 'fileLimit', 400);
     }
@@ -779,7 +805,8 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     return json(await writeDockerFile(node, service.docker_container_id!, filePath, content));
   }
   if (action === 'files-mkdir') {
-    const dirPath = typeof body?.path === 'string' ? body.path : '';
+    const dirPath = typeof body?.path === 'string' ? body.path.trim() : '';
+    if (!dirPath) return errJson(m, 'fileLimit', 400);
     if (isAgentNode(node)) {
       await mkdirAgentPath(node, service.docker_container_id!, toAgentRel(service, dirPath));
       return json({ path: dirPath });
@@ -787,7 +814,8 @@ async function handleDockerPost(service: ShopService, action: string | undefined
     return json(await mkdirDockerPath(node, service.docker_container_id!, dirPath));
   }
   if (action === 'files-delete') {
-    const targetPath = typeof body?.path === 'string' ? body.path : '';
+    const targetPath = typeof body?.path === 'string' ? body.path.trim() : '';
+    if (!targetPath) return errJson(m, 'fileLimit', 400);
     if (isAgentNode(node)) {
       await deleteAgentPath(node, service.docker_container_id!, toAgentRel(service, targetPath));
       return json({ deleted: true });
@@ -816,7 +844,7 @@ async function handleWebPost(service: ShopService, action: string | undefined, r
   if (!service.docker_container_id || !service.infra_node_id) {
     return errJson(m, 'dockerUnlinked', 409);
   }
-  return handleDockerPost(service, action, request, m);
+  return handleDockerPost(service, action, request, m, actorId);
 }
 
 async function handleSleepGet(service: ShopService, actorId: number, m: ApiMessages) {
@@ -837,6 +865,14 @@ async function handleSleepGet(service: ShopService, actorId: number, m: ApiMessa
       capRemainingVnd: null,
       conversionCreditVnd: 0,
       usage30dCostVnd: 0,
+      usage30dSeconds: 0,
+      wakeBlockedReason: null,
+      capReached: false,
+      capIsDefault: false,
+      canWake: false,
+      monthlyPriceVnd: 0,
+      diskFeeMonthlyVnd: 0,
+      diskDailyVnd: 0,
       disk30dCostVnd: 0,
       totalCostVnd: 0,
       sessionCostVnd: 0,
@@ -871,6 +907,7 @@ async function handleSleepPost(service: ShopService, accountId: number, action: 
       return json({ sleep: withWakeLink() });
     }
     if (action === 'sleep-convert') {
+      if (body?.confirm !== true) return errJson(m, 'powerInvalid', 400);
       const result = await convertToPayByPlay(service.id, accountId);
       return json({ sleep: withWakeLink() ?? result.status, creditVnd: result.creditVnd });
     }
@@ -1645,7 +1682,7 @@ export const POST: APIRoute = async (context) => {
       return await handleAddonPost(service, String(action), context.request, account.id, m, resolveLang(context.cookies, url) === 'en');
     }
     if ((service.panel_type === 'game' || service.panel_type === 'code') && service.docker_container_id && service.infra_node_id) return await handleGameDockerPost(service, action, context.request, m, account.id);
-    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m);
+    if (service.docker_container_id && service.infra_node_id) return await handleDockerPost(service, action, context.request, m, account.id);
     if ((service.panel_type === 'game' || service.panel_type === 'code') && ['active', 'suspended'].includes(service.status)) return errJson(m, 'legacyCore', 409);
     if ((service.panel_type === 'game' || service.panel_type === 'code')) return errJson(m, 'dockerUnlinked', 409);
     if (service.panel_type === 'vps') return await handleVpsPost(service, action, context.request, m, account.id);

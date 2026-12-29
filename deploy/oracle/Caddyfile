@@ -45,7 +45,11 @@ micahost.space, www.micahost.space {
 
   # Astro standalone SSR (UI, auth, checkout, webhooks, panel APIs)
   handle {
-    reverse_proxy 127.0.0.1:4321
+    reverse_proxy 127.0.0.1:4321 {
+      # Overwrite (never append) so the app can trust X-Real-IP for
+      # per-client rate limits with MICAHOST_TRUST_PROXY=1.
+      header_up X-Real-IP {remote_host}
+    }
   }
 
   log {

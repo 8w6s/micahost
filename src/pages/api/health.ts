@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { collectHealthCached, healthHttpStatus, healthTokenMatches, publicHealthReport } from '../../../server/health';
 import { RateLimiter } from '../../../server/rate-limit';
+import { clientIpOf } from '../../lib/client-ip';
 
 export const prerender = false;
 
@@ -14,8 +15,8 @@ const limiter = new RateLimiter();
  * MICAHOST_HEALTH_TOKEN can request the full report.
  */
 export const GET: APIRoute = (context) => {
-  if (!limiter.allow(`health:${context.clientAddress || 'unknown'}`, 60, 60_000)) {
-    return Response.json({ ok: false, status: 'error' }, { status: 429 });
+  if (!limiter.allow(`health:${clientIpOf(context)}`, 60, 60_000)) {
+    return Response.json({ ok: false, status: 'error' }, { status: 429, headers: { 'Cache-Control': 'no-store' } });
   }
   const report = collectHealthCached({ startedAt, heartbeats: null });
   const token = process.env.MICAHOST_HEALTH_TOKEN?.trim();

@@ -3,7 +3,7 @@ import { calculateCustomPlanMonthlyPrice, calculateTermCharge, evaluateCoupon, i
 import { resolveLang } from '../../../lib/i18n';
 import { RateLimiter } from '../../../../server/rate-limit';
 import { apiErrorMessage, type ApiErrorCode } from '../../../lib/api-error';
-import { envFlagOn } from '../../../../server/env-validation';
+import { clientIpOf } from '../../../lib/client-ip';
 
 const couponLimiter = new RateLimiter();
 
@@ -42,13 +42,14 @@ const couponError = (code: ApiErrorCode, lang: 'vi' | 'en') => ({
 export const GET: APIRoute = async (context) => {
   const lang = resolveLang(context.cookies, context.url);
   /* Coupon codes are guessable: throttle probing per IP/account. */
-  const forwarded = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-    ? (context.request.headers.get('cf-connecting-ip') ?? '')
-    : '';
-  const ip = (forwarded.split(',')[0] || context.clientAddress || 'unknown').trim();
+  const ip = clientIpOf(context);
   const accountId = context.locals.account?.id;
-  const key = accountId ? `coupon:account:${accountId}` : `coupon:ip:${ip}`;
-  if (!couponLimiter.allow(key, 30, 60_000)) {
+  /* AND, not OR (api-authz M1): keying on account alone let N free
+     accounts mint N x 30 probes/min from one IP against guessable
+     codes. Both buckets must pass. */
+  const ipAllowed = couponLimiter.allow(`coupon:ip:${ip}`, 30, 60_000);
+  const accountAllowed = !accountId || couponLimiter.allow(`coupon:account:${accountId}`, 30, 60_000);
+  if (!ipAllowed || !accountAllowed) {
     return new Response(JSON.stringify(couponError('coupon rate limited', lang)), {
       status: 429,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },

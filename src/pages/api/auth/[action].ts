@@ -1,5 +1,4 @@
 import type { APIRoute } from 'astro';
-import { isIP } from 'node:net';
 import { readTextBody } from '../../../../server/http-body';
 import {
   adminOtpEmergencyDisabled,
@@ -25,6 +24,7 @@ import { safeAdminDestination, safeCheckoutDestination } from '../../../lib/chec
 import { isTurnstileEnabled, verifyTurnstileToken } from '../../../lib/turnstile';
 import { clearSession, setSession } from '../../../lib/session';
 import { envFlagOn } from '../../../../server/env-validation';
+import { resolveClientIp } from '../../../lib/client-ip';
 
 export const prerender = false;
 
@@ -41,8 +41,7 @@ function allowAttempt(key: string, limit: number) {
   return attempts.allow(key, limit, windowMs);
 }
 function clientIp(context: { clientAddress: string }, request: Request) {
-  const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE') ? request.headers.get('cf-connecting-ip') : null;
-  return cfIp && isIP(cfIp) ? cfIp : context.clientAddress;
+  return resolveClientIp(context.clientAddress, request.headers);
 }
 function acquireHashSlot(ip: string) {
   const current = inFlightByIp.get(ip) ?? 0;

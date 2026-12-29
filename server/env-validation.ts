@@ -168,6 +168,9 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   if (isOn(env, 'MICAHOST_TRUST_CLOUDFLARE')) {
     warnings.push('MICAHOST_TRUST_CLOUDFLARE=1: cf-connecting-ip is trusted for rate limits. Only enable when every request really arrives via Cloudflare, otherwise clients can spoof it.');
   }
+  if (isOn(env, 'MICAHOST_TRUST_PROXY')) {
+    warnings.push('MICAHOST_TRUST_PROXY=1: x-real-ip from the loopback reverse proxy is trusted for rate limits. Only enable when the local proxy overwrites that header (deploy Caddyfile does) and nothing else can reach the loopback bind.');
+  }
 
   /* ---- Free game subdomain DNS (all-or-nothing provider) ---- */
   const gameDomainRaw = get(env, 'MICAHOST_GAME_DOMAIN').toLowerCase()

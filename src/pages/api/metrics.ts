@@ -3,6 +3,7 @@ import { isFullAdmin } from '../../../server/accounts';
 import { metricsTokenMatches } from '../../../server/metrics';
 import { renderMetrics } from '../../../server/observability';
 import { RateLimiter } from '../../../server/rate-limit';
+import { clientIpOf } from '../../lib/client-ip';
 
 export const prerender = false;
 
@@ -20,7 +21,7 @@ const limiter = new RateLimiter();
 export const GET: APIRoute = (context) => {
   const presented = context.request.headers.get('authorization')
     ?? context.request.headers.get('x-metrics-token');
-  if (!limiter.allow(`metrics:${context.clientAddress || 'unknown'}`, 60, 60_000)) {
+  if (!limiter.allow(`metrics:${clientIpOf(context)}`, 60, 60_000)) {
     return new Response('rate limited\n', { status: 429, headers: { 'Cache-Control': 'no-store' } });
   }
   const account = context.locals.account;
