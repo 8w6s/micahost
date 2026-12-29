@@ -1134,6 +1134,7 @@ if (Astro.request.method === 'POST' && section === 'cai-dat') {
       const bannerEnabled = form.get('login_banner_enabled') === '1';
       const bannerText = String(form.get('login_banner_text') ?? '');
       updateSecuritySettings({
+        actorAccountId: account.id,
         requireCustomerLoginOtp: requireOtp,
         otpTtlMinutes: ttl,
         loginBannerEnabled: bannerEnabled,

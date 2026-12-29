@@ -240,6 +240,7 @@ test('pre-existing unenrolled admin session: UI + API gated, enrollment step-up 
 
 test('customer switch on: customer sign-in also requires OTP; switch off restores customer, admin stays OTP', async () => {
   accounts.updateSecuritySettings({
+    actorAccountId: enrollAdminId,
     requireCustomerLoginOtp: true, otpTtlMinutes: 10, loginBannerEnabled: false, loginBannerText: '',
   });
   try {
@@ -247,6 +248,7 @@ test('customer switch on: customer sign-in also requires OTP; switch off restore
     expect(cust.headers.get('location') ?? '').toStartWith('/login/?otp_challenge=');
   } finally {
     accounts.updateSecuritySettings({
+      actorAccountId: enrollAdminId,
       requireCustomerLoginOtp: false, otpTtlMinutes: 10, loginBannerEnabled: false, loginBannerText: '',
     });
   }

@@ -34,7 +34,9 @@ test('login OTP decision: admin always, customer follows the switch, emergency b
   expect(accounts.loginRequiresOtp('admin', { MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE: 'true' })).toBe(true);
   expect(accounts.adminOtpEmergencyDisabled({})).toBe(false);
 
+  const settingsAdmin = (await accounts.createAccount('settings-admin@test.local', pw, 'admin'))!;
   accounts.updateSecuritySettings({
+    actorAccountId: settingsAdmin.id,
     requireCustomerLoginOtp: true, otpTtlMinutes: 10,
     loginBannerEnabled: false, loginBannerText: '',
   });
@@ -44,6 +46,7 @@ test('login OTP decision: admin always, customer follows the switch, emergency b
   expect(accounts.loginRequiresOtp('customer', { MICAHOST_ADMIN_OTP_EMERGENCY_DISABLE: '1' })).toBe(true);
 
   accounts.updateSecuritySettings({
+    actorAccountId: settingsAdmin.id,
     requireCustomerLoginOtp: false, otpTtlMinutes: 10,
     loginBannerEnabled: false, loginBannerText: '',
   });

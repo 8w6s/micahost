@@ -457,7 +457,7 @@ const ticketQuery = (Astro.url.searchParams.get('q') ?? '').trim().toLocaleLower
 const filteredTickets = tickets.filter((ticket) => (ticketStatus === 'all' || ticket.status === ticketStatus) && (!ticketQuery || `${ticket.subject} ${ticket.department} ${ticket.id} ${ticket.service_name ?? ''} ${ticket.service_ip ?? ''}`.toLocaleLowerCase('vi').includes(ticketQuery)));
 const ticketCreated = Astro.url.searchParams.has('created');
 const ticketError = Astro.url.searchParams.has('error') || Boolean(ticketErrorKind);
-const replies = ticket ? listSupportReplies(ticket.id) : [];
+const replies = ticket ? listSupportReplies(ticket.id, account.id) : [];
 const replyError = (ticketError || replyPostError) ? (isEn ? 'Unable to send reply. The ticket may be closed or the message is invalid.' : 'Phản hồi chưa được gửi. Ticket có thể đã đóng hoặc nội dung chưa đúng.') : '';
 const vpsEnabled = isVpsEnabled();
 const allProducts = listCatalogProducts(true);
