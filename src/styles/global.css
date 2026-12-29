@@ -520,7 +520,23 @@ h1, h2, h3, p { overflow-wrap: break-word; }
 h1, h2 { text-wrap: balance; }
 button, a, summary, input, select, label { touch-action: manipulation; }
 .hero h1 { font-size: clamp(42px, 5.4vw, 68px); font-weight: 600; letter-spacing: -.02em; line-height: 1.24; margin: 12px 0 16px; }
-.hero h1 span { color: var(--accent); }
+/* One bright moment: gradient clipped into the product phrase only.
+   Own stops/angle in the blue-violet-pink-cyan family; bottom line
+   stays plain ink so the highlight is the single accent. */
+.hero h1 .hero-highlight {
+  color: var(--accent);
+  background-image: linear-gradient(105deg, #6fb3ff 0%, #9d9dff 38%, #eeb4f2 70%, #8ff5f0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .hero h1 .hero-highlight { color: transparent; }
+}
+.hero h1 .hero-title-bottom { color: var(--ink-soft); }
+@media (forced-colors: active) {
+  .hero h1 .hero-highlight { background-image: none; -webkit-text-fill-color: CanvasText; color: CanvasText; }
+}
 .hero-description { color: var(--muted); font-size: 17px; line-height: 1.65; max-width: 640px; margin: 0; }
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 .hero-price-note { margin: 28px 0 0; color: var(--muted); font-size: 13px; font-weight: 700; }
@@ -1064,7 +1080,6 @@ html, body { overflow-x: clip; }
 .hero-inner { position: relative; grid-template-columns: 1fr; min-height: 0; padding-block: 36px 32px; }
   .hero .eyebrow { color: var(--muted); font-size: 13px; letter-spacing: .01em; font-weight: 500; }
   .hero h1 { font-size: clamp(32px, 8.5vw, 44px); }
-  .hero h1 span { color: var(--accent); }
   .hero-description { font-size: 15px; }
   .hero-actions { gap: 8px; margin-top: 20px; }
   .section { padding-block: 56px; }
