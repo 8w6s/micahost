@@ -10,7 +10,14 @@ export interface EnvEntry {
   masked: string;
 }
 
-const ENV_PATH = resolve(process.cwd(), '.env');
+/* Đợt 24: resolve per call (MICAHOST_ENV_FILE override, else
+   cwd/.env). The import-time constant made the module's target
+   depend on which test file imported it first in a shared bun test
+   process — env-store.test then wrote the repo .env instead of its
+   temp dir (CI flake). */
+const envPath = () => process.env.MICAHOST_ENV_FILE?.trim()
+  ? resolve(process.env.MICAHOST_ENV_FILE.trim())
+  : resolve(process.cwd(), '.env');
 
 function normalizedKey(rawKey: string): string {
   const key = rawKey.trim().toUpperCase();
@@ -21,10 +28,11 @@ function normalizedKey(rawKey: string): string {
 }
 
 function writeEnvAtomic(content: string) {
-  const temporary = `${ENV_PATH}.${randomUUID()}.tmp`;
+  const target = envPath();
+  const temporary = `${target}.${randomUUID()}.tmp`;
   writeFileSync(temporary, content, { encoding: 'utf8', mode: 0o600 });
   chmodSync(temporary, 0o600);
-  renameSync(temporary, ENV_PATH);
+  renameSync(temporary, target);
 }
 
 function serializeValue(value: string): string {
@@ -163,8 +171,8 @@ function assertEnvKeyAllowed(key: string) {
 }
 
 export function readEnvEntries(): EnvEntry[] {
-  if (!existsSync(ENV_PATH)) return [];
-  const raw = readFileSync(ENV_PATH, 'utf8');
+  if (!existsSync(envPath())) return [];
+  const raw = readFileSync(envPath(), 'utf8');
   const entries: EnvEntry[] = [];
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -183,7 +191,7 @@ export function readEnvEntries(): EnvEntry[] {
 /** L9: cross-process read-modify-write lock so concurrent env edits
  *  cannot lose each other's updates. Bounded wait, stale lock stolen. */
 function withEnvLock<T>(fn: () => T): T {
-  const lockDir = `${ENV_PATH}.lock`;
+  const lockDir = `${envPath()}.lock`;
   const deadline = Date.now() + 5_000;
   for (;;) {
     try { mkdirSync(lockDir); break; } catch {
@@ -210,7 +218,7 @@ function upsertEnvEntryLocked(rawKey: string, rawValue: string) {
   const value = rawValue;
   assertNoNewProductionErrors({ ...process.env, [key]: value });
   const serialized = serializeValue(value);
-  const lines = existsSync(ENV_PATH) ? readFileSync(ENV_PATH, 'utf8').split(/\r?\n/) : [];
+  const lines = existsSync(envPath()) ? readFileSync(envPath(), 'utf8').split(/\r?\n/) : [];
   let updated = false;
   const nextLines = lines.map((line) => {
     const trimmed = line.trim();
@@ -242,11 +250,11 @@ function deleteEnvEntryLocked(rawKey: string) {
   const candidate = { ...process.env };
   delete candidate[key];
   assertNoNewProductionErrors(candidate);
-  if (!existsSync(ENV_PATH)) {
+  if (!existsSync(envPath())) {
     delete process.env[key];
     return;
   }
-  const lines = readFileSync(ENV_PATH, 'utf8').split(/\r?\n/);
+  const lines = readFileSync(envPath(), 'utf8').split(/\r?\n/);
   const nextLines = lines.filter((line) => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) return true;
