@@ -152,10 +152,12 @@ test('credited guest payment status carries the join address, pending does not',
   ).run(view.session.service_id!);
   const link = rental.createGuestLink(session.id, hostId);
   const paymentId = crypto.randomUUID();
+  // Bughunt5 B3: payment status is bound to the link's jti.
+  const linkJti = JSON.parse(Buffer.from(link.token.split('.')[0], 'base64url').toString('utf8')).jti;
   accounts.database().query(`INSERT INTO rental_session_payments
-    (id, session_id, kind, display_name, amount, status, created_at)
-    VALUES (?, ?, 'guest_share', 'Khách', 4000, 'pending', ?)`)
-    .run(paymentId, session.id, Date.now());
+    (id, session_id, kind, display_name, amount, status, created_at, link_jti)
+    VALUES (?, ?, 'guest_share', 'Khách', 4000, 'pending', ?, ?)`)
+    .run(paymentId, session.id, Date.now(), linkJti);
   expect(rental.getGuestPaymentStatus(link.token, paymentId)?.service_address).toBeNull();
   accounts.database().query(
     "UPDATE rental_session_payments SET status = 'credited', credited_at = ? WHERE id = ?",

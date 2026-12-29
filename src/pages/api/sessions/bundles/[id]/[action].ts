@@ -4,7 +4,7 @@ import {
   redeemSessionBundle,
   refundSessionBundle,
 } from '../../../../../../server/session-rental';
-import { sessionErrorResponse, sessionRateLimited } from '../../_shared';
+import { sessionBodyInt, sessionBodyObject, sessionErrorResponse, sessionRateLimited } from '../../_shared';
 import { requireIdempotencyKey } from '../../../../../../server/idempotency';
 
 export const prerender = false;
@@ -23,8 +23,16 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
   let body: Record<string, unknown> = {};
   try {
     const text = await request.text();
-    if (text) body = JSON.parse(text) as Record<string, unknown>;
+    if (text) {
+      const parsed = sessionBodyObject(JSON.parse(text));
+      if (!parsed) return apiError('invalid data', 400);
+      body = parsed;
+    }
   } catch {
+    return apiError('invalid data', 400);
+  }
+  const splitCount = body.split_count === undefined ? 4 : sessionBodyInt(body.split_count);
+  if (action === 'redeem' && splitCount === null) {
     return apiError('invalid data', 400);
   }
   try {
@@ -32,7 +40,7 @@ export const POST: APIRoute = async ({ locals, params, request }) => {
       const session = redeemSessionBundle({
         bundleId,
         accountId: account.id,
-        splitCount: Number(body.split_count ?? 4),
+        splitCount: splitCount ?? 4,
         title: typeof body.title === 'string' ? body.title : '',
         idempotencyKey: requireIdempotencyKey(body, request),
       });

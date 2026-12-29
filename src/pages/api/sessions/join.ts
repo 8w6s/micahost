@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { apiError } from '../../../lib/api-error';
 import { getInvitePreview, joinRentalSession } from '../../../../server/session-rental';
-import { guestClientIp, sessionErrorResponse, sessionRateLimited } from './_shared';
+import { guestClientIp, sessionBodyObject, sessionErrorResponse, sessionRateLimited } from './_shared';
 
 export const prerender = false;
 
@@ -41,14 +41,15 @@ export const POST: APIRoute = async ({ locals, request }) => {
   if (sessionRateLimited(account.id, 'join')) {
     return apiError('invite rate limited', 429);
   }
-  let body: Record<string, unknown>;
+  let body: Record<string, unknown> | null;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    body = sessionBodyObject(await request.json());
   } catch {
     return apiError('invalid data', 400);
   }
+  if (!body || typeof body.code !== 'string') return apiError('invalid data', 400);
   try {
-    const session = joinRentalSession(String(body.code ?? ''), account.id);
+    const session = joinRentalSession(body.code, account.id);
     return Response.json({ id: session.id });
   } catch (error) {
     return sessionErrorResponse(error);

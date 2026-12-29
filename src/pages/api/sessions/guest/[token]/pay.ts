@@ -9,6 +9,7 @@ import {
 import {
   guestClientIp,
   guestRateLimited,
+  sessionBodyObject,
   sessionErrorResponse,
 } from '../../_shared';
 
@@ -24,12 +25,13 @@ export const POST: APIRoute = async (context) => {
   if (guestRateLimited(ip, 'pay')) {
     return apiError('guest pay rate limited', 429);
   }
-  let body: Record<string, unknown>;
+  let body: Record<string, unknown> | null;
   try {
-    body = (await context.request.json()) as Record<string, unknown>;
+    body = sessionBodyObject(await context.request.json());
   } catch {
     return apiError('invalid data', 400);
   }
+  if (!body) return apiError('invalid data', 400);
   try {
     const payment = createGuestQrPayment(String(context.params.token ?? ''), {
       displayName: typeof body.display_name === 'string' ? body.display_name : '',

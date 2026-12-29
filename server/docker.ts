@@ -61,7 +61,7 @@ export async function scanDockerPullStream(
   const decoder = new TextDecoder();
   let pending = '';
   const checkLine = (line: string): string | null => {
-    if (!line.includes('"error"')) return null;
+    if (!line.includes('"error"') && !line.includes('"errorDetail"')) return null;
     try {
       const parsed = JSON.parse(line) as { error?: string; errorDetail?: { message?: string } };
       const message = parsed.error ?? parsed.errorDetail?.message;
@@ -134,6 +134,7 @@ async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}
   const endpoint = node.endpoint.trim().replace(/\/+$/, '');
   const headers = new Headers(init.headers);
   if (node.auth_token) {
+    if (/[\s\u0000-\u001f\u007f]/.test(node.auth_token)) throw new DockerEngineError('Token Docker node không hợp lệ.', 500);
     headers.set('Authorization', `Bearer ${node.auth_token}`);
   }
   if (init.body && !headers.has('Content-Type')) {
@@ -145,6 +146,7 @@ async function dockerFetch(node: InfraNode, path: string, init: RequestInit = {}
     ...init,
     headers,
     cache: 'no-store',
+    redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   };
 
@@ -181,7 +183,7 @@ async function dockerJson<T>(node: InfraNode, path: string, init: RequestInit = 
     let detail = `Docker API trả về mã ${response.status}.`;
     try {
       const parsed = JSON.parse(raw) as { message?: string };
-      if (parsed?.message) detail = parsed.message;
+      if (parsed?.message) detail = String(parsed.message).replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 300);
     } catch {}
     throw new DockerEngineError(detail, response.status >= 500 ? 502 : response.status);
   }
@@ -218,6 +220,16 @@ export function resolveDiskQuotaMb(inputDiskMb: number | undefined, env: Record<
   const override = Number(env.MICAHOST_DOCKER_DISK_MB || 0);
   const diskMb = Number.isFinite(override) && override > 0 ? override : (inputDiskMb ?? 0);
   return { diskMb: Math.max(0, Math.floor(diskMb)), force: mode === 'force' };
+}
+
+export function validateDockerLimits(memoryMb: number, nanoCpus: number): { memoryBytes: number; nanoCpus: number } {
+  if (!Number.isFinite(memoryMb) || memoryMb <= 0 || memoryMb > 1024 * 1024) {
+    throw new DockerEngineError('Giới hạn RAM container không hợp lệ.', 400);
+  }
+  if (!Number.isFinite(nanoCpus) || nanoCpus <= 0 || nanoCpus > 512e9) {
+    throw new DockerEngineError('Giới hạn CPU container không hợp lệ.', 400);
+  }
+  return { memoryBytes: Math.max(1, Math.round(memoryMb)) * 1024 * 1024, nanoCpus: Math.max(1, Math.round(nanoCpus)) };
 }
 
 /** Extra container hardening for the code/tool line (server/code-hosting.ts
@@ -292,7 +304,7 @@ export async function provisionDockerContainer(
   const portSpecs = (input.ports?.length
     ? input.ports
     : input.port ? [{ containerPort: input.port, protocol: 'tcp' as const }] : []
-  ).filter((spec, index, all) => spec.containerPort >= 1 && spec.containerPort <= 65535
+  ).filter((spec, index, all) => Number.isInteger(spec.containerPort) && spec.containerPort >= 1 && spec.containerPort <= 65535 && (spec.protocol === 'tcp' || spec.protocol === 'udp')
     && all.findIndex((s) => s.containerPort === spec.containerPort && s.protocol === spec.protocol) === index)
     .slice(0, 16);
   const exposedPorts = portSpecs.length
@@ -304,7 +316,7 @@ export async function provisionDockerContainer(
   // Bughunt50: exact advertised limit — a hidden 128 MB / 0.25-core
   // floor sold a different cap than the plan page (code Free is
   // 0.1 vCPU). Only guard against a non-positive value.
-  const memoryBytes = Math.max(1, Math.round(input.memoryMb)) * 1024 * 1024;
+  const { memoryBytes, nanoCpus } = validateDockerLimits(input.memoryMb, input.nanoCpus);
   const quota = resolveDiskQuotaMb(input.diskMb);
   let diskMb = quota.diskMb;
   if (diskMb > 0 && !quota.force) {
@@ -340,6 +352,13 @@ export async function provisionDockerContainer(
     networkCreated = true;
   } catch (error) {
     if (!(error instanceof DockerEngineError) || error.status !== 409) throw error;
+    const existingNet = await dockerJson<Record<string, any>>(
+      node, `/networks/${encodeURIComponent(networkName)}`, {}, 10_000,
+    ).catch(() => null);
+    if (!existingNet || existingNet.Driver !== 'bridge'
+      || existingNet.Labels?.['mica.managed'] !== 'true') {
+      throw new DockerEngineError('Mạng container trùng tên nhưng không thuộc Micahost.', 409);
+    }
   }
 
   const createContainer = async (withQuota: boolean) => {
@@ -358,25 +377,25 @@ export async function provisionDockerContainer(
         StdinOnce: false,
         Tty: false,
         ...(isInterruptStopCommand(input.stopCommand) ? { StopSignal: 'SIGINT' } : {}),
-        ...(input.hardening ? { User: input.hardening.user } : {}),
+        ...(input.hardening && /^[a-z_][a-z0-9_-]*(?::[a-z_][a-z0-9_-]*)?$|^[0-9]+(?::[0-9]+)?$/i.test(input.hardening.user) ? { User: input.hardening.user } : {}),
         Labels: {
           'mica.managed': 'true',
           'mica.name': input.name,
           ...(isInterruptStopCommand(input.stopCommand) ? { 'mica.stop-signal': 'SIGINT' } : {}),
-          ...(input.hardening?.labels ?? {}),
+          ...Object.fromEntries(Object.entries(input.hardening?.labels ?? {}).filter(([k]) => !['mica.managed', 'mica.name', 'mica.stop-signal'].includes(k))),
         },
         HostConfig: {
           Memory: memoryBytes,
           /* No extra swap beyond the RAM limit. */
           MemorySwap: memoryBytes,
-          NanoCpus: Math.max(1, Math.round(input.nanoCpus)),
+          NanoCpus: nanoCpus,
           /* Fork-bomb guard, log rotation, capability drop (H2). Minimal
              CapAdd keeps common entrypoints working (chown + drop to the
              app user, bind low ports for web images). */
-          PidsLimit: input.hardening?.pidsLimit ?? 512,
+          PidsLimit: input.hardening && Number.isFinite(input.hardening.pidsLimit) && input.hardening.pidsLimit > 0 ? Math.min(8192, Math.floor(input.hardening.pidsLimit)) : 512,
           CapDrop: ['ALL'],
           CapAdd: input.hardening
-            ? input.hardening.capAdd
+            ? input.hardening.capAdd.filter((cap) => ['CHOWN','SETUID','SETGID','DAC_OVERRIDE','FOWNER','NET_BIND_SERVICE','KILL','AUDIT_WRITE'].includes(cap))
             : ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'NET_BIND_SERVICE'],
           SecurityOpt: ['no-new-privileges:true'],
           Privileged: false,
@@ -430,7 +449,7 @@ export async function provisionDockerContainer(
       node, `/containers/${encodeURIComponent(input.name)}/json`, {}, 10_000,
     ).catch(() => null);
     const labels = existing?.Config?.Labels ?? {};
-    if (!existing?.Id || (labels['mica.managed'] !== 'true' && String(existing.Name ?? '').replace(/^\/+/, '') !== input.name)) {
+    if (!existing?.Id || labels['mica.managed'] !== 'true' || labels['mica.name'] !== input.name) {
       throw error;
     }
     await dockerJson(node, `/containers/${encodeURIComponent(existing.Id)}?force=1&v=0`, { method: 'DELETE' }, 30_000);
@@ -439,9 +458,24 @@ export async function provisionDockerContainer(
   if (!created?.Id) throw new DockerEngineError('Docker daemon không trả về container ID.', 502);
 
   try {
-    await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' });
-    const rawInfo = await dockerJson<Record<string, any>>(node, `/containers/${encodeURIComponent(created.Id)}/json`);
-    const inspect = await inspectDockerContainer(node, created.Id);
+    await dockerJson(node, `/containers/${encodeURIComponent(created.Id)}/start`, { method: 'POST' })
+      .catch((error: unknown) => {
+        if (error instanceof DockerEngineError && error.status === 304) return;
+        throw error;
+      });
+    let rawInfo: Record<string, any> | null = null;
+    let inspect: DockerContainerStatus | null = null;
+    let lastInspectError: unknown = null;
+    for (let attempt = 0; attempt < 3 && (!rawInfo || !inspect); attempt++) {
+      try {
+        rawInfo = await dockerJson<Record<string, any>>(node, `/containers/${encodeURIComponent(created.Id)}/json`);
+        inspect = await inspectDockerContainer(node, created.Id);
+      } catch (error) {
+        lastInspectError = error;
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+    if (!rawInfo || !inspect) throw lastInspectError ?? new DockerEngineError('Không đọc được container vừa tạo.', 502);
     const ports = portSpecs.flatMap((spec) => {
       const mapped = rawInfo?.NetworkSettings?.Ports?.[`${spec.containerPort}/${spec.protocol}`]?.[0]?.HostPort;
       return mapped && /^\d+$/.test(String(mapped))
@@ -587,7 +621,7 @@ export async function updateDockerContainerLimits(
   containerId: string,
   limits: { memoryMb: number; nanoCpus: number; diskMb?: number },
 ): Promise<{ diskPending: boolean; currentDiskMb: number | null }> {
-  const memoryBytes = Math.max(1, Math.round(limits.memoryMb)) * 1024 * 1024;
+  const { memoryBytes, nanoCpus } = validateDockerLimits(limits.memoryMb, limits.nanoCpus);
   let currentDiskMb: number | null = null;
   if (limits.diskMb !== undefined) {
     const info = await dockerJson<Record<string, any>>(
@@ -604,12 +638,11 @@ export async function updateDockerContainerLimits(
       Memory: memoryBytes,
       /* No extra swap beyond the RAM limit (matches create). */
       MemorySwap: memoryBytes,
-      NanoCpus: Math.max(1, Math.round(limits.nanoCpus)),
+      NanoCpus: nanoCpus,
     }),
   });
-  const diskPending = limits.diskMb !== undefined
-    && currentDiskMb !== null
-    && Math.abs(currentDiskMb - Math.round(limits.diskMb)) > 1;
+  const diskPending = limits.diskMb !== undefined && limits.diskMb > 0
+    && (currentDiskMb === null || Math.abs(currentDiskMb - Math.round(limits.diskMb)) > 1);
   return { diskPending, currentDiskMb };
 }
 
@@ -640,7 +673,7 @@ export async function runDockerContainerPower(
         const fresh = await dockerJson<Record<string, any>>(
           node, `/containers/${encodeURIComponent(containerId)}/json`, {}, 5_000,
         ).catch(() => null);
-        if (!fresh || !fresh.State?.Running) { exited = true; break; }
+        if (fresh && !fresh.State?.Running) { exited = true; break; }
       }
       if (!exited) {
         await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/stop?t=10`, { method: 'POST' }, 30_000);
@@ -649,10 +682,18 @@ export async function runDockerContainerPower(
       await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/start`, { method: 'POST' });
       return;
     }
-    await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}?t=10`, { method: 'POST' }, 30_000);
+    await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}?t=10`, { method: 'POST' }, 30_000)
+      .catch((error: unknown) => {
+        if (error instanceof DockerEngineError && error.status === 304) return;
+        throw error;
+      });
     return;
   }
-  await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}`, { method: 'POST' });
+  await dockerJson(node, `/containers/${encodeURIComponent(containerId)}/${action}`, { method: 'POST' })
+    .catch((error: unknown) => {
+      if (error instanceof DockerEngineError && error.status === 304) return;
+      throw error;
+    });
 }
 
 /** Send SIGINT to a container (console-typed ^C on the Docker driver). */
@@ -705,7 +746,7 @@ export async function removeDockerContainer(node: InfraNode, containerId: string
 }
 
 export async function getDockerContainerLogs(node: InfraNode, containerId: string, tail = 120): Promise<string> {
-  const safeTail = Math.max(10, Math.min(500, Math.floor(tail)));
+  const safeTail = Number.isFinite(tail) ? Math.max(10, Math.min(500, Math.floor(tail))) : 120;
   const response = await dockerFetch(
     node,
     `/containers/${encodeURIComponent(containerId)}/logs?stdout=true&stderr=true&tail=${safeTail}&timestamps=true`,
@@ -718,18 +759,21 @@ export async function getDockerContainerLogs(node: InfraNode, containerId: strin
   return decodeDockerStream(bytes) + (truncated ? TRUNCATED_MARKER : '');
 }
 
-/** Best-effort kill of an exec process inside the container. Aborting the
- *  panel-side fetch alone leaves `yes`/`cat /dev/urandom` running (C2). */
-async function killExecProcess(node: InfraNode, execId: string): Promise<void> {
+/** Best-effort kill of an exec process inside the container. The exec
+ *  inspect Pid is the HOST pid, useless (and dangerous) inside the
+ *  container PID namespace, so execDockerArgv wraps commands in a shell
+ *  that records its namespace-local pid (preserved across exec) in a
+ *  pidfile; kill reads that file instead. */
+async function killExecProcess(node: InfraNode, containerId: string, pidFile: string): Promise<void> {
   try {
-    const info = await dockerJson<Record<string, any>>(node, `/exec/${encodeURIComponent(execId)}/json`, {}, 5_000);
-    const pid = Number(info?.Pid ?? 0);
-    if (!pid || pid <= 1) return;
-    const containerId = String(info?.ContainerID ?? '');
-    if (!containerId) return;
     const killer = await dockerJson<{ Id: string }>(node, `/containers/${encodeURIComponent(containerId)}/exec`, {
       method: 'POST',
-      body: JSON.stringify({ AttachStdout: false, AttachStderr: false, Cmd: ['kill', '-9', String(pid)] }),
+      body: JSON.stringify({
+        AttachStdout: false, AttachStderr: false,
+        Cmd: ['/bin/sh', '-c',
+          'pid=$(cat "$1" 2>/dev/null); case "$pid" in ""|*[!0-9]*) ;; *) [ "$pid" -gt 1 ] && kill -9 "$pid" 2>/dev/null;; esac; rm -f "$1"',
+          'sh', pidFile],
+      }),
     }, 5_000);
     const res = await dockerFetch(node, `/exec/${encodeURIComponent(killer.Id)}/start`, {
       method: 'POST',
@@ -742,20 +786,24 @@ async function killExecProcess(node: InfraNode, execId: string): Promise<void> {
 /**
  * Run a fixed argv inside the container (no shell interpolation of caller
  * data). Output is capped; on cap/timeout the exec process is killed.
+ * Returns the exec exit code; requireSuccess throws on non-zero so file
+ * operations never report false success.
  */
 export async function execDockerArgv(
   node: InfraNode,
   containerId: string,
   cmd: string[],
-  options: { timeoutMs?: number; maxOutputBytes?: number } = {},
-): Promise<{ output: string; truncated: boolean }> {
+  options: { timeoutMs?: number; maxOutputBytes?: number; requireSuccess?: boolean } = {},
+): Promise<{ output: string; truncated: boolean; exitCode: number | null }> {
+  const pidFile = `/tmp/.mica-exec-${globalThis.crypto.randomUUID()}.pid`;
+  const wrapped = ['/bin/sh', '-c', 'echo $$ > "$1" 2>/dev/null; shift; exec "$@"', 'sh', pidFile, ...cmd];
   const exec = await dockerJson<{ Id: string }>(
     node,
     `/containers/${encodeURIComponent(containerId)}/exec`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ AttachStdout: true, AttachStderr: true, Cmd: cmd }),
+      body: JSON.stringify({ AttachStdout: true, AttachStderr: true, Cmd: wrapped }),
     },
     10_000,
   );
@@ -772,7 +820,7 @@ export async function execDockerArgv(
       options.timeoutMs ?? 15_000,
     );
   } catch (error) {
-    await killExecProcess(node, exec.Id);
+    await killExecProcess(node, containerId, pidFile);
     throw error;
   }
   if (!res.ok) {
@@ -784,13 +832,24 @@ export async function execDockerArgv(
       res,
       options.maxOutputBytes ?? DOCKER_OUTPUT_CAP_BYTES,
     );
-    if (truncated) await killExecProcess(node, exec.Id);
-    return {
-      output: decodeDockerStream(bytes) + (truncated ? TRUNCATED_MARKER : ''),
-      truncated,
-    };
+    if (truncated) await killExecProcess(node, containerId, pidFile);
+    const output = decodeDockerStream(bytes) + (truncated ? TRUNCATED_MARKER : '');
+    let exitCode: number | null = null;
+    if (!truncated) {
+      const info = await dockerJson<Record<string, any>>(
+        node, `/exec/${encodeURIComponent(exec.Id)}/json`, {}, 5_000,
+      ).catch(() => null);
+      exitCode = typeof info?.ExitCode === 'number' ? info.ExitCode : null;
+    }
+    if (options.requireSuccess && exitCode !== 0) {
+      throw new DockerEngineError(
+        `Lệnh trong container thất bại${exitCode === null ? '' : ` (mã ${exitCode})`}: ${output.trim().slice(0, 200)}`,
+        502,
+      );
+    }
+    return { output, truncated, exitCode };
   } catch (error) {
-    await killExecProcess(node, exec.Id);
+    if (!(error instanceof DockerEngineError)) await killExecProcess(node, containerId, pidFile);
     throw error;
   }
 }
@@ -1182,6 +1241,7 @@ export function parseTarFirstFile(archive: Uint8Array): Uint8Array | null {
       offset += 512 + Math.ceil(size / 512) * 512;
       continue;
     }
+    if (type === '5') return null; // directory archive, not a file
     if (type === '0' || type === '\0') {
       return archive.subarray(offset + 512, offset + 512 + size);
     }
@@ -1192,6 +1252,9 @@ export function parseTarFirstFile(archive: Uint8Array): Uint8Array | null {
 
 export async function readDockerFile(node: InfraNode, containerId: string, filePath: string, opts?: DockerFileOpOptions): Promise<{ path: string; content: string }> {
   const clean = cleanContainerPath(filePath);
+  if (clean === '/' || clean === '/root' || clean === '/app') {
+    throw new DockerEngineError('Đường dẫn là thư mục, không phải tệp.', 400);
+  }
   await assertConfinedNoSymlink(node, containerId, clean, opts);
   /* Archive API first: exact bytes up to the 1MB editor cap, no shell. */
   const response = await dockerFetch(
@@ -1217,11 +1280,14 @@ export async function readDockerFile(node: InfraNode, containerId: string, fileP
   }
   const { output } = await execDockerArgv(node, containerId, [
     '/bin/sh', '-c',
-    'if [ -f "$1" ]; then head -c 1048576 "$1"; else echo "__NOT_FILE__"; fi',
+    'if [ -f "$1" ]; then head -c 1048577 "$1"; else echo "__NOT_FILE__"; fi',
     'sh', clean,
   ], { maxOutputBytes: DOCKER_FILE_CAP_BYTES + 65_536 });
   if (output.trim() === '__NOT_FILE__') {
     throw new DockerEngineError('Tệp không tồn tại.', 404);
+  }
+  if (new TextEncoder().encode(output).length > DOCKER_FILE_CAP_BYTES) {
+    throw new DockerEngineError('Tệp vượt quá 1MB, không mở được trong editor.', 413);
   }
   return { path: clean, content: output };
 }
@@ -1242,7 +1308,7 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
   await assertConfinedNoSymlink(node, containerId, clean, opts);
   const parent = clean.slice(0, clean.lastIndexOf('/')) || '/';
   const fileName = clean.slice(clean.lastIndexOf('/') + 1);
-  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', parent]);
+  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', parent], { requireSuccess: true });
   /* Archive API: content travels as tar bytes, not embedded in a shell
      command, so files up to 1MB save fine (H1). */
   const response = await dockerFetch(
@@ -1266,15 +1332,22 @@ export async function writeDockerFileBytes(node: InfraNode, containerId: string,
   }
   /* Fallback for daemons without archive support: fixed script, base64
      chunks passed as argv (never interpolated into the script text). */
-  await execDockerArgv(node, containerId, ['/bin/sh', '-c', ': > "$1"', 'sh', clean]);
-  const b64 = Buffer.from(bytes).toString('base64');
-  const chunkSize = 16_384;
-  for (let offset = 0; offset < b64.length; offset += chunkSize) {
-    await execDockerArgv(node, containerId, [
-      '/bin/sh', '-c',
-      'printf %s "$1" | base64 -d >> "$2"',
-      'sh', b64.slice(offset, offset + chunkSize), clean,
-    ], { timeoutMs: 30_000 });
+  const tmpPath = `${clean}.mica-tmp-${globalThis.crypto.randomUUID()}`;
+  try {
+    await execDockerArgv(node, containerId, ['/bin/sh', '-c', ': > "$1"', 'sh', tmpPath], { requireSuccess: true });
+    const b64 = Buffer.from(bytes).toString('base64');
+    const chunkSize = 16_384;
+    for (let offset = 0; offset < b64.length; offset += chunkSize) {
+      await execDockerArgv(node, containerId, [
+        '/bin/sh', '-c',
+        'printf %s "$1" | base64 -d >> "$2"',
+        'sh', b64.slice(offset, offset + chunkSize), tmpPath,
+      ], { timeoutMs: 30_000, requireSuccess: true });
+    }
+    await execDockerArgv(node, containerId, ['mv', '--', tmpPath, clean], { requireSuccess: true });
+  } catch (error) {
+    await execDockerArgv(node, containerId, ['rm', '-f', '--', tmpPath]).catch(() => {});
+    throw error;
   }
   return { path: clean };
 }
@@ -1283,7 +1356,7 @@ export async function mkdirDockerPath(node: InfraNode, containerId: string, dirP
   const clean = cleanContainerPath(dirPath);
   if (clean === '/') throw new DockerEngineError('Đường dẫn thư mục không hợp lệ.', 400);
   await assertConfinedNoSymlink(node, containerId, clean, opts, false);
-  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', clean]);
+  await execDockerArgv(node, containerId, ['mkdir', '-p', '--', clean], { requireSuccess: true });
   return { path: clean };
 }
 
@@ -1321,7 +1394,7 @@ export async function deleteDockerPath(node: InfraNode, containerId: string, tar
   }
   /* rm -rf on a symlink unlinks the link; a symlinked parent would redirect it. */
   await assertConfinedNoSymlink(node, containerId, clean, opts, false);
-  await execDockerArgv(node, containerId, ['rm', '-rf', '--', clean]);
+  await execDockerArgv(node, containerId, ['rm', '-rf', '--', clean], { requireSuccess: true });
   return { deleted: true };
 }
 
@@ -1334,7 +1407,7 @@ export async function chmodDockerPath(
   opts?: DockerFileOpOptions,
 ): Promise<{ path: string; mode: string }> {
   const clean = cleanContainerPath(targetPath);
-  if (clean === '/' || !/^[0-7]{3,4}$/.test(mode)) {
+  if (clean === '/' || !/^[0-7]{3}$/.test(mode)) {
     throw new DockerEngineError('Quyền tệp (chmod) cần dạng bát phân như 644 hoặc 755.', 400);
   }
   await assertConfinedNoSymlink(node, containerId, clean, opts);
@@ -1390,6 +1463,11 @@ export async function syncDockerSshAuthorizedKey(
   newKey: string,
   previousKey = '',
 ): Promise<void> {
+  for (const value of [newKey, previousKey]) {
+    if (/[\r\n\u0000]/.test(value.trim())) {
+      throw new DockerEngineError('SSH key không hợp lệ.', 400);
+    }
+  }
   const b64 = (value: string) => value.trim()
     ? Buffer.from(value.trim(), 'utf8').toString('base64')
     : '';

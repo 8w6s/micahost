@@ -52,10 +52,19 @@ micahost.space, www.micahost.space {
     }
   }
 
+  # B8: guest token / invite code / wake+reset token must never land
+  # in the access log plaintext (URI segment or query, incl. Referer).
   log {
     output file /var/log/caddy/micahost.log {
       roll_size 20mb
       roll_keep 5
+    }
+    format filter {
+      wrap json
+      fields {
+        request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code)=)[^&]*" "${1}${2}REDACTED"
+        request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code)=)[^&]*" "${1}${2}REDACTED"
+      }
     }
   }
 }

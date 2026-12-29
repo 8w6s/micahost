@@ -45,10 +45,23 @@
 
 	# Astro SSR: storefront, auth, checkout, webhooks, panel APIs
 	handle {
-		reverse_proxy micahost:4321
+		reverse_proxy micahost:4321 {
+			# Overwrite (never append) so the app can trust X-Real-IP for
+			# per-client rate limits with MICAHOST_TRUST_PROXY=1.
+			header_up X-Real-IP {remote_host}
+		}
 	}
 
+	# B8: guest token / invite code / wake+reset token must never land
+	# in the access log plaintext (URI segment or query, incl. Referer).
 	log {
 		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code)=)[^&]*" "${1}${2}REDACTED"
+				request>headers>Referer regexp "(/sessions/guest/|/api/sessions/guest/|/customer/sessions/join/|/wake/|/api/wake/)[^/?]+|([?&](?:token|code)=)[^&]*" "${1}${2}REDACTED"
+			}
+		}
 	}
 }
