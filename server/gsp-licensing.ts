@@ -328,6 +328,10 @@ export function eggIdFromProvisionConfig(raw: unknown): string {
   } else if (raw && typeof raw === 'object') {
     cfg = raw as Record<string, unknown>;
   }
-  const eggId = cfg.eggId ?? cfg.codeEggId;
-  return typeof eggId === 'string' ? eggId : '';
+  for (const candidate of [cfg.eggId, cfg.codeEggId]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim().toLowerCase();
+    }
+  }
+  return '';
 }

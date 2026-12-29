@@ -71,9 +71,12 @@ export function resolvedProvisionEnv(
     for (const [key, value] of overrides) {
       if (!ENV_KEY_RE.test(key) || key === 'STARTUP'
         || hasShellMetacharacters(value)) continue;
-      const idx = envList.findIndex((entry) => entry.startsWith(`${key}=`));
-      if (idx >= 0) envList[idx] = `${key}=${value}`;
-      else envList.push(`${key}=${value}`);
+      // Replace every duplicate entry: a later duplicate would win when
+      // the env record is built and silently swallow the override.
+      for (let i = envList.length - 1; i >= 0; i -= 1) {
+        if (envList[i].startsWith(`${key}=`)) envList.splice(i, 1);
+      }
+      envList.push(`${key}=${value}`);
     }
   }
   const egg = cfg?.eggId ? gameEggById(cfg.eggId) : null;
@@ -106,7 +109,7 @@ export function versionIdentity(cfg: ProvisionEnvConfig | null | undefined): str
   const env = resolvedProvisionEnv(cfg);
   const parts = VERSION_IDENTITY_KEYS
     .filter((key) => env[key] !== undefined)
-    .map((key) => `${key}=${env[key].trim().toLowerCase()}`);
+    .map((key) => `${key}=${env[key]}`); // exact: profile/label checks are exact, identity must match
   return `egg:${cfg.eggId}|${parts.join('|')}`;
 }
 
@@ -120,7 +123,7 @@ const SOFTWARE_LABELS: Record<string, string> = {
  *  addon installer profile). 'latest', empty and quoted values are
  *  not a version: Paper/Folia installs reject them and Purpur
  *  resolves 'latest' to a version the label cannot name. */
-const MC_VERSION_RE = /^[0-9][0-9A-Za-z._-]{0,19}$/;
+const MC_VERSION_RE = /^(?:[0-9]|[0-9](?!.*\.\.)[0-9A-Za-z._-]{0,18}[0-9A-Za-z])$/;
 
 /** Human label of what a game plan actually provisions, e.g.
  *  "Minecraft Paper 26.3", "Minecraft Fabric 26.3",

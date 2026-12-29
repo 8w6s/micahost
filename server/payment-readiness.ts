@@ -74,6 +74,9 @@ export function isPaypalPaymentReady(
   env: Record<string, string | undefined> = process.env,
 ) {
   const fiat = settings?.currency ?? '';
+  // Bughunt16: PayPal does not support VND; legacy/hand-edited settings
+  // must not report ready (order creation would be rejected by PayPal).
+  if (!['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'SGD'].includes(fiat)) return false;
   // H4: sandbox không hiện ở checkout production.
   const production = isProductionEnv(env);
   if (production && settings?.mode !== 'live') return false;

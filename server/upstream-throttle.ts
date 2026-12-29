@@ -57,7 +57,10 @@ export function noteUpstreamCooldown(host: string, waitMs: number): number {
   const until = Date.now() + Math.max(0, waitMs);
   const prior = hostCooldownUntil.get(host) ?? 0;
   if (until > prior) hostCooldownUntil.set(host, until);
-  return hostCooldownUntil.get(host)!;
+  // Bughunt16: return THIS caller's own horizon, not the merged max.
+  // Returning the max let a short-cooldown caller expire() a longer
+  // cooldown noted by another caller, reopening the floodgate early.
+  return until;
 }
 
 export function upstreamCooldownUntil(host: string): number {
@@ -71,7 +74,9 @@ export function upstreamCooldownUntil(host: string): number {
  * 429 that extended the cooldown is left untouched.
  */
 export function expireUpstreamCooldown(host: string, notedUntil: number): void {
-  if (hostCooldownUntil.get(host) === notedUntil) {
+  const current = hostCooldownUntil.get(host) ?? 0;
+  // Only expire when no other caller noted a longer cooldown.
+  if (current <= notedUntil) {
     hostCooldownUntil.set(host, Math.min(notedUntil, Date.now()));
   }
 }
