@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import CustomDomainGuide from './CustomDomainGuide.astro';
 import { getMessages, resolveLang } from '../lib/i18n';
 import { formatLocalizedServiceEventNote } from '../lib/service-events';
 import { calculateTermCharge } from '../../server/shop';
@@ -530,6 +531,7 @@ const deleteConfirmMsg = en
             <Icon name="plus" /> {en ? 'Request setup' : 'Gửi yêu cầu cấu hình'}
           </button>
         </form>
+        <CustomDomainGuide lang={en ? 'en' : 'vi'} mode="web" host={connectHost} port={service.published_host_port ?? null} />
         {connectHost && (
           <p class="hp-hint-row">
             <span>{en ? 'DNS A target:' : 'Giá trị trỏ bản ghi A:'}</span>

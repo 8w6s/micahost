@@ -9168,6 +9168,7 @@ export * from './shop/abuse';
 
 
 export * from './shop/domains';
+export * from './shop/domain-guide';
 export * from './shop/subdomain';
 export * from './shop/dns-provider';
 
