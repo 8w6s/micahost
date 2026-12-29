@@ -62,7 +62,15 @@ case "$AGENT_PORT" in *[!0-9]*|'') echo "--port must be numeric" >&2; exit 2 ;; 
 [ "$AGENT_PORT" -ge 1024 ] && [ "$AGENT_PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
 case "$TOKEN" in *[!A-Za-z0-9._~+/=-]*) echo "--token has invalid characters" >&2; exit 2 ;; esac
 case "$WAN_IFACE" in *[!A-Za-z0-9_.-]*) echo "--wan-iface has invalid characters" >&2; exit 2 ;; esac
-case "$PANEL" in ''|https://*) ;; *) echo "--panel must be https:// (agent code is downloaded from it and run as root)" >&2; exit 2 ;; esac
+# Round7: --panel is an origin, not an arbitrary URL: userinfo, path,
+# query or fragment here would redirect the root agent-code download
+# (https://panel@evil, https://panel/agent/../../…) or smuggle
+# curl options. Host[:port] with optional trailing slash only.
+if [ -n "$PANEL" ]; then
+  printf '%s' "$PANEL" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?$' || {
+    echo "--panel must be an https origin like https://panel.example (agent code is downloaded from it and run as root)" >&2; exit 2; }
+  PANEL="${PANEL%/}"
+fi
 [ "${#TOKEN}" -ge 32 ] || { echo "--token must be at least 32 characters" >&2; exit 1; }
 case "$RUNTIME" in docker|youki) ;; *) echo "--runtime must be docker|youki" >&2; exit 2 ;; esac
 command -v apt-get >/dev/null || { echo "only Debian/Ubuntu (apt) nodes are supported by this script" >&2; exit 1; }
@@ -92,6 +100,8 @@ sysctl -q -p /etc/sysctl.d/99-mica-agent.conf
 if [ -z "$WAN_IFACE" ]; then
   WAN_IFACE="$(ip route show default | awk '{print $5; exit}')"
 fi
+# Derived value lands in the env file too: same validation as the arg.
+case "$WAN_IFACE" in ''|*[!A-Za-z0-9_.-]*) echo "could not determine a valid WAN interface" >&2; exit 1 ;; esac
 echo "WAN interface: $WAN_IFACE"
 
 # Bun runtime for the agent: pinned release zip, sha256-verified.
@@ -119,8 +129,15 @@ echo "bun: $(bun --version)"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 # Agent sources: copy from the checkout when present, else download
 # from the panel (panel serves the same files it runs).
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-if [ -f "$SCRIPT_DIR/agent.ts" ]; then
+# Round7: only a real checkout counts as a local source. When piped
+# (curl … | sudo sh) $0 is "sh" and dirname is ".", so the caller's
+# CWD must never supply root agent code instead of the panel copy.
+SCRIPT_DIR=""
+case "$0" in
+  */bootstrap-node.sh|bootstrap-node.sh)
+    SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" ;;
+esac
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/agent.ts" ] && [ ! -L "$SCRIPT_DIR/agent.ts" ]; then
   for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
     cp "$SCRIPT_DIR/$f" "$INSTALL_DIR/$f"
   done

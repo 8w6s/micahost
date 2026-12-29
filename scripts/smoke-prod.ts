@@ -52,6 +52,24 @@ if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
 
 interface CheckResult { name: string; ok: boolean; detail: string }
 
+// Round7: cap response bodies — smoke runs against a possibly
+// compromised host and must not OOM on an unbounded reply.
+async function readBodyCapped(response: Response, cap = 1024 * 1024): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > cap) { await reader.cancel().catch(() => {}); break; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 async function fetchCheck(
   name: string,
   path: string,
@@ -67,7 +85,7 @@ async function fetchCheck(
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'user-agent': 'micahost-smoke/1.0', ...init.headers },
     });
-    const body = await response.text();
+    const body = await readBodyCapped(response);
     const problem = validate(response, body);
     return problem
       ? { name, ok: false, detail: `${url} -> ${problem}` }

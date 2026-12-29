@@ -216,9 +216,21 @@ export function validateCodeEgg(egg: MicaEgg): string[] {
   // the installer before the main sandbox exists; npm/bun installs
   // must ignore them (pip sdist builds remain, bounded by the same
   // sandbox + installer egress metering on the agent).
-  if (/\b(npm|bun|yarn|pnpm)\s+install\b/.test(egg.installScript)
-    && !egg.installScript.includes('--ignore-scripts')) {
-    errors.push('install script must pass --ignore-scripts to npm/bun/yarn/pnpm install');
+  // Round7: the flag must be on the install command itself — a
+  // comment mentioning --ignore-scripts used to satisfy the guard —
+  // and npm ci / bun add / yarn / pnpm / npx / bunx are installs
+  // too (npx/bunx execute a fetched package outright, so they are
+  // refused in code-egg installers entirely).
+  for (const rawLine of egg.installScript.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, '');
+    if (/\b(npx|bunx)\b/.test(line)) {
+      errors.push('install script must not use npx/bunx (executes a fetched package)');
+      continue;
+    }
+    if (/\b(npm|bun|yarn|pnpm)\s+(install|ci|i|add)\b/.test(line)
+      && !line.includes('--ignore-scripts')) {
+      errors.push('install script must pass --ignore-scripts to npm/bun/yarn/pnpm install');
+    }
   }
   return errors;
 }

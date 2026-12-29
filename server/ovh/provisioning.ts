@@ -438,9 +438,13 @@ export function buildBootstrapScript(
     'FWUNIT',
     'systemctl daemon-reload && systemctl enable mica-firewall.service && systemctl restart mica-firewall.service',
     '# Bun runtime cho agent: installer tải về file rồi chạy bản pin, không pipe-to-bash latest.',
-    'curl -fsSL https://bun.sh/install -o /tmp/bun-install.sh',
-    `bash /tmp/bun-install.sh "bun-v${bunVersion}"`,
-    'rm -f /tmp/bun-install.sh',
+    // Round7: mktemp, not a predictable /tmp path — a pre-planted
+    // symlink there would redirect the root curl write and then be
+    // executed by bash.
+    'BUN_TMP="$(mktemp -d)"',
+    'curl -fsSL https://bun.sh/install -o "$BUN_TMP/bun-install.sh"',
+    `bash "$BUN_TMP/bun-install.sh" "bun-v${bunVersion}"`,
+    'rm -rf "$BUN_TMP"',
     '/root/.bun/bin/bun --version',
     'install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers',
     ...(agentSourceUrl && wakeSourceUrl

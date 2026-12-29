@@ -6,17 +6,16 @@
 # (Caddy). This image publishes no ports by itself in compose; web/API bind
 # 0.0.0.0 inside the container network only.
 #
-# Base pin: major.minor tag. Before first production build, resolve and pin
-# the digest on the build host (docs/production-deploy.md §3):
-#   docker buildx imagetools inspect oven/bun:1.4-slim
-# then build with --build-arg BUN_IMAGE=oven/bun:1.4-slim@sha256:<digest>
-ARG BUN_IMAGE=oven/bun:1.4-slim
+# Base pin: tag + digest (round7; dependabot docker ecosystem proposes
+# digest bumps). A bare tag would let a re-pushed 1.4-slim silently
+# change the runtime under every panel build.
+ARG BUN_IMAGE=oven/bun:1.4-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 
 # ---- build: full deps + astro build ----
 FROM ${BUN_IMAGE} AS build
 WORKDIR /app
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+COPY package.json bun.lock bunfig.toml ./
+RUN bun install --frozen-lockfile --ignore-scripts
 COPY astro.config.mjs tsconfig.json ./
 COPY src ./src
 COPY server ./server
@@ -27,8 +26,8 @@ RUN bun run build
 # ---- prod deps only ----
 FROM ${BUN_IMAGE} AS deps
 WORKDIR /app
-COPY package.json bun.lock ./
-RUN bun install --production --frozen-lockfile
+COPY package.json bun.lock bunfig.toml ./
+RUN bun install --production --frozen-lockfile --ignore-scripts
 
 # ---- runtime ----
 FROM ${BUN_IMAGE} AS runtime

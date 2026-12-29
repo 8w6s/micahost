@@ -100,7 +100,7 @@ if [ -f "$APP_DIR/package.json" ]; then
   # Bughunt19: a failed snapshot must stop the deploy. Only archive
   # paths that exist (missing optional dirs used to force || true).
   SNAP_PATHS=""
-  for p in package.json bun.lock astro.config.mjs tsconfig.json dist server src public scripts eggs deploy agent; do
+  for p in package.json bun.lock bunfig.toml astro.config.mjs tsconfig.json dist server src public scripts eggs deploy agent; do
     [ -e "$APP_DIR/$p" ] && SNAP_PATHS="$SNAP_PATHS $p"
   done
   # shellcheck disable=SC2086
@@ -137,7 +137,7 @@ if [ -f "$RELEASE_TAR" ]; then
 fi
 
 normalize_app
-su -s /bin/bash micahost -c "cd '$APP_DIR' && HOME=/tmp /usr/local/bin/bun install --production --frozen-lockfile"
+su -s /bin/bash micahost -c "cd '$APP_DIR' && HOME=/tmp /usr/local/bin/bun install --production --frozen-lockfile --ignore-scripts"
 
 # Fail before restarting anything if the production env is invalid.
 su -s /bin/bash micahost -c "cd '$APP_DIR' && HOME=/tmp NODE_ENV=production /usr/local/bin/bun run env:check"

@@ -11,7 +11,7 @@ All routes use English slugs such as `/services/`, `/login/`, `/customer/`, and 
 Requires [Bun](https://bun.sh/) and a Node.js version supported by Astro.
 
 ```sh
-bun install
+bun install --frozen-lockfile --ignore-scripts
 bun run dev
 ```
 
