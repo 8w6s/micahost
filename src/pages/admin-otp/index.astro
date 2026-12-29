@@ -1,5 +1,6 @@
 ---
 import LangToggle from '../../components/LangToggle.astro';
+import Icon from '../../components/Icon.astro';
 import Notice from '../../components/ui/Notice.astro';
 import { getMessages, resolveLang } from '../../lib/i18n';
 import { safeAdminDestination } from '../../lib/checkout';
@@ -40,19 +41,17 @@ const title = enrollment
   ? (isEn ? 'Verify your admin email' : 'Xác minh email quản trị')
   : (isEn ? 'Admin verification (OTP)' : 'Xác thực quản trị (OTP)');
 const lead = enrollment
-  ? (isEn
-    ? `Admin and staff accounts must prove they control their email before entering the admin area. We will send a 6-digit code to ${account.email}; enter it once to finish enrollment. After that, every admin sign-in asks for a fresh code.`
-    : `Tài khoản quản trị và nhân sự phải chứng minh kiểm soát được email của mình trước khi vào khu vực quản trị. Hệ thống sẽ gửi mã 6 chữ số tới ${account.email}; nhập mã một lần để hoàn tất đăng ký xác thực. Sau đó, mỗi lần đăng nhập quản trị đều cần một mã mới.`)
-  : (isEn
-    ? `This session has not passed the emailed OTP yet, so the admin area is locked. Send a 6-digit code to ${account.email} and enter it to continue.`
-    : `Phiên này chưa qua bước OTP qua email nên khu vực quản trị đang khóa. Gửi mã 6 chữ số tới ${account.email} rồi nhập mã để tiếp tục.`);
+  ? (isEn ? 'One 6-digit code proves this mailbox is yours. After enrollment, every admin sign-in asks for a fresh code.'
+    : 'Một mã 6 chữ số để chứng minh hộp thư này là của bạn. Sau lần này, mỗi lần vào quản trị đều cần mã mới.')
+  : (isEn ? 'This session still needs its emailed code before the admin area opens.'
+    : 'Phiên này cần mã gửi qua email trước khi khu vực quản trị mở.');
 ---
 <!doctype html>
 <html lang={lang}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#050507" />
+  <meta name="theme-color" content="#e3f1fe" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="robots" content="noindex, nofollow" />
   <link rel="icon" type="image/png" href="/micahost-logo-96.png" />
@@ -68,13 +67,15 @@ const lead = enrollment
       <LangToggle lang={lang} />
     </div>
     <section class="auth-card" aria-labelledby="auth-title" data-admin-otp-gate data-enrollment={enrollment ? '1' : '0'}>
+      <span class="auth-anchor" aria-hidden="true"><Icon name="mica-shield" size={26} /></span>
       <h1 id="auth-title">{title}</h1>
       <p>{lead}</p>
+      <p class="auth-email-chip"><Icon name="mica-mail" size={15} /> {account.email}</p>
       {!smtpReady && (
         <Notice tone="warning" title={isEn ? 'Email delivery is not ready' : 'Hệ thống email chưa sẵn sàng'}>
           {isEn
-            ? 'SMTP is not configured, so no code can be sent and the admin area stays locked (fail closed). Configure SMTP on the server first; if you lost access to this mailbox, another full admin can reset your enrollment, or the server operator can use the break-glass CLI.'
-            : 'SMTP chưa được cấu hình nên không gửi được mã và khu vực quản trị vẫn khóa (fail-closed). Hãy cấu hình SMTP trên máy chủ trước; nếu bạn mất quyền vào hộp thư này, quản trị tối cao khác có thể reset đăng ký OTP cho bạn, hoặc người giữ máy chủ dùng break-glass CLI.'}
+            ? 'SMTP is not configured yet, so no code can be sent. The admin area stays locked until it is.'
+            : 'SMTP chưa cấu hình nên chưa gửi được mã. Khu vực quản trị vẫn khóa tới khi cấu hình xong.'}
         </Notice>
       )}
       {errorText && <p class="auth-error" role="alert">{errorText}</p>}
@@ -89,11 +90,11 @@ const lead = enrollment
         </form>
       )}
       <form action="/api/auth/admin-otp-request" method="post">
-        <button class="button" type="submit" disabled={!smtpReady}>{isOtpStep ? (isEn ? 'Send a new code' : 'Gửi mã mới') : (isEn ? 'Send code to my email' : 'Gửi mã tới email của tôi')}</button>
+        <button class={isOtpStep ? "button" : "button button-primary"} type="submit" disabled={!smtpReady}>{isOtpStep ? (isEn ? 'Send a new code' : 'Gửi mã mới') : (isEn ? 'Send code to my email' : 'Gửi mã tới email của tôi')}</button>
       </form>
-      <p class="auth-hint">{isEn ? 'Lost access to this mailbox? Ask another full admin to reset your OTP enrollment in Admin → Staff, or the server operator to run the break-glass reset. Never share the code with anyone.' : 'Mất quyền vào hộp thư này? Nhờ quản trị tối cao khác reset đăng ký OTP trong Admin → Nhân sự, hoặc người giữ máy chủ chạy break-glass reset. Đừng chia sẻ mã với bất kỳ ai.'}</p>
-      <form action="/api/auth/logout" method="post">
-        <button class="button" type="submit">{isEn ? 'Sign out' : 'Đăng xuất'}</button>
+      <p class="auth-hint">{isEn ? 'Lost this mailbox? Another full admin can reset enrollment (Admin → Staff). Never share the code.' : 'Mất hộp thư này? Quản trị tối cao khác reset được trong Admin → Nhân sự. Đừng chia sẻ mã.'}</p>
+      <form action="/api/auth/logout" method="post" class="auth-signout">
+        <button class="button button-ghost" type="submit">{isEn ? 'Sign out' : 'Đăng xuất'}</button>
       </form>
     </section>
   </main>
@@ -102,9 +103,13 @@ const lead = enrollment
 
 <style>
   .auth-page { width: min(100% - 40px, 420px); margin: 0 auto; padding: clamp(24px, 8vh, 96px) 0 40px; }
-  .auth-card { padding: clamp(20px, 5vw, 28px); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  .auth-card { padding: clamp(22px, 5vw, 30px); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-card); }
+  .auth-anchor { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 16px; border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--accent-soft); color: var(--accent); }
+  .auth-email-chip { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 18px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--ink-soft); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+  .auth-card .button { width: 100%; min-height: 50px; font-size: 15px; }
+  .auth-signout .button { min-height: 44px; font-size: 14px; }
   h1 { margin: 0; font-size: 26px; }
-  p { margin: 6px 0 20px; color: var(--muted); font-size: 14px; }
+  p { margin: 8px 0 16px; color: var(--muted); font-size: 15px; line-height: 1.6; }
   form { display: grid; gap: 8px; margin-top: 12px; }
   label { color: var(--ink); font-size: 14px; font-weight: 700; }
   .auth-card :global(input) { width: 100%; min-height: 52px; font-size: 16px; margin-bottom: 0; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; box-sizing: border-box; }

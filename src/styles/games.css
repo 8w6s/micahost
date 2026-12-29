@@ -27,7 +27,7 @@
 .game-card {
   --game-color: #38bdf8;
   display: flex; flex-direction: column; gap: 14px; padding: 22px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 3px 0 color-mix(in srgb, var(--game-color) 70%, transparent);
   transition: border-color .15s ease, transform .15s ease;
 }
 .game-card:hover { border-color: color-mix(in srgb, var(--game-color) 55%, transparent); }

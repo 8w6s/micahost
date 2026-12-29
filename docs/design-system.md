@@ -326,3 +326,18 @@ size, reduced motion) > `animate` gate (can veto motion outright) >
 impeccable mode restraint (Operate/Read beat Persuade boldness) >
 web-guidelines details > taste/frontend-design direction > adhd
 divergence. Guard tests: `src/lib/design-motion.test.ts`.
+
+
+## Color1 (2026-12-29, user: monotonous, then AI-like)
+
+White/sky identity from the user's reference image (2026-12-29):
+white surfaces, airy sky-blue wash, thin white circles, three small
+original 4-point sparkles in the hero only. Dark navy ink
+(`--ink #0b2545`) on white, one brand blue (`--brand/--accent
+#0284c7`, solid, white text), quiet chrome, one memorable element
+per screen (hero panel demo). Console/log material stays deep
+navy `#0b2545` — that is the product material, not chrome. Category hues are information, not decoration:
+game = sky, code = violet, session/split = coral, hosting = mint,
+status = success/warning/danger pairs. Plain `.button` always has
+a real surface + ink (never UA grey); primary = solid brand;
+ghost = sign-out/tertiary. Readability tokens unchanged.

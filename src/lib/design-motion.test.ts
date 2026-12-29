@@ -52,10 +52,11 @@ describe('design1 motion guards', () => {
     }
   });
 
-  test('mobile does not darken --dim below the UX34 value', () => {
+  test('light theme keeps --dim at the Color1 value', () => {
     const global = read('src/styles/global.css');
     expect(global).not.toContain('--dim: #8f8f9a');
-    expect(global).toContain('--dim: #a6a6b0');
+    expect(global).toContain('--dim: #4d6f92');
+    expect(global).toContain('color-scheme: light');
   });
 
   test('easing tokens defined once in :root', () => {
