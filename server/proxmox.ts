@@ -1496,7 +1496,7 @@ export interface VncWsPayload {
 /* Single-use registry (M11): DB-backed so web/API processes share it.
    Entries expire with the token; pruned opportunistically. */
 const vncUsesReadyFor = new WeakSet<object>();
-function ensureVncTokenUses(db: ReturnType<typeof database>): void {
+export function ensureVncTokenUses(db: ReturnType<typeof database>): void {
   if (vncUsesReadyFor.has(db)) return;
   db.run(`CREATE TABLE IF NOT EXISTS vnc_token_uses (
     jti TEXT PRIMARY KEY,

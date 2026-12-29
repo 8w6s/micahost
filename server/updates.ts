@@ -159,7 +159,7 @@ const DEFAULT_UI_CONFIG: ModularUiConfig = {
 
 let schemaReadyFor: ReturnType<typeof database> | null = null;
 
-function ensureUpdatesSchema() {
+export function ensureUpdatesSchema() {
   const db = database();
   if (schemaReadyFor === db) return;
   db.run(`
