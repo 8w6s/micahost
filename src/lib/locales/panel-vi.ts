@@ -1228,6 +1228,7 @@ export const panelVi = {
     msnapPreviewUnmanaged: '{count} jar tải tay không nằm trong file, bạn tự mang theo: {names}',
     msnapPreviewQueueNote: 'Server đang cấp phát. File sẽ được giữ và tự nhập ngay khi server sẵn sàng — bạn có thể đóng trang.\n• Cấu hình sao chép có thể vẫn trỏ tới database/bot/webhook ngoài của server cũ (mật khẩu/token đã bị che nên bạn phải điền lại).\n• Nhớ: bản sao để thử phải dùng token, bot và database riêng — đừng điền lại token/khóa cũ nếu server cũ còn chạy.',
     msnapPreviewTarget: 'Nhập vào dịch vụ này: {name} — kiểm tra đúng dịch vụ đích trước khi xác nhận, nhất là khi tài khoản có cả server chính và server thử.',
+    msnapPreviewTrust: 'Cảnh báo tin cậy: bản chụp chứa tệp quyết định quyền/truy cập hoặc cấu hình plugin/mod ({files}) — nhập vào sẽ áp dụng danh sách op/whitelist và cấu hình của người tạo bản chụp. Chỉ xác nhận nếu bạn tin nguồn này.',
     msnapPreviewSecrets: 'Bí mật đã loại/che khi xuất: {secretFiles} tệp bí mật bị loại, {redactedFiles} tệp cấu hình bị che mật khẩu/token — bạn tự điền lại ở dịch vụ đích bằng token/database riêng.',
     msnapCodeCloneNote: 'Riêng gói code/bot: file .micasnap chỉ mang thư mục data/, không mang code ở thư mục gốc và tệp cấu hình/token ngoài data/. Nhân bản bot phải tự tải code lên dịch vụ thứ hai và dùng token/database riêng — nhập file xong chưa đủ để bot chạy như bản cũ.',
     msnapQueueBtn: 'Giữ file và tự nhập khi sẵn sàng',

@@ -105,6 +105,7 @@ echo "MICA_AGENT_HOST=127.0.0.1"
   echo "MICA_AGENT_TOKEN=$TOKEN"
   echo "MICA_AGENT_PORT=$AGENT_PORT"
   echo "MICA_AGENT_DATA_DIR=$DATA_DIR"
+echo "MICA_AGENT_SOLD_SERVICES=1"
 } > "$ENV_FILE"
 
 if [ "$RUNTIME" = "docker" ]; then
@@ -114,17 +115,48 @@ if [ "$RUNTIME" = "docker" ]; then
     curl -fsSL https://get.docker.com | sh >/dev/null
   fi
   systemctl enable --now docker >/dev/null 2>&1 || service docker start
-  # Bughunt19: customer containers must not reach host/LAN/metadata.
+  # F4/Bughunt19: customer containers must not reach host/LAN/metadata.
   # DOCKER-USER sees forwarded container traffic (NEW only, so replies
   # to published ports still pass); INPUT from docker bridges is host
-  # access. Best-effort - verify persistence on the node image.
-  if command -v iptables >/dev/null; then
-    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8; do
-      iptables -C DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP 2>/dev/null || \
-        iptables -I DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP || true
-    done
-    iptables -C INPUT -i 'br-+' -j DROP 2>/dev/null || iptables -I INPUT -i 'br-+' -j DROP || true
+  # access. Persisted as script + systemd oneshot (iptables state does
+  # not survive reboot) and applied immediately; failure is loud.
+  cat > /usr/local/sbin/mica-firewall.sh <<'FW'
+#!/bin/sh
+set -eu
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 127.0.0.0/8; do
+  if ! iptables -C DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP 2>/dev/null; then
+    iptables -I DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP
   fi
+done
+for iface in 'br-+' docker0; do
+  if ! iptables -C INPUT -i "$iface" -j DROP 2>/dev/null; then
+    iptables -I INPUT -i "$iface" -j DROP
+  fi
+done
+if command -v ip6tables >/dev/null 2>&1 && ip6tables -L DOCKER-USER -n >/dev/null 2>&1; then
+  for net in fc00::/7 fe80::/10 ::1/128; do
+    if ! ip6tables -C DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP 2>/dev/null; then
+      ip6tables -I DOCKER-USER -m conntrack --ctstate NEW -d "$net" -j DROP
+    fi
+  done
+fi
+FW
+  chmod 750 /usr/local/sbin/mica-firewall.sh
+  cat > /etc/systemd/system/mica-firewall.service <<'FWUNIT'
+[Unit]
+Description=Mica container egress firewall (DOCKER-USER private/metadata drop)
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mica-firewall.sh
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+FWUNIT
+  systemctl daemon-reload
+  systemctl enable mica-firewall.service >/dev/null 2>&1 || systemctl enable mica-firewall.service
+  systemctl restart mica-firewall.service
   docker version --format 'docker server {{.Server.Version}} api {{.Server.APIVersion}}'
   echo "MICA_DOCKER_SOCKET=/var/run/docker.sock" >> "$ENV_FILE"
 else
@@ -181,7 +213,7 @@ chmod 600 "$ENV_FILE"
 cat > /etc/systemd/system/mica-agent.service <<EOF
 [Unit]
 Description=Mica Agent (Micahost provisioning node)
-After=network-online.target docker.service
+After=network-online.target docker.service mica-firewall.service
 Wants=network-online.target
 
 [Service]

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { hasShellMetacharacters } from './startup-quote';
+import { hasShellMetacharacters, validateStartupVariableValue } from './startup-quote';
 import { isNonPublicIpAddress } from './ip-ranges';
 
 /**
@@ -312,16 +312,13 @@ function validateVariableValue(key: string, value: string, rules: string, baseEg
     if (hasShellMetacharacters(value)) {
       throw new Error(`invalid recipe: variable ${key} contains shell metacharacters`);
     }
-    // Bughunt14: game-level option injection survives shell quoting.
-    // ARK parses ?Key=Value inside the startup argv, so a recipe MAP of
-    // "TheIsland?ServerPassword=x" plants a known join password on the
-    // victim's server. Map/gamemode/workshop ids are single tokens.
-    if (baseEggId === 'ark-evolved' && value.includes('?')) {
-      throw new Error(`invalid recipe: variable ${key} must not contain '?'`);
-    }
-    if (['MAP', 'GAMEMODE'].includes(key) && !/^[A-Za-z0-9._-]+$/.test(value)) {
-      throw new Error(`invalid recipe: variable ${key} must be a single map/gamemode token`);
-    }
+    // Bughunt14/F5: game-level option injection survives shell quoting
+    // (?Key=Value in ARK argv, +command in Source games, leading-dash
+    // flags). MAP/SERVER_NAME-class variables get a charset allowlist
+    // for every base egg, not just ARK.
+    void baseEggId;
+    const charsetError = validateStartupVariableValue(key, value);
+    if (charsetError) throw new Error(`invalid recipe: ${charsetError}`);
     if (key.startsWith('WORKSHOP_') && !/^[0-9,]+$/.test(value)) {
       throw new Error(`invalid recipe: variable ${key} must be numeric workshop ids`);
     }

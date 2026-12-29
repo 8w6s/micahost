@@ -42,8 +42,9 @@ import {
   DEFAULT_SNAP_CAPS, SnapError, buildSnapFile, extractSnapPayload,
   filterTarGz, isAddonJarPath, isForbiddenPayloadPath, isSecretSnapPath,
   isSessionLockPath, isSnapAllocationVariable, isSparkTmpPath,
-  normalizeSnapServerProperties,
+  normalizeSnapServerProperties, snapTrustWarnings,
   parseSnapFile, type SnapArtifact, type SnapCaps, type SnapManifest,
+  type SnapTrustWarning,
 } from './micasnap-format';
 
 export { SnapError } from './micasnap-format';
@@ -1328,6 +1329,8 @@ export interface SnapImportSummary {
   unmanagedJars: string[];
   secretFiles: number;
   redactedFiles: number;
+  /** F8: ops/whitelist/plugin-config trust decisions riding along. */
+  trustWarnings: SnapTrustWarning[];
 }
 
 export interface SnapImportPreview {
@@ -1437,6 +1440,7 @@ function summarizeManifest(manifest: SnapManifest): SnapImportSummary {
     unmanagedJars: manifest.excluded.unmanagedJars,
     secretFiles: manifest.excluded.secretFiles,
     redactedFiles: manifest.excluded.redactedFiles,
+    trustWarnings: snapTrustWarnings(manifest.files),
   };
 }
 
