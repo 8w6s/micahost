@@ -111,7 +111,7 @@ test('H3 display name / username impersonation is blocked, bidi stripped', async
   expect(await accounts.createAccount('imp63@test.local', 'password-12345', 'customer', '', 'micahost')).toBeNull();
   expect(await accounts.createAccount('imp63b@test.local', 'password-12345', 'customer', '', 'support')).toBeNull();
   // OAuth profile name cannot pose as staff either.
-  const oauth = findOrCreateOAuthAccount('oauth63@test.local', 'Micahost Support');
+  const oauth = await findOrCreateOAuthAccount('oauth63@test.local', 'Micahost Support');
   const row = db.query<{ full_name: string }, [number]>(
     'SELECT full_name FROM accounts WHERE id = ?').get(oauth.id)!;
   expect(row.full_name).toBe('');

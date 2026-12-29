@@ -1,5 +1,7 @@
 import type { APIRoute } from 'astro';
-import { exchangeOAuthCode, findOrCreateOAuthAccount, type OAuthProvider } from '../../../../../../server/oauth';
+import { allowOAuthAttempt, exchangeOAuthCode, findOrCreateOAuthAccount, oauthClientIp, oauthStateMatches, type OAuthProvider } from '../../../../../../server/oauth';
+import { isProductionEnv } from '../../../../../../server/env-validation';
+import { configuredPublicOrigin } from '../../../../../../server/public-origin';
 import { adminOtpEmergencyDisabled, createLoginOtpChallenge, loginRequiresOtp, recordAdminOtpEmergencyBypass } from '../../../../../../server/accounts';
 import { emailDeliveryReady, sendShopEmailBilingual } from '../../../../../../server/notifications';
 import { safeCheckoutDestination } from '../../../../../lib/checkout';
@@ -18,14 +20,18 @@ export const GET: APIRoute = async (context) => {
   const state = url.searchParams.get('state') ?? '';
   const expectedState = cookies.get('micahost_oauth_state')?.value ?? '';
   const nextRaw = cookies.get('micahost_oauth_next')?.value ?? '';
-  cookies.delete('micahost_oauth_state', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
-  cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure: (process.env.MICAHOST_ORIGIN ?? url.origin).startsWith('https://') });
+  const origin = configuredPublicOrigin() ?? (isProductionEnv() ? null : url.origin);
+  const secure = (origin ?? '').startsWith('https://');
+  cookies.delete('micahost_oauth_state', { path: '/', httpOnly: true, sameSite: 'lax', secure });
+  cookies.delete('micahost_oauth_next', { path: '/', httpOnly: true, sameSite: 'lax', secure });
 
-  if (!code || !state || !expectedState || state !== expectedState) {
+  if (!allowOAuthAttempt('callback', oauthClientIp(context.clientAddress, context.request))) {
+    return redirect('/login/?error=oauth-failed', 303);
+  }
+  if (!origin || !code || !state || !oauthStateMatches(provider, state, expectedState)) {
     return redirect('/login/?error=oauth-failed', 303);
   }
 
-  const origin = process.env.MICAHOST_ORIGIN ?? url.origin;
   let profile: Awaited<ReturnType<typeof exchangeOAuthCode>>;
   try {
     profile = await exchangeOAuthCode(provider, code, origin);
@@ -37,11 +43,12 @@ export const GET: APIRoute = async (context) => {
   }
 
   try {
-    const account = findOrCreateOAuthAccount(profile.email, profile.name);
+    const account = await findOrCreateOAuthAccount(profile.email, profile.name);
     if (account.passwordInvalidated) {
-      await sendShopEmailBilingual(account.email, 'Mật khẩu cũ đã bị vô hiệu hóa', 'Your old password was disabled',
+      const noticeSent = await sendShopEmailBilingual(account.email, 'Mật khẩu cũ đã bị vô hiệu hóa', 'Your old password was disabled',
         'Tài khoản của bạn vừa đăng nhập bằng nhà cung cấp bên ngoài với email đã xác minh. Mật khẩu đăng ký trước đó (chưa từng xác minh email) đã bị vô hiệu hóa và các phiên cũ đã bị thu hồi. Nếu cần đăng nhập bằng mật khẩu, hãy dùng chức năng quên mật khẩu.',
         'Your account just signed in through an external provider with a verified email. The previously registered password (whose email was never verified) was disabled and old sessions were revoked. To sign in with a password, use the forgot-password flow.', '/login/');
+      if (!noticeSent) console.error('[oauth] password-invalidation notice email failed to send');
     }
     const target = safeCheckoutDestination(nextRaw) || account.home;
     // Admin/staff OAuth sign-in passes the same mandatory emailed OTP
@@ -60,7 +67,13 @@ export const GET: APIRoute = async (context) => {
     }
     setSession(context, account.id);
     return redirect(target, 303);
-  } catch {
-    return redirect('/login/?error=suspended', 303);
+  } catch (error) {
+    // Only a real ban is "suspended"; DB/SMTP/hash-queue failures used to
+    // be misreported as a ban, hiding operational faults from the user.
+    if (error instanceof Error && error.message === 'suspended') {
+      return redirect('/login/?error=suspended', 303);
+    }
+    console.error('[oauth] callback failed:', error instanceof Error ? error.message : 'unknown error');
+    return redirect('/login/?error=oauth-failed', 303);
   }
 };
