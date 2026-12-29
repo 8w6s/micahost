@@ -4797,30 +4797,30 @@ async function writeFile(server: ManagedServer, rel: string, req: Request, uploa
   const { bytes, truncated } = await readCapped(req, maxBytes);
   if (truncated) throw new AgentError(413, `file exceeds ${maxBytes} bytes`);
   const opts = fileOpts(server);
-  // M4: quota check + write serialize per server; replacing a file
-  // subtracts its current size instead of double-counting it.
-  return withServerLock(server.name, () => {
-    const diskMb = server.meta?.resources.diskMb ?? 0;
-    let replacedBytes = 0;
-    if (diskMb > 0) {
-      try {
-        replacedBytes = fileSizeWithin(server.dir, rel, opts);
-      } catch (error) {
-        if (!(error instanceof AgentError) || error.status !== 404) throw error;
-      }
-      let used = diskUsageCache.get(server.name);
-      if (used === null) {
-        used = directoryUsageBytes(server.dir);
-        if (Number.isFinite(used)) diskUsageCache.setWalked(server.name, used);
-      }
-      if (used - replacedBytes + bytes.length > diskMb * 1024 * 1024) {
-        throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
-      }
+  // M4 + đợt 23: the route holds withServerLock across re-resolve +
+  // this quota check + write (replacing a file subtracts its current
+  // size instead of double-counting it), so a restore/power/delete
+  // cannot interleave between resolve and write.
+  const diskMb = server.meta?.resources.diskMb ?? 0;
+  let replacedBytes = 0;
+  if (diskMb > 0) {
+    try {
+      replacedBytes = fileSizeWithin(server.dir, rel, opts);
+    } catch (error) {
+      if (!(error instanceof AgentError) || error.status !== 404) throw error;
     }
-    const result = writeFileWithin(server.dir, rel, bytes, { ...opts, maxBytes });
-    if (diskMb > 0) diskUsageCache.applyWrite(server.name, bytes.length - replacedBytes);
-    return json({ ok: true, path: result.path, size: result.size });
-  });
+    let used = diskUsageCache.get(server.name);
+    if (used === null) {
+      used = directoryUsageBytes(server.dir);
+      if (Number.isFinite(used)) diskUsageCache.setWalked(server.name, used);
+    }
+    if (used - replacedBytes + bytes.length > diskMb * 1024 * 1024) {
+      throw new AgentError(413, `disk quota exceeded (${diskMb}MB plan)`);
+    }
+  }
+  const result = writeFileWithin(server.dir, rel, bytes, { ...opts, maxBytes });
+  if (diskMb > 0) diskUsageCache.applyWrite(server.name, bytes.length - replacedBytes);
+  return json({ ok: true, path: result.path, size: result.size });
 }
 
 /* ------------------------------------------------------------------ */
@@ -5526,6 +5526,63 @@ async function createBackupArchive(server: ManagedServer, req: Request): Promise
   });
 }
 
+/** Stream a restore upload to `tmp`, capped. Đợt 23: the write-error
+ *  handler is attached immediately — ENOSPC mid-upload used to emit
+ *  an unhandled 'error' (handler only attached at end-of-stream),
+ *  crashing/hanging the agent instead of rejecting the restore. A
+ *  pending drain/read rejects with the stream error. */
+export async function receiveRestoreUpload(
+  body: ReadableStream<Uint8Array>,
+  tmp: string,
+  maxCompressed: number,
+): Promise<number> {
+  const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
+  let streamError: Error | null = null;
+  let rejectPending: ((error: Error) => void) | null = null;
+  out.on('error', (error) => {
+    streamError = error;
+    rejectPending?.(error);
+    rejectPending = null;
+  });
+  let written = 0;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      if (streamError) throw streamError;
+      const { done, value } = await new Promise<{ done: boolean; value?: Uint8Array }>(
+        (resolveRead, rejectRead) => {
+          rejectPending = rejectRead;
+          reader.read().then(
+            (result) => { rejectPending = null; resolveRead(result); },
+            (error) => { rejectPending = null; rejectRead(error); },
+          );
+        });
+      if (done) break;
+      written += value!.length;
+      if (written > maxCompressed) {
+        throw new AgentError(413, 'backup archive too large');
+      }
+      if (streamError) throw streamError;
+      if (!out.write(value!)) {
+        await new Promise<void>((resolveDrain, rejectDrain) => {
+          rejectPending = rejectDrain;
+          out.once('drain', () => { rejectPending = null; resolveDrain(); });
+        });
+      }
+    }
+    await new Promise<void>((resolveEnd, rejectEnd) => {
+      if (streamError) { rejectEnd(streamError); return; }
+      rejectPending = rejectEnd;
+      out.end(() => { rejectPending = null; resolveEnd(); });
+    });
+    return written;
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    out.destroy();
+    throw error;
+  }
+}
+
 async function restoreBackupArchive(server: ManagedServer, req: Request): Promise<Response> {
   const state = record(server.inspect.State);
   if (state.Running === true) {
@@ -5565,23 +5622,7 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
   fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
   const tmp = path.join(tmpDir, `restore-${process.pid}-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
-    let written = 0;
-    const reader = req.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      written += value.length;
-      if (written > maxCompressed) {
-        out.destroy();
-        throw new AgentError(413, 'backup archive too large');
-      }
-      if (!out.write(value)) await new Promise<void>((resolveDrain) => out.once('drain', resolveDrain));
-    }
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      out.on('error', rejectEnd);
-      out.end(() => resolveEnd());
-    });
+    await receiveRestoreUpload(req.body, tmp, maxCompressed);
     const result = await restoreBackupArchiveFileWithin(
       server.dir, tmp, paths, { ...fileOpts(server), maxBytes, clearPaths });
     return json({ ok: true, ...result });
@@ -6052,12 +6093,17 @@ async function route(req: Request): Promise<Response> {
       return readFile(await resolveManaged(id), url.searchParams.get('path') ?? '');
     }
     if (rest === '/files/content' && req.method === 'PUT') {
-      return writeFile(
+      const known = await resolveManaged(id);
+      // Đợt 23: was outside the per-server lock (only the final
+      // write serialized, against a stale resolve) — a restore/
+      // delete/recreate queued ahead could be written through.
+      // Lock, then re-resolve inside like power/restore.
+      return withServerLock(known.name, async () => writeFile(
         await resolveManaged(id),
         url.searchParams.get('path') ?? '',
         req,
         url.searchParams.get('upload') === '1',
-      );
+      ));
     }
     if (rest === '/files/chmod' && req.method === 'POST') {
       const server = await resolveManaged(id);
@@ -6065,9 +6111,13 @@ async function route(req: Request): Promise<Response> {
       return withServerLock(server.name, () => json({ ok: true, ...chmodWithin(server.dir, str(body.path), str(body.mode), fileOpts(server)) }));
     }
     if (rest === '/command' && req.method === 'POST') {
-      const server = await resolveManaged(id);
+      const known = await resolveManaged(id);
       const body = record(await readJsonBody(req));
-      return sendCommand(server, str(body.command));
+      // Đợt 23: console commands serialize with power/restore/file
+      // ops instead of racing a restore extraction or a stop, and
+      // the running-check uses a fresh resolve inside the lock.
+      return withServerLock(known.name, async () =>
+        sendCommand(await resolveManaged(id), str(body.command)));
     }
     if (rest === '/resources' && req.method === 'POST') {
       const known = await resolveManaged(id);

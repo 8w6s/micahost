@@ -234,7 +234,7 @@ export function getOvhCloudSettings(): OvhCloudSettings {
   const stored = readJsonSetting<Partial<OvhCloudSettings>>(OVH_SETTINGS_KEY);
   const endpoint: OvhEndpointKey = stored?.endpoint && Object.hasOwn(OVH_ENDPOINTS, stored.endpoint) ? stored.endpoint : DEFAULT_OVH_SETTINGS.endpoint;
   const subsidiary: OvhSubsidiary = stored?.subsidiary && OVH_SUBSIDIARIES.includes(stored.subsidiary) ? stored.subsidiary : DEFAULT_OVH_SETTINGS.subsidiary;
-  const sourceCurrency: OvhSourceCurrency = stored?.sourceCurrency && stored.sourceCurrency in DEFAULT_CURRENCY_RATES ? stored.sourceCurrency : DEFAULT_OVH_SETTINGS.sourceCurrency;
+  const sourceCurrency: OvhSourceCurrency = stored?.sourceCurrency && Object.hasOwn(DEFAULT_CURRENCY_RATES, stored.sourceCurrency) ? stored.sourceCurrency : DEFAULT_OVH_SETTINGS.sourceCurrency;
   const exchangeRate = Number(stored?.exchangeRateVnd);
   const markup = Number(stored?.markupPercent);
   const fixedFee = Number(stored?.fixedFeeVnd);
@@ -269,7 +269,7 @@ export function saveOvhCloudSettings(partial: Partial<OvhCloudSettings>): OvhClo
 
   const nextEndpoint: OvhEndpointKey = partial.endpoint && Object.hasOwn(OVH_ENDPOINTS, partial.endpoint) ? partial.endpoint : current.endpoint;
   const nextSub: OvhSubsidiary = partial.subsidiary && OVH_SUBSIDIARIES.includes(partial.subsidiary) ? partial.subsidiary : current.subsidiary;
-  const nextCurrency: OvhSourceCurrency = partial.sourceCurrency && partial.sourceCurrency in DEFAULT_CURRENCY_RATES ? partial.sourceCurrency : current.sourceCurrency;
+  const nextCurrency: OvhSourceCurrency = partial.sourceCurrency && Object.hasOwn(DEFAULT_CURRENCY_RATES, partial.sourceCurrency) ? partial.sourceCurrency : current.sourceCurrency;
   const rateInput = partial.exchangeRateVnd !== undefined ? Number(partial.exchangeRateVnd) : current.exchangeRateVnd;
   if (!Number.isFinite(rateInput) || rateInput < 1000 || rateInput > 1_000_000) {
     throw new Error('Tỷ giá VND phải trong khoảng 1.000 đến 1.000.000.');

@@ -3,6 +3,7 @@ import { currentAccount } from '../../../lib/session';
 import { hasStaffPermission, listAccountsWithStats, sessionCanAccessAdmin } from '../../../../server/accounts';
 import { listAdminAuditLogs, listAdminInvoices, listAdminOrders, listAdminServices, listIpPool, recordAdminAudit } from '../../../../server/shop';
 import { RateLimiter } from '../../../../server/rate-limit';
+import { foldSearchText } from '../../../../server/search-fold';
 
 const exportLimiter = new RateLimiter();
 
@@ -65,7 +66,8 @@ export const GET: APIRoute = (context) => {
   if (!Object.hasOwn(permissionByType, type)) return new Response('Unsupported export type', { status: 400 });
   const bit = permissionByType[type];
   if (!hasStaffPermission(account.id, bit)) return new Response('Forbidden', { status: 403 });
-  const query = (context.url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('vi');
+  const rawQuery = (context.url.searchParams.get('q') ?? '').trim();
+  const query = foldSearchText(rawQuery);
   const statusFilter = context.url.searchParams.get('status') ?? 'all';
   const stamp = new Date().toISOString().slice(0, 10);
 
@@ -76,11 +78,14 @@ export const GET: APIRoute = (context) => {
   let truncatedAt = 0;
 
   if (type === 'invoices') {
-    const allInvoices = listAdminInvoices();
+    // Round7: filter in SQL before the cap — the TRUNCATED hint
+    // ("narrow the filter") was a lie when narrowing searched only
+    // the first 1000 rows.
+    const allInvoices = listAdminInvoices(1000, { query: rawQuery, status: statusFilter });
     if (allInvoices.length >= 1000) truncatedAt = 1000;
     const rows = allInvoices.filter((item) =>
       (statusFilter === 'all' || (statusFilter === 'pending' ? item.status === 'unpaid' && item.payment_status === 'pending' : statusFilter === 'overdue' ? item.status === 'unpaid' && item.payment_status !== 'pending' && item.due_at < Date.now() : item.status === statusFilter))
-      && (!query || `${item.number} ${item.email ?? ''} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`.toLocaleLowerCase('vi').includes(query)),
+      && (!query || foldSearchText(`${item.number} ${item.email ?? ''} ${item.product_name} ${item.payment_reference ?? ''} ${item.payment_method ?? ''}`).includes(query)),
     );
     csvBody = toCsv(
       ['Ma hoa don', 'Email khach', 'Loai', 'Goi dich vu', 'Vi tri', 'Ky han (thang)', 'So tien (VND)', 'Trang thai', 'Hoan tien', 'Ma giao dich', 'Phuong thuc', 'Den han', 'Thanh toan luc'],
@@ -101,10 +106,10 @@ export const GET: APIRoute = (context) => {
       ]),
     );
   } else if (type === 'orders') {
-    const allOrders = listAdminOrders();
+    const allOrders = listAdminOrders(1000, { query: rawQuery });
     if (allOrders.length >= 1000) truncatedAt = 1000;
     const rows = allOrders.filter((o) =>
-      !query || `${o.id} ${o.email ?? ''} ${o.product_name} ${o.location}`.toLocaleLowerCase('vi').includes(query),
+      !query || foldSearchText(`${o.id} ${o.email ?? ''} ${o.product_name} ${o.location}`).includes(query),
     );
     csvBody = toCsv(
       ['Ma don', 'Email khach', 'Goi dich vu', 'Loai', 'Vi tri', 'CPU', 'RAM', 'Disk', 'Ky han', 'So tien (VND)', 'Trang thai', 'Ngay tao'],
@@ -125,26 +130,29 @@ export const GET: APIRoute = (context) => {
     );
   } else if (type === 'customers') {
     const allCustomers = listAccountsWithStats();
-    if (allCustomers.length > 1000) truncatedAt = 1000;
-    const rows = allCustomers.slice(0, 1000).filter((a) =>
+    // Round7: filter first, slice after — slice-then-filter made
+    // every customer past row 1000 unexportable by search.
+    const filteredCustomers = allCustomers.filter((a) =>
       (statusFilter === 'all' || (statusFilter === 'banned'
         ? a.banned_at !== null && a.banned_at > 0
         : a.role === statusFilter))
-      && (!query || a.email.toLocaleLowerCase('vi').includes(query) || (a.full_name || '').toLocaleLowerCase('vi').includes(query) || String(a.id) === query),
+      && (!query || foldSearchText(a.email).includes(query) || foldSearchText(a.full_name || '').includes(query) || String(a.id) === query),
     );
+    if (filteredCustomers.length > 1000) truncatedAt = 1000;
+    const rows = filteredCustomers.slice(0, 1000);
     csvBody = toCsv(
       ['ID', 'Ten hien thi', 'Email', 'Vai tro', 'So du vi (VND)', 'Da thanh toan (VND)', 'Dich vu', 'Don hang', 'Hoa don', 'Ticket', 'Phien dang nhap'],
       rows.map((a) => [a.id, a.full_name, a.email, a.role, a.balance, a.total_spent, a.service_count, a.order_count, a.invoice_count, a.ticket_count, a.active_sessions]),
     );
   } else if (type === 'services') {
     const now = Date.now();
-    const allServices = listAdminServices();
+    const allServices = listAdminServices(1000, { query: rawQuery, status: statusFilter });
     if (allServices.length >= 1000) truncatedAt = 1000;
     const rows = allServices.filter((s) =>
       (statusFilter === 'all'
         ? true
         : s.is_demo !== 1 && (statusFilter === 'expired' ? s.status === 'active' && s.expires_at <= now : statusFilter === 'active' ? s.status === 'active' && s.expires_at > now : s.status === statusFilter))
-      && (!query || `${s.id} ${s.email ?? ''} ${s.product_name} ${s.location} ${s.ip_address ?? ''} ${s.hostname ?? ''}`.toLocaleLowerCase('vi').includes(query)),
+      && (!query || foldSearchText(`${s.id} ${s.email ?? ''} ${s.product_name} ${s.location} ${s.ip_address ?? ''} ${s.hostname ?? ''}`).includes(query)),
     );
     csvBody = toCsv(
       ['Ma dich vu', 'Email khach', 'Goi dich vu', 'Loai', 'Vi tri', 'CPU', 'RAM', 'Disk', 'He dieu hanh', 'IP', 'Hostname', 'Proxmox Node', 'VMID', 'Trang thai', 'Ngay tao', 'Het han'],
@@ -191,7 +199,7 @@ export const GET: APIRoute = (context) => {
   } else if (type === 'audit') {
     /* listAdminAuditLogs clamps to 300; asking for 500 made the
        TRUNCATED marker unreachable and silently dropped rows. */
-    const rows = listAdminAuditLogs(300, query);
+    const rows = listAdminAuditLogs(300, rawQuery);
     if (rows.length >= 300) truncatedAt = 300;
     csvBody = toCsv(
       ['ID', 'Thoi gian', 'Admin', 'Hanh dong', 'Doi tuong', 'Target ID', 'Chi tiet'],

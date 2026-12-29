@@ -154,6 +154,8 @@ describe('cloudflare dns response body is capped while streaming', () => {
 const dbPath = join(tmpdir(), `micahost-sec-sched-${crypto.randomUUID()}.sqlite`);
 // Under data/ (gitignored, roomy) rather than tmpdir: backup create
 // refuses to run with <1GiB free, and some CI/tmpfs mounts are small.
+// data/ does not exist on a fresh checkout (CI), so create it first.
+mkdirSync(join(process.cwd(), 'data'), { recursive: true });
 const backupDir = mkdtempSync(join(process.cwd(), 'data', 'sec-sched-backups-'));
 const originalEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
@@ -306,6 +308,11 @@ describe('backup offsite hooks: bounded concurrency', () => {
     const backups = await import('./service-backups');
     let active = 0;
     let maxActive = 0;
+    // Đợt 23: hold hooks at a gate until 2 are active instead of a
+    // fixed 40ms sleep — create latency (fsync before ready) made
+    // the sleep expire before the next create kicked its hook.
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     const deps: import('./service-backups').BackupDeps = {
       archive: async (_node, _id, paths) => ({
         stream: new ReadableStream<Uint8Array>({
@@ -325,7 +332,8 @@ describe('backup offsite hooks: bounded concurrency', () => {
       offsite: async () => {
         active += 1;
         maxActive = Math.max(maxActive, active);
-        await new Promise((r) => setTimeout(r, 40));
+        if (active >= 2) releaseGate();
+        await Promise.race([gate, new Promise((r) => setTimeout(r, 5_000))]);
         active -= 1;
       },
       sleep: async () => {},

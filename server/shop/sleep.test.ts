@@ -51,7 +51,9 @@ function fakeDeps(): import('./sleep').SleepDeps {
   };
 }
 
+let serviceSeq = 0;
 function insertService(opts: { balance?: number; monthly?: number; status?: string; expiresAt?: number; running?: boolean; productId?: string } = {}) {
+  serviceSeq += 1;
   const db = database();
   // Isolate tests: the tick scans every enabled service on the shared account.
   try { db.query('UPDATE service_sleep_settings SET enabled = 0').run(); } catch {}
@@ -64,8 +66,8 @@ function insertService(opts: { balance?: number; monthly?: number; status?: stri
     .run(orderId, accountId, opts.monthly ?? 72_000, opts.monthly ?? 72_000, T0);
   if (opts.productId) database().query('UPDATE orders SET product_id = ? WHERE id = ?').run(opts.productId, orderId);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, docker_container_id, infra_node_id, ip_address)
-    VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, '203.0.113.9')`)
-    .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId);
+    VALUES (?, ?, ?, 'Minecraft Test', 'hosting', 'game', 'SG', '2 vCPU', '4 GB', '20 GB', ?, ?, ?, ?, ?, ?)`)
+    .run(serviceId, orderId, accountId, opts.status ?? 'active', T0, opts.expiresAt ?? T0 + 30 * 86_400_000, containerId, nodeId, `203.0.113.${9 + serviceSeq}`);
   /* Paid invoice for the current period (M1: conversion credit is based
      on amounts actually paid, so the seed must have paid one). */
   const expiresAt = opts.expiresAt ?? T0 + 30 * 86_400_000;

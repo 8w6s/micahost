@@ -1,7 +1,7 @@
 ---
 import Workspace from '../../components/Workspace.astro';
 import { adminUpdateCustomerAccount, assignStaffMember, changePassword, dashboard, deleteStaffRole, getSupportTicket, hasStaffPermission, isFullAdmin, listAccountSessions, listAccountsWithStats, listAdminAccountOptions, countOpenSupportTickets, listAllSupportTickets, listLoginHistory, listStaffMembers, listStaffRoles, listSupportReplies, replyToSupportTicket, revokeAccountSessions, revokeOtherAccountSessions, revokeSingleAccountSession, resetStaffOtpEnrollment, revokeStaffMember, saveStaffRole, setAccountBanStatus, setSupportTicketStatus, updateAccountRole, updateAccountSelfProfile, updateSecuritySettings, type AdminAccountRow, type LoginHistoryRow, type Role, type StaffMemberRow, type StaffRoleRow } from '../../../server/accounts';
-import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToBank, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getInfraNodeWithToken, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummaryCached, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminServices, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, deleteCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNodePublic, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
+import { actOnAbuseReport, activateService, claimServiceProvision, markServiceProvisionFailed, addIpPoolBatch, addLocation, adminAdjustAccountBalance, adminAdjustServiceExpiry, adminAssignServiceNatNode, adminCancelUnpaidOrder, adminCreateDirectService, adminDeleteServerSchedule, adminProxmoxPowerAction, adminReassignServiceIp, adminRefundInvoiceToBank, adminRefundInvoiceToWallet, adminReinstallServiceOs, adminResizeServiceSpecs, adminSyncServiceAgentIp, adminToggleServerSchedule, adminUpdateServiceDomainSsl, adminUpdateServiceProxmoxCloudInit, createAbuseReport, deleteAdminCoupon, deleteInfraNode, deleteIpPoolEntry, deleteServiceDomain, getAdminAnalyticsSeries, getAdminFinancialReport, getAutomationSettings, getInfraNode, getInfraNodeWithToken, getIpPoolEntry, getPaymentSettings, getSystemHealthDiagnostics, isCheckoutAvailable, linkCatalogProductToOvh, listAbuseReports, countPendingAbuseReports, adminCommerceSummaryCached, listAdminAuditLogs, listAdminCoupons, listAdminInvoices, listAdminOrders, listAdminServices, getAdminInvoiceById, getAdminServiceById, listAllAdminServerSchedules, listCatalogProducts, listInfraNodes, listIpPool, listLocations, listServiceDomains, queueProxmoxProvision, quickProvisionVpsFromPool, recordAdminAudit, retryServiceProvision, reviewPayment, runAdminMaintenanceTasks, saveAdminCoupon, saveAutomationSettings, saveCatalogProduct, deleteCatalogProduct, saveCustomPlanPricing, saveInfraNetworkConfig, saveInfraNode, savePaymentSettings, setServiceStatus, syncCatalogPricesFromOvh, toggleAdminCoupon, updateIpPoolEntry, updateServiceConnection, type AbuseCategory, type AbuseSeverity, type CustomPlanKind, type InfraNodePublic, type IpPoolRow, type OvhSyncReport, type ProductProvisionConfig, type ServiceDomainRow } from '../../../server/shop';
 import { checkOvhCloudConnection, fetchOvhPublicVpsCatalog, getOvhCloudSettings, saveOvhCloudSettings, type OvhCatalogPlan, type OvhConnectionResult, type OvhEndpointKey, type OvhSourceCurrency, type OvhSubsidiary } from '../../../server/ovhcloud';
 import { CRYPTO_COINS, PAYPAL_CURRENCIES, SUPPORTED_FIATS, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, processSepayWebhook, saveCryptoSettings, saveFxRates, savePaypalSettings, saveSepaySettings, sepayPaymentCode, type FiatCode, type PaypalCurrency } from '../../../server/payments';
 import { currentSessionToken } from '../../lib/session';
@@ -435,7 +435,7 @@ if (Astro.request.method === 'POST' && section === 'ha-tang') {
       return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(rm.pveResourceRange)}`, 303);
     }
 
-    const targetService = listAdminServices().find((item) => item.id === serviceId);
+    const targetService = getAdminServiceById(serviceId);
     if (!targetService || targetService.is_demo) {
       return Astro.redirect(`/admin/infrastructure/?node=${encodeURIComponent(node)}&infra_error=${encodeURIComponent(targetService ? rm.pveDemoBlocked : rm.pveServiceNotFound)}`, 303);
     }
@@ -1234,7 +1234,7 @@ if (Astro.request.method === 'POST' && (section === 'hoa-don' || Boolean(invoice
     const decision = form.get('decision');
     if (decision !== 'confirm' && decision !== 'reject') throw new Error('invalid decision');
     const invoiceId = String(form.get('invoice_id') ?? '');
-    const invoice = listAdminInvoices().find((item) => item.id === invoiceId);
+    const invoice = getAdminInvoiceById(invoiceId);
     const partialDisposition = String(form.get('partial_disposition') ?? '');
     const review = reviewPayment(invoiceId, account.id, decision === 'confirm', String(form.get('review_note') ?? ''),
       partialDisposition === 'settled' || partialDisposition === 'credited_wallet'
@@ -1285,7 +1285,7 @@ if (Astro.request.method === 'POST' && section === 'dich-vu') {
       );
       return Astro.redirect('/admin/services/?saved=direct-created', 303);
     }
-    const service = listAdminServices().find((item) => item.id === id);
+    const service = getAdminServiceById(id);
     if (intent === 'quick-pool-provision') {
       await quickProvisionVpsFromPool(id, account.id, {
         ipPoolId: String(form.get('ip_pool_id') ?? ''),
@@ -1495,16 +1495,26 @@ const canCatalog = hasStaffPermission(account.id, 0);
 // render it (dashboard gets 5 recent rows; badges/stats come from
 // adminCommerceSummary COUNT/SUM aggregates). L14 bit gating kept.
 const sectionRootName = section.split('/')[0] ?? '';
+/* Round7: commerce search/status must reach SQL before the
+   1000-row LIMIT — AdminCommerce filtering the loaded slice made
+   older orders / paid invoices / newer active services
+   unfindable. Only the list sections apply the filter; dashboard
+   and the action queue keep their unfiltered windows. */
+const commerceQuery = Astro.url.searchParams.get('q') ?? '';
+const commerceStatus = Astro.url.searchParams.get('status') ?? 'all';
 const commerce = {
   catalog: (canCatalog || canBilling || canServices)
     && ['goi-dich-vu', 'dich-vu', 'nguon-gia', ''].includes(sectionRootName)
     ? listCatalogProducts() : [],
   orders: canBilling && ['don-hang', ''].includes(sectionRootName)
-    ? listAdminOrders(sectionRootName === '' ? 5 : 1000) : [],
+    ? listAdminOrders(sectionRootName === '' ? 5 : 1000,
+      sectionRootName === 'don-hang' ? { query: commerceQuery } : {}) : [],
   invoices: canBilling && ['hoa-don', 'can-xu-ly', ''].includes(sectionRootName)
-    ? listAdminInvoices(sectionRootName === '' ? 5 : 1000) : [],
+    ? listAdminInvoices(sectionRootName === '' ? 5 : 1000,
+      sectionRootName === 'hoa-don' ? { query: commerceQuery, status: commerceStatus } : {}) : [],
   services: canServices && ['dich-vu', 'can-xu-ly', 'vi-pham', 'ha-tang', ''].includes(sectionRootName)
-    ? listAdminServices(sectionRootName === '' ? 5 : 1000) : [],
+    ? listAdminServices(sectionRootName === '' ? 5 : 1000,
+      sectionRootName === 'dich-vu' ? { query: commerceQuery, status: commerceStatus } : {}) : [],
   // Payment-gateway settings (incl. masked secrets) load only for
   // full admins; other staff get empty shapes.
   // Web-surface bughunt: full empty shapes — bare {} crashed
@@ -2239,10 +2249,12 @@ const nodeSaved = Astro.url.searchParams.get('node_saved') ?? '';
 const serviceErrorDetail = '';
 const opsSummary = Astro.url.searchParams.get('ops_summary') ?? '';
 const abuseStatus = Astro.url.searchParams.get('status') ?? 'all';
-const allAbuseReports = canAbuse && ['vi-pham', 'can-xu-ly'].includes(section) ? listAbuseReports() : [];
-const abuseReports = section === 'vi-pham' && ['pending', 'actioned', 'resolved'].includes(abuseStatus)
-  ? allAbuseReports.filter((r) => r.status === abuseStatus)
-  : allAbuseReports;
+/* Round7: status filter in SQL before the 200-row limit —
+   pending-first order hid actioned/resolved reports behind a
+   pending backlog when filtering the loaded slice in JS. */
+const abuseReports = canAbuse && ['vi-pham', 'can-xu-ly'].includes(section)
+  ? listAbuseReports(section === 'vi-pham' ? abuseStatus : undefined)
+  : [];
 const pendingAbuseCount = canAbuse ? countPendingAbuseReports() : 0;
 const queueFlash = Astro.url.searchParams.get('queue_flash') ?? '';
 // M2: holds chứa tên/số tiền/mã giao dịch — chỉ staff bit 1 (thanh toán)

@@ -235,7 +235,32 @@ export function saveFxRates(input: Partial<Record<FiatCode, number>>) {
    charged $1.11 — quote and charge agreed, both over the disclosed
    rate math. Epsilon is far below one minor unit of real money. */
 export function ceilMinor(value: number): number {
-  return Math.ceil(value - 1e-9);
+  // Round7: epsilon must scale with magnitude — float spacing at
+  // 1e7 minor units is ~1.9e-9, past the old fixed 1e-9, so exact
+  // boundaries at large amounts still ceiled one unit high. The
+  // relative term stays far below one minor unit of real money.
+  return Math.ceil(value - Math.max(1e-9, Math.abs(value) * 1e-12));
+}
+
+/** Round7: coin amounts are provider-supplied floats; a dust
+ *  pay_amount with a huge actually_paid made the excess ratio
+ *  overflow to Infinity, recordPaymentReconciliationHold rejected
+ *  the non-safe-integer amount, and the customer's overpaid excess
+ *  vanished from the admin queue. Cap the recorded hold at a
+ *  reviewable ceiling — the raw payload rides along for the admin. */
+export const CRYPTO_OVERPAY_HOLD_CAP_VND = 1_000_000_000_000;
+export function cryptoOverpayExcessVnd(
+  quoteAmountVnd: number, actuallyPaid: number, payAmount: number,
+): number {
+  if (!Number.isFinite(quoteAmountVnd) || quoteAmountVnd <= 0
+    || !Number.isFinite(actuallyPaid) || actuallyPaid <= 0
+    || !Number.isFinite(payAmount) || payAmount <= 0
+    || actuallyPaid <= payAmount) return 0;
+  const excess = Math.floor(quoteAmountVnd * (actuallyPaid / payAmount - 1));
+  if (!Number.isFinite(excess) || excess > CRYPTO_OVERPAY_HOLD_CAP_VND) {
+    return CRYPTO_OVERPAY_HOLD_CAP_VND;
+  }
+  return Math.max(0, excess);
 }
 
 export function convertVndToFiat(amountVnd: number, fiat: FiatCode): number | null {
@@ -1240,7 +1265,7 @@ export function processNowPaymentsWebhook(payload: {
     // C3: coin paid above the quote is customer money too — park the
     // excess for admin credit instead of silently keeping it.
     if (actuallyPaid > payAmount * 1.001) {
-      const excessVnd = Math.floor(quoteAmountVnd * (actuallyPaid / payAmount - 1));
+      const excessVnd = cryptoOverpayExcessVnd(quoteAmountVnd, actuallyPaid, payAmount);
       if (excessVnd >= 1) {
         const holdId = recordPaymentReconciliationHold({
           provider: 'crypto', externalId: `crypto-overpay:${externalId}`,

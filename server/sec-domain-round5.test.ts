@@ -63,11 +63,13 @@ function makeAccount(): number {
   ).run(`sec5-${accountSeq}@example.test`).lastInsertRowid);
 }
 
+let serviceSeq = 0;
 function seedService(accountId: number, opts: {
   panelType?: string; productName?: string; publishedPort?: number | null;
   natStart?: number | null; natEnd?: number | null; hostname?: string | null;
   sshPort?: number | null;
 } = {}): string {
+  serviceSeq += 1;
   const db = database();
   const now = Date.now();
   const orderId = crypto.randomUUID();
@@ -77,9 +79,9 @@ function seedService(accountId: number, opts: {
     VALUES (?, ?, 'sec5-product', ?, 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 1, 49000, 49000, 'active', ?)`)
     .run(orderId, accountId, opts.productName ?? 'Web Test', panelType, now);
   db.query(`INSERT INTO services (id, order_id, account_id, product_name, kind, panel_type, location, cpu, ram, disk, status, created_at, expires_at, ip_address, infra_node_id, docker_container_id, published_host_port, nat_port_start, nat_port_end, hostname, ssh_port)
-    VALUES (?, ?, ?, ?, 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, '45.67.89.10', ?, ?, ?, ?, ?, ?, ?)`)
+    VALUES (?, ?, ?, ?, 'hosting', ?, 'SG', '1 vCPU', '2 GB', '10 GB', 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(serviceId, orderId, accountId, opts.productName ?? 'Web Test', panelType,
-      now, now + 30 * DAY, nodeId,
+      now, now + 30 * DAY, `45.67.89.${10 + serviceSeq}`, nodeId,
       panelType === 'game' ? `ctr-${serviceId.slice(0, 8)}` : null,
       opts.publishedPort ?? null, opts.natStart ?? null, opts.natEnd ?? null,
       opts.hostname ?? null, opts.sshPort ?? null);

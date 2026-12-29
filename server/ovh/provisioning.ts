@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { database } from '../accounts';
+<<<<<<< HEAD
 import { getInfraNode, getInfraNodeWithToken, saveInfraNode, type InfraNode, type InfraNodePublic } from '../shop';
+=======
+import { clampLimit } from '../pagination';
+import { getInfraNode, saveInfraNode, type InfraNode } from '../shop';
+>>>>>>> origin/fix/password-dos
 import { recordAdminAudit } from '../shop/coupons-audit';
 import { OvhProvider } from '../providers/ovh';
 import {
@@ -286,8 +291,10 @@ export function getProvisioning(id: string): OvhProvisioning | null {
 
 export function listProvisionings(limit = 50): OvhProvisioning[] {
   ensureOvhProvisioningSchema();
-  return database().query<Row, [number]>('SELECT * FROM ovh_provisioning ORDER BY created_at DESC LIMIT ?')
-    .all(limit).map(toProvisioning);
+  // Round7: raw limit reached SQL — negative meant unlimited,
+  // NaN/fractional threw datatype mismatch.
+  return database().query<Row, [number]>('SELECT * FROM ovh_provisioning ORDER BY created_at DESC, rowid DESC LIMIT ?')
+    .all(clampLimit(limit, 50, 500)).map(toProvisioning);
 }
 
 /* SQLi audit 2026-12-29: column names cannot be bound parameters, so
