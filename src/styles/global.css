@@ -521,24 +521,25 @@ h1, h2 { text-wrap: balance; }
 button, a, summary, input, select, label { touch-action: manipulation; }
 .hero h1 { font-size: clamp(42px, 5.4vw, 68px); font-weight: 600; letter-spacing: -.02em; line-height: 1.24; margin: 12px 0 16px; }
 /* One bright moment: gradient clipped into the product phrase only.
-   Own stops/angle in the blue-violet-pink-cyan family; bottom line
-   stays plain ink so the highlight is the single accent. The colour
-   cycle repeats twice across a 200%-wide background, so shifting
-   background-position by one full cycle loops seamlessly. */
+   Own stops in the blue-violet-pink-cyan family; bottom line stays
+   plain ink so the highlight is the single accent. Animation
+   technique matched to the reference the user inspected (2026-12-29):
+   a 200% x 200% background whose position travels one full tile
+   vertically over 5s linear infinite, so the loop is seamless. */
 .hero h1 .hero-highlight {
   color: var(--accent);
-  background-image: linear-gradient(105deg,
+  background-image: linear-gradient(to right top,
     #6fb3ff 0%, #9d9dff 13%, #eeb4f2 26%, #8ff5f0 38%, #6fb3ff 50%,
     #9d9dff 63%, #eeb4f2 76%, #8ff5f0 88%, #6fb3ff 100%);
-  background-size: 200% 100%;
+  background-size: 200% 200%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: hero-gradient-shift 6s linear infinite;
+  animation: hero-gradient-shift 5s linear infinite;
 }
 @keyframes hero-gradient-shift {
   from { background-position: 100% 0; }
-  to { background-position: 0% 0; }
+  to { background-position: 100% 200%; }
 }
 @supports ((-webkit-background-clip: text) or (background-clip: text)) {
   .hero h1 .hero-highlight { color: transparent; }
