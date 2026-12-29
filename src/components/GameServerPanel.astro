@@ -117,7 +117,9 @@ const nextStepText = isProvisioning ? g.nextProvisioning
   : liveState === 'running' ? g.nextOnline
   : liveState === 'starting' ? g.nextStarting
   : liveState === 'stopping' ? g.nextStopping
-  : liveState === 'offline' ? g.nextOffline : '';
+  : liveState === 'offline' ? g.nextOffline
+  : !preview && service && connectionError ? g.nextUnsynced
+  : !preview && service && !connected ? g.nextUnlinked : '';
 
 const showAddons = preview || service?.panel_type === 'game';
 const isGameOrCode = preview || service?.panel_type === 'game' || service?.panel_type === 'code';
@@ -320,8 +322,11 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               </div>
             </div>
             {!isProvisioning && <div class="game-panel-power-actions">
+              {!preview && !connected && service && (
+                <a class="game-power-button start gp-power-primary" href={isAdmin ? '/admin/support/' : `/customer/support/new/?service=${serverId}&department=${encodeURIComponent(lang === 'en' ? 'Technical' : 'Kỹ thuật')}&subject=${encodeURIComponent(lang === 'en' ? 'Server not attached / out of sync' : 'Server chưa gắn máy / không đồng bộ')}`}><Icon name="mica-support" /> {g.supportBtn}</a>
+              )}
               {liveAppUrl && !connected && (
-                <a class="game-power-button start" href={liveAppUrl} target="_blank" rel="noreferrer noopener"><Icon name="globe" /> {lang === 'en' ? 'Open App' : 'Mở ứng dụng'}</a>
+                <a class="game-power-button" href={liveAppUrl} target="_blank" rel="noreferrer noopener"><Icon name="globe" /> {lang === 'en' ? 'Open App' : 'Mở ứng dụng'}</a>
               )}
               <button class="game-power-button start gp-power-primary" type="button" data-power="start" hidden={liveState !== 'offline'} disabled={preview || !connected || !operable || liveState !== 'offline'}><Icon name="play" /> <span data-power-start-label>{g.startServerBtn}</span></button>
               <button class="game-power-button" type="button" data-power="restart" hidden={liveState !== 'running'} disabled={preview || !connected || !operable || liveState !== 'running'}><Icon name="refresh" /> {lang === 'en' ? 'Restart' : 'Khởi động lại'}</button>
@@ -382,8 +387,8 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
             <a class="game-power-button" href={tokenSupportHref}>{lang === 'en' ? 'Ask for guidance (no token in the ticket)' : 'Hỏi hướng dẫn (không dán token vào ticket)'}</a>
           </div>
         </section>}
-        <div class="gp-workspace-grid">
-          <section class="game-panel-card gp-terminal-card">
+        <div class:list={["gp-workspace-grid", { "is-idle": !preview && !connected }]}>
+          <section class:list={["game-panel-card", "gp-terminal-card", { "is-idle": !preview && !connected }]}>
             <div class="game-console-screen gp-terminal-screen" data-console-output role="log" aria-live="off" tabindex="0" aria-label={lang === 'en' ? 'Server console output, latest 300 lines' : 'Đầu ra console máy chủ, 300 dòng gần nhất'}>
               {preview ? (
                 <>
@@ -469,7 +474,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-stat-icon" aria-hidden="true"><Icon name="calendar" size={16} /></span>
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{lang === 'en' ? 'Expires' : 'Hết hạn'}</span>
-                <strong class="gp-stat-val">{expiresLabel}</strong>
+                <strong class="gp-stat-val gp-stat-val-wrap">{expiresLabel}</strong>
               </div>
             </article>
 
@@ -486,7 +491,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <div class="gp-stat-body">
                 <span class="gp-stat-label">{g.metricDisk}</span>
                 <strong class="gp-stat-val" data-metric-slot="disk">{connected ? bytesUsed(disk, diskMax) : `— / ${service?.disk || '—'}`}</strong>
-                <small class="gp-stat-note" data-disk-unknown-note hidden={preview || (connected && Number.isFinite(disk))}>{lang === 'en' ? '— = usage not measured yet, not an empty disk' : '— = chưa đo dung lượng đang dùng, không phải đĩa trống'}</small>
+                <small class="gp-stat-note" data-disk-unknown-note hidden={preview || (connected && Number.isFinite(disk))}>{lang === 'en' ? 'Not measured yet' : 'Chưa đo dung lượng đang dùng'}</small>
               </div>
             </article>
           </aside>
@@ -499,7 +504,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-chart-meta" data-chart-meta="cpu">{preview ? `${chartAvgLabel} 120% · ${chartPeakLabel} 156%` : `${chartAvgLabel} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} · ${chartPeakLabel} ${connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'}`}</span>
             </div>
             <strong class="gp-chart-val" data-chart-val="cpu">{preview ? '148%' : connected && Number.isFinite(cpu) ? `${Math.round(cpu)}%` : '—'} <span>/ {service?.cpu || '1 vCPU'}</span></strong>
-            <div class="gp-chart-plot" aria-hidden="true">
+            <div class="gp-chart-plot" aria-hidden="true">{!preview && !connected && <span class="gp-chart-nodata">{g.chartNoData}</span>}
               <span class="gp-chart-tick" data-chart-tick="cpu">{preview ? '400%' : service?.cpu || '100%'}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
@@ -518,7 +523,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               <span class="gp-chart-meta" data-chart-meta="ram">{preview ? (lang === 'en' ? 'Average 3.2 GiB · Peak 3.6 GiB' : 'Trung bình 3,2 GiB · Đỉnh 3,6 GiB') : `${chartAvgLabel} ${connected ? formatBytes(memory) : '—'} · ${chartPeakLabel} ${connected ? formatBytes(memory) : '—'}`}</span>
             </div>
             <strong class="gp-chart-val" data-chart-val="ram">{preview ? (lang === 'en' ? '3.4 GiB' : '3,4 GiB') : connected ? formatBytes(memory) : '—'} <span data-chart-limit="ram">/ {memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span></strong>
-            <div class="gp-chart-plot" aria-hidden="true">
+            <div class="gp-chart-plot" aria-hidden="true">{!preview && !connected && <span class="gp-chart-nodata">{g.chartNoData}</span>}
               <span class="gp-chart-tick" data-chart-tick="ram">{memoryMax > 0 ? formatBytes(memoryMax) : (service?.ram || '—')}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
@@ -541,7 +546,7 @@ const formatEgressDate = (ts: number) => new Intl.DateTimeFormat(lang === 'en' ?
               </span>
             </div>
             <strong class="gp-chart-val" data-chart-val="net">{preview ? (lang === 'en' ? '27.6 KiB/s' : '27,6 KiB/s') : '—'}</strong>
-            <div class="gp-chart-plot" aria-hidden="true">
+            <div class="gp-chart-plot" aria-hidden="true">{!preview && !connected && <span class="gp-chart-nodata">{g.chartNoData}</span>}
               <span class="gp-chart-tick" data-chart-tick="net">{preview ? '40 KiB/s' : '—'}</span>
               <span class="gp-chart-line"></span>
               <span class="gp-chart-line is-mid"></span>
