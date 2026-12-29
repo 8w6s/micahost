@@ -229,21 +229,27 @@ const KNOWN_SETTING_SECRET_FIELDS: Record<string, string[]> = {
   sepay_settings: ['webhook_token'],
   crypto_settings: ['nowpayments_api_key', 'nowpayments_ipn_secret'],
   paypal_settings: ['client_secret'],
+  // Round11: the retained previous PayPal config (payments.ts) was
+  // missing here, so a legacy plaintext client_secret survived the
+  // sweep (encrypted rows rotated via the generic enc: path).
+  paypal_settings_previous: ['client_secret'],
   card_topup_settings_v1: ['api_key', 'callback_secret'],
   card_hash_pepper_v1: ['pepper'],
   ovhcloud_settings: ['appSecret', 'consumerKey'],
   proxmox_api_config: ['tokenSecret'],
   internal_vnc_hmac_secret: ['secret'],
   internal_guest_link_hmac_secret: ['secret'],
+  internal_otp_hmac_key: ['secret'],
   smtp_config: ['password'],
 };
 
 /**
  * Re-encrypt every stored secret under the current key (decrypt tries
  * current then PREVIOUS). Covers shop_settings JSON secret fields,
- * code-env secrets, OVH provisioning agent tokens, node token
- * rotations and infra node auth tokens (plaintext legacy rows are
- * encrypted in place). Undecryptable rows are left untouched and
+ * code-env secrets, per-service generated egg secrets, OVH
+ * provisioning agent tokens, node token rotations and infra node
+ * auth tokens (plaintext legacy rows are encrypted in place).
+ * Undecryptable rows are left untouched and
  * reported — never blanked. Safe to run on every boot; also exposed
  * as `bun run secrets:rotate` for operator-driven rotation.
  */
@@ -304,6 +310,21 @@ export function rotateAllStoredSecrets(options: { atomic?: boolean } = {}): Secr
     const rows = db.query<{ key: string; value: string }, []>(
       'SELECT key, value FROM shop_settings').all();
     for (const row of rows) {
+      // Round11: the OTP HMAC key was stored as bare hex (not JSON),
+      // so the JSON sweep below skipped it and it stayed plaintext
+      // through a rotation. Wrap it as {secret: enc:v1:…} preserving
+      // the value, like accounts.ts migrates it on OTP use.
+      if (row.key === 'internal_otp_hmac_key' && /^[a-f0-9]{64}$/i.test(row.value.trim())) {
+        const label = 'internal_otp_hmac_key.secret';
+        const next = rotateValue(row.value.trim(), 'setting:internal_otp_hmac_key:secret', label);
+        if (next) {
+          const res = db.query('UPDATE shop_settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?')
+            .run(JSON.stringify({ secret: next }), Date.now(), row.key, row.value);
+          if (res.changes > 0) countApplied([row.value.trim()]);
+          else countConflict([label]);
+        }
+        continue;
+      }
       let parsed: unknown;
       try { parsed = JSON.parse(row.value); } catch { continue; }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
@@ -339,6 +360,25 @@ export function rotateAllStoredSecrets(options: { atomic?: boolean } = {}): Secr
         const res = db.query('UPDATE service_code_env SET value = ? WHERE service_id = ? AND key = ? AND value = ?')
           .run(next, row.service_id, row.key, row.value);
         if (res.changes > 0) countApplied([row.value]);
+        else countConflict([label]);
+      }
+    }
+  }
+  if (tableExists('service_generated_secrets')) {
+    // Round11: per-service generated egg passwords (RCON/admin) were
+    // missing from the sweep — dropping PREVIOUS after a "successful"
+    // rotation bricked every stored service password. AAD must match
+    // shop.ts serviceSecretAad.
+    const rows = db.query<{ service_id: string; key: string; value_enc: string }, []>(
+      "SELECT service_id, key, value_enc FROM service_generated_secrets WHERE value_enc <> ''").all();
+    for (const row of rows) {
+      const label = `service-secret:${row.service_id}:${row.key}`;
+      const next = rotateValue(row.value_enc, label, label);
+      if (next) {
+        const res = db.query(
+          'UPDATE service_generated_secrets SET value_enc = ?, updated_at = ? WHERE service_id = ? AND key = ? AND value_enc = ?')
+          .run(next, Date.now(), row.service_id, row.key, row.value_enc);
+        if (res.changes > 0) countApplied([row.value_enc]);
         else countConflict([label]);
       }
     }

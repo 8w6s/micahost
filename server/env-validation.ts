@@ -381,12 +381,12 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
     warnings.push('MICAHOST_SESSION_SECRET unset: a signing secret is auto-generated into the DB. Setting it explicitly (32+ chars) keeps tokens valid across DB restores.');
   }
   const wakeSecret = get(env, 'MICAHOST_WAKE_LINK_SECRET');
-  if (wakeSecret && wakeSecret.length < 16) {
-    errors.push('MICAHOST_WAKE_LINK_SECRET must be at least 16 chars when set, otherwise wake links silently never issue.');
+  // Round11: 32-char floor (was 16 + a <32 warning) matching the
+  // runtime wakeLinkSecret() gate and sibling signing secrets.
+  if (wakeSecret && wakeSecret.length < 32) {
+    errors.push('MICAHOST_WAKE_LINK_SECRET must be at least 32 chars when set, otherwise wake links silently never issue.');
   } else if (wakeSecret && isWeakSecret(wakeSecret)) {
     errors.push('MICAHOST_WAKE_LINK_SECRET looks like a placeholder (repeated/predictable characters); use a random secret (it signs public wake links).');
-  } else if (wakeSecret && wakeSecret.length < 32) {
-    warnings.push('MICAHOST_WAKE_LINK_SECRET should be a random 32+ char secret (it signs public wake links).');
   }
 
   /* ---- Feature groups: all-or-nothing ---- */
