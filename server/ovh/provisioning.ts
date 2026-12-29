@@ -272,8 +272,29 @@ export function listProvisionings(limit = 50): OvhProvisioning[] {
     .all(limit).map(toProvisioning);
 }
 
-function patch(id: string, fields: Partial<Row>): void {
+/* SQLi audit 2026-12-29: column names cannot be bound parameters, so
+ * the dynamic SET clause only ever interpolates allowlisted columns.
+ * Callers are typed Partial<Row> literals today; the allowlist keeps a
+ * future untyped caller from turning a key into SQL. */
+const PATCHABLE_COLUMNS = new Set([
+  'plan_id', 'region', 'node_name', 'state', 'failed_from', 'error',
+  'attempts', 'idempotency_key', 'cart_id', 'order_id', 'service_name',
+  'ip', 'infra_node_id', 'agent_token', 'mock', 'claim_token',
+  'claim_expires_at', 'install_task_id', 'checkout_attempted_at',
+  'known_servers', 'provider_id', 'order_ref', 'quote_monthly_usd',
+  'quote_setup_usd', 'install_task_ref', 'last_op', 'last_op_at',
+  'last_op_detail', 'orphan_refs',
+]);
+function patchEntries(fields: Partial<Row>): Array<[string, unknown]> {
   const entries = Object.entries(fields);
+  for (const [key] of entries) {
+    if (!PATCHABLE_COLUMNS.has(key)) throw new Error(`Cột provisioning không hợp lệ: ${key}`);
+  }
+  return entries;
+}
+
+function patch(id: string, fields: Partial<Row>): void {
+  const entries = patchEntries(fields);
   if (!entries.length) return;
   const sql = `UPDATE ovh_provisioning SET ${entries.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`;
   database().query(sql).run(...entries.map(([, v]) => v as string | number | null), Date.now(), id);
@@ -286,7 +307,7 @@ function patch(id: string, fields: Partial<Row>): void {
  * Returns false when the row moved on; callers abort quietly.
  */
 function patchFromState(id: string, fromState: ProvisionState, fields: Partial<Row>): boolean {
-  const entries = Object.entries(fields);
+  const entries = patchEntries(fields);
   if (!entries.length) return true;
   const sql = `UPDATE ovh_provisioning SET ${entries.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND state = ?`;
   return database().query(sql)
