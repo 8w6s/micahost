@@ -168,12 +168,12 @@ const actionLabels: Record<string, string> = {
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{m.colNameServer}</th>
-              <th>{m.colCustomer}</th>
-              <th>{m.colTaskCycle}</th>
-              <th>{m.colLastRun}</th>
-              <th>{m.colStatus}</th>
-              <th>{m.colActions}</th>
+              <th scope="col">{m.colNameServer}</th>
+              <th scope="col">{m.colCustomer}</th>
+              <th scope="col">{m.colTaskCycle}</th>
+              <th scope="col">{m.colLastRun}</th>
+              <th scope="col">{m.colStatus}</th>
+              <th scope="col">{m.colActions}</th>
             </tr>
           </thead>
           <tbody>
@@ -259,7 +259,7 @@ const actionLabels: Record<string, string> = {
         <h3 style="margin:14px 0 8px;font-size:13px;">{m.bkFailuresTitle}</h3>
         <div class="ws-table-wrap">
           <table class="ws-table">
-            <thead><tr><th>{m.bkColService}</th><th>{m.colCustomer}</th><th>{m.bkColKind}</th><th>{m.colStatus}</th><th>{m.bkColWhen}</th></tr></thead>
+            <thead><tr><th scope="col">{m.bkColService}</th><th scope="col">{m.colCustomer}</th><th scope="col">{m.bkColKind}</th><th scope="col">{m.colStatus}</th><th scope="col">{m.bkColWhen}</th></tr></thead>
             <tbody>
               {backups.recentFailures.map((row) => (
                 <tr>
@@ -279,7 +279,7 @@ const actionLabels: Record<string, string> = {
     {backups.recentBackups.length > 0 ? (
       <div class="ws-table-wrap">
         <table class="ws-table">
-          <thead><tr><th>{m.bkColService}</th><th>{m.colCustomer}</th><th>{m.bkColKind}</th><th>{m.bkColSize}</th><th>{m.colStatus}</th><th>{m.bkColWhen}</th></tr></thead>
+          <thead><tr><th scope="col">{m.bkColService}</th><th scope="col">{m.colCustomer}</th><th scope="col">{m.bkColKind}</th><th scope="col">{m.bkColSize}</th><th scope="col">{m.colStatus}</th><th scope="col">{m.bkColWhen}</th></tr></thead>
           <tbody>
             {backups.recentBackups.map((row) => (
               <tr>

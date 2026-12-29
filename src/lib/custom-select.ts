@@ -11,6 +11,7 @@ interface ActiveMenuState {
   menu: HTMLDivElement;
   cleanup: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  reposition: () => void;
 }
 
 const SEARCH_THRESHOLD = 8;
@@ -115,6 +116,11 @@ function bindGlobalListeners() {
     const target = event.target as Node | null;
     if (!target) return;
     if (activeMenu.menu.contains(target) || activeMenu.trigger.contains(target)) return;
+    /* Label tap toggles via the select click handler below; closing
+       here first would make that handler reopen it (flicker, never
+       closes). */
+    const label = target instanceof Element ? target.closest('label') : null;
+    if (label?.control === activeMenu.select) return;
     closeActiveMenu(false);
   }, true);
 
@@ -127,12 +133,33 @@ function bindGlobalListeners() {
     }
   }, true);
 
-  window.addEventListener('resize', () => closeActiveMenu(false), { passive: true });
+  /* Round9: resize/scroll used to CLOSE the menu. On mobile, tapping
+     the search box opens the software keyboard, which resizes the
+     viewport and scrolls the page — the menu vanished before a single
+     character could be typed, so filtering long lists (locations, OS)
+     was impossible on a phone. Re-anchor to the trigger instead;
+     close only when the trigger itself is gone/hidden. */
+  let repositionQueued = false;
+  const queueReposition = () => {
+    if (!activeMenu || repositionQueued) return;
+    repositionQueued = true;
+    requestAnimationFrame(() => {
+      repositionQueued = false;
+      if (!activeMenu) return;
+      if (!activeMenu.trigger.isConnected || activeMenu.trigger.getClientRects().length === 0) {
+        closeActiveMenu(false);
+        return;
+      }
+      activeMenu.reposition();
+    });
+  };
+  window.addEventListener('resize', queueReposition, { passive: true });
+  window.visualViewport?.addEventListener('resize', queueReposition);
   window.addEventListener('scroll', (event) => {
     if (!activeMenu) return;
     const target = event.target as Node | null;
     if (target && activeMenu.menu.contains(target)) return;
-    closeActiveMenu(false);
+    queueReposition();
   }, { capture: true, passive: true });
 }
 
@@ -233,7 +260,7 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     }
 
     btn.addEventListener('click', () => {
-      if (option.disabled) return;
+      if (option.disabled || select.disabled) return;
       const changed = select.selectedIndex !== option.index;
       select.selectedIndex = option.index;
       const labelEl = trigger.querySelector('.mica-dd-label');
@@ -413,6 +440,7 @@ function openMenuFor(select: HTMLSelectElement, trigger: HTMLButtonElement) {
     trigger,
     menu,
     onKeyDown: onMenuKeyDown,
+    reposition: () => positionMenu(trigger, menu, list),
     cleanup: () => {
       menu.removeEventListener('keydown', onMenuKeyDown);
       list.removeEventListener('mousemove', onMouseMove);
@@ -500,6 +528,18 @@ function enhanceSelect(select: HTMLSelectElement) {
   /* Forward label-for or native focus onto the visible trigger button. */
   select.addEventListener('focus', () => {
     trigger.focus({ preventScroll: true });
+  });
+  /* Round9: tapping the visible <label> text only focused the trigger
+     (synthetic click lands on the 1px native select); the menu never
+     opened, so the first tap looked dead. Open it like a trigger tap.
+     Guard: a click whose target is the trigger bubbles through the
+     label too — trigger handler already toggled, do not re-open. */
+  select.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (select.disabled) return;
+    if (activeMenu && activeMenu.select === select) { closeActiveMenu(true); return; }
+    trigger.focus({ preventScroll: true });
+    openMenuFor(select, trigger);
   });
 
   select.addEventListener('change', sync);
