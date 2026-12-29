@@ -29,7 +29,7 @@ const noteText = (note: string) => note === 'srv'
   {guide.records.length ? (
     <div class="cdg-table-wrap">
       <table class="cdg-table">
-        <thead><tr><th>{en ? 'Type' : 'Loại'}</th><th>{en ? 'Name' : 'Tên'}</th><th>{en ? 'Value' : 'Giá trị'}</th><th>TTL</th><th></th></tr></thead>
+        <thead><tr><th scope="col">{en ? 'Type' : 'Loại'}</th><th scope="col">{en ? 'Name' : 'Tên'}</th><th scope="col">{en ? 'Value' : 'Giá trị'}</th><th scope="col">TTL</th><th scope="col"></th></tr></thead>
         <tbody>
           {guide.records.map((r) => (
             <tr>

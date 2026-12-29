@@ -1,11 +1,33 @@
 export async function copyText(value: string): Promise<boolean> {
-  if (!value || !navigator.clipboard?.writeText) return false;
+  if (!value) return false;
 
   try {
-    await navigator.clipboard.writeText(value);
-    return true;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+    throw new Error('clipboard unavailable');
   } catch {
-    return false;
+    /* Round9: navigator.clipboard is undefined in non-secure contexts
+       and some in-app webviews (banking/Discord browsers) — payment
+       amount/account/memo copy buttons were simply dead there.
+       execCommand fallback works in those contexts; it needs a
+       temporary selectable field inside the user gesture. */
+    try {
+      const field = document.createElement('textarea');
+      field.value = value;
+      field.setAttribute('readonly', '');
+      field.style.position = 'fixed';
+      field.style.opacity = '0';
+      document.body.appendChild(field);
+      field.select();
+      field.setSelectionRange(0, value.length);
+      const ok = document.execCommand('copy');
+      field.remove();
+      return ok;
+    } catch {
+      return false;
+    }
   }
 }
 

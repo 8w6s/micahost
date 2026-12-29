@@ -68,12 +68,12 @@ const fmtTime = (ts: number) => new Date(ts).toLocaleString(lang === 'en' ? 'en-
         <table class="ws-table">
           <thead>
             <tr>
-              <th>{m.colDomainPort}</th>
-              <th>{m.colCustomerService}</th>
-              <th>{m.colVerification}</th>
-              <th>{m.colSslStatus}</th>
-              <th>{m.colUpdatedAt}</th>
-              <th>{m.colActions}</th>
+              <th scope="col">{m.colDomainPort}</th>
+              <th scope="col">{m.colCustomerService}</th>
+              <th scope="col">{m.colVerification}</th>
+              <th scope="col">{m.colSslStatus}</th>
+              <th scope="col">{m.colUpdatedAt}</th>
+              <th scope="col">{m.colActions}</th>
             </tr>
           </thead>
           <tbody>
