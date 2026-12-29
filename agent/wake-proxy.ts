@@ -169,7 +169,14 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
   if (!Array.isArray(input.services)) throw new WakeConfigError('services must be an array');
   const services: WakeServiceConfig[] = [];
   const rejected: WakeRejectedService[] = [];
-  const seenService = new Set<string>();
+  /* Round5: one service legitimately owns TWO hostnames (legacy
+     service hostname + claimed free-subdomain fqdn; panel pushes both
+     and docs promise both route). Rejecting the second entry as a
+     duplicate serviceId left whichever hostname sorted later dead on
+     the node and made every push report a rejection. Allow repeats
+     only when every routing-relevant field is identical; conflicting
+     duplicates still reject (never guess a tenant/backend). */
+  const seenService = new Map<string, string>();
   const seenRoute = new Set<string>();
   for (const item of input.services) {
     const svc = record(item);
@@ -186,7 +193,7 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
       continue;
     }
     if (!SERVICE_ID_RE.test(serviceId)) { reject(`invalid serviceId: ${serviceId.slice(0, 40)}`); continue; }
-    if (seenService.has(serviceId)) { reject(`duplicate serviceId: ${serviceId}`); continue; }
+    const priorFingerprint = seenService.get(serviceId);
     const hostname = str(svc.hostname).trim().toLowerCase().replace(/\.$/, '');
     if (!hostname || hostname.length > 253 || hostname.includes('..') || !HOSTNAME_RE.test(hostname)) {
       reject(`invalid hostname for ${serviceId}`);
@@ -218,9 +225,21 @@ export function normalizeWakeConfigWithReport(raw: unknown): NormalizedWakeConfi
       reject(`invalid state for ${serviceId}`);
       continue;
     }
+    const fingerprint = JSON.stringify([
+      str(svc.backendHost, '127.0.0.1').trim(),
+      svc.backendPort ?? null, state,
+      str(svc.productName, 'Micahost').slice(0, 128),
+      str(svc.motd).slice(0, 512),
+      Number(svc.maxPlayers ?? 20),
+      str(svc.versionName, 'Micahost · tự ngủ').slice(0, 64),
+    ]);
+    if (priorFingerprint !== undefined && priorFingerprint !== fingerprint) {
+      reject(`duplicate serviceId with conflicting route fields: ${serviceId}`);
+      continue;
+    }
     // Claim id/route only once the entry is known valid, so a broken
     // first claimant cannot block a later valid entry for the route.
-    seenService.add(serviceId);
+    seenService.set(serviceId, fingerprint);
     seenRoute.add(routeKey);
     const maxPlayersRaw = Number(svc.maxPlayers ?? 20);
     services.push({
