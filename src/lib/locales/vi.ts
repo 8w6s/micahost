@@ -46,6 +46,7 @@ export const vi = {
     heroPreviewDemo: 'Xem trước',
     heroPreviewPlayers: 'Người chơi',
     heroPreviewBackup: 'Đã sao lưu · tự ngủ khi vắng người',
+    heroPreviewCommand: 'say 15 phút nữa server tự ngủ nếu vắng người',
     heroPreviewSession: 'Buổi tối nay · 3 giờ, chia 4 người',
     heroPreviewSplitPaid: '3/4 đã trả',
     heroPreviewPerPerson: '{price}/người',

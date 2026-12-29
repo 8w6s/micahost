@@ -46,6 +46,7 @@ export const en = {
     heroPreviewDemo: 'Preview',
     heroPreviewPlayers: 'Players',
     heroPreviewBackup: 'Backup saved · auto-sleep armed when empty',
+    heroPreviewCommand: 'say Server sleeps in 15 minutes if empty',
     heroPreviewSession: 'Tonight’s session · 3 hours, split 4 ways',
     heroPreviewSplitPaid: '3/4 paid',
     heroPreviewPerPerson: '{price}/person',

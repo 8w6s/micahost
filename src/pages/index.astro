@@ -178,13 +178,17 @@ const questions = [
                 manually without auto-cycling. */}
             <div class="hero-demo-stage">
               <div class="hero-demo-panel is-active" data-hero-panel>
-                <div class="hero-demo-log">
-                  <p><span>[23:05:14 INFO]:</span> Done (2.412s)! For help, type &quot;help&quot;</p>
-                  <p><span>[23:08:40 INFO]:</span> Player01 joined the game</p>
-                  <p><span>[23:09:02 INFO]:</span> Player02 joined the game</p>
-                  <p><span>[23:11:47 INFO]:</span> Player01 has made the advancement [Diamonds!]</p>
-                  <p class="is-ok"><span>[mica]:</span> {m.landing.heroPreviewBackup}</p>
-                  <p class="hero-demo-prompt"><span>&gt;</span> <i aria-hidden="true"></i></p>
+                <div class="hero-demo-console">
+                  <div class="hero-demo-log">
+                    <p><span class="log-time">[20:14:02]</span> <span class="log-thread">[Server thread/INFO]:</span> Done (3.184s)! For help, type &quot;help&quot;</p>
+                    <p class="is-join"><span class="log-time">[20:15:04]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>minh_anh</b> joined the game</p>
+                    <p><span class="log-time">[20:15:19]</span> <span class="log-thread">[Async Chat Thread #0/INFO]:</span> <span class="log-chat">&lt;minh_anh&gt;</span> ai còn sắt không</p>
+                    <p class="is-join"><span class="log-time">[20:16:02]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>khoa_dev</b> joined the game</p>
+                    <p><span class="log-time">[20:17:44]</span> <span class="log-thread">[Server thread/INFO]:</span> <b>minh_anh</b> has made the advancement <span class="log-adv">[Diamonds!]</span></p>
+                    <p><span class="log-time">[20:18:10]</span> <span class="log-thread">[Async Chat Thread #0/INFO]:</span> <span class="log-chat">&lt;khoa_dev&gt;</span> để tui mang qua base</p>
+                    <p class="is-ok"><span class="log-time">[20:18:31]</span> <span>[mica]:</span> {m.landing.heroPreviewBackup}</p>
+                  </div>
+                  <div class="hero-demo-cmd" aria-hidden="true"><span class="hero-demo-cmd-prompt">&gt;</span><code data-hero-cmd>{m.landing.heroPreviewCommand}</code><i class="hero-demo-caret"></i><span class="hero-demo-cmd-key">Enter</span></div>
                 </div>
               </div>
               <div class="hero-demo-panel" data-hero-panel>
@@ -394,8 +398,24 @@ const questions = [
             // Console lines arrive like a real boot log.
             running.push(animate([...panel.querySelectorAll('.hero-demo-log p')], {
               opacity: [0, 1], translateY: [4, 0],
-              duration: 260, delay: stagger(70), ease: 'outQuart',
+              duration: 240, delay: stagger(90), ease: 'outQuart',
             }));
+            // Command types itself into the input bar, then the
+            // caret keeps blinking (CSS). stopSequence restores the
+            // full SSR text so a paused demo never shows half a word.
+            const cmd = panel.querySelector<HTMLElement>('[data-hero-cmd]');
+            if (cmd) {
+              const full = cmd.dataset.full ?? cmd.textContent ?? '';
+              cmd.dataset.full = full;
+              const state = { chars: 0 };
+              cmd.textContent = '';
+              const typing = animate(state, {
+                chars: [0, full.length], duration: 1100, delay: 750,
+                ease: 'linear',
+                onUpdate: () => { cmd.textContent = full.slice(0, Math.round(state.chars)); },
+              });
+              running.push({ revert: () => { typing.revert(); cmd.textContent = full; } });
+            }
           } else if (index === 1) {
             // Sine chart draws itself; area fades in under it.
             running.push(animate(createDrawable([...panel.querySelectorAll('.hero-demo-line')]), {
