@@ -106,6 +106,7 @@ export function buildSchemaSql(db = ensureAllSchema()): string {
   // Đợt 17: IF NOT EXISTS so re-applying schema.sql (deploy retry)
   // is a no-op instead of failing mid-transaction on the first table.
   const body = rows.map((r) => `${r.sql.trim().replace(/;$/, '')
+    .replace(/^CREATE VIRTUAL TABLE /, 'CREATE VIRTUAL TABLE IF NOT EXISTS ')
     .replace(/^CREATE TABLE /, 'CREATE TABLE IF NOT EXISTS ')
     .replace(/^CREATE UNIQUE INDEX /, 'CREATE UNIQUE INDEX IF NOT EXISTS ')
     .replace(/^CREATE INDEX /, 'CREATE INDEX IF NOT EXISTS ')

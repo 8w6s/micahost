@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { RateLimiter } from './rate-limit';
 import { likeContains } from './like';
@@ -742,13 +742,29 @@ export function database() {
     db!.run(`UPDATE accounts SET username = '' WHERE username <> '' AND id NOT IN (
       SELECT MIN(id) FROM accounts WHERE username <> '' GROUP BY LOWER(username))`);
   }
-  try {
-    db!.run('CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_lower_unique ON accounts(LOWER(email))');
-  } catch {
-    console.warn('[micahost] duplicate case-insensitive emails exist; resolve them to enable accounts_email_lower_unique');
-  }
+  /* Sec round4: CREATE INDEX IF NOT EXISTS trusts whatever object
+     already carries the name — a restored/crafted DB could pre-plant a
+     plain non-unique index called accounts_email_lower_unique and the
+     real uniqueness enforcement would silently never exist. Validate
+     the stored definition; drop and recreate a wrong one. */
+  const ensureUniqueIndex = (name: string, mustContain: string[], ddl: string) => {
+    const existing = db!.query<{ sql: string | null }, [string]>(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(name)?.sql ?? null;
+    if (existing !== null) {
+      const normalized = existing.toLowerCase().replace(/\s+/g, ' ');
+      if (mustContain.every((part) => normalized.includes(part))) return;
+      console.warn(`[micahost] replacing wrong-definition index ${name}: ${existing}`);
+      db!.run(`DROP INDEX IF EXISTS "${name}"`);
+    }
+    try { db!.run(ddl); } catch {
+      console.warn(`[micahost] could not create ${name} (duplicates exist?); resolve them to enable it`);
+    }
+  };
+  ensureUniqueIndex('accounts_email_lower_unique', ['unique', 'lower(email)'],
+    'CREATE UNIQUE INDEX accounts_email_lower_unique ON accounts(LOWER(email))');
+  ensureUniqueIndex('accounts_username_unique', ['unique', 'lower(username)'],
+    "CREATE UNIQUE INDEX accounts_username_unique ON accounts(LOWER(username)) WHERE username <> ''");
   db!.run(`
-    CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
     CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       require_customer_login_otp INTEGER NOT NULL DEFAULT 0 CHECK (require_customer_login_otp IN (0, 1)),
@@ -962,33 +978,68 @@ export function database() {
      writing the guarded column itself must bring it back in range.
      Idempotent: runs every boot. FK / ON DELETE policy is unchanged
      (owner decision still open). */
+  /* Sec round4: SQLite flexible typing defeated the range-only WHEN
+     clauses — balance='-5x' (TEXT) or a BLOB compares greater than any
+     integer, so NEW.balance < 0 was false and the poisoned value was
+     stored, to be misread by later arithmetic. Guards now also require
+     typeof = 'integer'. And CREATE TRIGGER IF NOT EXISTS trusted a
+     pre-planted same-name trigger with a WHEN 0 body (crafted restore),
+     so definitions are compared and wrong ones replaced. */
+  const intCol = (col: string) => `typeof(NEW.${col}) <> 'integer'`;
   const moneyGuards: Array<[string, string, string]> = [
     // [trigger suffix, table + timing clause, WHEN condition]
-    ['accounts_balance_insert', 'BEFORE INSERT ON accounts', 'NEW.balance < 0'],
-    ['accounts_balance_update', 'BEFORE UPDATE OF balance ON accounts', 'NEW.balance < 0'],
-    ['invoices_amount_insert', 'BEFORE INSERT ON invoices', 'NEW.amount < 0'],
-    ['invoices_amount_update', 'BEFORE UPDATE OF amount ON invoices', 'NEW.amount < 0'],
-    ['orders_amount_insert', 'BEFORE INSERT ON orders', 'NEW.amount < 0 OR NEW.monthly_price < 0'],
-    ['orders_amount_update', 'BEFORE UPDATE OF amount, monthly_price ON orders', 'NEW.amount < 0 OR NEW.monthly_price < 0'],
-    ['wallet_tx_insert', 'BEFORE INSERT ON wallet_transactions', 'NEW.balance_after < 0 OR NEW.amount = 0'],
-    ['wallet_tx_update', 'BEFORE UPDATE OF balance_after, amount ON wallet_transactions', 'NEW.balance_after < 0 OR NEW.amount = 0'],
+    ['accounts_balance_insert', 'BEFORE INSERT ON accounts', `${intCol('balance')} OR NEW.balance < 0`],
+    ['accounts_balance_update', 'BEFORE UPDATE OF balance ON accounts', `${intCol('balance')} OR NEW.balance < 0`],
+    ['invoices_amount_insert', 'BEFORE INSERT ON invoices', `${intCol('amount')} OR NEW.amount < 0`],
+    ['invoices_amount_update', 'BEFORE UPDATE OF amount ON invoices', `${intCol('amount')} OR NEW.amount < 0`],
+    ['orders_amount_insert', 'BEFORE INSERT ON orders',
+      `${intCol('amount')} OR NEW.amount < 0 OR ${intCol('monthly_price')} OR NEW.monthly_price < 0`],
+    ['orders_amount_update', 'BEFORE UPDATE OF amount, monthly_price ON orders',
+      `${intCol('amount')} OR NEW.amount < 0 OR ${intCol('monthly_price')} OR NEW.monthly_price < 0`],
+    ['wallet_tx_insert', 'BEFORE INSERT ON wallet_transactions',
+      `${intCol('balance_after')} OR NEW.balance_after < 0 OR ${intCol('amount')} OR NEW.amount = 0`],
+    ['wallet_tx_update', 'BEFORE UPDATE OF balance_after, amount ON wallet_transactions',
+      `${intCol('balance_after')} OR NEW.balance_after < 0 OR ${intCol('amount')} OR NEW.amount = 0`],
     ['gateway_ledger_insert', 'BEFORE INSERT ON gateway_payment_ledger',
-      "NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')"],
+      `${intCol('amount_vnd')} OR NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')`],
     ['gateway_ledger_update', 'BEFORE UPDATE OF amount_vnd, disposition ON gateway_payment_ledger',
-      "NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')"],
+      `${intCol('amount_vnd')} OR NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')`],
     ['coupons_percent_insert', 'BEFORE INSERT ON coupons',
-      "NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)"],
+      `${intCol('discount_value')} OR (NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100))`],
     ['coupons_percent_update', 'BEFORE UPDATE OF discount_type, discount_value ON coupons',
-      "NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)"],
+      `${intCol('discount_value')} OR (NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100))`],
   ];
+  const normalizeDdl = (sql: string) => sql.toLowerCase().replace(/\s+/g, ' ').trim().replace(/;$/, '');
   for (const [suffix, clause, when] of moneyGuards) {
-    db!.run(`CREATE TRIGGER IF NOT EXISTS money_guard_${suffix}
-      ${clause} WHEN ${when}
-      BEGIN SELECT RAISE(ABORT, 'money guard: ${suffix}'); END`);
+    const name = `money_guard_${suffix}`;
+    const expected = `CREATE TRIGGER ${name} ${clause} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'money guard: ${suffix}'); END`;
+    const existing = db!.query<{ sql: string | null }, [string]>(
+      "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name)?.sql ?? null;
+    if (existing !== null && normalizeDdl(existing) === normalizeDdl(expected)) continue;
+    if (existing !== null) {
+      console.warn(`[micahost] replacing wrong-definition money guard trigger ${name}`);
+    }
+    const replace = db!.transaction(() => {
+      db!.run(`DROP TRIGGER IF EXISTS "${name}"`);
+      db!.run(expected);
+    });
+    replace.immediate();
   }
   // L8: stamp schema version so backup/restore can refuse newer files.
   const userVersion = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
   if (userVersion < DB_SCHEMA_VERSION) db.run(`PRAGMA user_version = ${DB_SCHEMA_VERSION}`);
+  /* Sec round4: the live DB holds password/session hashes and node
+     tokens, but its mode was whatever the process umask happened to
+     be (0644 under a stock container umask) while backups were
+     explicitly 0600. Pin 0600 on the file and its WAL/SHM sidecars
+     every boot (best effort on non-POSIX filesystems). */
+  if (path !== ':memory:') {
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) {
+      if (existsSync(file)) {
+        try { chmodSync(file, 0o600); } catch { /* non-POSIX fs */ }
+      }
+    }
+  }
   dbOpenedPath = path;
   return db;
 }

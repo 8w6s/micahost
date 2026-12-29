@@ -12,11 +12,11 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function makeDb(path: string, marker: string) {
   const db = new Database(path, { create: true, strict: true });
   db.run(`
-    CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT);
-    CREATE TABLE orders (id TEXT PRIMARY KEY);
-    CREATE TABLE invoices (id TEXT PRIMARY KEY);
-    CREATE TABLE services (id TEXT PRIMARY KEY);
-    CREATE TABLE catalog_products (id TEXT PRIMARY KEY);
+    CREATE TABLE accounts (id INTEGER PRIMARY KEY, email TEXT, password_hash TEXT, role TEXT);
+    CREATE TABLE orders (id TEXT PRIMARY KEY, account_id INTEGER, product_id TEXT, amount INTEGER, status TEXT);
+    CREATE TABLE invoices (id TEXT PRIMARY KEY, order_id TEXT, account_id INTEGER, number TEXT, amount INTEGER, status TEXT);
+    CREATE TABLE services (id TEXT PRIMARY KEY, order_id TEXT, account_id INTEGER, status TEXT, expires_at INTEGER);
+    CREATE TABLE catalog_products (id TEXT PRIMARY KEY, kind TEXT, name TEXT, monthly_price INTEGER);
     CREATE TABLE marker (value TEXT);
   `);
   db.query('INSERT INTO marker VALUES (?)').run(marker);
