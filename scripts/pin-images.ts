@@ -30,12 +30,43 @@ import {
   type ResolveResult,
 } from '../server/image-pinning';
 
-const args = process.argv.slice(2);
+const args = process.argv.slice(2).filter((arg) => arg !== '--');
 const flag = (name: string) => args.includes(name);
 const value = (name: string) => {
   const at = args.indexOf(name);
   return at >= 0 ? args[at + 1] : undefined;
 };
+// Đợt 17: strict flag parsing — a typo'd --chek used to run a report
+// and exit 0 (CI gate silently green), and --only without a value
+// meant "no filter" so --write pinned every egg.
+{
+  const boolFlags = ['--write', '--check', '--json', '--strict', '--help', '-h'];
+  const valueFlags = ['--only', '--tier'];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (boolFlags.includes(arg)) continue;
+    if (valueFlags.includes(arg)) {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        console.error(`images:pin: ${arg} needs a value.`);
+        process.exit(2);
+      }
+      i += 1;
+      continue;
+    }
+    console.error(`images:pin: unknown flag "${arg}". Usage: bun run images:pin -- [--write|--check] [--only egg-id,...] [--tier top|second|code] [--json] [--strict]`);
+    process.exit(2);
+  }
+  if (flag('--write') && flag('--check')) {
+    console.error('images:pin: --write and --check are mutually exclusive.');
+    process.exit(2);
+  }
+  const tierValue = value('--tier');
+  if (tierValue && !['top', 'second', 'code'].includes(tierValue)) {
+    console.error(`images:pin: --tier must be top|second|code (got "${tierValue}").`);
+    process.exit(2);
+  }
+}
 if (flag('--help') || flag('-h')) {
   console.log('Usage: bun run images:pin -- [--write|--check] [--only egg-id,...] [--tier top|second|code] [--json] [--strict]');
   process.exit(0);
@@ -50,7 +81,17 @@ if (!existsSync(eggsDir)) {
 }
 
 let refs = collectEggImageRefs(eggsDir);
-if (only?.length) refs = refs.filter((r) => only.includes(r.eggId));
+if (only?.length) {
+  // Đợt 17: a typo'd egg id in --only must fail loud, not silently
+  // narrow the run (with --strict it previously still exited 0).
+  const known = new Set(refs.map((r) => r.eggId));
+  const unknown = only.filter((id) => !known.has(id));
+  if (unknown.length) {
+    console.error(`images:pin: unknown egg id(s) in --only: ${unknown.join(', ')}`);
+    process.exit(2);
+  }
+  refs = refs.filter((r) => only.includes(r.eggId));
+}
 if (tier === 'code') refs = refs.filter((r) => r.category !== 'game' && r.category !== 'minecraft');
 else if (tier) refs = refs.filter((r) => r.tier === tier);
 if (!refs.length) {

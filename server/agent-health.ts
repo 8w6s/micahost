@@ -306,19 +306,19 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
               agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
               agent_last_error = ?, agent_version = COALESCE(?, agent_version),
               agent_features = ?, agent_protocol = ?,
-              agent_next_probe_at = ? WHERE id = ?`)
+              agent_next_probe_at = ? WHERE id = ? AND endpoint = ? AND updated_at = ?`)
             .run(status, now, now, result.latencyMs, failures, errorText, version,
               result.features ? JSON.stringify(result.features) : null,
               result.protocol ?? null,
-              now + agentProbeBackoffMs(failures, intervalMs), node.id);
+              now + agentProbeBackoffMs(failures, intervalMs), node.id, node.endpoint, node.updated_at);
         } catch {
           // Pre-migration schema without agent_features/agent_protocol.
           db.query(`UPDATE infra_nodes SET agent_status = ?, agent_last_seen_at = ?,
               agent_last_probe_at = ?, agent_latency_ms = ?, agent_consecutive_failures = ?,
               agent_last_error = ?, agent_version = COALESCE(?, agent_version),
-              agent_next_probe_at = ? WHERE id = ?`)
+              agent_next_probe_at = ? WHERE id = ? AND endpoint = ? AND updated_at = ?`)
             .run(status, now, now, result.latencyMs, failures, errorText, version,
-              now + agentProbeBackoffMs(failures, intervalMs), node.id);
+              now + agentProbeBackoffMs(failures, intervalMs), node.id, node.endpoint, node.updated_at);
         }
         if (previous !== status) {
           log.info('agent-health.transition', {
@@ -334,8 +334,8 @@ export async function probeDueAgentNodes(deps: AgentProbeDeps = {}): Promise<Age
         try {
           db.query(`UPDATE infra_nodes SET agent_status = 'down', agent_last_probe_at = ?,
               agent_latency_ms = NULL, agent_consecutive_failures = ?,
-              agent_last_error = ?, agent_next_probe_at = ? WHERE id = ?`)
-            .run(now, failures, message, now + agentProbeBackoffMs(failures, intervalMs), node.id);
+              agent_last_error = ?, agent_next_probe_at = ? WHERE id = ? AND endpoint = ? AND updated_at = ?`)
+            .run(now, failures, message, now + agentProbeBackoffMs(failures, intervalMs), node.id, node.endpoint, node.updated_at);
         } catch { /* DB gone mid-tick: next tick retries */ }
         if (previous !== 'down') {
           log.warn('agent-health.transition', {

@@ -26,20 +26,32 @@ fi
 # Pre-deploy safety: snapshot current code + DB so rollback.sh can undo
 # this deploy. Skipped on first install (nothing to snapshot yet).
 if [ -f "$APP_DIR/package.json" ]; then
-  tar -czf "$BACKUP_DIR/rollback-code-$STAMP.tar.gz" -C "$APP_DIR" \
-    package.json bun.lock astro.config.mjs tsconfig.json dist server src public scripts eggs deploy 2>/dev/null || true
-  chmod 600 "$BACKUP_DIR/rollback-code-$STAMP.tar.gz" || true
+  # Bughunt19: a failed snapshot must stop the deploy. Only archive
+  # paths that exist (missing optional dirs used to force || true).
+  SNAP_PATHS=""
+  for p in package.json bun.lock astro.config.mjs tsconfig.json dist server src public scripts eggs deploy agent; do
+    [ -e "$APP_DIR/$p" ] && SNAP_PATHS="$SNAP_PATHS $p"
+  done
+  # shellcheck disable=SC2086
+  tar -czf "$BACKUP_DIR/rollback-code-$STAMP.tar.gz" -C "$APP_DIR" $SNAP_PATHS
+  chmod 600 "$BACKUP_DIR/rollback-code-$STAMP.tar.gz"
   echo "Rollback code snapshot: $BACKUP_DIR/rollback-code-$STAMP.tar.gz"
 fi
 if [ -f "$DATA_DIR/micahost.sqlite" ] && [ -f "$APP_DIR/package.json" ]; then
   (cd "$APP_DIR" && MICAHOST_DB="$DATA_DIR/micahost.sqlite" \
     /usr/local/bin/bun run db:backup -- "$BACKUP_DIR/pre-deploy-$STAMP.sqlite") || \
-    echo "WARNING: pre-deploy DB backup failed; continuing (check disk space)"
+    { echo "ERROR: pre-deploy DB backup failed; aborting deploy" >&2; exit 1; }
 fi
 
 if [ -f "$RELEASE_TAR" ]; then
-  rm -rf "$APP_DIR/dist" "$APP_DIR/server" "$APP_DIR/src" "$APP_DIR/public" "$APP_DIR/scripts" "$APP_DIR/eggs"
-  tar -xzf "$RELEASE_TAR" -C "$APP_DIR"
+  # Bughunt19: validate + extract to staging BEFORE deleting live code.
+  tar -tzf "$RELEASE_TAR" >/dev/null
+  STAGE="$(mktemp -d /opt/micahost/.release-XXXXXX)"
+  tar -xzf "$RELEASE_TAR" -C "$STAGE"
+  [ -f "$STAGE/package.json" ] || { echo "ERROR: release tar has no package.json" >&2; rm -rf "$STAGE"; exit 1; }
+  rm -rf "$APP_DIR/dist" "$APP_DIR/server" "$APP_DIR/src" "$APP_DIR/public" "$APP_DIR/scripts" "$APP_DIR/eggs" "$APP_DIR/agent"
+  cp -a "$STAGE/." "$APP_DIR/"
+  rm -rf "$STAGE"
 fi
 
 chown -R micahost:micahost "$APP_DIR"

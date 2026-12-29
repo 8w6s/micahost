@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { database } from './accounts';
 
 /**
@@ -38,6 +38,12 @@ export function ensureIdempotencySchema(db: ReturnType<typeof database>): void {
     PRIMARY KEY (account_id, action, idempotency_key)
   )`);
   db.run('CREATE INDEX IF NOT EXISTS money_idempotency_account_created ON money_idempotency(account_id, created_at)');
+  // Owner token per claim: after a lease takeover the old executor must
+  // not settle/release/heartbeat the new owner's claim.
+  const cols = db.query<{ name: string }, []>('PRAGMA table_info(money_idempotency)').all();
+  if (!cols.some((c) => c.name === 'claim_token')) {
+    db.run('ALTER TABLE money_idempotency ADD COLUMN claim_token TEXT');
+  }
   schemaReadyFor.add(db);
 }
 
@@ -74,9 +80,15 @@ const TRANSIENT_ERRORS = new Set([
   'session full',
   'already paid',
   'payment syncing',
+  // Rate-limit/cap refusals clear with time; caching them as failed
+  // replayed the refusal for 1h to clients told to keep the same key.
+  'card topup rate limited',
+  'card topup daily cap',
+  'session not active',
+  'bundle exhausted',
 ]);
 
-type Claim<T> = { kind: 'run' } | { kind: 'replay'; value: T };
+type Claim<T> = { kind: 'run'; token: string } | { kind: 'replay'; value: T };
 
 function claim<T>(input: IdempotentInput): Claim<T> {
   const db = database();
@@ -102,23 +114,27 @@ function claim<T>(input: IdempotentInput): Claim<T> {
       if (recent >= MAX_KEYS_PER_ACCOUNT_PER_HOUR) {
         throw new Error('too many idempotency keys');
       }
+      const token = randomUUID();
       db.query(`INSERT INTO money_idempotency
-        (account_id, action, idempotency_key, fingerprint, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'pending', ?, ?)`)
-        .run(input.accountId, input.action, input.key!, input.fingerprint, now, now);
-      return { kind: 'run' };
+        (account_id, action, idempotency_key, fingerprint, status, created_at, updated_at, claim_token)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`)
+        .run(input.accountId, input.action, input.key!, input.fingerprint, now, now, token);
+      return { kind: 'run', token };
     }
     if (existing.fingerprint !== input.fingerprint) throw new Error('idempotency conflict');
     if (existing.status === 'pending') {
       if (now - existing.updated_at <= IDEMPOTENCY_PENDING_LEASE_MS) {
         throw new Error('idempotency in progress');
       }
-      // Lease expired: previous executor is presumed crashed; take over.
+      // Lease expired: previous executor is presumed crashed; take over
+      // with a fresh owner token so the old executor can no longer
+      // settle/release/heartbeat this claim if it turns out alive.
+      const token = randomUUID();
       db.query(
-        `UPDATE money_idempotency SET updated_at = ?
+        `UPDATE money_idempotency SET updated_at = ?, claim_token = ?
          WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`,
-      ).run(now, input.accountId, input.action, input.key!);
-      return { kind: 'run' };
+      ).run(now, token, input.accountId, input.action, input.key!);
+      return { kind: 'run', token };
     }
     const stored = existing.result_json ? JSON.parse(existing.result_json) as unknown : null;
     if (existing.status === 'failed') {
@@ -130,21 +146,21 @@ function claim<T>(input: IdempotentInput): Claim<T> {
   return run.immediate();
 }
 
-function settle(input: IdempotentInput, status: 'completed' | 'failed', payload: unknown): void {
+function settle(input: IdempotentInput, token: string, status: 'completed' | 'failed', payload: unknown): void {
   const db = database();
   ensureIdempotencySchema(db);
   db.query(`UPDATE money_idempotency SET status = ?, result_json = ?, updated_at = ?
-    WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`)
+    WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending' AND claim_token = ?`)
     .run(status, JSON.stringify(payload ?? null), Date.now(),
-      input.accountId, input.action, input.key!);
+      input.accountId, input.action, input.key!, token);
 }
 
-function releaseClaim(input: IdempotentInput): void {
+function releaseClaim(input: IdempotentInput, token: string): void {
   const db = database();
   ensureIdempotencySchema(db);
   db.query(`DELETE FROM money_idempotency
-    WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`)
-    .run(input.accountId, input.action, input.key!);
+    WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending' AND claim_token = ?`)
+    .run(input.accountId, input.action, input.key!, token);
 }
 
 /**
@@ -155,27 +171,29 @@ function releaseClaim(input: IdempotentInput): void {
  */
 function settleBestEffort(
   input: IdempotentInput,
+  token: string,
   status: 'completed' | 'failed',
   payload: unknown,
 ): void {
   try {
-    settle(input, status, payload);
+    settle(input, token, status, payload);
   } catch {
     try {
-      settle(input, status, payload);
+      settle(input, token, status, payload);
     } catch (error) {
       console.error('idempotency settle failed', input.action, error);
     }
   }
 }
 
-function handleFailure(input: IdempotentInput, error: unknown): never {
+function handleFailure(input: IdempotentInput, token: string, error: unknown): never {
   const message = error instanceof Error ? error.message : 'request failed';
   // B9: 'location out of stock: <region>' carries a suffix — prefix match.
-  if (TRANSIENT_ERRORS.has(message) || message.startsWith('location out of stock')) {
-    try { releaseClaim(input); } catch { /* lease will expire */ }
+  if (TRANSIENT_ERRORS.has(message) || message.startsWith('location out of stock')
+    || message.startsWith('card topup rate limited')) {
+    try { releaseClaim(input, token); } catch { /* lease will expire */ }
   } else {
-    settleBestEffort(input, 'failed', { error: message });
+    settleBestEffort(input, token, 'failed', { error: message });
   }
   throw error;
 }
@@ -191,10 +209,10 @@ export function runIdempotentSync<T>(input: IdempotentInput, fn: () => T): T {
   if (claimed.kind === 'replay') return claimed.value;
   try {
     const value = fn();
-    settleBestEffort(input, 'completed', value);
+    settleBestEffort(input, claimed.token, 'completed', value);
     return value;
   } catch (error) {
-    return handleFailure(input, error);
+    return handleFailure(input, claimed.token, error);
   }
 }
 
@@ -209,17 +227,17 @@ export async function runIdempotent<T>(input: IdempotentInput, fn: () => Promise
     try {
       database().query(
         `UPDATE money_idempotency SET updated_at = ?
-         WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending'`,
-      ).run(Date.now(), input.accountId, input.action, input.key!);
+         WHERE account_id = ? AND action = ? AND idempotency_key = ? AND status = 'pending' AND claim_token = ?`,
+      ).run(Date.now(), input.accountId, input.action, input.key!, claimed.token);
     } catch { /* best effort */ }
   }, 30_000);
   heartbeat.unref?.();
   try {
     const value = await fn();
-    settleBestEffort(input, 'completed', value);
+    settleBestEffort(input, claimed.token, 'completed', value);
     return value;
   } catch (error) {
-    return handleFailure(input, error);
+    return handleFailure(input, claimed.token, error);
   } finally {
     clearInterval(heartbeat);
   }

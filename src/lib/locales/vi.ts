@@ -563,6 +563,8 @@ export const vi = {
     printInvoice: 'In hóa đơn / Lưu PDF',
     confirmTitle: 'Xác nhận thao tác',
     confirmContinue: 'Tiếp tục',
+    flashGenericError: 'Có lỗi xảy ra. Vui lòng thử lại.',
+    flashGenericSaved: 'Đã lưu thay đổi.',
     groups: {
       overview: 'Tổng quan',
       store: 'Cửa hàng',

@@ -138,7 +138,13 @@ export function collectHealth(deps: HealthDeps = {}): HealthReport {
     const beats = deps.heartbeats ?? getHeartbeats();
     schedulers = beats.map((beat) => {
       const ageMs = Math.max(0, now - beat.lastRunAt);
-      const ok = ageMs <= beat.intervalMs * STALE_FACTOR + STALE_SLACK_MS;
+      // Bughunt16: a scheduler throwing every tick is not healthy just
+      // because it keeps ticking — unresolved error since last success
+      // degrades health until a tick succeeds again.
+      const unresolvedError = beat.lastErrorAt !== null
+        && beat.lastErrorAt > (beat.lastSuccessAt ?? 0);
+      const ok = ageMs <= beat.intervalMs * STALE_FACTOR + STALE_SLACK_MS
+        && !unresolvedError;
       if (!ok) degrade();
       return {
         name: beat.name,

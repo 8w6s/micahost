@@ -15,6 +15,30 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statS
 import { join, resolve } from 'node:path';
 
 const ROOT = process.cwd();
+// Đợt 17 guards: this loop lets an agent edit + auto-commit the
+// checkout. Never run it against a production host, from the wrong
+// directory, or over the operator's uncommitted WIP (commitChanges
+// stages whole trees, so pre-existing dirty files would be swept
+// into an "overnight:" commit). Numeric env must be sane or the loop
+// spins / kills the agent instantly.
+if (process.env.NODE_ENV === 'production' || process.env.MICAHOST_ENV === 'production') {
+  console.error('overnight: refusing to run with production env — this is a dev-only agent loop.');
+  process.exit(2);
+}
+if (!existsSync(join(ROOT, 'package.json')) || !existsSync(join(ROOT, 'scripts', 'overnight.ts'))) {
+  console.error(`overnight: ${ROOT} is not the micahost repo root; run from the repo root.`);
+  process.exit(2);
+}
+function positiveEnvMs(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    console.error(`overnight: ${name} must be a positive number (got "${raw}").`);
+    process.exit(2);
+  }
+  return value;
+}
 const WEB = process.env.OVERNIGHT_WEB_URL ?? 'http://127.0.0.1:4328';
 const API = process.env.OVERNIGHT_API_URL ?? 'http://127.0.0.1:3001';
 const LOG_PATH = resolve(ROOT, 'data/overnight.log');
@@ -22,12 +46,12 @@ const AGENT_LOG_PATH = resolve(ROOT, 'data/overnight-agent.log');
 const STATUS_PATH = resolve(ROOT, 'data/overnight-status.json');
 const BACKLOG_PATH = resolve(ROOT, 'data/overnight-backlog.md');
 const FINDINGS_PATH = resolve(ROOT, 'data/overnight-findings.md');
-const CYCLE_MS = Number(process.env.OVERNIGHT_CYCLE_MS ?? 30_000);
-const CHECK_EVERY = Number(process.env.OVERNIGHT_CHECK_EVERY ?? 10);
+const CYCLE_MS = positiveEnvMs('OVERNIGHT_CYCLE_MS', 30_000);
+const CHECK_EVERY = Math.max(1, Math.floor(positiveEnvMs('OVERNIGHT_CHECK_EVERY', 10)));
 const AGENT_ENABLED = process.env.OVERNIGHT_AGENT !== '0';
-const AGENT_TIMEOUT_MS = Number(process.env.OVERNIGHT_AGENT_TIMEOUT_MS ?? 20 * 60_000);
+const AGENT_TIMEOUT_MS = positiveEnvMs('OVERNIGHT_AGENT_TIMEOUT_MS', 20 * 60_000);
 const COMMIT_ENABLED = process.env.OVERNIGHT_COMMIT !== '0';
-const AGENT_BACKOFF_MS = Number(process.env.OVERNIGHT_AGENT_BACKOFF_MS ?? 6 * 3600_000);
+const AGENT_BACKOFF_MS = positiveEnvMs('OVERNIGHT_AGENT_BACKOFF_MS', 6 * 3600_000);
 let agentBackoffUntil = 0;
 let agentBackoffReason = '';
 
@@ -235,8 +259,14 @@ Quy tắc bắt buộc:
 - Kết thúc bằng tóm tắt ngắn các file đã sửa và kết quả kiểm tra.`;
 }
 
+let dirtyAtStart: Set<string> | null = null;
 function commitChanges(task: string) {
   if (!COMMIT_ENABLED) return { ok: true, detail: 'commit disabled' };
+  // Đợt 17: never sweep the operator's pre-existing WIP (or anything
+  // they staged themselves) into an overnight commit.
+  if (dirtyAtStart && dirtyAtStart.size > 0) {
+    return { ok: false, detail: `working tree was dirty at start (${dirtyAtStart.size} path(s)); refusing to auto-commit over operator WIP — commit/stash first or set OVERNIGHT_COMMIT=0` };
+  }
   const paths = ['src', 'server', 'scripts', 'public', 'package.json', 'README.md', 'astro.config.mjs'];
   const add = runCommand(['git', 'add', '--', ...paths], 60_000);
   if (!add.ok) return { ok: false, detail: `git add failed: ${add.detail}` };
@@ -410,6 +440,15 @@ async function localCycle(cycle: number) {
 }
 
 async function main() {
+  const status = runCommand(['git', 'status', '--porcelain'], 30_000);
+  dirtyAtStart = new Set(status.ok
+    ? status.output.split('\n').map((line) => line.slice(3).trim()).filter(Boolean)
+      // data/ is the loop's own scratch (backlog/logs), not operator WIP.
+      .filter((path) => !path.startsWith('data/'))
+    : []);
+  if (dirtyAtStart.size > 0) {
+    log(`overnight: working tree dirty at start (${[...dirtyAtStart].slice(0, 10).join(', ')}); auto-commit disabled for this run to protect operator WIP.`);
+  }
   log(`overnight loop started: web=${WEB} api=${API} cycle=${CYCLE_MS}ms agent=${AGENT_ENABLED ? 'codex' : 'off'} commit=${COMMIT_ENABLED}`);
   let cycle = 0;
   let totalSiteFailures = 0;

@@ -17,10 +17,12 @@ import type { MicaEgg } from './mica-egg';
 import {
   buildAgentEggProvision, createAgentBackupArchive, getAgentServerStatus,
   restoreAgentBackupArchive, runAgentPower, sendAgentConsoleCommand,
+  type RestoreArchiveOptions,
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
   parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  rollbackRestorePaths,
   type ServiceBackup,
 } from './service-backups';
 import {
@@ -506,7 +508,8 @@ export interface SnapDeps {
     stream: ReadableStream<Uint8Array>; included: string[]; skipped: string[]; entries: number;
   }>;
   restore: (node: InfraNode, containerId: string, paths: string[],
-    archive: ReadableStream<Uint8Array>, maxBytes?: number) => Promise<{ files: number; dirs: number; bytes: number }>;
+    archive: ReadableStream<Uint8Array>, maxBytes?: number,
+    options?: RestoreArchiveOptions) => Promise<{ files: number; dirs: number; bytes: number }>;
   inspectRunning: (node: InfraNode, containerId: string) => Promise<boolean>;
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') => Promise<void>;
   consoleCommand: (node: InfraNode, containerId: string, command: string) => Promise<void>;
@@ -1070,12 +1073,17 @@ async function importSnapshotInner(
         const safetyFile = resolveBackupDownload(serviceId, safety.id, ctx.account_id);
         /* Rollback intentionally clears the FULL safety path set, not
            only included_paths: a path absent before the import but
-           created by it must be removed again to undo the import. */
+           created by it must be removed again to undo the import.
+           Absent-before paths go as clearPaths — the safety archive
+           cannot contain them, so as restore paths they trip the
+           agent coverage guard and no rollback happens at all. */
+        const rollback = rollbackRestorePaths(safety, support.paths);
         await deps.restore(
           support.node, ctx.docker_container_id!,
-          safety.paths.length ? safety.paths : support.paths,
+          rollback.paths,
           fileReadableStream(safetyFile.filePath),
-          capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes);
+          capsFor(cfg, ctx.disk, ctx.panel_type).maxTotalBytes,
+          { clearPaths: rollback.clearPaths });
         restoreAddonRows(serviceId, oldAddons, oldPack, oldPackFiles);
         restoreEnvOverrides(serviceId, manifestKeys, oldEnvOverrides);
         log.error('snap.import_failed', { serviceId, message });

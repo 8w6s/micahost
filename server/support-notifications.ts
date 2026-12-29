@@ -144,11 +144,19 @@ export function isCopyrightTicketSubject(subject: string): boolean {
 export function isSecurityTicketSubject(subject: string): boolean {
   const flat = subject
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u0300-\u036f\u200b-\u200f\u202a-\u202e\ufeff]/g, '')
     .replace(/đ/g, 'd').replace(/Đ/g, 'D')
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/[-_]+/g, ' ');
+  // Beyond the published tag position: reporters write "Báo cáo bảo
+  // mật: IDOR…" / "Critical security: …" naturally. But a plain
+  // question about account security ("Hỏi về bảo mật tài khoản") is a
+  // normal ticket and keeps its subject (hunt69).
   return /^\s*[[({\u3010]?\s*(bao mat|security|lo hong|vulnerability|bug bounty)\b/.test(flat)
-    || /[[({\u3010]\s*(bao mat|security|lo hong|vulnerability|bug bounty)\s*[\])}\u3011]/.test(flat);
+    || /[[({\u3010]\s*(bao mat|security|lo hong|vulnerability|bug bounty)\s*[\])}\u3011]/.test(flat)
+    || /\b(bao mat|security|lo hong|vulnerability|bug bounty)\s*:/.test(flat)
+    || /\b(bao cao|report|phat hien|found|critical|nghiem trong)\b[^.]{0,40}\b(bao mat|security|lo hong|vulnerability)\b/.test(flat)
+    || /\b(idor|xss|csrf|sql injection|rce|ssrf|auth bypass|privilege escalation)\b/.test(flat);
 }
 
 /** Subject safe to quote in notification email, or null to redact. */

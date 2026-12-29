@@ -3,17 +3,19 @@
 -- (server/schema.ts ensureAllSchema). Do not edit by hand; regenerate
 -- after any schema change. server/schema-sql.test.ts enforces sync.
 -- Schema version (PRAGMA user_version): 1
--- Objects: 74 tables, 87 indexes.
+-- Objects: 75 tables, 89 indexes.
 -- Usage: sqlite3 micahost.sqlite < schema.sql
 --        (or point MICAHOST_DB at the file and boot; migrations are
---        idempotent, so applying this first is optional but supported.)
+--        idempotent, so applying this first is optional but supported.
+--        DDL uses IF NOT EXISTS, so re-applying is a no-op — it does
+--        NOT upgrade an existing older schema; boot migrations do.)
 
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
 BEGIN TRANSACTION;
-CREATE TABLE abuse_reports (
+CREATE TABLE IF NOT EXISTS abuse_reports (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -28,16 +30,16 @@ CREATE TABLE abuse_reports (
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       resolved_at INTEGER
-    );
+    , suspended_service INTEGER NOT NULL DEFAULT 0, prev_service_status TEXT NOT NULL DEFAULT '');
 
-CREATE TABLE accounts (
+CREATE TABLE IF NOT EXISTS accounts (
       id INTEGER PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'admin'))
     , staff_role_id TEXT, balance INTEGER NOT NULL DEFAULT 0, full_name TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT 0, banned_at INTEGER, ban_reason TEXT NOT NULL DEFAULT '', email_verified_at INTEGER, password_set INTEGER NOT NULL DEFAULT 1);
 
-CREATE TABLE admin_audit_logs (
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       actor_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
       actor_email TEXT NOT NULL DEFAULT 'system',
@@ -48,7 +50,7 @@ CREATE TABLE admin_audit_logs (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE card_topups (
+CREATE TABLE IF NOT EXISTS card_topups (
     id TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     provider TEXT NOT NULL DEFAULT '',
@@ -74,7 +76,7 @@ CREATE TABLE card_topups (
     updated_at INTEGER NOT NULL
   );
 
-CREATE TABLE catalog_products (
+CREATE TABLE IF NOT EXISTS catalog_products (
       id TEXT PRIMARY KEY,
       kind TEXT NOT NULL CHECK (kind IN ('hosting', 'vps')),
       name TEXT NOT NULL,
@@ -93,7 +95,7 @@ CREATE TABLE catalog_products (
       updated_at INTEGER NOT NULL
     , panel_type TEXT NOT NULL DEFAULT 'web', location_stock TEXT NOT NULL DEFAULT '{}', setup_fee INTEGER NOT NULL DEFAULT 0, is_preorder INTEGER NOT NULL DEFAULT 0, preorder_days INTEGER NOT NULL DEFAULT 7, cpu_group TEXT NOT NULL DEFAULT '', network_spec TEXT NOT NULL DEFAULT '', ram_type TEXT NOT NULL DEFAULT '', storage_spec TEXT NOT NULL DEFAULT '', product_code TEXT);
 
-CREATE TABLE checkout_submissions (
+CREATE TABLE IF NOT EXISTS checkout_submissions (
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       idempotency_key TEXT NOT NULL,
       order_id TEXT NOT NULL UNIQUE REFERENCES orders(id) ON DELETE CASCADE,
@@ -102,13 +104,13 @@ CREATE TABLE checkout_submissions (
       PRIMARY KEY (account_id, idempotency_key)
     );
 
-CREATE TABLE code_cpu_samples (
+CREATE TABLE IF NOT EXISTS code_cpu_samples (
     service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
     at INTEGER NOT NULL,
     cpu_pct_of_cap REAL NOT NULL
   );
 
-CREATE TABLE code_usage_state (
+CREATE TABLE IF NOT EXISTS code_usage_state (
     service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
     period_key TEXT NOT NULL,
     tx_bytes_period INTEGER NOT NULL DEFAULT 0,
@@ -121,7 +123,7 @@ CREATE TABLE code_usage_state (
     updated_at INTEGER NOT NULL
   , rx_bytes_period INTEGER NOT NULL DEFAULT 0, period_start INTEGER, period_end INTEGER, anchor_day INTEGER, quota_gb INTEGER, egress_mbps INTEGER, throttled_mbps INTEGER, shaping_applied INTEGER NOT NULL DEFAULT 0, shaping_method TEXT, shaping_reason TEXT, accounting_source TEXT NOT NULL DEFAULT 'sampler');
 
-CREATE TABLE coupons (
+CREATE TABLE IF NOT EXISTS coupons (
       code TEXT PRIMARY KEY,
       description TEXT NOT NULL DEFAULT '',
       discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'fixed')),
@@ -136,13 +138,13 @@ CREATE TABLE coupons (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE custom_plan_pricing (
+CREATE TABLE IF NOT EXISTS custom_plan_pricing (
       kind TEXT PRIMARY KEY,
       config_json TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE customer_ssh_keys (
+CREATE TABLE IF NOT EXISTS customer_ssh_keys (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       label TEXT NOT NULL,
@@ -152,7 +154,7 @@ CREATE TABLE customer_ssh_keys (
       UNIQUE (account_id, fingerprint)
     );
 
-CREATE TABLE device_telemetry (
+CREATE TABLE IF NOT EXISTS device_telemetry (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account_id INTEGER,
       viewport_w INTEGER NOT NULL,
@@ -168,7 +170,7 @@ CREATE TABLE device_telemetry (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE egg_recipe_installs (
+CREATE TABLE IF NOT EXISTS egg_recipe_installs (
       id TEXT PRIMARY KEY,
       recipe_id TEXT NOT NULL REFERENCES egg_recipes(id),
       version INTEGER NOT NULL,
@@ -182,7 +184,7 @@ CREATE TABLE egg_recipe_installs (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE egg_recipe_reports (
+CREATE TABLE IF NOT EXISTS egg_recipe_reports (
       id TEXT PRIMARY KEY,
       recipe_id TEXT NOT NULL REFERENCES egg_recipes(id) ON DELETE CASCADE,
       reporter_account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -191,7 +193,7 @@ CREATE TABLE egg_recipe_reports (
       UNIQUE (recipe_id, reporter_account_id)
     );
 
-CREATE TABLE egg_recipe_versions (
+CREATE TABLE IF NOT EXISTS egg_recipe_versions (
       recipe_id TEXT NOT NULL REFERENCES egg_recipes(id) ON DELETE CASCADE,
       version INTEGER NOT NULL CHECK (version >= 1),
       payload TEXT NOT NULL,
@@ -202,7 +204,7 @@ CREATE TABLE egg_recipe_versions (
       PRIMARY KEY (recipe_id, version)
     );
 
-CREATE TABLE egg_recipes (
+CREATE TABLE IF NOT EXISTS egg_recipes (
       id TEXT PRIMARY KEY,
       owner_account_id INTEGER NOT NULL REFERENCES accounts(id),
       name TEXT NOT NULL,
@@ -219,7 +221,7 @@ CREATE TABLE egg_recipes (
       updated_at INTEGER NOT NULL
     , appeal_at INTEGER);
 
-CREATE TABLE email_logs (
+CREATE TABLE IF NOT EXISTS email_logs (
       id INTEGER PRIMARY KEY,
       recipient TEXT NOT NULL,
       subject TEXT NOT NULL,
@@ -228,7 +230,7 @@ CREATE TABLE email_logs (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE game_subdomain_holds (
+CREATE TABLE IF NOT EXISTS game_subdomain_holds (
     name TEXT PRIMARY KEY,
     account_id INTEGER NOT NULL,
     service_id TEXT,
@@ -237,7 +239,7 @@ CREATE TABLE game_subdomain_holds (
     created_at INTEGER NOT NULL
   );
 
-CREATE TABLE game_subdomains (
+CREATE TABLE IF NOT EXISTS game_subdomains (
     id TEXT PRIMARY KEY,
     service_id TEXT NOT NULL,
     account_id INTEGER NOT NULL,
@@ -264,7 +266,7 @@ CREATE TABLE game_subdomains (
     updated_at INTEGER NOT NULL
   , sync_version INTEGER NOT NULL DEFAULT 0, sync_claim_token TEXT NOT NULL DEFAULT '', sync_claim_expires_at INTEGER NOT NULL DEFAULT 0);
 
-CREATE TABLE gateway_payment_ledger (
+CREATE TABLE IF NOT EXISTS gateway_payment_ledger (
     id TEXT PRIMARY KEY,
     provider TEXT NOT NULL,
     external_id TEXT NOT NULL,
@@ -276,7 +278,7 @@ CREATE TABLE gateway_payment_ledger (
     UNIQUE (provider, external_id)
   );
 
-CREATE TABLE infra_nodes (
+CREATE TABLE IF NOT EXISTS infra_nodes (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       driver TEXT NOT NULL CHECK (driver IN ('proxmox', 'docker', 'mica-agent')),
@@ -292,7 +294,7 @@ CREATE TABLE infra_nodes (
       updated_at INTEGER NOT NULL
     , nat_enabled INTEGER NOT NULL DEFAULT 0, nat_public_host TEXT NOT NULL DEFAULT '', nat_port_start INTEGER NOT NULL DEFAULT 20000, nat_port_end INTEGER NOT NULL DEFAULT 29999, nat_ports_per_vps INTEGER NOT NULL DEFAULT 20, nat_internal_cidr TEXT NOT NULL DEFAULT '10.10.0.0/24', agent_status TEXT NOT NULL DEFAULT 'unknown', agent_last_seen_at INTEGER, agent_last_probe_at INTEGER, agent_latency_ms INTEGER, agent_consecutive_failures INTEGER NOT NULL DEFAULT 0, agent_last_error TEXT, agent_version TEXT, agent_next_probe_at INTEGER, agent_features TEXT, agent_protocol INTEGER);
 
-CREATE TABLE invoice_payment_details (
+CREATE TABLE IF NOT EXISTS invoice_payment_details (
       invoice_id TEXT PRIMARY KEY NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
       bank_name TEXT NOT NULL,
       bank_bin TEXT NOT NULL,
@@ -308,7 +310,7 @@ CREATE TABLE invoice_payment_details (
       sepay_memo_prefix TEXT NOT NULL DEFAULT ''
     );
 
-CREATE TABLE invoices (
+CREATE TABLE IF NOT EXISTS invoices (
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL REFERENCES orders(id),
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -322,7 +324,7 @@ CREATE TABLE invoices (
       UNIQUE (order_id, period_start)
     );
 
-CREATE TABLE ip_pool (
+CREATE TABLE IF NOT EXISTS ip_pool (
       id TEXT PRIMARY KEY,
       ip_address TEXT NOT NULL UNIQUE,
       cidr_prefix INTEGER NOT NULL DEFAULT 24 CHECK (cidr_prefix BETWEEN 8 AND 128),
@@ -337,7 +339,7 @@ CREATE TABLE ip_pool (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE login_history (
+CREATE TABLE IF NOT EXISTS login_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       token_hash TEXT NOT NULL DEFAULT '',
@@ -346,7 +348,7 @@ CREATE TABLE login_history (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE login_otp_challenges (
+CREATE TABLE IF NOT EXISTS login_otp_challenges (
       challenge_id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       code_hash TEXT NOT NULL,
@@ -356,7 +358,7 @@ CREATE TABLE login_otp_challenges (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE modrinth_image_cache (
+CREATE TABLE IF NOT EXISTS modrinth_image_cache (
       url_hash TEXT PRIMARY KEY,
       url TEXT NOT NULL,
       content_type TEXT NOT NULL DEFAULT '',
@@ -368,13 +370,13 @@ CREATE TABLE modrinth_image_cache (
       accessed_at INTEGER
     );
 
-CREATE TABLE modular_ui_config (
+CREATE TABLE IF NOT EXISTS modular_ui_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       config_json TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE money_idempotency (
+CREATE TABLE IF NOT EXISTS money_idempotency (
     account_id INTEGER NOT NULL,
     action TEXT NOT NULL,
     idempotency_key TEXT NOT NULL,
@@ -382,11 +384,11 @@ CREATE TABLE money_idempotency (
     status TEXT NOT NULL CHECK (status IN ('pending', 'completed', 'failed')),
     result_json TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL, claim_token TEXT,
     PRIMARY KEY (account_id, action, idempotency_key)
   );
 
-CREATE TABLE node_token_rotations (
+CREATE TABLE IF NOT EXISTS node_token_rotations (
     node_id TEXT PRIMARY KEY,
     pending_token TEXT NOT NULL DEFAULT '',
     previous_token TEXT NOT NULL DEFAULT '',
@@ -396,7 +398,7 @@ CREATE TABLE node_token_rotations (
     grace_expires_at INTEGER
   );
 
-CREATE TABLE orders (
+CREATE TABLE IF NOT EXISTS orders (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       product_id TEXT NOT NULL REFERENCES catalog_products(id),
@@ -418,7 +420,7 @@ CREATE TABLE orders (
       ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)
     , panel_type TEXT NOT NULL DEFAULT 'web', setup_fee INTEGER NOT NULL DEFAULT 0, coupon_code TEXT, discount_amount INTEGER NOT NULL DEFAULT 0, selected_os TEXT);
 
-CREATE TABLE ovh_provisioning (
+CREATE TABLE IF NOT EXISTS ovh_provisioning (
     id TEXT PRIMARY KEY,
     plan_id TEXT NOT NULL,
     region TEXT NOT NULL,
@@ -439,14 +441,14 @@ CREATE TABLE ovh_provisioning (
     updated_at INTEGER NOT NULL
   , claim_token TEXT NOT NULL DEFAULT '', claim_expires_at INTEGER NOT NULL DEFAULT 0, install_task_id INTEGER, checkout_attempted_at INTEGER, known_servers TEXT NOT NULL DEFAULT '[]', provider_id TEXT NOT NULL DEFAULT 'ovh', order_ref TEXT NOT NULL DEFAULT '', quote_monthly_usd REAL, quote_setup_usd REAL, install_task_ref TEXT NOT NULL DEFAULT '', last_op TEXT NOT NULL DEFAULT '', last_op_at INTEGER, last_op_detail TEXT NOT NULL DEFAULT '', orphan_refs TEXT NOT NULL DEFAULT '{}');
 
-CREATE TABLE password_reset_tokens (
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
       token_hash TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE payment_gateway_transactions (
+CREATE TABLE IF NOT EXISTS payment_gateway_transactions (
       id TEXT PRIMARY KEY,
       provider TEXT NOT NULL CHECK (provider IN ('sepay', 'crypto', 'paypal')),
       external_id TEXT NOT NULL,
@@ -458,7 +460,7 @@ CREATE TABLE payment_gateway_transactions (
       UNIQUE (provider, external_id)
     );
 
-CREATE TABLE payment_reconciliation_holds (
+CREATE TABLE IF NOT EXISTS payment_reconciliation_holds (
     id TEXT PRIMARY KEY,
     provider TEXT NOT NULL,
     external_id TEXT NOT NULL,
@@ -471,17 +473,16 @@ CREATE TABLE payment_reconciliation_holds (
     created_at INTEGER NOT NULL,
     resolved_at INTEGER,
     resolved_by INTEGER,
-    resolution_note TEXT NOT NULL DEFAULT '',
-    UNIQUE(provider, external_id)
+    resolution_note TEXT NOT NULL DEFAULT ''
   );
 
-CREATE TABLE payment_review_notes (
+CREATE TABLE IF NOT EXISTS payment_review_notes (
       payment_id TEXT PRIMARY KEY NOT NULL REFERENCES payments(id) ON DELETE CASCADE,
       note TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE payments (
+CREATE TABLE IF NOT EXISTS payments (
       id TEXT PRIMARY KEY,
       invoice_id TEXT NOT NULL REFERENCES invoices(id),
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -492,7 +493,7 @@ CREATE TABLE payments (
       reviewed_by INTEGER REFERENCES accounts(id)
     , method TEXT NOT NULL DEFAULT 'bank_transfer', metadata TEXT);
 
-CREATE TABLE paypal_checkout_orders (
+CREATE TABLE IF NOT EXISTS paypal_checkout_orders (
       paypal_order_id TEXT PRIMARY KEY,
       invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -508,7 +509,7 @@ CREATE TABLE paypal_checkout_orders (
       captured_at INTEGER
     );
 
-CREATE TABLE pending_customer_emails (
+CREATE TABLE IF NOT EXISTS pending_customer_emails (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL,
       vi_subject TEXT NOT NULL,
@@ -519,7 +520,7 @@ CREATE TABLE pending_customer_emails (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE plan_interest (
+CREATE TABLE IF NOT EXISTS plan_interest (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
@@ -535,7 +536,7 @@ CREATE TABLE plan_interest (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE plan_waitlist (
+CREATE TABLE IF NOT EXISTS plan_waitlist (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
@@ -550,7 +551,7 @@ CREATE TABLE plan_waitlist (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE proxmox_provision_jobs (
+CREATE TABLE IF NOT EXISTS proxmox_provision_jobs (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       actor_account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -565,7 +566,7 @@ CREATE TABLE proxmox_provision_jobs (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE rental_guest_links (
+CREATE TABLE IF NOT EXISTS rental_guest_links (
       jti TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
       created_by INTEGER NOT NULL REFERENCES accounts(id),
@@ -574,7 +575,7 @@ CREATE TABLE rental_guest_links (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE rental_guest_refund_holds (
+CREATE TABLE IF NOT EXISTS rental_guest_refund_holds (
     id TEXT PRIMARY KEY,
     session_id TEXT,
     payment_id TEXT,
@@ -591,7 +592,7 @@ CREATE TABLE rental_guest_refund_holds (
     resolution_note TEXT NOT NULL DEFAULT ''
   );
 
-CREATE TABLE rental_session_members (
+CREATE TABLE IF NOT EXISTS rental_session_members (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -606,7 +607,7 @@ CREATE TABLE rental_session_members (
       UNIQUE (session_id, account_id)
     );
 
-CREATE TABLE rental_session_notices (
+CREATE TABLE IF NOT EXISTS rental_session_notices (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
@@ -617,7 +618,7 @@ CREATE TABLE rental_session_notices (
       read_at INTEGER
     );
 
-CREATE TABLE rental_session_payments (
+CREATE TABLE IF NOT EXISTS rental_session_payments (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES rental_sessions(id) ON DELETE CASCADE,
       kind TEXT NOT NULL CHECK (kind IN ('guest_share', 'extend')),
@@ -634,7 +635,7 @@ CREATE TABLE rental_session_payments (
       credited_at INTEGER
     );
 
-CREATE TABLE rental_sessions (
+CREATE TABLE IF NOT EXISTS rental_sessions (
       id TEXT PRIMARY KEY,
       host_account_id INTEGER NOT NULL REFERENCES accounts(id),
       product_id TEXT NOT NULL REFERENCES catalog_products(id),
@@ -660,7 +661,7 @@ CREATE TABLE rental_sessions (
       updated_at INTEGER NOT NULL
     , bundle_id TEXT, warned_15m_at INTEGER, power_synced_at INTEGER, power_attempts INTEGER NOT NULL DEFAULT 0, power_claim_until INTEGER, provisioned_at INTEGER, provision_deadline_at INTEGER, is_promo INTEGER NOT NULL DEFAULT 0);
 
-CREATE TABLE security_settings (
+CREATE TABLE IF NOT EXISTS security_settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       require_customer_login_otp INTEGER NOT NULL DEFAULT 0 CHECK (require_customer_login_otp IN (0, 1)),
       otp_ttl_minutes INTEGER NOT NULL DEFAULT 10 CHECK (otp_ttl_minutes BETWEEN 3 AND 60),
@@ -669,7 +670,7 @@ CREATE TABLE security_settings (
       updated_at INTEGER NOT NULL DEFAULT 0
     );
 
-CREATE TABLE server_schedules (
+CREATE TABLE IF NOT EXISTS server_schedules (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -688,7 +689,7 @@ CREATE TABLE server_schedules (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE service_addons (
+CREATE TABLE IF NOT EXISTS service_addons (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       source TEXT NOT NULL CHECK (source IN ('modrinth', 'hangar')),
@@ -713,7 +714,7 @@ CREATE TABLE service_addons (
       UNIQUE (service_id, source, kind, project_id)
     );
 
-CREATE TABLE service_backups (
+CREATE TABLE IF NOT EXISTS service_backups (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -732,7 +733,7 @@ CREATE TABLE service_backups (
       completed_at INTEGER
     );
 
-CREATE TABLE service_code_env (
+CREATE TABLE IF NOT EXISTS service_code_env (
     service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
     key TEXT NOT NULL,
     value TEXT NOT NULL,
@@ -741,7 +742,7 @@ CREATE TABLE service_code_env (
     PRIMARY KEY (service_id, key)
   );
 
-CREATE TABLE service_domains (
+CREATE TABLE IF NOT EXISTS service_domains (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -752,14 +753,14 @@ CREATE TABLE service_domains (
       updated_at INTEGER NOT NULL
     , verification_status TEXT NOT NULL DEFAULT 'verified', verification_token TEXT NOT NULL DEFAULT '', verified_at INTEGER);
 
-CREATE TABLE service_env_overrides (
+CREATE TABLE IF NOT EXISTS service_env_overrides (
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       key TEXT NOT NULL,
       value TEXT NOT NULL,
       PRIMARY KEY (service_id, key)
     );
 
-CREATE TABLE service_events (
+CREATE TABLE IF NOT EXISTS service_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       actor_account_id INTEGER REFERENCES accounts(id),
@@ -770,7 +771,7 @@ CREATE TABLE service_events (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE service_modpack_files (
+CREATE TABLE IF NOT EXISTS service_modpack_files (
       modpack_id TEXT NOT NULL REFERENCES service_modpacks(id) ON DELETE CASCADE,
       service_id TEXT NOT NULL,
       rel_path TEXT NOT NULL,
@@ -780,7 +781,7 @@ CREATE TABLE service_modpack_files (
       PRIMARY KEY (modpack_id, rel_path)
     );
 
-CREATE TABLE service_modpacks (
+CREATE TABLE IF NOT EXISTS service_modpacks (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL UNIQUE REFERENCES services(id) ON DELETE CASCADE,
       source TEXT NOT NULL DEFAULT 'modrinth',
@@ -807,13 +808,20 @@ CREATE TABLE service_modpacks (
       artwork_checked_at INTEGER
     );
 
-CREATE TABLE service_preferences (
+CREATE TABLE IF NOT EXISTS service_preferences (
       service_id TEXT PRIMARY KEY NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       auto_renew INTEGER NOT NULL DEFAULT 1 CHECK (auto_renew IN (0, 1)),
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE service_sleep_settings (
+CREATE TABLE IF NOT EXISTS service_restore_locks (
+    service_id TEXT PRIMARY KEY,
+    owner_token TEXT NOT NULL,
+    acquired_at INTEGER NOT NULL,
+    heartbeat_at INTEGER NOT NULL
+  );
+
+CREATE TABLE IF NOT EXISTS service_sleep_settings (
       service_id TEXT PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
       enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
       idle_minutes INTEGER NOT NULL DEFAULT 15,
@@ -839,7 +847,7 @@ CREATE TABLE service_sleep_settings (
       updated_at INTEGER NOT NULL
     , awake_hourly_price_vnd INTEGER);
 
-CREATE TABLE service_usage_ledger (
+CREATE TABLE IF NOT EXISTS service_usage_ledger (
       id TEXT PRIMARY KEY,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -854,7 +862,7 @@ CREATE TABLE service_usage_ledger (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE services (
+CREATE TABLE IF NOT EXISTS services (
       id TEXT PRIMARY KEY,
       order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -878,7 +886,7 @@ CREATE TABLE services (
       display_name TEXT
     , panel_type TEXT NOT NULL DEFAULT 'web', hosting_username TEXT, infra_driver TEXT, infra_node_id TEXT, nat_public_host TEXT, published_host_port INTEGER, nat_port_start INTEGER, nat_port_end INTEGER, docker_container_id TEXT, docker_image TEXT, workspace_root TEXT, status_note TEXT, container_deleted_at INTEGER, container_delete_attempts INTEGER NOT NULL DEFAULT 0, container_delete_retry_after INTEGER, container_delete_error TEXT, selected_os TEXT);
 
-CREATE TABLE session_bundles (
+CREATE TABLE IF NOT EXISTS session_bundles (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       product_id TEXT NOT NULL REFERENCES catalog_products(id),
@@ -901,19 +909,19 @@ CREATE TABLE session_bundles (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY NOT NULL,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       expires_at INTEGER NOT NULL
     , created_at INTEGER NOT NULL DEFAULT 0, user_agent TEXT NOT NULL DEFAULT '', ip_address TEXT NOT NULL DEFAULT '', otp_verified_at INTEGER);
 
-CREATE TABLE shop_settings (
+CREATE TABLE IF NOT EXISTS shop_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE snap_pending_imports (
+CREATE TABLE IF NOT EXISTS snap_pending_imports (
     id TEXT PRIMARY KEY,
     service_id TEXT NOT NULL,
     account_id INTEGER NOT NULL,
@@ -931,7 +939,7 @@ CREATE TABLE snap_pending_imports (
     finished_at INTEGER,
     retry_after INTEGER);
 
-CREATE TABLE staff_roles (
+CREATE TABLE IF NOT EXISTS staff_roles (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL DEFAULT '',
@@ -940,7 +948,7 @@ CREATE TABLE staff_roles (
       updated_at INTEGER NOT NULL
     );
 
-CREATE TABLE support_replies (
+CREATE TABLE IF NOT EXISTS support_replies (
       id INTEGER PRIMARY KEY,
       ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
@@ -949,12 +957,12 @@ CREATE TABLE support_replies (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE support_ticket_services (
+CREATE TABLE IF NOT EXISTS support_ticket_services (
       ticket_id INTEGER PRIMARY KEY NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
       service_id TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE
     );
 
-CREATE TABLE support_tickets (
+CREATE TABLE IF NOT EXISTS support_tickets (
       id INTEGER PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       subject TEXT NOT NULL,
@@ -964,7 +972,7 @@ CREATE TABLE support_tickets (
       created_at INTEGER NOT NULL
     );
 
-CREATE TABLE system_updates (
+CREATE TABLE IF NOT EXISTS system_updates (
       id TEXT PRIMARY KEY,
       package_id TEXT NOT NULL,
       version TEXT NOT NULL,
@@ -980,12 +988,12 @@ CREATE TABLE system_updates (
       rolled_back_at INTEGER
     );
 
-CREATE TABLE vnc_token_uses (
+CREATE TABLE IF NOT EXISTS vnc_token_uses (
     jti TEXT PRIMARY KEY,
     exp INTEGER NOT NULL
   );
 
-CREATE TABLE wake_links (
+CREATE TABLE IF NOT EXISTS wake_links (
     jti TEXT PRIMARY KEY,
     service_id TEXT NOT NULL,
     expires_at INTEGER NOT NULL,
@@ -993,7 +1001,7 @@ CREATE TABLE wake_links (
     created_at INTEGER NOT NULL
   );
 
-CREATE TABLE wallet_transactions (
+CREATE TABLE IF NOT EXISTS wallet_transactions (
       id TEXT PRIMARY KEY,
       account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
       type TEXT NOT NULL CHECK (type IN ('topup', 'payment', 'refund', 'admin_adjust')),
@@ -1005,205 +1013,212 @@ CREATE TABLE wallet_transactions (
       created_at INTEGER NOT NULL
     );
 
-CREATE INDEX abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS abuse_reports_status_idx ON abuse_reports(status, created_at DESC);
 
-CREATE UNIQUE INDEX accounts_email_lower_unique ON accounts(LOWER(email));
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_lower_unique ON accounts(LOWER(email));
 
-CREATE UNIQUE INDEX accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_unique ON accounts(LOWER(username)) WHERE username <> '';
 
-CREATE INDEX admin_audit_created ON admin_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS admin_audit_created ON admin_audit_logs(created_at DESC);
 
-CREATE INDEX card_topups_account_created ON card_topups(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS card_topups_account_created ON card_topups(account_id, created_at DESC);
 
-CREATE INDEX card_topups_card_hash ON card_topups(serial_hash, pin_hash);
+CREATE INDEX IF NOT EXISTS card_topups_card_hash ON card_topups(serial_hash, pin_hash);
 
-CREATE INDEX card_topups_status_created ON card_topups(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS card_topups_status_created ON card_topups(status, created_at DESC);
 
-CREATE UNIQUE INDEX catalog_products_product_code ON catalog_products(product_code) WHERE product_code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS catalog_products_product_code ON catalog_products(product_code) WHERE product_code IS NOT NULL;
 
-CREATE INDEX code_cpu_samples_idx ON code_cpu_samples(service_id, at);
+CREATE INDEX IF NOT EXISTS code_cpu_samples_idx ON code_cpu_samples(service_id, at);
 
-CREATE INDEX customer_ssh_keys_owner ON customer_ssh_keys(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS customer_ssh_keys_owner ON customer_ssh_keys(account_id, created_at DESC);
 
-CREATE INDEX egg_recipe_installs_account
+CREATE INDEX IF NOT EXISTS egg_recipe_installs_account
       ON egg_recipe_installs(account_id, created_at DESC);
 
-CREATE INDEX egg_recipes_gallery
+CREATE INDEX IF NOT EXISTS egg_recipes_gallery
       ON egg_recipes(visibility, install_count DESC, updated_at DESC);
 
-CREATE INDEX egg_recipes_owner
+CREATE INDEX IF NOT EXISTS egg_recipes_owner
       ON egg_recipes(owner_account_id, updated_at DESC);
 
-CREATE INDEX email_logs_created ON email_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS email_logs_created ON email_logs(created_at DESC);
 
-CREATE UNIQUE INDEX game_subdomains_name_live
+CREATE UNIQUE INDEX IF NOT EXISTS game_subdomains_name_live
     ON game_subdomains(lower(name)) WHERE status = 'active';
 
-CREATE UNIQUE INDEX game_subdomains_service_live
+CREATE UNIQUE INDEX IF NOT EXISTS game_subdomains_service_live
     ON game_subdomains(service_id) WHERE status = 'active';
 
-CREATE INDEX game_subdomains_sync_due
+CREATE INDEX IF NOT EXISTS game_subdomains_sync_due
     ON game_subdomains(sync_status, next_retry_at);
 
-CREATE INDEX gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition);
+CREATE INDEX IF NOT EXISTS gateway_ledger_invoice ON gateway_payment_ledger(invoice_id, disposition);
 
-CREATE INDEX idx_device_telemetry_created ON device_telemetry(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_device_telemetry_created ON device_telemetry(created_at DESC);
 
-CREATE INDEX idx_system_updates_applied_at ON system_updates(applied_at DESC);
+CREATE INDEX IF NOT EXISTS idx_system_updates_applied_at ON system_updates(applied_at DESC);
 
-CREATE INDEX invoices_account_status_amount ON invoices(account_id, status, amount);
+CREATE INDEX IF NOT EXISTS invoices_account_status_amount ON invoices(account_id, status, amount);
 
-CREATE INDEX invoices_admin_list ON invoices((CASE status WHEN 'unpaid' THEN 0 ELSE 1 END), due_at);
+CREATE INDEX IF NOT EXISTS invoices_admin_list ON invoices((CASE status WHEN 'unpaid' THEN 0 ELSE 1 END), due_at);
 
-CREATE INDEX invoices_order_period ON invoices(order_id, period_start, period_end);
+CREATE INDEX IF NOT EXISTS invoices_order_period ON invoices(order_id, period_start, period_end);
 
-CREATE INDEX invoices_owner ON invoices(account_id, due_at DESC);
+CREATE INDEX IF NOT EXISTS invoices_owner ON invoices(account_id, due_at DESC);
 
-CREATE INDEX invoices_status_due ON invoices(status, due_at);
+CREATE INDEX IF NOT EXISTS invoices_status_due ON invoices(status, due_at);
 
-CREATE INDEX ip_pool_service ON ip_pool(service_id);
+CREATE INDEX IF NOT EXISTS ip_pool_service ON ip_pool(service_id);
 
-CREATE INDEX ip_pool_status_loc ON ip_pool(status, location, node);
+CREATE INDEX IF NOT EXISTS ip_pool_status_loc ON ip_pool(status, location, node);
 
-CREATE INDEX login_history_created ON login_history(created_at);
+CREATE INDEX IF NOT EXISTS login_history_created ON login_history(created_at);
 
-CREATE INDEX login_history_owner ON login_history(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS login_history_owner ON login_history(account_id, created_at DESC);
 
-CREATE UNIQUE INDEX login_history_token ON login_history(token_hash) WHERE token_hash <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS login_history_token ON login_history(token_hash) WHERE token_hash <> '';
 
-CREATE INDEX login_otp_expiry ON login_otp_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS login_otp_expiry ON login_otp_challenges(expires_at);
 
-CREATE INDEX modrinth_image_cache_accessed
+CREATE INDEX IF NOT EXISTS modrinth_image_cache_accessed
       ON modrinth_image_cache(negative, accessed_at, fetched_at);
 
-CREATE INDEX money_idempotency_account_created ON money_idempotency(account_id, created_at);
+CREATE INDEX IF NOT EXISTS money_idempotency_account_created ON money_idempotency(account_id, created_at);
 
-CREATE INDEX orders_created ON orders(created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_created ON orders(created_at DESC);
 
-CREATE INDEX orders_owner ON orders(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_owner ON orders(account_id, created_at DESC);
 
-CREATE INDEX password_reset_expiry ON password_reset_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS password_reset_expiry ON password_reset_tokens(expires_at);
 
-CREATE INDEX payment_reconciliation_holds_status
+CREATE UNIQUE INDEX IF NOT EXISTS payment_reconciliation_holds_pending_unique
+    ON payment_reconciliation_holds(provider, external_id) WHERE status = 'pending';
+
+CREATE INDEX IF NOT EXISTS payment_reconciliation_holds_status
     ON payment_reconciliation_holds(status, created_at DESC);
 
-CREATE INDEX payments_invoice ON payments(invoice_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id, created_at DESC);
 
-CREATE INDEX payments_reference ON payments(reference COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS payments_reference ON payments(reference COLLATE NOCASE);
 
-CREATE INDEX payments_status ON payments(status, created_at);
+CREATE INDEX IF NOT EXISTS payments_status ON payments(status, created_at);
 
-CREATE INDEX paypal_checkout_orders_invoice ON paypal_checkout_orders(invoice_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS paypal_checkout_orders_invoice ON paypal_checkout_orders(invoice_id, created_at DESC);
 
-CREATE INDEX pending_customer_emails_created ON pending_customer_emails(created_at);
+CREATE INDEX IF NOT EXISTS pending_customer_emails_created ON pending_customer_emails(created_at);
 
-CREATE UNIQUE INDEX plan_interest_active_unique
+CREATE UNIQUE INDEX IF NOT EXISTS plan_interest_active_unique
       ON plan_interest(account_id, product_id) WHERE status IN ('active', 'notified');
 
-CREATE INDEX plan_interest_queue
+CREATE INDEX IF NOT EXISTS plan_interest_queue
       ON plan_interest(product_id, status, created_at);
 
-CREATE INDEX plan_waitlist_account_product_status
+CREATE INDEX IF NOT EXISTS plan_waitlist_account_product_status
       ON plan_waitlist(account_id, product_id, status, created_at);
 
-CREATE UNIQUE INDEX plan_waitlist_active_unique
+CREATE UNIQUE INDEX IF NOT EXISTS plan_waitlist_active_unique
       ON plan_waitlist(account_id, product_id) WHERE status IN ('waiting', 'notified');
 
-CREATE INDEX plan_waitlist_queue
+CREATE INDEX IF NOT EXISTS plan_waitlist_queue
       ON plan_waitlist(product_id, status, created_at);
 
-CREATE INDEX proxmox_provision_jobs_service ON proxmox_provision_jobs(service_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_service ON proxmox_provision_jobs(service_id, created_at DESC);
 
-CREATE INDEX proxmox_provision_jobs_status ON proxmox_provision_jobs(status, updated_at);
+CREATE INDEX IF NOT EXISTS proxmox_provision_jobs_status ON proxmox_provision_jobs(status, updated_at);
 
-CREATE INDEX rental_guest_links_session ON rental_guest_links(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS rental_guest_links_session ON rental_guest_links(session_id, created_at DESC);
 
-CREATE UNIQUE INDEX rental_guest_refund_holds_payment_reason_pending
+CREATE UNIQUE INDEX IF NOT EXISTS rental_guest_refund_holds_payment_reason_pending
     ON rental_guest_refund_holds(payment_id, reason)
     WHERE payment_id IS NOT NULL AND status = 'pending_refund';
 
-CREATE INDEX rental_guest_refund_holds_status
+CREATE INDEX IF NOT EXISTS rental_guest_refund_holds_status
     ON rental_guest_refund_holds(status, created_at DESC);
 
-CREATE INDEX rental_members_account ON rental_session_members(account_id, joined_at DESC);
+CREATE INDEX IF NOT EXISTS rental_members_account ON rental_session_members(account_id, joined_at DESC);
 
-CREATE INDEX rental_members_session ON rental_session_members(session_id, joined_at);
+CREATE INDEX IF NOT EXISTS rental_members_session ON rental_session_members(session_id, joined_at);
 
-CREATE INDEX rental_notices_account ON rental_session_notices(account_id, read_at, created_at DESC);
+CREATE INDEX IF NOT EXISTS rental_notices_account ON rental_session_notices(account_id, read_at, created_at DESC);
 
-CREATE UNIQUE INDEX rental_payments_guest_key
+CREATE UNIQUE INDEX IF NOT EXISTS rental_payments_guest_key
       ON rental_session_payments(link_jti, guest_key_hash)
       WHERE kind = 'guest_share' AND guest_key_hash IS NOT NULL AND status IN ('pending', 'credited');
 
-CREATE INDEX rental_payments_session ON rental_session_payments(session_id, created_at);
+CREATE INDEX IF NOT EXISTS rental_payments_session ON rental_session_payments(session_id, created_at);
 
-CREATE INDEX rental_sessions_host ON rental_sessions(host_account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS rental_sessions_host ON rental_sessions(host_account_id, created_at DESC);
 
-CREATE INDEX rental_sessions_service ON rental_sessions(service_id);
+CREATE INDEX IF NOT EXISTS rental_sessions_service ON rental_sessions(service_id);
 
-CREATE INDEX rental_sessions_status ON rental_sessions(status, collect_deadline_at);
+CREATE INDEX IF NOT EXISTS rental_sessions_status ON rental_sessions(status, collect_deadline_at);
 
-CREATE INDEX server_schedules_service ON server_schedules(service_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS server_schedules_service ON server_schedules(service_id, created_at DESC);
 
-CREATE UNIQUE INDEX service_addons_path_unique
+CREATE UNIQUE INDEX IF NOT EXISTS service_addons_path_unique
       ON service_addons(service_id, target_dir, lower(file_name));
 
-CREATE INDEX service_addons_service
+CREATE INDEX IF NOT EXISTS service_addons_service
       ON service_addons(service_id, kind, project_name);
 
-CREATE UNIQUE INDEX service_backups_one_running
+CREATE UNIQUE INDEX IF NOT EXISTS service_backups_one_running
       ON service_backups(service_id) WHERE status = 'running';
 
-CREATE INDEX service_backups_service ON service_backups(service_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS service_backups_service ON service_backups(service_id, created_at DESC);
 
-CREATE INDEX service_backups_status ON service_backups(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS service_backups_status ON service_backups(status, created_at DESC);
 
-CREATE INDEX service_domains_domain_idx ON service_domains(domain, verification_status);
+CREATE INDEX IF NOT EXISTS service_domains_domain_idx ON service_domains(domain, verification_status);
 
-CREATE INDEX service_domains_owner_idx ON service_domains(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS service_domains_owner_idx ON service_domains(account_id, created_at DESC);
 
-CREATE UNIQUE INDEX service_domains_verified_domain
+CREATE UNIQUE INDEX IF NOT EXISTS service_domains_verified_domain
     ON service_domains(domain) WHERE verification_status = 'verified';
 
-CREATE INDEX service_events_history ON service_events(service_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS service_events_history ON service_events(service_id, created_at DESC);
 
-CREATE INDEX service_modpack_files_service
+CREATE INDEX IF NOT EXISTS service_modpack_files_service
       ON service_modpack_files(service_id, rel_path);
 
-CREATE INDEX service_usage_ledger_service ON service_usage_ledger(service_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS service_usage_ledger_service ON service_usage_ledger(service_id, created_at DESC);
 
-CREATE INDEX services_admin_list ON services((CASE status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END), created_at);
+CREATE INDEX IF NOT EXISTS services_admin_list ON services((CASE status WHEN 'pending' THEN 0 WHEN 'provisioning' THEN 1 ELSE 2 END), created_at);
 
-CREATE INDEX services_order ON services(order_id);
+CREATE UNIQUE INDEX IF NOT EXISTS services_hostname_live_unique
+      ON services(lower(hostname))
+      WHERE hostname IS NOT NULL AND hostname <> '' AND status <> 'terminated';
 
-CREATE INDEX services_owner ON services(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS services_order ON services(order_id);
 
-CREATE INDEX services_panel_status_expiry ON services(panel_type, status, expires_at);
+CREATE INDEX IF NOT EXISTS services_owner ON services(account_id, created_at DESC);
 
-CREATE INDEX services_status_expiry ON services(status, expires_at);
+CREATE INDEX IF NOT EXISTS services_panel_status_expiry ON services(panel_type, status, expires_at);
 
-CREATE INDEX session_bundles_account ON session_bundles(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS services_status_expiry ON services(status, expires_at);
 
-CREATE INDEX sessions_account_expiry ON sessions(account_id, expires_at);
+CREATE INDEX IF NOT EXISTS session_bundles_account ON session_bundles(account_id, created_at DESC);
 
-CREATE INDEX sessions_expiry ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS sessions_account_expiry ON sessions(account_id, expires_at);
 
-CREATE UNIQUE INDEX snap_pending_imports_live
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS snap_pending_imports_live
     ON snap_pending_imports (service_id)
     WHERE status IN ('queued', 'running');
 
-CREATE INDEX snap_pending_imports_queue
+CREATE INDEX IF NOT EXISTS snap_pending_imports_queue
     ON snap_pending_imports (status, created_at);
 
-CREATE INDEX support_replies_account_created ON support_replies(account_id, created_at);
+CREATE INDEX IF NOT EXISTS support_replies_account_created ON support_replies(account_id, created_at);
 
-CREATE INDEX support_replies_ticket ON support_replies(ticket_id, created_at);
+CREATE INDEX IF NOT EXISTS support_replies_ticket ON support_replies(ticket_id, created_at);
 
-CREATE INDEX support_tickets_owner ON support_tickets(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS support_tickets_owner ON support_tickets(account_id, created_at DESC);
 
-CREATE INDEX wake_links_service ON wake_links(service_id, revoked_at, expires_at);
+CREATE INDEX IF NOT EXISTS wake_links_service ON wake_links(service_id, revoked_at, expires_at);
 
-CREATE INDEX wallet_transactions_owner ON wallet_transactions(account_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS wallet_transactions_owner ON wallet_transactions(account_id, created_at DESC);
 
 PRAGMA user_version = 1;
 

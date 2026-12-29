@@ -5,11 +5,14 @@ import { database } from '../../../server/accounts';
 import { getGameSubdomain, getSleepStatus, selectPublicWakeAddress, verifyWakeToken, wakeLinkSecret, wakePageRateLimited } from '../../../server/shop';
 import { fmt, getMessages, resolveLang } from '../../lib/i18n';
 import LangToggle from '../../components/LangToggle.astro';
+import { clientIpOf } from '../../lib/client-ip';
 
 export const prerender = false;
 
 // L7: public wake page is rate-limited per IP like the wake API.
-const wakePageLimited = wakePageRateLimited(Astro.clientAddress || 'unknown');
+// Web-surface bughunt: resolve the real client IP (trust-proxy aware);
+// raw socket address collapses every visitor into one bucket behind Caddy.
+const wakePageLimited = wakePageRateLimited(clientIpOf(Astro));
 const token = String(Astro.params.token ?? '');
 const verified = wakePageLimited ? null : verifyWakeToken(token, wakeLinkSecret(), Date.now(), database());
 let productName: string | null = null;

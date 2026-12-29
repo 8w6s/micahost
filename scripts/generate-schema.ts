@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +10,11 @@ try {
   const { buildSchemaSql } = await import('../server/schema');
   const { closeDatabase } = await import('../server/accounts');
   const sql = buildSchemaSql();
-  writeFileSync(join(import.meta.dir, '..', 'schema.sql'), sql);
+  // Atomic publish: a crash mid-write must not leave a truncated
+  // schema.sql in the repo.
+  const target = join(import.meta.dir, '..', 'schema.sql');
+  writeFileSync(`${target}.tmp`, sql);
+  renameSync(`${target}.tmp`, target);
   closeDatabase();
   const tables = (sql.match(/^CREATE TABLE/gm) ?? []).length;
   const indexes = (sql.match(/^CREATE (UNIQUE )?INDEX/gm) ?? []).length;

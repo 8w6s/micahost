@@ -247,7 +247,7 @@ const heroPrice = ctaState === 'license'
           <p class="game-cta-note" role="status">
             {interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}`
               : interestFlash === 'withdrawn' ? it.withdrawn
-              : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6))
+              : interestFlash.startsWith('error:') ? it.error
               : ''}
           </p>
         )}

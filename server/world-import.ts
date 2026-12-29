@@ -9,11 +9,12 @@ import { getInfraNode, isValidServiceId, type InfraNode } from './shop';
 import { isPayByPlayService, noteExternalPower } from './shop/sleep';
 import {
   getAgentServerStatus, readAgentFile, restoreAgentBackupArchive,
-  runAgentPower,
+  runAgentPower, type RestoreArchiveOptions,
 } from './mica-agent';
 import {
   backupConfig, createServiceBackup, eggBackupPaths, fileReadableStream,
   parseDiskBytes, pruneBackupsAfterRestore, resolveBackupDownload,
+  rollbackRestorePaths,
   type ServiceBackup,
 } from './service-backups';
 import { isServiceInstallBusy } from './modpack-installer';
@@ -84,8 +85,11 @@ function capsFor(cfg: WorldImportConfig, disk: string): WorldZipCaps {
   return {
     ...DEFAULT_WORLD_ZIP_CAPS,
     maxFileBytes: cfg.maxBytes,
+    // Bughunt14: the 4 GiB floor let a 1-2 GiB plan import a 4 GiB
+    // world. Known plan disk caps the world; the floor only remains
+    // as the fallback when the plan disk string is unparseable.
     maxTotalBytes: Math.min(cfg.maxTotalBytes,
-      Math.max(4 * 1024 ** 3, diskBytes || 0)),
+      diskBytes > 0 ? diskBytes : 4 * 1024 ** 3),
   };
 }
 
@@ -187,7 +191,8 @@ export function getWorldImportStatus(
 
 export interface WorldImportDeps {
   restore: (node: InfraNode, containerId: string, paths: string[],
-    archive: ReadableStream<Uint8Array>, maxBytes?: number) =>
+    archive: ReadableStream<Uint8Array>, maxBytes?: number,
+    options?: RestoreArchiveOptions) =>
     Promise<{ files: number; dirs: number; bytes: number }>;
   inspectRunning: (node: InfraNode, containerId: string) => Promise<boolean>;
   power: (node: InfraNode, containerId: string, action: 'start' | 'stop') =>
@@ -642,15 +647,20 @@ async function importWorldZipInner(
            copy's included_paths): a dimension absent before the
            import but created by it must be removed again. The import
            itself only writes targetPaths derived from zip roots that
-           are actually present, so it never clears an absent path. */
+           are actually present, so it never clears an absent path.
+           Absent-before paths go as clearPaths — the safety archive
+           cannot contain them, so as restore paths they trip the
+           agent coverage guard and no rollback happens at all. */
+        const rollback = rollbackRestorePaths(safety, targetPaths);
         await deps.restore(
           support.node, ctx.docker_container_id!,
-          safety.paths.length ? safety.paths : targetPaths,
+          rollback.paths,
           fileReadableStream(safetyFile.filePath),
           /* Restoring pre-existing data must not be quota-blocked:
              the old world may exceed the current disk cap (plan
              downgrade). The agent still applies its own ceiling. */
-          200 * 1024 ** 3);
+          200 * 1024 ** 3,
+          { clearPaths: rollback.clearPaths });
         log.error('world.import_failed', { serviceId, message });
         recordWorldEvent(ctx,
           `Nhập world thất bại; đã khôi phục lại dữ liệu trước nhập từ bản an toàn ${safety.id.slice(0, 8)}`,

@@ -3,10 +3,9 @@ import Workspace from '../../components/Workspace.astro';
 import { changePassword, createSupportTicket, dashboard, getSupportTicket, listAccountSessions, listLoginHistory, listSupportReplies, listSupportTickets, replyToSupportTicket, revokeOtherAccountSessions, revokeSingleAccountSession, updateAccountSelfProfile, type LoginHistoryRow } from '../../../server/accounts';
 import { addServiceDomain, cancelUnpaidOrder, createCustomOrder, createManualRenewalInvoice, createOrder, createPaymentQr, isCatalogProductOrderable, createPlanUpgradeInvoice, createWalletTopupInvoice, deleteCustomerSshKey, deleteServiceDomain, getCustomerInvoice, getCustomerSpendingSeries, getPaymentSettings, listAccountWalletTransactions, listCatalogProducts, listCustomerInvoices, listCustomerOrders, listCustomerRecentActivity, listCustomerServiceEvents, listCustomerServices, listCustomerSshKeys, listEligibleUpgradePlans, listInvoicePaymentAttempts, listServiceDomains, payInvoiceWithBalance, paymentMemo, requestVpsOsReinstall, saveCustomerSshKey, setServiceAutoRenewal, submitGatewayPaymentReference, submitPaymentReference, updateServiceDisplayName, verifyServiceDomain, withdrawPaymentReference, type CustomPlanKind } from '../../../server/shop';
 import { CRYPTO_COINS, SUPPORTED_FIATS, buildCryptoQuote, computePaypalQuote, createSepayBankQr, getCryptoSettings, getFxRates, getPaypalSettings, getSepaySettings, sepayPaymentCode, type FiatCode } from '../../../server/payments';
-import { isCryptoDirectPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
+import { isCryptoDirectPaymentReady, isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from '../../../server/payment-readiness';
 import { cardTopupAvailability, getCardTopup, listAccountCardTopups, reconcileCardTopup, submitCardTopup } from '../../../server/card-topup';
-import { isIP } from 'node:net';
-import { envFlagOn } from '../../../server/env-validation';
+import { clientIpOf } from '../../lib/client-ip';
 import { currentSessionToken } from '../../lib/session';
 import { emailCustomerBilingual } from '../../../server/notifications';
 import { emailSafeTicketSubject, emailSupportTeam } from '../../../server/support-notifications';
@@ -132,6 +131,10 @@ if (serviceMatch && Astro.request.method === 'POST') {
       await verifyServiceDomain({ id: String(form.get('id') ?? ''), accountId: account.id });
       return Astro.redirect(`/customer/services/${serviceMatch[1]}/?tab=domains&saved=domain-verified`, 303);
     }
+    // Web-surface bughunt: unknown intents must not fall through to
+    // toggling auto-renew off; the legacy form posts only auto_renew.
+    if (intent !== '' && intent !== 'auto-renew') throw new Error('invalid intent');
+    if (!form.has('auto_renew')) throw new Error('invalid intent');
     setServiceAutoRenewal(serviceMatch[1], account.id, String(form.get('auto_renew')) === '1');
     const targetReturnTab = String(form.get('return_tab') ?? '').trim();
     const renewQs = targetReturnTab && ['overview', 'domains', 'billing', 'settings', 'activity'].includes(targetReturnTab)
@@ -183,9 +186,7 @@ if (section === 'vi-tien' && Astro.request.method === 'POST') {
       // IP cho rate limit chống dò thẻ: chỉ tin cf-connecting-ip khi bật
       // tường minh và giá trị là IP thật; thiếu/sai thì fallback địa chỉ
       // socket thay vì bỏ qua limit theo IP (header giả/xoay IP né limit).
-      const cfIp = envFlagOn(process.env, 'MICAHOST_TRUST_CLOUDFLARE')
-        ? Astro.request.headers.get('cf-connecting-ip') : null;
-      const ip = cfIp && isIP(cfIp) ? cfIp : Astro.clientAddress;
+      const ip = clientIpOf(Astro);
       const outcome = await submitCardTopup(account.id, {
         cardType: String(form.get('card_type') ?? ''),
         denominationVnd: Number(form.get('denomination') ?? 0),
@@ -347,6 +348,9 @@ if (section === 'tai-khoan' && Astro.request.method === 'POST') {
     revokeSingleAccountSession(account.id, String(form.get('token_prefix') ?? ''), currentSessionToken(Astro));
     return Astro.redirect('/customer/account/?saved=session-revoked', 303);
   }
+  if (intent !== 'password') {
+    return Astro.redirect('/customer/account/?error=invalid-intent', 303);
+  }
   try {
     const nextPassword = String(form.get('new_password') ?? '');
     if (nextPassword !== String(form.get('confirm_password') ?? '')) throw new Error('password mismatch');
@@ -384,6 +388,10 @@ if (invoice && Astro.request.method === 'POST') {
       void emailCustomerBilingual(account.id, `Đã nhận TXID Crypto ${invoice.number}`, `Crypto TXID received for ${invoice.number}`, `Micahost đã nhận mã giao dịch Crypto cho hóa đơn ${invoice.number} và đang xác minh trên blockchain.`, `Micahost received the crypto transaction ID for invoice ${invoice.number} and is verifying it on-chain.`, `/customer/invoices/${invoice.id}/`);
       return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
     }
+    // Web-surface bughunt: unknown intents must not fall through to
+    // submitting a payment reference; legacy form posts reference only.
+    if (intent !== '' && intent !== 'payment-reference') throw new Error('invalid intent');
+    if (!form.has('reference')) throw new Error('invalid intent');
     submitPaymentReference(invoice.id, account.id, String(form.get('reference') ?? ''));
     void emailCustomerBilingual(account.id, `Đã nhận thông tin thanh toán ${invoice.number}`, `Payment details received for ${invoice.number}`, `Micahost đã nhận mã giao dịch bạn gửi cho hóa đơn ${invoice.number}. Micahost đối chiếu tiền về rồi xác nhận dịch vụ.`, `Micahost received the transaction reference you sent for invoice ${invoice.number}. Micahost will reconcile the incoming payment before confirming your service.`, `/customer/invoices/${invoice.id}/`);
     return Astro.redirect(`/customer/invoices/${invoice.id}/?payment=pending`, 303);
@@ -524,6 +532,16 @@ const cryptoQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' &
 const paypalQuote = invoice && !invoice.is_demo && invoice.status === 'unpaid' && invoice.payment_status !== 'pending' && isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates })
   ? computePaypalQuote(invoice.amount - partialPaidAmount, paypalSettings, lang) // hunt57: remainder after partial
   : null;
+/* Readiness is computed here on the REAL gateway settings and passed
+   down as booleans: the props below mask secrets to a fixed sentinel,
+   and re-deriving readiness from the mask broke SePay (sentinel is
+   shorter than the minimum webhook-token length, so the invoice page
+   silently dropped to the manual-bank tab — regression đợt 20). */
+const paymentReadiness = {
+  sepay: sepayMethodReady,
+  crypto: isCryptoPaymentReady({ ...cryptoSettings, fx_rates: fxRates }),
+  paypal: isPaypalPaymentReady({ ...paypalSettings, fx_rates: fxRates }),
+};
 const customerSshKeys = listCustomerSshKeys(account.id);
 const walletTransactions = section === 'vi-tien' || section === '' ? listAccountWalletTransactions(account.id, 40) : [];
 const spendingSeries = section === '' ? getCustomerSpendingSeries(account.id, 14) : [];
@@ -539,9 +557,11 @@ const cardTopup = section === 'vi-tien' ? {
   error: walletError,
 } : undefined;
 const paidBalance = Astro.url.searchParams.has('paid_balance');
-const serviceErrorDetail = Astro.url.searchParams.get('detail') ?? '';
+// Web-surface bughunt: ?detail= free text is attacker-controlled via
+// crafted links; components fall back to localized generic copy.
+const serviceErrorDetail = '';
 const savedState = Astro.url.searchParams.get('saved') ?? '';
 const serviceDomains = section === 'ten-mien' || (service && service.panel_type === 'web') ? listServiceDomains(account.id) : [];
 const serviceEvents = service && service.panel_type === 'web' ? listCustomerServiceEvents(service.id, account.id) : [];
 ---
-<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticketDraft={ticketDraft} ticketErrorKind={ticketErrorKind} replyDraft={replyDraft} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={sepaySettings} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={cryptoSettings} cryptoQuote={cryptoQuote} paypalSettings={paypalSettings} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} cardTopup={cardTopup} />
+<Workspace area="customer" section={section} account={account} tickets={filteredTickets} ticketStatus={ticketStatus} ticketQuery={ticketQuery} ticketCreated={ticketCreated} ticketError={ticketError} ticketDraft={ticketDraft} ticketErrorKind={ticketErrorKind} replyDraft={replyDraft} ticket={ticket} replies={replies} replyError={replyError} replySent={Astro.url.searchParams.has('reply')} actionSaved={Astro.url.searchParams.has('saved')} savedState={savedState} actionError={Astro.url.searchParams.has('error')} catalog={products} gameUnavailable={gameUnavailable} customerInvoices={customerInvoices} customerOrders={customerOrders} customerServices={customerServices} sshKeys={customerSshKeys} invoice={invoice} paymentAttempts={paymentAttempts} paymentSettings={paymentSettings} paymentQr={paymentQr} paymentMemo={invoicePaymentMemo} shopError={Astro.url.searchParams.get('error') ?? ''} paymentPending={Astro.url.searchParams.get('payment') === 'pending'} service={service} ticketService={ticketService} sepaySettings={{ ...sepaySettings, webhook_token: sepaySettings.webhook_token ? '••••••••' : '' }} paymentReadiness={paymentReadiness} sepayCode={sepayCode} sepayQr={sepayQr} cryptoSettings={{ ...cryptoSettings, nowpayments_api_key: cryptoSettings.nowpayments_api_key ? '••••••••' : '', nowpayments_ipn_secret: cryptoSettings.nowpayments_ipn_secret ? '••••••••' : '' }} cryptoQuote={cryptoQuote} paypalSettings={{ ...paypalSettings, client_secret: paypalSettings.client_secret ? '••••••••' : '' }} paypalQuote={paypalQuote} fxRates={fxRates} selectedFiat={selectedFiat} walletTransactions={walletTransactions} spendingSeries={spendingSeries} recentActivity={recentActivity} upgradeOptions={upgradeOptions} accountSessions={accountSessions} loginHistory={loginHistory} walletError={walletError} paidBalance={paidBalance} serviceErrorDetail={serviceErrorDetail} serviceDomains={serviceDomains} serviceEvents={serviceEvents} cardTopup={cardTopup} />

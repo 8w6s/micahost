@@ -216,7 +216,26 @@ export interface SecretRotationReport {
   encryptedPlaintext: number;
   failed: number;
   failures: string[];
+  /** Atomic mode only: failures rolled every write back. */
+  rolledBack?: boolean;
 }
+
+/**
+ * shop_settings keys whose named fields hold secrets (keep in sync
+ * with payments.ts / card-topup.ts / ovhcloud.ts / proxmox.ts /
+ * notifications.ts writers). Used to encrypt legacy plaintext rows.
+ */
+const KNOWN_SETTING_SECRET_FIELDS: Record<string, string[]> = {
+  sepay_settings: ['webhook_token'],
+  crypto_settings: ['nowpayments_api_key', 'nowpayments_ipn_secret'],
+  paypal_settings: ['client_secret'],
+  card_topup_settings_v1: ['api_key', 'callback_secret'],
+  card_hash_pepper_v1: ['pepper'],
+  ovhcloud_settings: ['appSecret', 'consumerKey'],
+  proxmox_api_config: ['tokenSecret'],
+  internal_vnc_hmac_secret: ['secret'],
+  smtp_config: ['password'],
+};
 
 /**
  * Re-encrypt every stored secret under the current key (decrypt tries
@@ -227,7 +246,26 @@ export interface SecretRotationReport {
  * reported — never blanked. Safe to run on every boot; also exposed
  * as `bun run secrets:rotate` for operator-driven rotation.
  */
-export function rotateAllStoredSecrets(): SecretRotationReport {
+export function rotateAllStoredSecrets(options: { atomic?: boolean } = {}): SecretRotationReport {
+  if (options.atomic) {
+    // Đợt 17 (operator CLI): all-or-nothing. A sweep that encrypted
+    // plaintext legacy rows under the new key but failed on rows
+    // still under a forgotten PREVIOUS left a half-rotated DB that
+    // reverting env could no longer decrypt. Roll back on any failure.
+    const db = database();
+    let report: SecretRotationReport = { rotated: 0, encryptedPlaintext: 0, failed: 0, failures: [] };
+    const run = db.transaction(() => {
+      report = rotateAllStoredSecrets();
+      if (report.failed > 0) throw new Error('__rotate_rollback__');
+    });
+    try {
+      run.immediate();
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== '__rotate_rollback__') throw error;
+      return { ...report, rotated: 0, encryptedPlaintext: 0, rolledBack: true };
+    }
+    return report;
+  }
   const db = database();
   const report: SecretRotationReport = { rotated: 0, encryptedPlaintext: 0, failed: 0, failures: [] };
   const tableExists = (name: string) => Boolean(db.query<{ name: string }, [string]>(
@@ -271,8 +309,14 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
       const obj = parsed as Record<string, unknown>;
       const applied: string[] = [];
       const labels: string[] = [];
+      // Đợt 17: legacy plaintext in KNOWN secret fields must be
+      // encrypted by the sweep too (comment above promised it, code
+      // skipped non-ciphertext). Unknown fields stay untouched so a
+      // non-secret string is never rewritten.
+      const knownPlaintextFields = KNOWN_SETTING_SECRET_FIELDS[row.key] ?? [];
       for (const [field, raw] of Object.entries(obj)) {
-        if (typeof raw !== 'string' || !isEncryptedSecret(raw)) continue;
+        if (typeof raw !== 'string' || !raw) continue;
+        if (!isEncryptedSecret(raw) && !knownPlaintextFields.includes(field)) continue;
         const next = rotateValue(raw, `setting:${row.key}:${field}`, `${row.key}.${field}`);
         if (next) { obj[field] = next; applied.push(raw); labels.push(`${row.key}.${field}`); }
       }
@@ -340,6 +384,29 @@ export function rotateAllStoredSecrets(): SecretRotationReport {
         if (res.changes > 0) countApplied([row.auth_token]);
         else countConflict([label]);
       }
+    }
+  }
+  if (tableExists('proxmox_provision_jobs')) {
+    // Đợt 17: in-flight jobs carry ciPassword (root credential)
+    // encrypted in input_json; skipping them bricked the job when
+    // PREVIOUS was removed after a "successful" rotation.
+    const rows = db.query<{ id: string; input_json: string }, []>(
+      "SELECT id, input_json FROM proxmox_provision_jobs WHERE status IN ('starting', 'running')").all();
+    for (const row of rows) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(row.input_json); } catch { continue; }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+      const obj = parsed as Record<string, unknown>;
+      const raw = obj.ciPassword;
+      if (typeof raw !== 'string' || !raw) continue;
+      const label = `proxmox-provision-job:${row.id}.ciPassword`;
+      const next = rotateValue(raw, 'setting:proxmox_provision_job:ciPassword', label);
+      if (!next) continue;
+      obj.ciPassword = next;
+      const res = db.query('UPDATE proxmox_provision_jobs SET input_json = ? WHERE id = ? AND input_json = ?')
+        .run(JSON.stringify(obj), row.id, row.input_json);
+      if (res.changes > 0) countApplied([raw]);
+      else countConflict([label]);
     }
   }
   return report;

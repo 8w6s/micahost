@@ -94,6 +94,28 @@ export interface ServiceBackup {
   completed_at: number | null;
 }
 
+/**
+ * Split a safety backup into restore paths vs clear-only paths for an
+ * import rollback. `paths` is the full set the import could touch;
+ * `included_paths` is what actually existed (and is in the archive).
+ * A path absent before the import but created by it must be cleared
+ * again, yet the archive cannot contain it — passing it as a restore
+ * path trips the agent's coverage guard (bughunt19) and the whole
+ * rollback fails (regression đợt 20). Legacy rows without
+ * included_paths keep the old all-restore-paths behaviour.
+ */
+export function rollbackRestorePaths(
+  safety: Pick<ServiceBackup, 'paths' | 'included_paths'>,
+  fallbackPaths: string[],
+): { paths: string[]; clearPaths: string[] } {
+  const full = safety.paths.length ? safety.paths : fallbackPaths;
+  if (!safety.included_paths.length) return { paths: full, clearPaths: [] };
+  const paths = safety.included_paths;
+  const clearPaths = full.filter((path) => !paths.some(
+    (included) => path === included || path.startsWith(`${included}/`)));
+  return { paths, clearPaths };
+}
+
 export class BackupError extends Error {
   constructor(
     public code: 'not-found' | 'unsupported' | 'inactive' | 'quota' | 'cooldown'

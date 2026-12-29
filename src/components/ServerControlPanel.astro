@@ -188,6 +188,8 @@ const proxmoxStatusLabels: Record<string, string> = {
 };
 const servicesHref = preview ? '/services/' : isAdmin ? '/customer/services/' : '/customer/services/';
 const contractHref = preview ? '/vps/' : isAdmin ? '/admin/services/' : `/customer/services/${service.id}/`;
+// Web-surface bughunt: render management_url only when https (server
+// enforces on write; defense in depth at the render layer).
 const supportHref = preview ? '/faq/' : isAdmin ? '/admin/support/' : `/customer/support/new/?service=${service.id}`;
 const transferSupportHref = preview
   ? '/faq/'
@@ -1658,7 +1660,7 @@ const activityItems = [
                       </label>
                       <label>
                         {pv.setCiPassLabel}
-                        <input name="cipassword" type="password" minlength="6" maxlength="128" required placeholder={pv.setCiPassPlaceholder} disabled={preview || !proxmoxReady || service.status === 'terminated'} />
+                        <input name="cipassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required placeholder={pv.setCiPassPlaceholder} disabled={preview || !proxmoxReady || service.status === 'terminated'} />
                       </label>
                       <label class="panel-checkbox">
                         <input type="checkbox" name="reboot_after" value="1" disabled={preview || !proxmoxReady || service.status === 'terminated'} />
@@ -1702,7 +1704,7 @@ const activityItems = [
                           </label>
                           <label>
                             {pv.setOsTplPassLabel}
-                            <input name="cipassword" type="password" maxlength="128" placeholder={pv.setOsOptional} disabled={preview || service.status === 'terminated'} />
+                            <input name="cipassword" type="password" autocomplete="new-password" maxlength="128" placeholder={pv.setOsOptional} disabled={preview || service.status === 'terminated'} />
                           </label>
                         </>
                       )}

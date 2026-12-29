@@ -283,7 +283,7 @@ const BLOCKED_RECIPE_VARIABLES = new Set([
   'MAIN_FILE', 'CRON_COMMAND', 'CRON_EXPRESSION', 'SERVER_JARFILE', 'PORT',
 ]);
 
-function validateVariableValue(key: string, value: string, rules: string): void {
+function validateVariableValue(key: string, value: string, rules: string, baseEggId = ''): void {
   const parts = rules.split('|');
   const inRule = parts.find((r) => r.startsWith('in:'));
   if (inRule && !inRule.slice(3).split(',').includes(value)) {
@@ -297,7 +297,7 @@ function validateVariableValue(key: string, value: string, rules: string): void 
     // For integer rules min/max bound the value (egg PORT-style max:5 length
     // rules only occur on blocked port variables, never here).
     if (min && n < Number(min.slice(4))) throw new Error(`invalid recipe: variable ${key} below minimum`);
-    if (max && Number(max.slice(4)) >= 10 && n > Number(max.slice(4))) {
+    if (max && n > Number(max.slice(4))) {
       throw new Error(`invalid recipe: variable ${key} above maximum`);
     }
   } else {
@@ -311,6 +311,19 @@ function validateVariableValue(key: string, value: string, rules: string): void 
     // unicode and apostrophes stay legal for server names.
     if (hasShellMetacharacters(value)) {
       throw new Error(`invalid recipe: variable ${key} contains shell metacharacters`);
+    }
+    // Bughunt14: game-level option injection survives shell quoting.
+    // ARK parses ?Key=Value inside the startup argv, so a recipe MAP of
+    // "TheIsland?ServerPassword=x" plants a known join password on the
+    // victim's server. Map/gamemode/workshop ids are single tokens.
+    if (baseEggId === 'ark-evolved' && value.includes('?')) {
+      throw new Error(`invalid recipe: variable ${key} must not contain '?'`);
+    }
+    if (['MAP', 'GAMEMODE'].includes(key) && !/^[A-Za-z0-9._-]+$/.test(value)) {
+      throw new Error(`invalid recipe: variable ${key} must be a single map/gamemode token`);
+    }
+    if (key.startsWith('WORKSHOP_') && !/^[0-9,]+$/.test(value)) {
+      throw new Error(`invalid recipe: variable ${key} must be numeric workshop ids`);
     }
   }
 }
@@ -360,7 +373,14 @@ const CONFIG_POLICY_SUFFIXES = new Set([
 function isDangerousConfigKey(key: string): boolean {
   const lower = key.toLowerCase();
   if (['online-mode', 'server-port', 'query.port', 'publicport', 'enable-rcon',
-    'broadcast-rcon-to-ops', 'rcon.port', 'rcon.password'].includes(lower)) return true;
+    'broadcast-rcon-to-ops', 'rcon.port', 'rcon.password',
+    // Bughunt14: allocation/identity keys a shareable recipe must not
+    // plant on the victim's server (bind address, world folder,
+    // forced resource pack, management endpoint, permission levels).
+    'server-ip', 'level-name', 'resource-pack', 'resource-pack-sha1',
+    'require-resource-pack', 'enable-command-block',
+    'function-permission-level', 'op-permission-level'].includes(lower)) return true;
+  if (lower.startsWith('management-server-')) return true;
   /* Hunt73: split camelCase too — BotToken / mySQLPassword / apiKey /
      clientSecret / webhookUrl used to slip past the segment test, so a
      published recipe could carry the author's real token/password. */
@@ -654,7 +674,7 @@ export function parseRecipe(
     }
     const text = str(value);
     if (text.length > 200 || /[\r\n]/.test(text)) throw new Error(`invalid recipe: variable value ${key}`);
-    validateVariableValue(key, text, allowedVariables[key]);
+    validateVariableValue(key, text, allowedVariables[key], baseEggId);
     variables[key] = text;
   }
 

@@ -121,7 +121,7 @@ const freeVcpu = lang === 'en'
 
     <section class="section container" id="egg">
       <div class="section-intro"><div><p class="eyebrow">{t.eggsEyebrow}</p><h2>{t.eggsHeading}</h2></div><p>{t.eggsLead}</p></div>
-      {interestFlash && <p role="status">{interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}` : interestFlash === 'withdrawn' ? it.withdrawn : interestFlash.startsWith('error:') ? (lang === 'en' ? it.error : interestFlash.slice(6)) : ''}</p>}
+      {interestFlash && <p role="status">{interestFlash === 'registered' ? `${it.registered}. ${it.registeredNote}` : interestFlash === 'withdrawn' ? it.withdrawn : interestFlash.startsWith('error:') ? it.error : ''}</p>}
       <div class="code-egg-grid">
         {eggs.map((egg) => (
           <article class="code-egg-card">

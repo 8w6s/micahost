@@ -777,15 +777,15 @@ export function seedPromoCoupons(db = database()) {
     'percent', cfg.promo.firstMonthDiscountPercent, 'game', Date.now(),
   );
   const codeMiniBase = db.query<{ monthly_price: number | null }, []>(
-    `SELECT monthly_price FROM catalog_products WHERE panel_type = 'code' AND monthly_price > 0
+    `SELECT monthly_price FROM catalog_products WHERE panel_type = 'code' AND monthly_price > 0 AND enabled = 1
        AND (id LIKE '%mini%' OR name LIKE '%Mini%') ORDER BY monthly_price ASC LIMIT 1`,
   ).get()?.monthly_price ?? CODE_MINI_LIST_VND;
-  const miniPercent = Math.min(90, Math.max(1,
-    Math.round((1 - cfg.promo.codeMiniFirstMonthVnd / codeMiniBase) * 100)));
+  // Fixed discount: lands exactly on the advertised first-month price
+  // even when the Mini base price is not a round number.
   insert.run(
     PROMO_COUPON_CODE_MINI,
-    `Code Mini tháng đầu giảm ${miniPercent}% còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
-    'percent', miniPercent, 'all', Date.now(),
+    `Code Mini tháng đầu còn ${new Intl.NumberFormat('vi-VN').format(cfg.promo.codeMiniFirstMonthVnd)} ₫ (một lần/tài khoản)`,
+    'fixed', Math.max(1, codeMiniBase - cfg.promo.codeMiniFirstMonthVnd), 'all', Date.now(),
   );
   db.query('UPDATE coupons SET enabled = 0 WHERE code = ?')
     .run(PROMO_COUPON_CODE_MINI_RETIRED);
@@ -1033,7 +1033,19 @@ export function saveCatalogProduct(input: {
     ? (current?.provision_config ?? null)
     : (() => {
         const clean = sanitizeProvisionConfig(input.provisionConfig);
-        return clean ? JSON.stringify(clean) : null;
+        if (!clean) return current?.provision_config ?? null;
+        // Bughunt16: the catalog editor form has no egg fields, so a
+        // plain replace silently deleted eggId/codeEggId/codeTier (and a
+        // pinned mica-agent infraNodeId) — wiping the GSP licensing hold
+        // and making a blocked game sellable by merely editing its price.
+        // Preserve identity fields the input did not declare.
+        let prior: Record<string, unknown> = {};
+        try { prior = current?.provision_config ? JSON.parse(current.provision_config) : {}; } catch { prior = {}; }
+        const merged: Record<string, unknown> = { ...clean };
+        for (const key of ['eggId', 'codeEggId', 'codeTier', 'infraNodeId'] as const) {
+          if (merged[key] === undefined && prior[key] !== undefined) merged[key] = prior[key];
+        }
+        return JSON.stringify(merged);
       })();
   // L3: publishing (enabled + priced + located) a game/code product with a
   // floating Docker image lets the runtime change under paying customers.
@@ -6311,7 +6323,13 @@ export function selectContainerNode(
   const pool = wanted && wanted !== 'buổi chơi'
     ? nodes.filter((node) => node.location.trim().toLowerCase() === wanted)
     : nodes;
-  const candidates = pool.filter(fits);
+  // Bughunt16: never place new work on a node the health prober has
+  // marked down/degraded — a dead node is usually the least loaded, so
+  // load sorting picked it first and every retry re-picked it. Nodes
+  // without health data (docker driver / pre-probe) stay eligible; a
+  // pinned node bypasses this selection entirely.
+  const candidates = pool.filter(fits)
+    .filter((node) => node.agent_status !== 'down' && node.agent_status !== 'degraded');
   if (!candidates.length) return null;
   const loadRatio = (node: InfraNode) => {
     const used = allocations.get(node.id) ?? { cores: 0, memoryMb: 0, diskMb: 0 };

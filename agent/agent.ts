@@ -316,6 +316,13 @@ function normalizePorts(raw: unknown): PortSpec[] {
     if (hostPortRaw !== undefined && (!Number.isInteger(hostPortRaw) || hostPortRaw < 1 || hostPortRaw > 65535)) {
       throw new AgentError(400, `invalid hostPort: ${String(obj.hostPort)}`);
     }
+    // Bughunt19: the agent is the last line of defense if the panel is
+    // buggy/compromised — a customer container must never squat host
+    // service ports (SSH, panel, docker, this agent) or privileged ports.
+    if (hostPortRaw !== undefined && (hostPortRaw < 1024
+      || [2375, 2376, 3001, 4321, config.port].includes(hostPortRaw))) {
+      throw new AgentError(400, `hostPort is reserved: ${hostPortRaw}`);
+    }
     const key = `${containerPort}/${protocol}`;
     if (seen.has(key)) throw new AgentError(400, `duplicate port ${key}`);
     seen.add(key);
@@ -540,7 +547,7 @@ export function buildContainerSpec(
       Ulimits: n.limits
         ? [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }]
         : [{ Name: 'nofile', Soft: 4096, Hard: 8192 }],
-      Binds: [n.limits ? `${opts.serverDir}:${CONTAINER_HOME}:rw,nosuid,nodev` : `${opts.serverDir}:${CONTAINER_HOME}`],
+      Binds: [`${opts.serverDir}:${CONTAINER_HOME}:rw,nosuid,nodev`],
       ...(opts.diskQuota && n.resources.diskMb > 0
         ? { StorageOpt: { size: `${n.resources.diskMb}m` } }
         : {}),
@@ -1318,6 +1325,15 @@ export function applyConfigFiles(n: NormalizedCreate, dir: string): void {
  *  at /mnt/server, Pterodactyl convention). Non-zero exit = provisioning
  *  failure with the tail of the installer log. */
 
+/** Env an egg installer may see. Install scripts are customer-influenced
+ *  code with network egress: secret-looking keys never reach them, on
+ *  BOTH backends (youki used to pass the raw env). Bughunt19 widened the
+ *  denylist (APIKEY, DATABASE_URL, WEBHOOK_URL, SESSION, JWT, DSN...). */
+export function installerEnv(env: Record<string, string>): Record<string, string> {
+  const secretKey = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY|AUTH|LICENSE|DATABASE_URL|WEBHOOK|SESSION|COOKIE|JWT|DSN)/;
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !secretKey.test(k)));
+}
+
 /** Docker create body for the throwaway egg installer container. The
  *  installer container (Docker backend). */
 export function buildInstallerSpec(
@@ -1332,10 +1348,7 @@ export function buildInstallerSpec(
      it runs with the same sandbox as the main container: non-root
      uid, zero caps, readonly rootfs, tier pids/nofile — not root
      with CHOWN/SETUID and a flat 512 pids for every tier. */
-  const secretKey = /(TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY|_AUTH|LICENSE)/;
-  const env = Object.entries(n.env)
-    .filter(([k]) => !secretKey.test(k))
-    .map(([k, v]) => `${k}=${v}`);
+  const env = Object.entries(installerEnv(n.env)).map(([k, v]) => `${k}=${v}`);
   return {
     Image: install.container,
     Entrypoint: [install.entrypoint, '-c'],
@@ -1360,7 +1373,7 @@ export function buildInstallerSpec(
             Ulimits: [{ Name: 'nofile', Soft: n.limits.nofileSoft, Hard: n.limits.nofileSoft * 2 }],
           }
         : {}),
-      Binds: [n.limits ? `${opts.dir}:/mnt/server:rw,nosuid,nodev` : `${opts.dir}:/mnt/server`],
+      Binds: [`${opts.dir}:/mnt/server:rw,nosuid,nodev`],
       NetworkMode: opts.network,
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '1' } },
     },
@@ -1677,7 +1690,7 @@ async function createYoukiServer(n: NormalizedCreate): Promise<Response> {
     if (plan) await applyNetwork(plan, config.youkiWanIface);
     writeBundle(installBundle, youkiBundleOpts(
       n.name, dir, '/mnt/server', '/mnt/server',
-      [resolveEntrypoint(config.youkiRootfs, n.install.entrypoint), '-c', n.install.script], n.env,
+      [resolveEntrypoint(config.youkiRootfs, n.install.entrypoint), '-c', n.install.script], installerEnv(n.env),
       { networkNamespace: plan?.netns },
     ));
     let code: number;
@@ -3253,9 +3266,13 @@ export function writeFileWithin(
   });
   const name = segments[segments.length - 1];
   const target = `${parent.path}/${name}`;
+  let existingMode: number | null = null;
+  let existingOwner: { uid: number; gid: number } | null = null;
   try {
     try {
       const lst = fs.lstatSync(target);
+      existingMode = lst.mode & 0o777;
+      existingOwner = { uid: lst.uid, gid: lst.gid };
       if (opts.exclusive) throw new AgentError(409, 'file already exists');
       if (lst.isSymbolicLink()) throw new AgentError(400, 'refusing to write through a symlink');
       if (!lst.isFile()) throw new AgentError(400, 'path exists and is not a file');
@@ -3270,7 +3287,11 @@ export function writeFileWithin(
     // symlink (it replaces the link itself, inside the server dir).
     const tmp = `${parent.path}/.mica-tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
     try {
-      fs.writeFileSync(tmp, body, { flag: 'wx' });
+      fs.writeFileSync(tmp, body, { flag: 'wx', mode: 0o600 });
+      // Bughunt19: atomic replace must not widen a 600 file to 644 or
+      // strip the executable bit / owner the container relies on.
+      if (existingMode !== null) fs.chmodSync(tmp, existingMode);
+      if (existingOwner) { try { fs.chownSync(tmp, existingOwner.uid, existingOwner.gid); } catch { /* non-root dev */ } }
       fs.renameSync(tmp, target);
     } catch (error) {
       fs.rmSync(tmp, { force: true });
@@ -3444,7 +3465,19 @@ export function chmodWithin(
     /* Bughunt8: strip setuid/setgid/sticky — chmod 4755 on a
        root-owned workspace file planted a setuid-root binary. */
     const masked = Number.parseInt(mode, 8) & 0o777;
-    fs.chmodSync(target, masked);
+    // Bughunt19: lstat+chmodSync(path) is a symlink-swap race — the
+    // container could point the final component at /etc/mica-agent.env
+    // between check and chmod. Open O_NOFOLLOW and fchmod the fd.
+    let fd: number;
+    try {
+      fd = fs.openSync(target, fs.constants.O_RDONLY | O_NOFOLLOW);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
+        throw new AgentError(400, 'refusing to chmod through a symlink');
+      }
+      throw error;
+    }
+    try { fs.fchmodSync(fd, masked); } finally { fs.closeSync(fd); }
     return { path: segments.join('/'), mode: masked.toString(8).padStart(3, '0') };
   } finally {
     parent.close();
@@ -4089,10 +4122,23 @@ export async function restoreBackupArchiveFileWithin(
   base: string,
   archivePath: string,
   rawPaths: unknown,
-  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+  opts: FileOpOptions & {
+    maxEntries?: number; maxBytes?: number;
+    /* Rollback-only: paths that did not exist when the safety backup
+       was taken (so the archive cannot contain them) but may have
+       been created by the failed import and must be removed again.
+       They are cleared like `rawPaths` but exempt from the coverage
+       guard below; derived by the panel from the safety backup's
+       recorded path set, never from customer input. */
+    clearPaths?: unknown;
+  } = {},
 ): Promise<RestoreArchiveResult> {
   const allowed = normalizeBackupPaths(rawPaths);
-  for (const segments of allowed) assertNotDenied(opts.denylist, segments);
+  const clearOnly = Array.isArray(opts.clearPaths) && opts.clearPaths.length
+    ? normalizeBackupPaths(opts.clearPaths) : [];
+  for (const segments of [...allowed, ...clearOnly]) {
+    assertNotDenied(opts.denylist, segments);
+  }
   const maxEntries = opts.maxEntries ?? MAX_BACKUP_ENTRIES;
   const maxBytes = opts.maxBytes ?? backupMaxBytes();
   const tarPath = await gunzipToTemp(archivePath, maxBytes + 1024 * 1024);
@@ -4103,7 +4149,7 @@ export async function restoreBackupArchiveFileWithin(
       }
       const segments = canonicalSegments(head.name.replace(/\/$/, ''));
       if (!segments.length) throw new AgentError(400, 'archive entry has empty path');
-      const inside = allowed.some((parent) =>
+      const inside = [...allowed, ...clearOnly].some((parent) =>
         parent.length <= segments.length
         && parent.every((segment, i) => segment === segments[i]));
       if (!inside) throw new AgentError(400, `archive entry outside backup paths: ${head.name.slice(0, 80)}`);
@@ -4143,6 +4189,16 @@ export async function restoreBackupArchiveFileWithin(
               throw new AgentError(400, `archive entry under a file path: ${key.slice(0, 80)}`);
             }
           }
+          // Bughunt19: reverse order (world/a/b then world/a as file)
+          // passed pass 1 and failed mid-extract AFTER the old data was
+          // cleared. A file entry must not already have descendants.
+          if (type === 'file') {
+            for (const seen of seenTypes.keys()) {
+              if (seen.startsWith(`${key}/`)) {
+                throw new AgentError(400, `archive file path has entries under it: ${key.slice(0, 80)}`);
+              }
+            }
+          }
           seenTypes.set(key, type);
           count += 1;
           if (count > maxEntries) throw new AgentError(413, `backup exceeds ${maxEntries} entries`);
@@ -4155,14 +4211,32 @@ export async function restoreBackupArchiveFileWithin(
           if (bytes > maxBytes) throw new AgentError(413, `backup exceeds ${maxBytes} bytes`);
           reader.copyData(head.size, null);
         }
+        // Bughunt19: an empty (or truncated-to-empty) archive, or one
+        // that does not cover every restore path it is about to clear,
+        // must be refused BEFORE anything is deleted — it used to wipe
+        // the current data and report success with 0 files. clearOnly
+        // paths are exempt: absence from the archive is exactly their
+        // pre-import state (regression đợt 20 — requiring coverage for
+        // them made every micasnap/world rollback fail whenever a
+        // dimension/config was absent before the import).
+        if (count === 0) throw new AgentError(400, 'backup archive is empty');
+        for (const parent of allowed) {
+          const prefix = `${parent.join('/')}/`;
+          const covered = [...seenTypes.keys()].some(
+            (key) => key === parent.join('/') || key.startsWith(prefix));
+          if (!covered) {
+            throw new AgentError(400, `backup archive does not contain path: ${parent.join('/')}`);
+          }
+        }
       } finally {
         fs.closeSync(fd);
       }
     }
 
-    // Archive is valid: clear current backup paths so files deleted since
-    // the backup do not linger, then extract.
-    for (const segments of allowed) {
+    // Archive is valid: clear current backup paths (plus rollback
+    // clearOnly paths) so files deleted since the backup — or created
+    // by the failed import — do not linger, then extract.
+    for (const segments of [...allowed, ...clearOnly]) {
       try {
         deleteWithin(base, segments.join('/'), opts);
       } catch (error) {
@@ -4215,7 +4289,9 @@ export async function restoreBackupArchiveWithin(
   base: string,
   archive: Uint8Array,
   rawPaths: unknown,
-  opts: FileOpOptions & { maxEntries?: number; maxBytes?: number } = {},
+  opts: FileOpOptions & {
+    maxEntries?: number; maxBytes?: number; clearPaths?: unknown;
+  } = {},
 ): Promise<RestoreArchiveResult> {
   const tmpDir = path.join(path.dirname(base), '.backup-tmp');
   fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
@@ -4256,6 +4332,18 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
     throw new AgentError(400, 'x-mica-backup-paths header must be base64url JSON');
   }
   normalizeBackupPaths(paths); // fail fast before reading the body
+  const clearHeader = req.headers.get('x-mica-backup-clear-paths') ?? '';
+  let clearPaths: unknown;
+  if (clearHeader) {
+    try {
+      clearPaths = JSON.parse(Buffer.from(clearHeader, 'base64url').toString('utf8'));
+    } catch {
+      throw new AgentError(400, 'x-mica-backup-clear-paths header must be base64url JSON');
+    }
+    if (Array.isArray(clearPaths) && clearPaths.length) {
+      normalizeBackupPaths(clearPaths);
+    }
+  }
   // L6: panel may tighten the uncompressed cap to the plan disk quota;
   // never above the agent's own ceiling.
   const requestedMax = Number(req.headers.get('x-mica-backup-max-bytes') ?? 0);
@@ -4287,7 +4375,8 @@ async function restoreBackupArchive(server: ManagedServer, req: Request): Promis
       out.on('error', rejectEnd);
       out.end(() => resolveEnd());
     });
-    const result = await restoreBackupArchiveFileWithin(server.dir, tmp, paths, { ...fileOpts(server), maxBytes });
+    const result = await restoreBackupArchiveFileWithin(
+      server.dir, tmp, paths, { ...fileOpts(server), maxBytes, clearPaths });
     return json({ ok: true, ...result });
   } finally {
     fs.rmSync(tmp, { force: true });
@@ -4518,7 +4607,7 @@ async function route(req: Request): Promise<Response> {
 
   if (pathname === '/v1/servers' && req.method === 'POST') {
     const body = await readJsonBody(req);
-    return withServerLock(str(record(body).name), () => createServer(body));
+    return withServerLock(str(record(body).name).trim(), () => createServer(body));
   }
 
   const serverRoute = /^\/v1\/servers\/([a-zA-Z0-9_.-]+)(\/.*)?$/.exec(pathname);
@@ -4622,9 +4711,15 @@ async function route(req: Request): Promise<Response> {
       return createBackupArchive(await resolveManaged(id), req);
     }
     if (rest === '/backup/restore' && req.method === 'POST') {
-      const server = await resolveManaged(id);
-      diskUsageCache.invalidate(server.name);
-      return restoreBackupArchive(server, req);
+      const known = await resolveManaged(id);
+      // Bughunt19: restore was the only mutation outside the per-server
+      // lock, and its stopped-check was a stale snapshot taken before
+      // the (long) upload. Lock, then re-resolve + re-check inside.
+      return withServerLock(known.name, async () => {
+        const server = await resolveManaged(id);
+        diskUsageCache.invalidate(server.name);
+        return restoreBackupArchive(server, req);
+      });
     }
     return json({ error: 'not found' }, 404);
   }
@@ -4685,6 +4780,10 @@ if (import.meta.main) {
   const server = Bun.serve({
     port: config.port,
     hostname: config.host,
+    // Restore bodies stream to disk and are capped per-route; Bun's
+    // 128MB default would silently break large backup restores.
+    maxRequestBodySize: 40 * 1024 * 1024 * 1024,
+    idleTimeout: 255,
     async fetch(req) {
       try {
         return await route(req);

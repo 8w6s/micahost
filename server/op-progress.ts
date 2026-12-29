@@ -110,11 +110,12 @@ export function beginOpProgress(
   let pushed = false;
   let settled = false;
   const push = () => {
-    if (pushed) return;
-    pushed = true;
+    // Bughunt16: a stale-pruned record must reappear on its next update;
+    // the old pushed flag kept long ops invisible forever after pruning.
     const stack = stacks.get(serviceId) ?? [];
-    stack.push(record);
+    if (!stack.includes(record)) stack.push(record);
     stacks.set(serviceId, stack);
+    pushed = true;
   };
   if (!options.deferUntilUpdate) push();
   return {

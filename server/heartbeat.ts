@@ -14,6 +14,8 @@ export interface Heartbeat {
   lastRunAt: number;
   runs: number;
   lastErrorAt: number | null;
+  lastSuccessAt?: number | null;
+  consecutiveErrors?: number;
 }
 
 const heartbeats = new Map<string, Heartbeat>();
@@ -24,15 +26,30 @@ export function recordHeartbeat(name: string, intervalMs: number, now = Date.now
     existing.intervalMs = intervalMs;
     existing.lastRunAt = now;
     existing.runs += 1;
+    existing.lastSuccessAt = now;
+    existing.consecutiveErrors = 0;
   } else {
-    heartbeats.set(name, { name, intervalMs, lastRunAt: now, runs: 1, lastErrorAt: null });
+    heartbeats.set(name, {
+      name, intervalMs, lastRunAt: now, runs: 1, lastErrorAt: null,
+      lastSuccessAt: now, consecutiveErrors: 0,
+    });
   }
 }
 
 export function recordHeartbeatError(name: string, intervalMs: number, now = Date.now()): void {
-  recordHeartbeat(name, intervalMs, now);
-  const entry = heartbeats.get(name);
-  if (entry) entry.lastErrorAt = now;
+  const existing = heartbeats.get(name);
+  if (existing) {
+    existing.intervalMs = intervalMs;
+    existing.lastRunAt = now;
+    existing.runs += 1;
+    existing.lastErrorAt = now;
+    existing.consecutiveErrors = (existing.consecutiveErrors ?? 0) + 1;
+  } else {
+    heartbeats.set(name, {
+      name, intervalMs, lastRunAt: now, runs: 1, lastErrorAt: now,
+      lastSuccessAt: null, consecutiveErrors: 1,
+    });
+  }
 }
 
 export function getHeartbeats(): Heartbeat[] {

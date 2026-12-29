@@ -478,7 +478,24 @@ test('M9: non-public IP ranges incl. CGNAT, multicast, doc, expanded IPv6', () =
   }
   expect(notifications.smtpRequireTls(false, true)).toBe(true);
   expect(notifications.smtpRequireTls(true, true)).toBe(false);
-  expect(notifications.smtpRequireTls(false, false)).toBe(false);
+  /* PR #17 (M9): no-auth relays still carry OTP/reset links, so
+     STARTTLS is required there too — unless the operator explicitly
+     opted into a private/local relay. */
+  const priorPrivateSmtp = process.env.MICAHOST_ALLOW_PRIVATE_SMTP;
+  delete process.env.MICAHOST_ALLOW_PRIVATE_SMTP;
+  try {
+    expect(notifications.smtpRequireTls(false, false)).toBe(true);
+    process.env.MICAHOST_ALLOW_PRIVATE_SMTP = '1';
+    expect(notifications.smtpRequireTls(false, false)).toBe(false);
+    /* Auth still forces STARTTLS even on a private relay. */
+    expect(notifications.smtpRequireTls(false, true)).toBe(true);
+  } finally {
+    if (priorPrivateSmtp === undefined) {
+      delete process.env.MICAHOST_ALLOW_PRIVATE_SMTP;
+    } else {
+      process.env.MICAHOST_ALLOW_PRIVATE_SMTP = priorPrivateSmtp;
+    }
+  }
   expect(notifications.smtpHostBlocked('100.64.1.1')).toBe(true);
 });
 
