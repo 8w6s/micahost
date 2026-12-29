@@ -46,7 +46,7 @@ export const vi = {
     heroFactPerHour: '/giờ',
     heroFactSession: 'Buổi game 3 giờ từ',
     heroPreviewAutoSleep: 'Tự ngủ khi vắng người',
-    heroSplitNote: 'Buổi chơi game theo nhóm có thể chia tiền qua VietQR: mỗi người trả phần của mình.',
+    heroSplitNote: 'Buổi chơi game theo nhóm có thể chia tiền qua VietQR: mỗi người trả phần của mình. (Giá trên chỉ là ví dụ, giá có thể thay đổi tùy lúc)',
     servicesEyebrow: 'DỊCH VỤ',
     servicesHeading: 'Dịch vụ',
     servicesSub: 'Server game, bot Discord/Telegram, web/API, code, hosting và VPS.',
