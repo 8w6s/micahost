@@ -25,6 +25,7 @@ const t = en ? {
   mismatch: 'mismatch',
   notRun: 'Not run yet',
   betaLabel: 'Shibadb beta (shadow + backup)',
+  noRestore: 'No restore yet: the mirror is verified by checksum for inspection only — it cannot be restored back into SQLite, and SQLite remains the source of truth for every read and write.',
   save: 'Save choice',
   mirrorNow: 'Mirror to shibadb now',
   attack: 'On attacks: the key-value API has no SQL syntax, so the mirror path has no place for SQL injection. It does not fix missing authorization or unvalidated data, and the native C library adds its own memory surface. The primary path still relies on parameterized SQL queries.',
@@ -45,6 +46,7 @@ const t = en ? {
   mismatch: 'chưa khớp',
   notRun: 'Chưa chạy',
   betaLabel: 'Shibadb beta (shadow + dự phòng)',
+  noRestore: 'Chưa có khôi phục: bản mirror chỉ kiểm chứng bằng checksum để đối chiếu — chưa khôi phục ngược về SQLite được, và SQLite vẫn là nguồn sự thật cho mọi đọc/ghi.',
   save: 'Lưu lựa chọn',
   mirrorNow: 'Mirror sang shibadb ngay',
   attack: 'Về tấn công: API key-value không có cú pháp SQL nên đường mirror không có chỗ cho SQL injection. Nó không sửa được thiếu phân quyền hay dữ liệu chưa kiểm tra, và thư viện C native thêm bề mặt bộ nhớ riêng. Đường chính vẫn dựa vào truy vấn SQL có tham số.',
@@ -78,6 +80,7 @@ const t = en ? {
     <input type="hidden" name="intent" value="db-backend-mirror" />
     <button type="submit" disabled={!state.nativeAvailable}>{t.mirrorNow}</button>
   </form>
+  <p class="hint"><strong>{t.noRestore}</strong></p>
   <p class="hint">{t.attack}</p>
 </section>
 <style>
