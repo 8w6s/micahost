@@ -532,7 +532,7 @@ const vncSweepTimer = setInterval(() => {
 vncSweepTimer.unref?.();
 // I6: one scheduler's synchronous prologue throwing must not kill
 // the API or prevent every later scheduler from starting.
-const startSafely = (name: string, start: () => void | Promise<unknown>) => {
+const startSafely = (name: string, start: () => unknown) => {
   try {
     const started = start();
     if (started instanceof Promise) {
