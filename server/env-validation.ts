@@ -70,7 +70,7 @@ export function envFlagOn(env: Env, key: string): boolean {
   return isOn(env, key);
 }
 
-function isWeakSecret(value: string): boolean {
+export function isWeakSecret(value: string): boolean {
   if (!value) return false;
   const distinct = new Set(value).size;
   if (distinct <= 3 || /^(.)\1+$/.test(value)
@@ -82,6 +82,14 @@ function isWeakSecret(value: string): boolean {
     if (unit.repeat(Math.ceil(value.length / period)).slice(0, value.length) === value) return true;
   }
   return false;
+}
+
+/** Money backlog đợt 21 (B3): one shared strength gate for callback
+ *  secrets — at least `minLength` chars and not a weak/placeholder
+ *  pattern. Used by card-topup save/resolve/verify and env checks. */
+export function isStrongSecret(value: string, minLength = 16): boolean {
+  const trimmed = (value ?? '').trim();
+  return trimmed.length >= minLength && !isWeakSecret(trimmed);
 }
 
 export function validateProductionEnv(env: Env = process.env): EnvValidationResult {
@@ -362,6 +370,12 @@ export function validateProductionEnv(env: Env = process.env): EnvValidationResu
   }
   if (cardUrl && !get(env, 'MICAHOST_CARD_CALLBACK_SECRET')) {
     warnings.push('MICAHOST_CARD_CALLBACK_SECRET unset: card-gateway callbacks are refused in production (fail closed); set it or rely on polling/admin review.');
+  }
+  // B3: a set-but-weak env secret overrides strong Admin settings at
+  // verify time and is brute-forceable — boot error, not a warning.
+  const cardCallbackSecret = get(env, 'MICAHOST_CARD_CALLBACK_SECRET');
+  if (cardCallbackSecret && !isStrongSecret(cardCallbackSecret, 16)) {
+    errors.push('MICAHOST_CARD_CALLBACK_SECRET must be at least 16 chars and not a weak/repeated placeholder (it is the only card-callback authentication and overrides Admin settings).');
   }
   if (isOn(env, 'MICAHOST_CARD_MOCK')) {
     // Launch guard: this was a warning, but mock cards mint real wallet

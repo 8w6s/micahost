@@ -1,4 +1,7 @@
 import { database } from './accounts';
+import { createLogger } from './logger';
+
+const log = createLogger({ component: 'location-stock' });
 
 /**
  * Bughunt45: one location-stock truth for every buying path.
@@ -15,20 +18,64 @@ import { database } from './accounts';
  * (a free collecting session must not block monthly sales for its
  * 2h collect window); they are gated at activation/redeem instead.
  */
-export function parseLocationStock(raw: unknown): Record<string, number> {
-  if (!raw) return {};
+/**
+ * Money backlog đợt 21 (A5): a corrupt entry used to be dropped
+ * silently, turning a capped location unlimited (fail-open oversell).
+ * Now a present-but-invalid entry fails closed at limit 0 for that
+ * location, and unparseable JSON / a non-object payload fails closed
+ * at 0 for every location the caller asks about. Only a genuinely
+ * absent entry (or empty payload) means "no numeric limit".
+ */
+export function parseLocationStock(
+  raw: unknown,
+  locations: string[] = [],
+): Record<string, number> {
+  if (raw === null || raw === undefined || raw === '') return {};
   let obj: unknown = raw;
   if (typeof raw === 'string') {
-    try { obj = JSON.parse(raw); } catch { return {}; }
+    try { obj = JSON.parse(raw); } catch { obj = undefined; }
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    log.warn('location_stock.corrupt_payload', { locations });
+    const out: Record<string, number> = {};
+    for (const loc of locations) out[loc] = 0;
+    return out;
+  }
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
     const key = k.trim();
-    const num = typeof v === 'number' ? v : Number(v);
-    if (key && Number.isInteger(num) && num >= 0 && num <= 100_000) {
-      out[key] = num;
+    if (!key) {
+      log.warn('location_stock.corrupt_entry', { location: k });
+      continue;
     }
+    const num = typeof v === 'number' ? v
+      : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim())
+      : NaN;
+    if (Number.isInteger(num) && num >= 0 && num <= 100_000) {
+      out[key] = num;
+    } else {
+      log.warn('location_stock.corrupt_entry', { location: key });
+      out[key] = 0;
+    }
+  }
+  return out;
+}
+
+/** Strict write-side validation (saveCatalogProduct): an out-of-range
+ *  or non-integer entry is an admin error to surface, not to drop. */
+export function validateLocationStockInput(
+  input: Record<string, number>,
+): Record<string, number> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('invalid location stock');
+  }
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(input)) {
+    const key = k.trim();
+    if (!key || typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 100_000) {
+      throw new Error(`invalid location stock: ${key || '(empty location)'} must be an integer 0-100000`);
+    }
+    out[key] = v;
   }
   return out;
 }
@@ -60,7 +107,7 @@ export function locationRemaining(
   stockRaw: unknown,
   now = Date.now(),
 ): Record<string, number | null> {
-  const stock = parseLocationStock(stockRaw);
+  const stock = parseLocationStock(stockRaw, locations);
   const remaining: Record<string, number | null> = {};
   for (const loc of locations) {
     const limit = stock[loc];
@@ -106,7 +153,7 @@ export function assertLocationStock(
   const row = db.query<{ location_stock: string | null }, [string]>(
     'SELECT location_stock FROM catalog_products WHERE id = ?',
   ).get(productId);
-  const limit = parseLocationStock(row?.location_stock)[location];
+  const limit = parseLocationStock(row?.location_stock, [location])[location];
   if (typeof limit !== 'number') return;
   if (usedLocationPlaces(db, productId, location, now, excludeOrderId) >= limit) {
     throw new Error(`location out of stock: ${location}`);

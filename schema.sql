@@ -267,16 +267,16 @@ CREATE TABLE IF NOT EXISTS game_subdomains (
   , sync_version INTEGER NOT NULL DEFAULT 0, sync_claim_token TEXT NOT NULL DEFAULT '', sync_claim_expires_at INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS gateway_payment_ledger (
-    id TEXT PRIMARY KEY,
-    provider TEXT NOT NULL,
-    external_id TEXT NOT NULL,
-    invoice_id TEXT NOT NULL,
-    account_id INTEGER NOT NULL,
-    amount_vnd INTEGER NOT NULL,
-    disposition TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    UNIQUE (provider, external_id)
-  );
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      invoice_id TEXT NOT NULL,
+      account_id INTEGER NOT NULL,
+      amount_vnd INTEGER NOT NULL,
+      disposition TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE (provider, external_id)
+    );
 
 CREATE TABLE IF NOT EXISTS infra_nodes (
       id TEXT PRIMARY KEY,
@@ -320,7 +320,7 @@ CREATE TABLE IF NOT EXISTS invoices (
       due_at INTEGER NOT NULL,
       paid_at INTEGER,
       period_start INTEGER NOT NULL,
-      period_end INTEGER NOT NULL, invoice_type TEXT NOT NULL DEFAULT 'service', term_months INTEGER, upgrade_target_product_id TEXT, refunded_at INTEGER, refund_note TEXT, refund_destination TEXT, topup_bonus_vnd INTEGER, upgrade_from_product_id TEXT, upgrade_from_product_name TEXT, upgrade_from_cpu TEXT, upgrade_from_ram TEXT, upgrade_from_disk TEXT, upgrade_from_monthly_price INTEGER, upgrade_from_ptero_databases INTEGER, upgrade_from_ptero_allocations INTEGER, upgrade_from_ptero_backups INTEGER, upgrade_target_monthly_price INTEGER, upgrade_target_product_name TEXT, upgrade_target_cpu TEXT, upgrade_target_ram TEXT, upgrade_target_disk TEXT, upgrade_target_ptero_databases INTEGER, upgrade_target_ptero_allocations INTEGER, upgrade_target_ptero_backups INTEGER,
+      period_end INTEGER NOT NULL, invoice_type TEXT NOT NULL DEFAULT 'service', term_months INTEGER, upgrade_target_product_id TEXT, refunded_at INTEGER, refund_note TEXT, refund_destination TEXT, topup_bonus_vnd INTEGER, upgrade_from_product_id TEXT, upgrade_from_product_name TEXT, upgrade_from_cpu TEXT, upgrade_from_ram TEXT, upgrade_from_disk TEXT, upgrade_from_monthly_price INTEGER, upgrade_from_ptero_databases INTEGER, upgrade_from_ptero_allocations INTEGER, upgrade_from_ptero_backups INTEGER, upgrade_target_monthly_price INTEGER, upgrade_target_product_name TEXT, upgrade_target_cpu TEXT, upgrade_target_ram TEXT, upgrade_target_disk TEXT, upgrade_target_ptero_databases INTEGER, upgrade_target_ptero_allocations INTEGER, upgrade_target_ptero_backups INTEGER, diff_credited_amount INTEGER NOT NULL DEFAULT 0,
       UNIQUE (order_id, period_start)
     );
 
@@ -424,7 +424,7 @@ CREATE TABLE IF NOT EXISTS orders (
       ptero_databases INTEGER NOT NULL DEFAULT 0 CHECK (ptero_databases BETWEEN 0 AND 100),
       ptero_allocations INTEGER NOT NULL DEFAULT 0 CHECK (ptero_allocations BETWEEN 0 AND 100),
       ptero_backups INTEGER NOT NULL DEFAULT 0 CHECK (ptero_backups BETWEEN 0 AND 100)
-    , panel_type TEXT NOT NULL DEFAULT 'web', setup_fee INTEGER NOT NULL DEFAULT 0, coupon_code TEXT, discount_amount INTEGER NOT NULL DEFAULT 0, selected_os TEXT);
+    , panel_type TEXT NOT NULL DEFAULT 'web', setup_fee INTEGER NOT NULL DEFAULT 0, coupon_code TEXT, discount_amount INTEGER NOT NULL DEFAULT 0, selected_os TEXT, coupon_slot_returned INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS ovh_provisioning (
     id TEXT PRIMARY KEY,
@@ -1227,6 +1227,54 @@ CREATE INDEX IF NOT EXISTS support_tickets_owner ON support_tickets(account_id, 
 CREATE INDEX IF NOT EXISTS wake_links_service ON wake_links(service_id, revoked_at, expires_at);
 
 CREATE INDEX IF NOT EXISTS wallet_transactions_owner ON wallet_transactions(account_id, created_at DESC);
+
+CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_insert
+      BEFORE INSERT ON accounts WHEN NEW.balance < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_accounts_balance_update
+      BEFORE UPDATE OF balance ON accounts WHEN NEW.balance < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: accounts_balance_update'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_insert
+      BEFORE INSERT ON coupons WHEN NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)
+      BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_coupons_percent_update
+      BEFORE UPDATE OF discount_type, discount_value ON coupons WHEN NEW.discount_type = 'percent' AND (NEW.discount_value < 0 OR NEW.discount_value > 100)
+      BEGIN SELECT RAISE(ABORT, 'money guard: coupons_percent_update'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_insert
+      BEFORE INSERT ON gateway_payment_ledger WHEN NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')
+      BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_gateway_ledger_update
+      BEFORE UPDATE OF amount_vnd, disposition ON gateway_payment_ledger WHEN NEW.amount_vnd <= 0 OR NEW.disposition NOT IN ('partial', 'settled', 'credited_wallet', 'guest_refund_hold')
+      BEGIN SELECT RAISE(ABORT, 'money guard: gateway_ledger_update'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_insert
+      BEFORE INSERT ON invoices WHEN NEW.amount < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_invoices_amount_update
+      BEFORE UPDATE OF amount ON invoices WHEN NEW.amount < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: invoices_amount_update'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_insert
+      BEFORE INSERT ON orders WHEN NEW.amount < 0 OR NEW.monthly_price < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_orders_amount_update
+      BEFORE UPDATE OF amount, monthly_price ON orders WHEN NEW.amount < 0 OR NEW.monthly_price < 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: orders_amount_update'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_insert
+      BEFORE INSERT ON wallet_transactions WHEN NEW.balance_after < 0 OR NEW.amount = 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_insert'); END;
+
+CREATE TRIGGER IF NOT EXISTS money_guard_wallet_tx_update
+      BEFORE UPDATE OF balance_after, amount ON wallet_transactions WHEN NEW.balance_after < 0 OR NEW.amount = 0
+      BEGIN SELECT RAISE(ABORT, 'money guard: wallet_tx_update'); END;
 
 PRAGMA user_version = 1;
 

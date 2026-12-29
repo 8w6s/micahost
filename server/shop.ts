@@ -16,7 +16,7 @@ import { recordSchedulerRun } from './metrics';
 import { isRestoreInProgress } from './service-locks';
 import { isProductionEnv } from './env-validation';
 import { decryptInfraNodeToken, decryptSettingSecrets, encryptInfraNodeToken, encryptSettingSecrets, isEncryptedSecret } from './secret-box';
-import { locationStockFull, parseLocationStock, usedLocationPlacesMap } from './location-stock';
+import { locationStockFull, parseLocationStock, usedLocationPlacesMap, validateLocationStockInput } from './location-stock';
 
 const log = createLogger({ component: 'shop' });
 import { isCryptoPaymentReady, isPaypalPaymentReady, isSepayPaymentReady } from './payment-readiness';
@@ -924,7 +924,7 @@ export function product(row: CatalogRow, usedMap?: Map<string, number>): Catalog
   if (row.provision_config) {
     try { prov = sanitizeProvisionConfig(JSON.parse(row.provision_config)); } catch { prov = null; }
   }
-  const locationStock = parseLocationStock(row.location_stock);
+  const locationStock = parseLocationStock(row.location_stock, locations);
   const locationRemaining: Record<string, number | null> = {};
   for (const loc of locations) {
     const limit = locationStock[loc];
@@ -1086,9 +1086,11 @@ export function saveCatalogProduct(input: {
       eggId,
     });
   }
+  // A5: an out-of-range stock entry is an admin input error — throw
+  // instead of silently dropping it and uncapping the location.
   const locationStockJson = input.locationStock === undefined
     ? (current?.location_stock ?? '{}')
-    : JSON.stringify(parseLocationStock(input.locationStock));
+    : JSON.stringify(validateLocationStockInput(input.locationStock));
   const setupFee = input.setupFee === undefined ? (current?.setup_fee ?? 0) : Math.max(0, Math.min(100_000_000, Math.trunc(Number(input.setupFee) || 0)));
   const isPreorder = input.isPreorder === undefined ? (current?.is_preorder ?? 0) : (input.isPreorder ? 1 : 0);
   const preorderDays = input.preorderDays === undefined ? (current?.preorder_days ?? 7) : Math.max(1, Math.min(90, Math.trunc(Number(input.preorderDays) || 7)));
@@ -1840,13 +1842,60 @@ export function releaseGatewayReservation(reservationReference: string): void {
   ).run(Date.now(), reservationReference);
 }
 
+/**
+ * Money backlog đợt 21 (A3): return an order's coupon max_uses slot
+ * exactly once, claimed atomically on orders.coupon_slot_returned.
+ * Every return path (unpaid cancel, expired hold, quota/stock/
+ * licensing block, full refund, last open invoice cancelled after a
+ * refund) goes through here, so reopen + refund-again or two racing
+ * paths can never decrement used_count twice for one order.
+ */
+function claimCouponSlotReturn(
+  db: ReturnType<typeof database>, orderId: string, couponCode: string | null | undefined,
+): boolean {
+  if (!couponCode) return false;
+  const claimed = db.query(
+    'UPDATE orders SET coupon_slot_returned = 1 WHERE id = ? AND coupon_code = ? AND COALESCE(coupon_slot_returned, 0) = 0',
+  ).run(orderId, couponCode);
+  if (claimed.changes !== 1) return false;
+  db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?').run(couponCode);
+  return true;
+}
+
+/**
+ * A3: after an invoice cancellation, if the coupon order has no
+ * paid-unrefunded or open service/upgrade invoice left AND at least
+ * one refunded invoice (the hunt62 refund condition, completed late
+ * by this cancellation), the slot finally returns — once.
+ */
+function maybeReturnCouponSlotAfterCancel(db: ReturnType<typeof database>, orderId: string) {
+  const order = db.query<{ coupon_code: string | null }, [string]>(
+    'SELECT coupon_code FROM orders WHERE id = ?',
+  ).get(orderId);
+  if (!order?.coupon_code) return;
+  const remaining = db.query<{ n: number }, [string]>(`
+    SELECT COUNT(*) AS n FROM invoices
+    WHERE order_id = ?
+      AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
+      AND (status = 'unpaid' OR (status = 'paid' AND refunded_at IS NULL))
+  `).get(orderId)?.n ?? 0;
+  if (remaining > 0) return;
+  const refunded = db.query<{ n: number }, [string]>(`
+    SELECT COUNT(*) AS n FROM invoices
+    WHERE order_id = ? AND status = 'paid' AND refunded_at IS NOT NULL
+      AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
+  `).get(orderId)?.n ?? 0;
+  if (refunded === 0) return;
+  claimCouponSlotReturn(db, orderId, order.coupon_code);
+}
+
 /* Checkout reserves max_uses before payment; cancelling an unpaid first order gives the slot back. */
 function releaseCouponReservation(db: ReturnType<typeof database>, orderId: string) {
   const order = db.query<{ coupon_code: string | null; status: string }, [string]>(
     'SELECT coupon_code, status FROM orders WHERE id = ?'
   ).get(orderId);
   if (!order || order.status !== 'pending_payment' || !order.coupon_code) return;
-  db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?').run(order.coupon_code);
+  claimCouponSlotReturn(db, orderId, order.coupon_code);
 }
 
 export interface ReleasedCouponHold {
@@ -1890,8 +1939,7 @@ export function releaseExpiredCouponHolds(
         "UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending_payment'",
       ).run(row.order_id);
       if (claimed.changes !== 1) continue;
-      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-        .run(normalizedCode);
+      claimCouponSlotReturn(db, row.order_id, normalizedCode);
       db.query("UPDATE invoices SET status = 'cancelled' WHERE order_id = ? AND status = 'unpaid'")
         .run(row.order_id);
       restoreWaitlistAfterOrderCancel(row.account_id, row.product_id);
@@ -2530,10 +2578,7 @@ export function applyInvoicePaidTransition(
     // L3 (bughunt13): a quota-blocked INITIAL order never consumed the
     // coupon — give the max_uses slot back (order is cancelled, so the
     // once-per-account promo guard also frees up).
-    if (releaseCoupon && order.coupon_code) {
-      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-        .run(order.coupon_code);
-    }
+    if (releaseCoupon) claimCouponSlotReturn(db, order.id, order.coupon_code);
     stampWalletCredited('Đã cộng ví do quota gói tháng đầy khi thanh toán (waitlist)');
     creditWalletAmount(
       db, order.account_id, invoiceMeta.amount,
@@ -2555,10 +2600,7 @@ export function applyInvoicePaidTransition(
   // unpaid invoice, stock lowered since checkout) — credits the
   // wallet exactly once instead of overselling the location.
   const stockBlocked = (releaseCoupon = false) => {
-    if (releaseCoupon && order.coupon_code) {
-      db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-        .run(order.coupon_code);
-    }
+    if (releaseCoupon) claimCouponSlotReturn(db, order.id, order.coupon_code);
     stampWalletCredited(`Đã cộng ví: khu vực ${order.location} đã hết chỗ khi thanh toán`);
     creditWalletAmount(
       db, order.account_id, invoiceMeta.amount,
@@ -2626,10 +2668,7 @@ export function applyInvoicePaidTransition(
       if (!existing) {
         // Hunt62: like quota/stock blocks, a licensing-blocked initial
         // order never consumed the coupon — return the max_uses slot.
-        if (order.coupon_code) {
-          db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-            .run(order.coupon_code);
-        }
+        claimCouponSlotReturn(db, order.id, order.coupon_code);
         db.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'paid'")
           .run(order.id);
       } else {
@@ -3107,6 +3146,7 @@ export function reviewPayment(
           hostAccountId: payment.account_id, displayName: guest.display_name,
           amount: partialPaidAmount, reason: 'manual_review_partial', now,
         });
+        resolveCryptoPartialHolds(db, invoiceId, now);
         db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
           .run(invoiceId);
       } else {
@@ -3117,6 +3157,7 @@ export function reviewPayment(
             invoiceId, now,
           );
         }
+        resolveCryptoPartialHolds(db, invoiceId, now);
         db.query('UPDATE gateway_payment_ledger SET disposition = ? WHERE invoice_id = ? AND disposition = \'partial\'')
           .run(options.partialDisposition, invoiceId);
       }
@@ -3183,6 +3224,142 @@ function creditWalletAmount(
   return balanceAfter;
 }
 
+/**
+ * A4: NOWPayments partial holds (crypto-partial:<id> / terminal
+ * crypto:<id>) mirror ledger partial rows; once those rows settle or
+ * credit the wallet, the holds must close or an admin could credit
+ * the same coin a second time from the queue.
+ */
+function resolveCryptoPartialHolds(db: ReturnType<typeof database>, invoiceId: string, now: number) {
+  const hasHolds = db.query<{ name: string }, []>(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'payment_reconciliation_holds'",
+  ).get();
+  if (!hasHolds) return;
+  const rows = db.query<{ external_id: string }, [string]>(
+    "SELECT external_id FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial' AND external_id LIKE 'crypto-partial:%'",
+  ).all(invoiceId);
+  for (const row of rows) {
+    const paymentId = row.external_id.slice('crypto-partial:'.length);
+    db.query(`UPDATE payment_reconciliation_holds
+      SET status = 'resolved', resolved_at = ?, resolution_note = ?, payload = ''
+      WHERE provider = 'crypto' AND status = 'pending' AND external_id IN (?, ?)`)
+      .run(now, 'NOWPayments partial settled/credited via gateway ledger',
+        row.external_id, `crypto:${paymentId}`);
+  }
+}
+
+/**
+ * Money backlog đợt 21 (A2): settle an unpaid invoice in place when
+ * gateway partials already in hand cover its (possibly just-lowered)
+ * amount — extracted from the hunt57 upgrade-reprice block and reused
+ * after downgrade-reprice, renewal reopen, and by the partial sweep.
+ * Overpay goes to the wallet (guest share: refund hold). A throwing
+ * transition credits the whole partial to the wallet instead of
+ * rolling the caller's transaction back. Returns null when the
+ * partials do not cover the amount. Caller must be in a transaction.
+ */
+function settleInvoiceCoveredByPartials(
+  db: ReturnType<typeof database>,
+  input: {
+    invoiceId: string;
+    actorId: number | null;
+    now: number;
+    sourceLabel: string;
+    paymentChannel?: 'vietqr' | 'other';
+  },
+): { overpaidAmount: number; partialPaid: number; creditedToWallet: boolean } | null {
+  ensureGatewayLedger(db);
+  const invoice = db.query<{
+    order_id: string; account_id: number; number: string; amount: number; status: string;
+  }, [string]>(
+    'SELECT order_id, account_id, number, amount, status FROM invoices WHERE id = ?',
+  ).get(input.invoiceId);
+  if (!invoice || invoice.status !== 'unpaid' || invoice.amount <= 0) return null;
+  const partialRows = db.query<{ provider: string; total: number }, [string]>(
+    `SELECT provider, SUM(amount_vnd) AS total FROM gateway_payment_ledger
+     WHERE invoice_id = ? AND disposition = 'partial' GROUP BY provider`,
+  ).all(input.invoiceId);
+  const partialPaid = partialRows.reduce((sum, row) => sum + row.total, 0);
+  if (partialPaid < invoice.amount || partialPaid <= 0) return null;
+  const overpaidAmount = partialPaid - invoice.amount;
+  const guest = guestPaymentForInvoice(db, input.invoiceId);
+  const method = partialRows.some((row) => row.provider === 'crypto') ? 'crypto'
+    : partialRows.some((row) => row.provider === 'paypal') ? 'paypal' : 'sepay';
+  const channel = input.paymentChannel
+    ?? (partialRows.every((row) => row.provider === 'sepay') ? 'vietqr' : 'other');
+
+  db.run('SAVEPOINT settle_covered');
+  try {
+    resolveCryptoPartialHolds(db, input.invoiceId, input.now);
+    db.query("UPDATE gateway_payment_ledger SET disposition = 'settled' WHERE invoice_id = ? AND disposition = 'partial'")
+      .run(input.invoiceId);
+    if (overpaidAmount > 0) {
+      if (guest) {
+        recordGuestRefundHold(db, {
+          sessionId: guest.session_id, paymentId: guest.id, invoiceId: input.invoiceId,
+          hostAccountId: invoice.account_id, displayName: guest.display_name,
+          amount: overpaidAmount, reason: 'guest_overpay', now: input.now,
+        });
+      } else {
+        creditWalletAmount(db, invoice.account_id, overpaidAmount,
+          `Cộng ví phần chuyển thừa cho hóa đơn ${invoice.number}`, input.invoiceId, input.now);
+      }
+    }
+    db.query("UPDATE payments SET status = 'rejected', reviewed_at = ? WHERE invoice_id = ? AND status = 'pending'")
+      .run(input.now, input.invoiceId);
+    db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
+      VALUES (?, ?, ?, ?, ?, 'confirmed', ?, ?)`)
+      .run(randomUUID(), input.invoiceId, invoice.account_id,
+        `PARTIAL-${invoice.number}`, method, input.now, input.now);
+    applyInvoicePaidTransition(db, {
+      invoiceId: input.invoiceId, orderId: invoice.order_id, actorId: input.actorId,
+      now: input.now, sourceLabel: input.sourceLabel, paymentChannel: channel,
+    });
+    db.run('RELEASE settle_covered');
+    return { overpaidAmount, partialPaid, creditedToWallet: false };
+  } catch (error) {
+    db.run('ROLLBACK TO settle_covered');
+    db.run('RELEASE settle_covered');
+    // Transition cannot apply (terminated service, invalid period…):
+    // the money in hand goes back to the wallet / guest hold, stamped
+    // exactly once, mirroring settleInvoiceAutomatically.
+    const detail = error instanceof Error ? error.message : 'unknown';
+    resolveCryptoPartialHolds(db, input.invoiceId, input.now);
+    db.query("UPDATE invoices SET status = 'paid', paid_at = ?, refunded_at = ?, refund_note = ? WHERE id = ? AND status = 'unpaid'")
+      .run(input.now, input.now,
+        `Đã cộng ví: thanh toán không áp dụng được (${detail})`.slice(0, 200), input.invoiceId);
+    if (guest) {
+      recordGuestRefundHold(db, {
+        sessionId: guest.session_id, paymentId: guest.id, invoiceId: input.invoiceId,
+        hostAccountId: invoice.account_id, displayName: guest.display_name,
+        amount: partialPaid, reason: 'transition_failed', now: input.now,
+      });
+      db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
+        .run(input.invoiceId);
+    } else {
+      creditWalletAmount(db, invoice.account_id, partialPaid,
+        `Cộng ví hóa đơn ${invoice.number} (khoản đã chuyển trước không áp dụng được vào dịch vụ)`,
+        input.invoiceId, input.now);
+      db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND disposition = 'partial'")
+        .run(input.invoiceId);
+    }
+    log.error('settle.covered_transition_failed_credited', { invoiceId: input.invoiceId, err: error });
+    return { overpaidAmount, partialPaid, creditedToWallet: true };
+  }
+}
+
+/** Public wrapper (NOWPayments finished after a recorded partial):
+ *  settle in place when gateway partials already cover the invoice. */
+export function settleInvoiceCoveredByGatewayPartials(invoiceId: string): boolean {
+  const db = database();
+  ensureGatewayLedger(db);
+  const run = db.transaction(() => settleInvoiceCoveredByPartials(db, {
+    invoiceId, actorId: null, now: Date.now(),
+    sourceLabel: 'Đã nhận đủ tiền qua cổng thanh toán (khoản trả một phần trước đó)',
+  }));
+  return run.immediate() !== null;
+}
+
 /** Cộng ví các khoản trả thiếu bị kẹt khi hóa đơn không còn unpaid nữa
  *  (hủy quá hạn, hoặc đã trả bằng kênh khác). Trả về số hóa đơn đã quét. */
 /** One bounded chunk; credited/held rows leave the 'partial' set. */
@@ -3191,6 +3368,30 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
   ensureGatewayLedger(db);
   const credited: Array<{ accountId: number; total: number; number: string; invoiceId: string }> = [];
   const run = db.transaction(() => {
+    // A2: an unpaid invoice whose partials already cover its amount
+    // (repriced down / reopened cheaper after the money arrived) is
+    // settled in place — overpay to wallet, term extended — instead
+    // of sitting unpaid with nothing left to pay until expiry.
+    // Pending manual payments are left for admin review disposition.
+    const covered = db.query<{ invoice_id: string }, [number]>(`
+      SELECT l.invoice_id FROM gateway_payment_ledger l
+      JOIN invoices i ON i.id = l.invoice_id
+      WHERE l.disposition = 'partial' AND i.status = 'unpaid' AND i.amount > 0
+        AND NOT EXISTS (SELECT 1 FROM payments p
+          WHERE p.invoice_id = i.id AND p.status = 'pending')
+      GROUP BY l.invoice_id, i.amount
+      HAVING SUM(l.amount_vnd) >= i.amount
+      LIMIT ?
+    `).all(limit);
+    let settledCovered = 0;
+    for (const row of covered) {
+      const outcome = settleInvoiceCoveredByPartials(db, {
+        invoiceId: row.invoice_id, actorId: null, now,
+        sourceLabel: 'Đã nhận đủ tiền (khoản trả một phần trước đó); dịch vụ chờ cấp phát/gia hạn',
+      });
+      if (outcome) settledCovered += 1;
+    }
+    if (settledCovered > 0) return settledCovered;
     const stranded = db.query<{ invoice_id: string; account_id: number; number: string; total: number }, [number]>(`
       SELECT l.invoice_id, l.account_id, i.number, SUM(l.amount_vnd) AS total
       FROM gateway_payment_ledger l JOIN invoices i ON i.id = l.invoice_id
@@ -3210,6 +3411,7 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
         // Bughunt21: scope by account group — an unscoped update
         // swallows other accounts' partial groups, which a later
         // chunk then never credits (chunk-boundary money loss).
+        resolveCryptoPartialHolds(db, row.invoice_id, now);
         db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND account_id = ? AND disposition = 'partial'")
           .run(row.invoice_id, row.account_id);
         continue;
@@ -3220,6 +3422,7 @@ function sweepStrandedPartialPaymentsChunk(now: number, limit: number): number {
         row.invoice_id, now,
       );
       credited.push({ accountId: row.account_id, total: row.total, number: row.number, invoiceId: row.invoice_id });
+      resolveCryptoPartialHolds(db, row.invoice_id, now);
       db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND account_id = ? AND disposition = 'partial'")
         .run(row.invoice_id, row.account_id);
     }
@@ -3376,6 +3579,7 @@ export function settleInvoiceAutomatically(input: {
           amount: credited, reason: `invoice_${invoice.status}`, now,
         });
         if (priorPartial > 0) {
+          resolveCryptoPartialHolds(db, invoice.id, now);
           db.query("UPDATE gateway_payment_ledger SET disposition = 'guest_refund_hold' WHERE invoice_id = ? AND disposition = 'partial'")
             .run(invoice.id);
         }
@@ -3399,6 +3603,7 @@ export function settleInvoiceAutomatically(input: {
         invoice.id, now,
       );
       if (priorPartial > 0) {
+        resolveCryptoPartialHolds(db, invoice.id, now);
         db.query("UPDATE gateway_payment_ledger SET disposition = 'credited_wallet' WHERE invoice_id = ? AND disposition = 'partial'")
           .run(invoice.id);
       }
@@ -3434,6 +3639,7 @@ export function settleInvoiceAutomatically(input: {
     recordGatewayTx();
     recordLedger('settled');
     if (priorPartial > 0) {
+      resolveCryptoPartialHolds(db, invoice.id, now);
       db.query("UPDATE gateway_payment_ledger SET disposition = 'settled' WHERE invoice_id = ? AND disposition = 'partial'")
         .run(invoice.id);
     }
@@ -3740,10 +3946,23 @@ function issueRenewalInvoicesChunk(
         // at the 1-month amount previously still granted 12 months.
         db.query(`UPDATE invoices SET status = 'unpaid', due_at = ?, paid_at = NULL, amount = ?,
             period_end = ?, term_months = ?, invoice_type = 'service',
-            refunded_at = NULL, refund_note = NULL, refund_destination = NULL
+            refunded_at = NULL, refund_note = NULL, refund_destination = NULL,
+            diff_credited_amount = 0
           WHERE id = ?`)
           .run(Math.max(start, now + 24 * 60 * 60 * 1000), amount, end, service.term_months, previous.id);
         snapshotInvoicePaymentDetails(db, previous.id);
+        // A2: partials received before cancellation may already cover
+        // the reopened (possibly cheaper) amount — settle in place
+        // instead of reopening an invoice with nothing left to pay.
+        const covered = settleInvoiceCoveredByPartials(db, {
+          invoiceId: previous.id, actorId: null, now,
+          sourceLabel: 'Đã nhận đủ tiền gia hạn (khoản trả một phần trước đó)',
+        });
+        if (covered) {
+          recordServiceEvent(db, service.id, null, 'renewal_invoice', service.status, service.status, `Đã mở lại và chốt hóa đơn gia hạn ${previous.number} bằng khoản đã chuyển trước`, now);
+          issued++;
+          continue;
+        }
         recordServiceEvent(db, service.id, null, 'renewal_invoice', service.status, service.status, `Đã mở lại hóa đơn gia hạn ${previous.number}`, now);
         issued++;
         notifications.push({ accountId: service.account_id, invoiceId: previous.id, number: previous.number, amount });
@@ -3842,6 +4061,10 @@ function cancelStaleInvoicesChunk(now: number, graceDays: number, limit: number)
         const ord = db.query<{ product_id: string }, [string]>(
           'SELECT product_id FROM orders WHERE id = ?').get(invoice.order_id);
         if (ord) restoreWaitlistAfterOrderCancel(invoice.account_id, ord.product_id);
+      } else {
+        // A3: this cancellation may be the last open invoice keeping a
+        // refunded coupon order's slot held — return it (once).
+        maybeReturnCouponSlotAfterCancel(db, invoice.order_id);
       }
       // Bughunt34: a partial already received must not be emailed as
       // "no payment being reconciled" — it is swept to the wallet.
@@ -7261,25 +7484,12 @@ export function createPlanUpgradeInvoice(serviceId: string, accountId: number, t
         // unpaid invoice with nothing left to pay (remaining 0, upgrade
         // never applied, partial stranded until expiry). The money in
         // hand covers the new amount: settle now, overpay to wallet.
-        const partialPaid = db.query<{ total: number }, [string]>(
-          "SELECT COALESCE(SUM(amount_vnd), 0) AS total FROM gateway_payment_ledger WHERE invoice_id = ? AND disposition = 'partial'",
-        ).get(openUpgrade.id)?.total ?? 0;
-        if (partialPaid >= selected.proratedAmount && partialPaid > 0) {
-          db.query("UPDATE gateway_payment_ledger SET disposition = 'settled' WHERE invoice_id = ? AND disposition = 'partial'")
-            .run(openUpgrade.id);
-          if (partialPaid > selected.proratedAmount) {
-            creditWalletAmount(db, accountId, partialPaid - selected.proratedAmount,
-              `Cộng ví phần chuyển thừa cho hóa đơn ${openUpgrade.number}`, openUpgrade.id, now);
-          }
-          db.query(`INSERT INTO payments (id, invoice_id, account_id, reference, method, status, created_at, reviewed_at)
-            VALUES (?, ?, ?, ?, 'sepay', 'confirmed', ?, ?)`)
-            .run(randomUUID(), openUpgrade.id, accountId, `PARTIAL-${openUpgrade.number}`, now, now);
-          applyInvoicePaidTransition(db, {
-            invoiceId: openUpgrade.id, orderId: service.order_id, actorId: accountId, now,
-            sourceLabel: 'Đã nhận đủ tiền nâng cấp (khoản trả một phần trước đó); cấu hình mới đang áp dụng',
-            paymentChannel: 'vietqr',
-          });
-        }
+        // A2: shared settle-in-place helper.
+        settleInvoiceCoveredByPartials(db, {
+          invoiceId: openUpgrade.id, actorId: accountId, now,
+          sourceLabel: 'Đã nhận đủ tiền nâng cấp (khoản trả một phần trước đó); cấu hình mới đang áp dụng',
+          paymentChannel: 'vietqr',
+        });
         return { id: openUpgrade.id, number: openUpgrade.number, amount: selected.proratedAmount, created: false };
       }
       db.query("UPDATE invoices SET status = 'cancelled' WHERE id = ? AND status = 'unpaid'").run(openUpgrade.id);
@@ -7391,12 +7601,13 @@ function adminRefundInvoice(
       upgrade_from_ptero_backups: number | null;
       upgrade_target_monthly_price: number | null;
       paid_at: number | null;
+      diff_credited_amount: number | null;
       order_term_months: number;
       coupon_code: string | null;
     }, [string]>(`
       SELECT i.id, i.order_id, i.account_id, i.number, i.amount, i.status, i.invoice_type, i.refunded_at, i.period_start, i.period_end, o.product_id, o.product_name, o.coupon_code,
         i.upgrade_from_product_id, i.upgrade_from_product_name, i.upgrade_from_cpu, i.upgrade_from_ram, i.upgrade_from_disk,
-        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, i.upgrade_target_product_id, i.paid_at, o.term_months AS order_term_months
+        i.upgrade_from_monthly_price, i.upgrade_from_ptero_databases, i.upgrade_from_ptero_allocations, i.upgrade_from_ptero_backups, i.upgrade_target_monthly_price, i.upgrade_target_product_id, i.paid_at, i.diff_credited_amount, o.term_months AS order_term_months
       FROM invoices i JOIN orders o ON o.id = i.order_id
       WHERE i.id = ?
     `).get(invoiceId);
@@ -7463,7 +7674,12 @@ function adminRefundInvoice(
     const currentBal = db.query<{ balance: number }, [number]>(
       'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
     ).get(invoice.account_id)?.balance ?? 0;
-    let balanceAfter = destination === 'wallet' ? currentBal + invoice.amount : currentBal;
+    // A1: part of this invoice may already have been returned as
+    // upgrade diff-credit — refunding it returns only the remainder,
+    // so diff + refund can never exceed what was paid.
+    const refundAmount = Math.max(0,
+      invoice.amount - Math.max(0, invoice.diff_credited_amount ?? 0));
+    let balanceAfter = destination === 'wallet' ? currentBal + refundAmount : currentBal;
 
     if (destination === 'wallet') {
       db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
@@ -7480,16 +7696,13 @@ function adminRefundInvoice(
           AND COALESCE(invoice_type, 'service') IN ('service', 'upgrade')
           AND (status = 'unpaid' OR (status = 'paid' AND refunded_at IS NULL))
       `).get(invoice.order_id)?.n ?? 0;
-      if (remaining === 0) {
-        db.query('UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?')
-          .run(invoice.coupon_code);
-      }
+      if (remaining === 0) claimCouponSlotReturn(db, invoice.order_id, invoice.coupon_code);
     }
-    if (destination === 'wallet') {
+    if (destination === 'wallet' && refundAmount > 0) {
       db.query(`INSERT INTO wallet_transactions
         (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
         VALUES (?, ?, 'refund', ?, ?, 'invoice', ?, ?, ?)`)
-        .run(randomUUID(), invoice.account_id, invoice.amount, balanceAfter, invoice.id, `Hoàn tiền hóa đơn ${invoice.number}: ${note}`, now);
+        .run(randomUUID(), invoice.account_id, refundAmount, balanceAfter, invoice.id, `Hoàn tiền hóa đơn ${invoice.number}: ${note}`, now);
     }
 
     /* Thu hồi thời gian dịch vụ tương ứng kỳ của hóa đơn đã hoàn:
@@ -7530,10 +7743,18 @@ function adminRefundInvoice(
             WHERE order_id = ? AND status = 'unpaid'
               AND COALESCE(invoice_type, 'service') NOT IN ('upgrade', 'topup', 'session_share', 'session')
           `).all(invoice.order_id);
+          const settledDuringDowngrade = new Set<string>();
           for (const renewal of openRenewals) {
             db.query("UPDATE invoices SET amount = ? WHERE id = ? AND status = 'unpaid'")
               .run(calculateTermCharge(invoice.upgrade_from_monthly_price,
                 Math.max(1, renewal.term_months ?? invoice.order_term_months)).finalSubtotal, renewal.id);
+            // A2: partials already received may cover the lowered
+            // amount — settle now (overpay to wallet, term extended)
+            // instead of leaving it unpaid with nothing left to pay.
+            if (settleInvoiceCoveredByPartials(db, {
+              invoiceId: renewal.id, actorId: adminId, now,
+              sourceLabel: 'Đã nhận đủ tiền gia hạn (khoản trả một phần trước đó, giá đã hạ sau hoàn nâng cấp)',
+            })) settledDuringDowngrade.add(renewal.id);
           }
           // L5 (bughunt13): renewals already paid at the upgraded price
           // keep their period after downgrade — credit the price-diff
@@ -7548,22 +7769,39 @@ function adminRefundInvoice(
             // were priced at the upgraded plan. The original term was
             // paid at the old price; including it credited a price
             // difference the customer never paid.
-            const later = db.query<{ amount: number; period_start: number; period_end: number }, [string, string, number, number]>(`
-              SELECT amount, period_start, period_end FROM invoices
+            const later = db.query<{ id: string; amount: number; diff_credited_amount: number | null; period_start: number; period_end: number }, [string, string, number, number]>(`
+              SELECT id, amount, diff_credited_amount, period_start, period_end FROM invoices
               WHERE order_id = ? AND id <> ? AND status = 'paid' AND refunded_at IS NULL
                 AND COALESCE(invoice_type, 'service') = 'service' AND period_end > ?
                 AND COALESCE(paid_at, 0) > ?`,
             ).all(invoice.order_id, invoice.id, now, invoice.paid_at ?? 0);
             for (const row of later) {
+              // A renewal just settled at the downgraded price above
+              // was never paid at the upgraded price — no diff on it.
+              if (settledDuringDowngrade.has(row.id)) continue;
               if (row.period_end <= row.period_start) continue;
               const futureMs = row.period_end - Math.max(now, row.period_start);
               if (futureMs <= 0) continue;
-              diffCredit += Math.floor(row.amount
+              // A1: diff is computed on what has not already been
+              // diff-credited against this renewal, and accumulated
+              // onto it — a second (earlier) upgrade refund and a
+              // later refund of the renewal itself cannot re-pay it.
+              const base = Math.max(0,
+                row.amount - Math.max(0, row.diff_credited_amount ?? 0));
+              const rowDiff = Math.min(base, Math.floor(base
                 * (1 - invoice.upgrade_from_monthly_price / targetMonthly)
-                * (futureMs / (row.period_end - row.period_start)));
+                * (futureMs / (row.period_end - row.period_start))));
+              if (rowDiff > 0) {
+                db.query('UPDATE invoices SET diff_credited_amount = COALESCE(diff_credited_amount, 0) + ? WHERE id = ?')
+                  .run(rowDiff, row.id);
+                diffCredit += rowDiff;
+              }
             }
             if (diffCredit > 0) {
-              balanceAfter += diffCredit;
+              // Re-read: the A2 settle above may have credited overpay.
+              balanceAfter = (db.query<{ balance: number }, [number]>(
+                'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?',
+              ).get(invoice.account_id)?.balance ?? balanceAfter) + diffCredit;
               db.query('UPDATE accounts SET balance = ? WHERE id = ?').run(balanceAfter, invoice.account_id);
               db.query(`INSERT INTO wallet_transactions
                 (id, account_id, type, amount, balance_after, reference_type, reference_id, note, created_at)
@@ -7609,9 +7847,12 @@ function adminRefundInvoice(
       }
     }
 
+    balanceAfter = db.query<{ balance: number }, [number]>(
+      'SELECT COALESCE(balance, 0) AS balance FROM accounts WHERE id = ?'
+    ).get(invoice.account_id)?.balance ?? balanceAfter;
     const adminEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(adminId)?.email ?? 'admin';
     const customerEmail = db.query<{ email: string }, [number]>('SELECT email FROM accounts WHERE id = ?').get(invoice.account_id)?.email ?? `#${invoice.account_id}`;
-    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(invoice.amount)} ₫ hóa đơn ${invoice.number} ${destination === 'bank' ? 'qua ngân hàng cho' : 'về Ví'} ${customerEmail} (${note}${diffCredit > 0 ? `; cộng ví chênh giá gia hạn sau nâng cấp ${new Intl.NumberFormat('vi-VN').format(diffCredit)} ₫` : ''}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
+    const auditDetail = `Hoàn ${new Intl.NumberFormat('vi-VN').format(refundAmount)} ₫ hóa đơn ${invoice.number} ${destination === 'bank' ? 'qua ngân hàng cho' : 'về Ví'} ${customerEmail} (${note}${diffCredit > 0 ? `; cộng ví chênh giá gia hạn sau nâng cấp ${new Intl.NumberFormat('vi-VN').format(diffCredit)} ₫` : ''}${revokedDays ? `; thu hồi ${revokedDays} ngày` : ''}${serviceSuspended ? '; tạm ngưng dịch vụ' : ''})`.slice(0, 500);
     db.query(`
       INSERT INTO admin_audit_logs (actor_id, actor_email, action, target_type, target_id, detail, created_at)
       VALUES (?, ?, 'invoice.refund', 'invoice', ?, ?, ?)
@@ -7620,7 +7861,7 @@ function adminRefundInvoice(
     return {
       invoiceNumber: invoice.number,
       accountId: invoice.account_id,
-      amount: invoice.amount,
+      amount: refundAmount,
       destination,
       balanceAfter,
       revokedDays,
