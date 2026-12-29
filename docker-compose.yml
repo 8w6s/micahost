@@ -60,8 +60,8 @@ services:
       - panel
 
   caddy:
-    # Pin major.minor; resolve digest on host like the Bun base.
-    image: caddy:2.10-alpine
+    # Tag + digest pin (round7; dependabot docker proposes bumps).
+    image: caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
     restart: unless-stopped
     # Bughunt19: Caddy only needs the domain — never hand it the whole
     # panel .env (encryption key, session secret, gateway tokens).

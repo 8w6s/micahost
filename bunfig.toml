@@ -1,0 +1,9 @@
+# Round7 supply chain: installs never run lifecycle scripts (root or
+# trustedDependencies) and `bun add` records exact versions, matching
+# the exact pins in package.json. No preload / registry overrides here
+# — either would turn this file into code execution / dependency
+# redirection for every bun invocation (guarded by
+# server/sec-supply-round7.test.ts).
+[install]
+exact = true
+ignoreScripts = true

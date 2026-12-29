@@ -111,8 +111,23 @@ const BLOCKED_ENV_KEYS = new Set([
   'MICAHOST_SERVER_PANEL_URL', 'MICAHOST_NAT_PUBLIC_HOST',
   'MICAHOST_GAME_DOMAIN', 'MICAHOST_CLOUDFLARE_ZONE_ID',
   'MICAHOST_LOG_LEVEL', 'MICAHOST_LOG_FORMAT',
+  // Round7 (authz backlog): the container blocked-env list
+  // (startup-quote/agent) already refused these loader/interpreter
+  // keys, but the panel .env editor did not — a panel edit could
+  // plant CLASSPATH/JAVA_TOOL_OPTIONS/PYTHONSTARTUP/… that the next
+  // panel/agent-adjacent JVM/Python/shell process inherits, plus
+  // package-manager registry redirection for the next install.
+  'CLASSPATH', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'JDK_JAVA_OPTIONS',
+  'PYTHONSTARTUP', 'PYTHONPATH', 'PYTHONHOME', 'PYTHONEXECUTABLE',
+  'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB',
+  'GLIBC_TUNABLES', 'OPENSSL_CONF', 'SSLKEYLOGFILE',
+  'GIT_SSH_COMMAND', 'GIT_EXTERNAL_DIFF',
+  'BUN_INSTALL', 'COREPACK_HOME', 'PNPM_HOME', 'ZDOTDIR', 'SHELLOPTS',
+  'VIRTUAL_ENV', 'CONDA_PREFIX', 'GEM_HOME', 'BUNDLE_GEMFILE',
+  'CARGO_HOME', 'RUSTUP_HOME', 'GOPATH', 'DENO_DIR',
 ]);
 const BLOCKED_ENV_PREFIXES = ['LD_', 'DYLD_', 'BUN_CONFIG_', 'MICAHOST_CUSTOM_',
+  'GIT_CONFIG_', 'NPM_CONFIG_', 'PIP_', 'UV_', 'COREPACK_',
   // Agent/Docker settings live on game nodes, never in the panel .env;
   // planting them here only creates a false sense of configuration.
   'MICA_AGENT_', 'MICA_DOCKER_'];

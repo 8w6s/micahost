@@ -93,7 +93,7 @@ panel không dùng được trên đường systemd này (ProtectSystem=strict
 vốn đã chặn) — sửa trực tiếp trên máy chủ rồi restart.
 
 `deploy.sh` tự: tạo user `micahost`, cài Bun nếu thiếu, snapshot code +
-backup DB trước khi ghi đè, `bun install --production --frozen-lockfile`,
+backup DB trước khi ghi đè, `bun install --production --frozen-lockfile --ignore-scripts`,
 chạy `env:check` (hỏng env là dừng trước khi restart), cài 3 unit
 (`micahost-web`, `micahost-api`, `micahost-wake-proxy` — wake proxy chỉ
 enable khi `MICAHOST_WAKE_PROXY_PORT` đã đặt), restart và curl health.
@@ -128,7 +128,7 @@ script tự sinh trong Admin → Nguồn OVHcloud). Các bước tay tương đ�
 # Trên node (Ubuntu/Debian), SSH bằng khóa, tắt đăng nhập mật khẩu
 sudo apt-get update && sudo apt-get install -y docker.io caddy curl unzip ca-certificates ufw
 sudo systemctl enable --now docker
-curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local sudo bash
+BUN_TMP="$(mktemp -d)" && curl -fsSL https://bun.sh/install -o "$BUN_TMP/bun-install.sh" && BUN_INSTALL=/usr/local sudo bash "$BUN_TMP/bun-install.sh" bun-v1.4.5 && rm -rf "$BUN_TMP"
 sudo install -d -m 750 /opt/mica-agent /var/lib/mica-agent/servers
 # copy agent/agent.ts + agent/wake-proxy.ts từ repo vào /opt/mica-agent/ (cùng thư mục)
 

@@ -13,6 +13,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { OVERNIGHT_COMMIT_PATHS, overnightCommitRefusal } from './overnight-guard';
 
 const ROOT = process.cwd();
 // Đợt 17 guards: this loop lets an agent edit + auto-commit the
@@ -92,10 +93,28 @@ async function fetchWithTimeout(url: string, init?: RequestInit, ms = 15_000) {
   }
 }
 
+// Round7: probe bodies are capped — a compromised/misrouted local
+// server must not OOM the loop with an unbounded response.
+async function readBodyCapped(res: Response, cap = 1024 * 1024): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > cap) { await reader.cancel().catch(() => {}); break; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 async function probePage(path: string, expectStatus: number, mustContain?: string): Promise<Probe> {
   try {
     const res = await fetchWithTimeout(`${WEB}${path}`);
-    const body = await res.text();
+    const body = await readBodyCapped(res);
     const statusOk = res.status === expectStatus;
     const contentOk = !mustContain || body.includes(mustContain);
     return {
@@ -125,7 +144,7 @@ async function probeRedirect(path: string, expectLocation: string): Promise<Prob
 async function probeApi(path: string, validate: (body: any) => boolean): Promise<Probe> {
   try {
     const res = await fetchWithTimeout(`${API}${path}`);
-    const body = await res.json().catch(() => null);
+    const body = JSON.parse(await readBodyCapped(res) || 'null');
     return {
       name: `API ${path}`,
       ok: res.status === 200 && validate(body),
@@ -139,7 +158,7 @@ async function probeApi(path: string, validate: (body: any) => boolean): Promise
 async function probeEnglish(): Promise<Probe> {
   try {
     const res = await fetchWithTimeout(`${WEB}/`, { headers: { Cookie: 'micahost_lang=en' } });
-    const body = await res.text();
+    const body = await readBodyCapped(res);
     const ok = res.status === 200 && /<html[^>]*lang="en"/.test(body);
     return { name: 'LANG en cookie', ok, detail: `status=${res.status}` };
   } catch (error) {
@@ -267,7 +286,20 @@ function commitChanges(task: string) {
   if (dirtyAtStart && dirtyAtStart.size > 0) {
     return { ok: false, detail: `working tree was dirty at start (${dirtyAtStart.size} path(s)); refusing to auto-commit over operator WIP — commit/stash first or set OVERNIGHT_COMMIT=0` };
   }
-  const paths = ['src', 'server', 'scripts', 'public', 'package.json', 'README.md', 'astro.config.mjs'];
+  // Round7: refuse out-of-allowlist / lifecycle-script changes
+  // instead of silently leaving them dirty or committing them.
+  const statusNow = runCommand(['git', 'status', '--porcelain'], 30_000);
+  const dirtyNow = statusNow.ok
+    ? statusNow.output.split('\n').map((line) => line.slice(3).trim()).filter(Boolean)
+      .filter((path) => !path.startsWith('data/'))
+      .map((path) => path.split(' -> ').pop()!)
+    : [];
+  const refusal = overnightCommitRefusal(
+    dirtyNow,
+    existsSync(join(ROOT, 'package.json')) ? readFileSync(join(ROOT, 'package.json'), 'utf8') : '{}',
+  );
+  if (refusal) return { ok: false, detail: refusal };
+  const paths = [...OVERNIGHT_COMMIT_PATHS];
   const add = runCommand(['git', 'add', '--', ...paths], 60_000);
   if (!add.ok) return { ok: false, detail: `git add failed: ${add.detail}` };
   const staged = runCommand(['git', 'diff', '--cached', '--quiet'], 30_000);

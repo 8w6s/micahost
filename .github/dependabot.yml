@@ -1,0 +1,26 @@
+# Round7: exact pins (package.json) + SHA-pinned actions + digest-pinned
+# base images only stay safe if something proposes updates. Weekly,
+# grouped, so review stays one PR per ecosystem. Note: GitHub's
+# dependency graph does not parse bun.lock, so `bun audit` in CI is
+# still the transitive-vulnerability gate.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      bun-dependencies:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3

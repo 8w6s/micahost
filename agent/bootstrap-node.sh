@@ -18,6 +18,10 @@ TOKEN=""
 PANEL=""
 AGENT_PORT=9710
 YOUKI_VERSION=0.9.0
+BUN_VERSION=1.4.5
+# Round7: pinned Temurin JRE (was floating "latest" with no checksum).
+JRE_VERSION=25.0.5.1_2
+JRE_RELEASE=jdk-25.0.5.1%2B2
 INSTALL_DIR=/opt/mica-agent
 DATA_DIR=/var/lib/mica-agent/servers
 WAN_IFACE=""
@@ -40,7 +44,15 @@ case "$AGENT_PORT" in *[!0-9]*|'') echo "--port must be numeric" >&2; exit 2 ;; 
 [ "$AGENT_PORT" -ge 1024 ] && [ "$AGENT_PORT" -le 65535 ] || { echo "--port must be 1024-65535" >&2; exit 2; }
 case "$TOKEN" in *[!A-Za-z0-9._~+/=-]*) echo "--token has invalid characters" >&2; exit 2 ;; esac
 case "$WAN_IFACE" in *[!A-Za-z0-9_.-]*) echo "--wan-iface has invalid characters" >&2; exit 2 ;; esac
-case "$PANEL" in ''|https://*) ;; *) echo "--panel must be https:// (agent code is downloaded from it and run as root)" >&2; exit 2 ;; esac
+# Round7: --panel is an origin, not an arbitrary URL: userinfo, path,
+# query or fragment here would redirect the root agent-code download
+# (https://panel@evil, https://panel/agent/../../…) or smuggle
+# curl options. Host[:port] with optional trailing slash only.
+if [ -n "$PANEL" ]; then
+  printf '%s' "$PANEL" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?/?$' || {
+    echo "--panel must be an https origin like https://panel.example (agent code is downloaded from it and run as root)" >&2; exit 2; }
+  PANEL="${PANEL%/}"
+fi
 [ "${#TOKEN}" -ge 32 ] || { echo "--token must be at least 32 characters" >&2; exit 1; }
 case "$RUNTIME" in docker|youki) ;; *) echo "--runtime must be docker|youki" >&2; exit 2 ;; esac
 command -v apt-get >/dev/null || { echo "only Debian/Ubuntu (apt) nodes are supported by this script" >&2; exit 1; }
@@ -70,11 +82,18 @@ sysctl -q -p /etc/sysctl.d/99-mica-agent.conf
 if [ -z "$WAN_IFACE" ]; then
   WAN_IFACE="$(ip route show default | awk '{print $5; exit}')"
 fi
+# Derived value lands in the env file too: same validation as the arg.
+case "$WAN_IFACE" in ''|*[!A-Za-z0-9_.-]*) echo "could not determine a valid WAN interface" >&2; exit 1 ;; esac
 echo "WAN interface: $WAN_IFACE"
 
-# Bun runtime for the agent.
+# Bun runtime for the agent. Round7: pinned version, installer to a
+# mktemp file — never pipe-to-bash latest as root (deploy.sh and the
+# OVH bootstrap already pin; this path floated).
 if ! command -v bun >/dev/null; then
-  curl -fsSL https://bun.sh/install | bash >/dev/null
+  BUN_TMP="$(mktemp -d)"
+  curl -fsSL https://bun.sh/install -o "$BUN_TMP/bun-install.sh"
+  bash "$BUN_TMP/bun-install.sh" "bun-v$BUN_VERSION" >/dev/null
+  rm -rf "$BUN_TMP"
   ln -sf "$HOME/.bun/bin/bun" /usr/local/bin/bun
 fi
 echo "bun: $(bun --version)"
@@ -82,12 +101,25 @@ echo "bun: $(bun --version)"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 # Agent sources: copy from the checkout when present, else download
 # from the panel (panel serves the same files it runs).
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Round7: only a real checkout counts as a local source. When this
+# script is piped (curl … | sudo sh) $0 is "sh", dirname is ".", and
+# the old code happily copied agent.ts & friends from the caller's
+# CWD — any directory an operator happened to stand in (or a planted
+# file in /tmp) became root agent code instead of the panel's copy.
+SCRIPT_DIR=""
+case "$0" in
+  */bootstrap-node.sh|bootstrap-node.sh)
+    SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)" ;;
+esac
 for f in agent.ts wake-proxy.ts youki-backend.ts youki-network.ts; do
-  if [ -f "$SCRIPT_DIR/$f" ]; then
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/$f" ] && [ ! -L "$SCRIPT_DIR/$f" ]; then
     cp "$SCRIPT_DIR/$f" "$INSTALL_DIR/$f"
   elif [ -n "$PANEL" ]; then
-    curl -fsSL "$PANEL/agent/$f" -o "$INSTALL_DIR/$f"
+    # Download beside the target and rename: a failed/partial fetch
+    # must not clobber the running agent's source on re-run.
+    curl -fsSL "$PANEL/agent/$f" -o "$INSTALL_DIR/.$f.tmp"
+    [ -s "$INSTALL_DIR/.$f.tmp" ] || { echo "downloaded $f is empty" >&2; exit 1; }
+    mv "$INSTALL_DIR/.$f.tmp" "$INSTALL_DIR/$f"
   else
     echo "missing $f (run from a checkout or pass --panel)" >&2; exit 1
   fi
@@ -110,9 +142,9 @@ echo "MICA_AGENT_SOLD_SERVICES=1"
 
 if [ "$RUNTIME" = "docker" ]; then
   if ! command -v docker >/dev/null; then
-    # Docker's official convenience installer (current Engine +
-    # containerd 2.x). Pinning is via apt afterwards if desired.
-    curl -fsSL https://get.docker.com | sh >/dev/null
+    # Round7: distro-signed apt package, same as the OVH bootstrap —
+    # not Docker's pipe-to-sh convenience installer as root.
+    apt-get install -y -qq docker.io iptables >/dev/null
   fi
   systemctl enable --now docker >/dev/null 2>&1 || service docker start
   # F4/Bughunt19: customer containers must not reach host/LAN/metadata.
@@ -168,8 +200,16 @@ else
   esac
   if ! command -v youki >/dev/null; then
     TMP="$(mktemp -d)"
+    # Round7: asset is youki-<ver>-<arch>-gnu.tar.gz (the old
+    # -unknown-linux-gnu name 404s) and the tarball is sha256-pinned
+    # before anything from it is installed as root.
+    case "$YOUKI_ARCH" in
+      x86_64) YOUKI_SHA256=d099337039c38fc1031fcc1a42bbc2b8a6f40de3e718e99860c3bce4226f2782 ;;
+      aarch64) YOUKI_SHA256=419ae17df0ee2139846ccc7fda9f3a84748c1277bc7ebb95d7e07e9a2c3535ac ;;
+    esac
     curl -fsSL -o "$TMP/youki.tar.gz" \
-      "https://github.com/youki-dev/youki/releases/download/v${YOUKI_VERSION}/youki-${YOUKI_VERSION}-${YOUKI_ARCH}-unknown-linux-gnu.tar.gz"
+      "https://github.com/youki-dev/youki/releases/download/v${YOUKI_VERSION}/youki-${YOUKI_VERSION}-${YOUKI_ARCH}-gnu.tar.gz"
+    echo "$YOUKI_SHA256  $TMP/youki.tar.gz" | sha256sum -c - >/dev/null
     tar -xzf "$TMP/youki.tar.gz" -C "$TMP"
     install -m 0755 "$TMP/youki" /usr/local/bin/youki
     rm -rf "$TMP"
@@ -186,13 +226,18 @@ else
     debootstrap --variant=minbase --include=wget,ca-certificates \
       bookworm "$ROOTFS" https://deb.debian.org/debian >/dev/null
   fi
-  # JRE for Java eggs (Temurin 25). NOTE: tarball checksum is not yet
-  # verified here - pin a version + sha256 before selling nodes.
+  # JRE for Java eggs (Temurin 25). Round7: pinned release + sha256
+  # per arch (Adoptium-published checksums), verified before extract.
   JRE_DIR=/opt/mica-agent/jre
   if [ ! -x "$JRE_DIR/bin/java" ]; then
     TMP="$(mktemp -d)"
-    BASE="https://api.adoptium.net/v3/binary/latest/25/ga/linux/${YOUKI_ARCH}/jre/hotspot/normal/eclipse"
-    curl -fsSL -o "$TMP/jre.tar.gz" "$BASE"
+    case "$YOUKI_ARCH" in
+      x86_64) JRE_ARCH=x64; JRE_SHA256=2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf ;;
+      aarch64) JRE_ARCH=aarch64; JRE_SHA256=c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b ;;
+    esac
+    curl -fsSL -o "$TMP/jre.tar.gz" \
+      "https://github.com/adoptium/temurin25-binaries/releases/download/${JRE_RELEASE}/OpenJDK25U-jre_${JRE_ARCH}_linux_hotspot_${JRE_VERSION}.tar.gz"
+    echo "$JRE_SHA256  $TMP/jre.tar.gz" | sha256sum -c - >/dev/null
     mkdir -p "$JRE_DIR"
     tar -xzf "$TMP/jre.tar.gz" -C "$JRE_DIR" --strip-components=1
     rm -rf "$TMP"

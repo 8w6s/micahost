@@ -259,7 +259,7 @@ test('L4: bootstrap script loopback, quoted heredoc, pinned Bun, sourced health 
   expect(script).toContain("<<'ENV'");
   expect(script).toContain("<<'UNIT'");
   expect(script).not.toContain('| bash');
-  expect(script).toContain(`bash /tmp/bun-install.sh "bun-v${prov.BOOTSTRAP_BUN_VERSION}"`);
+  expect(script).toContain(`bash "$BUN_TMP/bun-install.sh" "bun-v${prov.BOOTSTRAP_BUN_VERSION}"`);
   expect(script).toContain('set -a; . /etc/mica-agent.env; set +a');
   expect(script).toContain('chmod 600 /etc/mica-agent.env');
   expect(script).not.toContain('|| true');

@@ -82,7 +82,7 @@ rm -rf "$APP_DIR/dist" "$APP_DIR/server" "$APP_DIR/src" "$APP_DIR/public" "$APP_
 cp -a "$STAGE/." "$APP_DIR/"
 rm -rf "$STAGE"
 normalize_app
-su -s /bin/bash micahost -c "cd '$APP_DIR' && HOME=/tmp /usr/local/bin/bun install --production --frozen-lockfile"
+su -s /bin/bash micahost -c "cd '$APP_DIR' && HOME=/tmp /usr/local/bin/bun install --production --frozen-lockfile --ignore-scripts"
 # Units roll back with the code, not just the app tree.
 cp "$APP_DIR/deploy/oracle/micahost-web.service" /etc/systemd/system/
 cp "$APP_DIR/deploy/oracle/micahost-api.service" /etc/systemd/system/
