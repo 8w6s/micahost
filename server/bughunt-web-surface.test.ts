@@ -88,9 +88,9 @@ describe('bughunt web-surface', () => {
     expect(customer).toContain("if (intent !== '' && intent !== 'payment-reference') throw new Error('invalid intent');");
     expect(customer).toContain("if (intent !== 'password') {");
     // Gateway secrets blanked before entering customer props.
-    expect(customer).toContain("webhook_token: ''");
-    expect(customer).toContain("nowpayments_ipn_secret: ''");
-    expect(customer).toContain("client_secret: ''");
+    expect(customer).toContain("webhook_token: sepaySettings.webhook_token ? '••••••••' : ''");
+    expect(customer).toContain("nowpayments_ipn_secret: cryptoSettings.nowpayments_ipn_secret ? '••••••••' : ''");
+    expect(customer).toContain("client_secret: paypalSettings.client_secret ? '••••••••' : ''");
   });
 
   test('management_url renders https-only; cloud-init password autocomplete', () => {
