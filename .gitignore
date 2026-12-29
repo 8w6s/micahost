@@ -10,3 +10,11 @@ test-results/
 
 # symlink form (worktrees) — dir form above does not match symlinks
 node_modules
+
+# Bughunt19: never commit backups, databases, or env variants
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env.*
+!.env.example

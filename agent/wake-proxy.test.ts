@@ -133,8 +133,8 @@ describe('normalizeWakeConfig', () => {
     const relay = normalizeWakeConfigWithReport({
       version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x',
       services: [
-        { serviceId: 'evil', hostname: 'evil.example.test', state: 'sleeping', backendHost: '8.8.8.8', backendPort: 1 },
-        { serviceId: 'good', hostname: 'good.example.test', state: 'sleeping', backendPort: 2 },
+        { serviceId: 'evil', hostname: 'evil.example.test', state: 'sleeping', backendHost: '8.8.8.8', backendPort: 20001 },
+        { serviceId: 'good', hostname: 'good.example.test', state: 'sleeping', backendPort: 20002 },
       ],
     });
     expect(relay.config.services.map((x) => x.serviceId)).toEqual(['good']);
@@ -150,9 +150,9 @@ describe('normalizeWakeConfig', () => {
     const dup = normalizeWakeConfigWithReport({
       version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x',
       services: [
-        { serviceId: 'a', hostname: 'smp.example.test', state: 'sleeping', backendPort: 1 },
-        { serviceId: 'b', hostname: 'SMP.example.test.', state: 'sleeping', backendPort: 2 },
-        { serviceId: 'c', hostname: 'bad_host.example.test', state: 'sleeping', backendPort: 3 },
+        { serviceId: 'a', hostname: 'smp.example.test', state: 'sleeping', backendPort: 20001 },
+        { serviceId: 'b', hostname: 'SMP.example.test.', state: 'sleeping', backendPort: 20002 },
+        { serviceId: 'c', hostname: 'bad_host.example.test', state: 'sleeping', backendPort: 20003 },
       ],
     });
     expect(dup.config.services.map((x) => x.serviceId)).toEqual(['a']);
@@ -167,7 +167,7 @@ describe('normalizeWakeConfig', () => {
 
   test('M4: 513th service is dropped + reported, first 512 apply; motd capped', () => {
     const many = Array.from({ length: 513 }, (_, i) => ({
-      serviceId: `svc-${i}`, hostname: `s${i}.example.test`, state: 'sleeping', backendPort: 1,
+      serviceId: `svc-${i}`, hostname: `s${i}.example.test`, state: 'sleeping', backendPort: 20001,
     }));
     const result = normalizeWakeConfigWithReport({
       version: 1, nodeId: 'n', panelCallbackUrl: 'https://panel.example.test/x', services: many,
@@ -292,7 +292,7 @@ describe('WakeProxyManager', () => {
     await managerWith(async () => {
       wakeCalls++;
       return { accepted: false, reason: 'Ví cần tối thiểu 200 ₫ để đánh thức.' };
-    }, config({ listenPort: port }, { backendPort: 1 }));
+    }, config({ listenPort: port }, { backendPort: 20001 }));
     for (let i = 0; i < 2; i++) {
       const socket = await clientSocket(port);
       socket.write(handshakePacket('smp.example.test', 2));
@@ -306,7 +306,7 @@ describe('WakeProxyManager', () => {
   test('panel unreachable: login fails closed with clear kick, MOTD still served', async () => {
     const port = await freePort();
     const manager = await managerWith(async () => { throw new Error('ECONNREFUSED'); },
-      config({ listenPort: port }, { backendPort: 1 }));
+      config({ listenPort: port }, { backendPort: 20001 }));
     const socket = await clientSocket(port);
     socket.write(handshakePacket('smp.example.test', 2));
     const kicked = await readUntil(socket, (buf) => buf.length > 0);
@@ -398,7 +398,7 @@ describe('WakeProxyManager', () => {
     await managerWith(async () => {
       await gate;
       return { accepted: false, reason: 'no' };
-    }, config({ listenPort: port }, { backendPort: 1 }),
+    }, config({ listenPort: port }, { backendPort: 20001 }),
     { maxHoldBytes: 4096, maxHeldPerService: 2 });
 
     const flood = await clientSocket(port);
@@ -427,7 +427,7 @@ describe('WakeProxyManager', () => {
   test('accepted wake but backend never comes up: kick after hold timeout', async () => {
     const port = await freePort();
     await managerWith(async () => ({ accepted: true, reason: null }),
-      config({ listenPort: port }, { backendPort: 1 }),
+      config({ listenPort: port }, { backendPort: 20001 }),
       { holdTimeoutMs: 300 });
     const socket = await clientSocket(port);
     socket.write(handshakePacket('smp.example.test', 2));

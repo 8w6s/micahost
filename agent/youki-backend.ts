@@ -91,7 +91,7 @@ export function buildOciConfig(opts: YoukiBundleOptions): Record<string, unknown
     // game servers do not need it.
     {
       destination: opts.mountPoint, type: 'bind', source: opts.serverDir,
-      options: ['rbind', 'rw'],
+      options: ['rbind', 'rw', 'nosuid', 'nodev'],
     },
   ];
   if (opts.jreDir) {
@@ -172,7 +172,9 @@ export function buildOciConfig(opts: YoukiBundleOptions): Record<string, unknown
 
 /** Write bundle dir: config.json + rootfs symlink to prepared rootfs. */
 export function writeBundle(bundleDir: string, opts: YoukiBundleOptions): void {
-  fs.mkdirSync(bundleDir, { recursive: true });
+  // Bughunt19: config.json carries the full env (incl. secrets).
+  fs.mkdirSync(bundleDir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(bundleDir, 0o700); } catch { /* best effort */ }
   const link = path.join(bundleDir, 'rootfs');
   try {
     const lst = fs.lstatSync(link);
@@ -197,7 +199,9 @@ export function writeBundle(bundleDir: string, opts: YoukiBundleOptions): void {
     fs.copyFileSync(opts.resolvConf, path.join(etcDir, 'resolv.conf'));
     effective = { ...opts, etcDir };
   }
-  fs.writeFileSync(path.join(bundleDir, 'config.json'), JSON.stringify(buildOciConfig(effective), null, 2));
+  const configPath = path.join(bundleDir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify(buildOciConfig(effective), null, 2), { mode: 0o600 });
+  try { fs.chmodSync(configPath, 0o600); } catch { /* best effort */ }
 }
 
 export interface YoukiState {
@@ -267,8 +271,9 @@ export class YoukiRunner {
     const existing = await this.state(id);
     if (existing?.status === 'running') throw new Error(`container ${id} already running`);
     if (existing) await this.cli(['delete', '-f', id]).catch(() => null);
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    const logFd = fs.openSync(logFile, 'a');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 });
+    const logFd = fs.openSync(logFile, 'a', 0o600);
+    try { fs.fchmodSync(logFd, 0o600); } catch { /* best effort */ }
     const child = spawn(this.bin, ['--root', this.stateDir, 'run', '-b', bundleDir, id], {
       stdio: ['pipe', logFd, logFd],
       detached: false,
