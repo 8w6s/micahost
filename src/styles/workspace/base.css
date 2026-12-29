@@ -950,7 +950,7 @@ html { scrollbar-gutter: stable; }
   .related-invoices-head { align-items: start; }
   .service-help-link { align-items: start; flex-direction: column; }
   .workspace-shell { flex-direction: column; }
-  .ws-mobile-header { position: sticky; top: 0; z-index: 12; display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .ws-mobile-header { position: sticky; top: 0; z-index: 12; display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--header-border, var(--border)); background: var(--header-surface, var(--surface)); }
   .ws-menu { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink); cursor: pointer; }
   .ws-backdrop:not([hidden]) { position: fixed; z-index: 45; inset: 0; display: block; padding: 0; border: 0; background: rgba(3, 5, 10, .68); backdrop-filter: blur(2px); cursor: pointer; }
   .ws-menu-bars, .ws-menu-bars::before, .ws-menu-bars::after { display: block; width: 17px; height: 1.5px; border-radius: 2px; background: currentColor; transition: top .18s ease, transform .18s ease, opacity .18s ease; }
