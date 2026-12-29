@@ -422,6 +422,34 @@ const WORLD_ROOT_NAMES = new Set([
   'dim-1', 'dim1', 'serverconfig', 'forcedchunks.dat',
 ]);
 
+/** Security round5: canonical casing for known world folders.
+ *  Minecraft on a case-sensitive filesystem only loads lowercase
+ *  `region/`, `playerdata/`, `datapacks/`… (and uppercase DIM-1/
+ *  DIM1); a zip carrying `REGION/` or `DATAPACKS/evil.zip` was
+ *  counted in the preview as region/datapack content that would
+ *  never load. Normalize the known segments so preview and server
+ *  agree; unknown segments keep their casing. */
+const WORLD_SEGMENT_CANONICAL = new Map<string, string>([
+  ...[...WORLD_ROOT_NAMES].map((name) => [name, name] as const),
+  ['dim-1', 'DIM-1'],
+  ['dim1', 'DIM1'],
+]);
+function normalizeWorldTargetPath(targetPath: string): string {
+  const segments = targetPath.split('/');
+  /* segments[0] is the target world folder itself. */
+  const rel = segments.slice(1);
+  const canon = (idx: number) => {
+    if (idx < rel.length) {
+      const canonical = WORLD_SEGMENT_CANONICAL.get(rel[idx].toLowerCase());
+      if (canonical) rel[idx] = canonical;
+    }
+  };
+  canon(0);
+  if (rel[0] === 'DIM-1' || rel[0] === 'DIM1') canon(1);
+  if (rel[0] === 'dimensions') canon(3);
+  return [segments[0], ...rel].join('/');
+}
+
 const basename = (path: string) => path.split('/').pop() ?? path;
 const parentOf = (path: string) => {
   const at = path.lastIndexOf('/');
@@ -763,12 +791,28 @@ export async function scanWorldZip(
     (e) => e.type === 'file' && e.path.startsWith(`${root}/`)
       && basename(e.path).toLowerCase() !== 'session.lock');
   const sibling = (suffix: string): string | null => {
+    /* Security round5: sibling matching is case-insensitive — a
+       `World/` folder with a `world_nether/` sibling (zipped on a
+       case-insensitive filesystem) used to lose its Nether. Return
+       the actual in-zip root so entry mapping stays exact. */
+    const findRoot = (parent: string, wantedName: string): string | null => {
+      const depth = parent ? parent.split('/').length + 1 : 1;
+      for (const entry of usable) {
+        const segments = entry.path.split('/');
+        if (segments.length <= depth) continue;
+        const root = segments.slice(0, depth).join('/');
+        if (parentOf(root) === parent
+          && basename(root).toLowerCase() === wantedName.toLowerCase()
+          && dirExists(root)) return root;
+      }
+      return null;
+    };
     if (sourceRoot) {
-      const root = `${parentOf(sourceRoot) ? `${parentOf(sourceRoot)}/` : ''}${sourceName}${suffix}`;
-      return dirExists(root) ? root : null;
+      return findRoot(parentOf(sourceRoot), `${sourceName}${suffix}`);
     }
     for (const name of [`${targetName}${suffix}`, `world${suffix}`]) {
-      if (dirExists(name)) return name;
+      const root = findRoot('', name);
+      if (root) return root;
     }
     return null;
   };
@@ -863,6 +907,7 @@ export async function scanWorldZip(
     if (basename(targetPath).toLowerCase() === 'level.dat') {
       targetPath = `${parentOf(targetPath)}/level.dat`;
     }
+    targetPath = normalizeWorldTargetPath(targetPath);
     planned.push({ source: entry, targetPath });
   }
   if (!planned.some((p) => p.source === levelEntry)) {

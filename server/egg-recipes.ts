@@ -8,6 +8,7 @@ import {
   type RecipeVersionPayload,
 } from './version-profile';
 import { isBlockedCodeEnvKey } from './code-hosting';
+import { parseJavaProperties } from './java-properties';
 import { isNonPublicIpAddress } from './ip-ranges';
 import {
   mkdirDockerPath,
@@ -1343,6 +1344,32 @@ export function mergeConfigContent(path: string, existing: string, values: Recor
     : isToml ? `${k} = ${JSON.stringify(v)}`
     : path.endsWith('.properties') ? `${k}=${propertiesValue(v)}`
     : `${k}=${v}`;
+  if (path.endsWith('.properties')) {
+    /* Security round5: replace by decoded Java-properties key and
+       drop EVERY existing occurrence. The old text scan missed
+       encoded keys (`motd\u003dold`) and left duplicates behind an
+       appended plain key, so Java's last-duplicate-wins read the
+       stale value instead of the merged one. */
+    const wanted = new Map(
+      Object.entries(values).map(([k, v]) => [k.toLowerCase(), [k, v] as const]));
+    const placed = new Set<string>();
+    const out: string[] = [];
+    for (const line of parseJavaProperties(existing)) {
+      const hit = line.key !== null ? wanted.get(line.key.toLowerCase()) : undefined;
+      if (hit) {
+        if (!placed.has(hit[0])) {
+          out.push(render(hit[0], hit[1]));
+          placed.add(hit[0]);
+        }
+        continue;
+      }
+      out.push(line.raw);
+    }
+    for (const [k, v] of Object.entries(values)) {
+      if (!placed.has(k)) out.push(render(k, v));
+    }
+    return `${out.join('\n').replace(/\n+$/, '')}\n`;
+  }
   const lines = existing ? existing.split(/\r?\n/) : [];
   const seen = new Set<string>();
   const out = lines.map((line) => {

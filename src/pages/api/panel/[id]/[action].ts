@@ -81,8 +81,8 @@ import {
 } from '../../../../../server/micasnap';
 import { isRestoreInProgress } from '../../../../../server/service-locks';
 import {
-  WorldImportError, discardWorldUpload, getWorldImportStatus,
-  importWorldZip, previewWorldImport, receiveWorldUpload,
+  WorldImportError, assertWorldImportEligible, discardWorldUpload,
+  getWorldImportStatus, importWorldZip, previewWorldImport, receiveWorldUpload,
 } from '../../../../../server/world-import';
 
 export const prerender = false;
@@ -1296,6 +1296,15 @@ async function handleWorldPost(service: ShopService, action: string, request: Re
   }
   if (action === 'world-import' && url.searchParams.get('confirm') !== '1') {
     return errJson(m, 'worldImportConfirm', 400);
+  }
+  /* Security round5: eligibility before receiving the body. An owner
+     of an ineligible/expired/Bedrock/non-Minecraft service could
+     repeatedly stream uploads up to the cap only to be rejected
+     after the transfer; module checks still run for races. */
+  try {
+    assertWorldImportEligible(service.id);
+  } catch (error) {
+    return worldErrorResponse(error, m, isEn);
   }
   let uploadPath: string | null = null;
   try {

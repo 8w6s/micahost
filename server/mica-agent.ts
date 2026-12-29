@@ -16,6 +16,10 @@ import { agentPushRefusal, assessAgentVersion, parseAgentFeatures, type AgentSke
 import { signedAgentHeaders } from './agent-signing';
 import { assertProvisionImageAllowed } from './image-pinning';
 import { isDangerousEnvKey, stripDangerousEnv } from './dangerous-env';
+import { isMetadataOrLinkLocalHost, isPlainHttpPrivateHost } from './ip-ranges';
+import {
+  KNOWN_PLACEHOLDER_SECRET_PREFIX, generateEggSecret, isPlaceholderSecretVariable,
+} from './egg-secrets';
 export type { AgentContainerLimits };
 
 /**
@@ -337,6 +341,16 @@ export function buildAgentEggProvision(input: {
     }
   }
   Object.assign(env, stripDangerousEnv(input.env));
+  /* Security round5: a known placeholder admin password must never
+     reach a container (legacy egg payloads); shop provisioning
+     resolves/persists the per-service secret first. */
+  for (const variable of fullEgg.variables) {
+    if (!isPlaceholderSecretVariable(variable)) continue;
+    const current = env[variable.envVariable];
+    if (!current || current.startsWith(KNOWN_PLACEHOLDER_SECRET_PREFIX)) {
+      env[variable.envVariable] = generateEggSecret();
+    }
+  }
 
   let ports = input.allowInbound === false ? [] : eggPortSpecs(fullEgg);
   // *_PORT env overrides move the listen port; publish where it listens.
@@ -394,6 +408,12 @@ export function buildAgentEggProvision(input: {
       // provisioning_failed. Defaults/rules otherwise pass through.
       variables: fullEgg.variables.map((variable) => ({
         ...variable,
+        /* Placeholder secret defaults are replaced by the resolved
+           per-service value so no layer downstream can fall back to
+           the known password. */
+        ...(isPlaceholderSecretVariable(variable)
+          ? { defaultValue: env[variable.envVariable] }
+          : {}),
         rules: variable.rules.split('|').filter((rule) => rule !== 'required').join('|'),
       })),
     } as unknown as Record<string, unknown>,

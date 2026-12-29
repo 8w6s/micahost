@@ -4,6 +4,7 @@ import {
 } from 'node:fs';
 import { createGunzip, createGzip } from 'node:zlib';
 import { validateStartupVariableValue } from './startup-quote';
+import { decodeJavaPropertyEscapes, parseJavaProperties } from './java-properties';
 
 /**
  * .micasnap portable server snapshot format v1 (docs/micasnap.md).
@@ -221,10 +222,9 @@ function bareValue(value: string): string {
 /** Java-properties key decoding: \uXXXX and \x escapes name the same
  *  key (rcon\.password, server\-port), so key tests must decode. */
 function decodePropertiesKey(raw: string): string {
-  return raw
-    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)))
-    .replace(/\\(.)/g, '$1');
+  /* Shared decoder: also handles \uuXXXX (multiple u), which the old
+     single-u regex left encoded. */
+  return decodeJavaPropertyEscapes(raw);
 }
 
 /** Odd trailing backslashes = line continuation (properties). */
@@ -705,12 +705,11 @@ export function normalizeSnapServerProperties(
     && targetPort >= 1 && targetPort <= 65535 ? targetPort : null;
   let sawServerPort = false;
   const kept: string[] = [];
-  for (const line of text.split('\n')) {
-    /* Java properties accepts `key value`, `key:value` and
-       `key=value`, and keys carry \. / \uXXXX escapes — allocation
-       keys in any of those forms belong to the old service. */
-    const match = /^\s*([^\s=:]+)(?:\s*[:=]|\s+|$)/.exec(line);
-    const key = match ? decodePropertiesKey(match[1]).toLowerCase() : undefined;
+  /* Security round5: logical-line parsing. A continuation-split key
+     (`server-\` + `port=9999`) survived the old per-line scan and,
+     as Java's last duplicate, overrode the target allocation. */
+  for (const line of parseJavaProperties(text)) {
+    const key = line.key?.toLowerCase();
     if (key === 'server-port') {
       if (validPort !== null && !sawServerPort) {
         kept.push(`server-port=${validPort}`);
@@ -719,7 +718,7 @@ export function normalizeSnapServerProperties(
       continue;
     }
     if (key && SNAP_ALLOCATION_PROPERTY_KEYS.has(key)) continue;
-    kept.push(line);
+    kept.push(line.raw);
   }
   if (validPort !== null && !sawServerPort) {
     if (kept.length && kept[kept.length - 1] !== '') kept.push('');

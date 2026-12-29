@@ -29,6 +29,8 @@ import {
   scanWorldZip, type WorldImportSummary, type WorldZipCaps,
 } from './world-import-format';
 
+import { javaPropertyValue } from './java-properties';
+
 export { WorldImportError } from './world-import-format';
 export type { WorldImportSummary } from './world-import-format';
 
@@ -185,6 +187,25 @@ export function getWorldImportStatus(
   };
 }
 
+/** Security round5: eligibility gate the panel route runs BEFORE
+ *  receiving the upload body — an ineligible/expired/Bedrock service
+ *  could otherwise stream uploads up to the cap only to be rejected
+ *  after the transfer. Module checks still run for races. */
+export function assertWorldImportEligible(serviceId: string): void {
+  const status = getWorldImportStatus(serviceId);
+  if (status?.canImport) return;
+  if (status?.reason === 'bedrock') {
+    throw new WorldImportError('bedrock',
+      'Server Bedrock chưa nhập được world .zip (hiện chỉ hỗ trợ Minecraft Java).', 409);
+  }
+  if (status && !status.supported) {
+    throw new WorldImportError('unsupported',
+      'Nhập world cần server Minecraft Java trên node Mica Agent.', 409);
+  }
+  throw new WorldImportError('inactive',
+    'Chỉ nhập world khi dịch vụ đang hoạt động và chưa hết hạn. Gia hạn trước nếu đã hết hạn, hoặc chờ server cấp phát xong.', 423);
+}
+
 /* ------------------------------------------------------------------ */
 /* Dependencies (injectable for tests, same pattern as micasnap)       */
 /* ------------------------------------------------------------------ */
@@ -235,13 +256,15 @@ const RESERVED_LEVEL_NAMES = new Set([
   'version_history.json', 'purpur.yml', 'pufferfish.yml',
   'velocity.toml', 'forwarding.secret', 'user_jvm_args.txt',
   'con', 'prn', 'aux', 'nul',
+  /* Security round5: mod-loader / pack directories and world-internal
+     folder names. level-name=kubejs (plantable via the modpack
+     properties-encoding bypass before this round) would have made a
+     later world import replace the pack's script/config tree. */
+  'kubejs', 'scripts', 'defaultconfigs', 'global_packs', 'openloader',
+  'patchouli_books', 'serverconfig', 'generated', 'data', 'region',
+  'entities', 'poi', 'playerdata', 'stats', 'advancements',
+  'dimensions', 'dim-1', 'dim1', 'world', 'assets', 'saves',
 ]);
-
-function unescapeProperty(value: string): string {
-  return value.replace(/\\u([0-9a-fA-F]{4})|\\(.)/g,
-    (_match, hex: string | undefined, ch: string | undefined) =>
-      hex ? String.fromCharCode(Number.parseInt(hex, 16)) : (ch ?? ''));
-}
 
 /** Target world folder from level-name; anything unusual falls back
  *  to "world" rather than guessing a path on the node. Parsed like
@@ -251,26 +274,11 @@ function unescapeProperty(value: string): string {
  *  folder the server does not load, or miss the folder it does. */
 export function levelNameFromProperties(content: string | null): string {
   if (!content) return 'world';
-  const logical: string[] = [];
-  for (const rawLine of content.split(/\r?\n/)) {
-    const previous = logical[logical.length - 1];
-    if (previous !== undefined && /(^|[^\\])(\\\\)*\\$/.test(previous)) {
-      logical[logical.length - 1] = previous.slice(0, -1)
-        + rawLine.replace(/^\s+/, '');
-    } else {
-      logical.push(rawLine);
-    }
-  }
-  let value: string | null = null;
-  for (const line of logical) {
-    const trimmed = line.replace(/^\s+/, '');
-    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) continue;
-    const match = /^([^\s=:]+)\s*(?:[=:]\s*)?(.*)$/.exec(trimmed);
-    if (!match || unescapeProperty(match[1]) !== 'level-name') continue;
-    value = unescapeProperty(match[2].trim());
-  }
+  /* Shared Java-properties parser (security round5): also decodes
+     \uuXXXX escapes the old local unescape missed. */
+  const value = javaPropertyValue(content, 'level-name');
   if (value === null) return 'world';
-  const name = value;
+  const name = value.trim();
   if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)
     && !name.endsWith('.')
     && !/(_nether|_the_end)$/i.test(name)

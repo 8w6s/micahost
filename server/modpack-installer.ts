@@ -31,6 +31,7 @@ import {
   upstreamSpacingMs,
 } from './upstream-throttle';
 import { provisionedVersionLabel, resolvedProvisionEnv } from './version-profile';
+import { javaPropertyValue, stripJavaPropertyKeys } from './java-properties';
 import { loadGameEggs, slotInfoForEgg, type SlotMode } from './games-catalog';
 import { withOpProgress, type OpProgressHandle } from './op-progress';
 import {
@@ -1786,16 +1787,12 @@ function refreshOperableContext(ctx: InstallerContext): InstallerContext {
  * is not a single safe path segment fails closed.
  */
 export function parseLevelName(properties: string): string | null {
-  for (const line of properties.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq <= 0) continue;
-    if (trimmed.slice(0, eq).trim() === 'level-name') {
-      return trimmed.slice(eq + 1).trim() || null;
-    }
-  }
-  return null;
+  /* Security round5: parse like Java Properties (escapes, ':' /
+     whitespace separators, continuations, last duplicate wins) —
+     the old first-match text scan read a different level-name than
+     the server loads, so datapacks landed in the wrong world. */
+  const value = javaPropertyValue(properties, 'level-name');
+  return value?.trim() || null;
 }
 
 async function resolveTargetDir(ctx: InstallerContext, kind: AddonKind): Promise<string> {
@@ -2879,11 +2876,20 @@ export function safePackPath(raw: unknown, opts: { index: boolean }): string | n
   }
   const base = segments[segments.length - 1].toLowerCase();
   if (PACK_BLOCKED_BASENAMES.has(base)) return null;
+  /* Security round5: launcher/JVM-args files are startup input, same
+     trust class as the blocked user_jvm_args.txt — a pack must not
+     plant fabric-server-launcher.properties (launcher jar/version
+     selection) or unix_args.txt/win_args.txt (JVM argument files)
+     at the root or under config/. */
+  if (/-launcher\.properties$/.test(base) || /(^|[_-])args\.txt$/.test(base)) return null;
   const dot = base.lastIndexOf('.');
   const ext = dot > 0 ? base.slice(dot) : '';
   if (PACK_BLOCKED_EXT.has(ext)) return null;
   if (segments.length === 1) {
     if (opts.index || ext === '.jar') return null;
+    /* Root script files are never pack content (KubeJS/CraftTweaker
+       scripts live under kubejs/ and scripts/, still allowed). */
+    if (['.py', '.php', '.rb', '.pl', '.js', '.mjs', '.cjs', '.ts'].includes(ext)) return null;
     return path;
   }
   const top = segments[0];
@@ -2904,20 +2910,28 @@ export function safePackPath(raw: unknown, opts: { index: boolean }): string | n
 const PACK_PROPERTIES_STRIP = new Set([
   'online-mode', 'server-port', 'server-ip', 'query.port', 'enable-query',
   'enable-rcon', 'rcon.port', 'rcon.password', 'broadcast-rcon-to-ops',
-  'level-name', 'resource-pack', 'resource-pack-sha1',
-  'require-resource-pack', 'enable-command-block',
+  'level-name', 'resource-pack', 'resource-pack-sha1', 'resource-pack-id',
+  'resource-pack-prompt', 'require-resource-pack', 'enable-command-block',
   'function-permission-level', 'op-permission-level',
+  /* Security round5: trust/identity keys a third-party pack must not
+     flip on the buyer's server — whitelist enforcement, proxy/secure
+     -profile checks, server transfers, console broadcast to ops and
+     the initially-enabled datapack set (command execution surface).
+     Ordinary gameplay settings (gamemode, difficulty, view distance)
+     stay pack-settable. */
+  'white-list', 'enforce-whitelist', 'broadcast-console-to-ops',
+  'prevent-proxy-connections', 'enforce-secure-profile',
+  'accepts-transfers', 'initial-enabled-packs', 'initial-disabled-packs',
 ]);
 export function sanitizePackServerProperties(bytes: Uint8Array): Uint8Array {
+  /* Security round5: strip by decoded Java-properties key. The old
+     literal text scan let `online\u002dmode=false`,
+     `rcon\.password=…` and continuation-split keys through, which
+     Java reads as the dangerous key — defeating Bughunt14. */
   const text = new TextDecoder().decode(bytes);
-  const kept = text.split(/\r?\n/).filter((line) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) return true;
-    const eq = trimmed.search(/[=:\s]/);
-    const key = (eq > 0 ? trimmed.slice(0, eq) : trimmed).trim().toLowerCase();
-    return !PACK_PROPERTIES_STRIP.has(key) && !key.startsWith('management-server-');
-  });
-  return new TextEncoder().encode(kept.join('\n'));
+  const kept = stripJavaPropertyKeys(text,
+    (key) => PACK_PROPERTIES_STRIP.has(key) || key.startsWith('management-server-'));
+  return new TextEncoder().encode(kept);
 }
 
 /* ---------------- index parsing / plan ---------------- */
